@@ -34,6 +34,7 @@ import com.dbxtune.Version;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
+import com.dbxtune.utils.StringUtil;
 
 public abstract class XmlPlanCache
 {
@@ -218,7 +219,10 @@ public abstract class XmlPlanCache
 	 */
 	public void lowOnMemoryHandler()
 	{
-		// Get remove percent from configuration
+		if (_cache == null)
+			return;
+
+		// Get remove age from configuration
 		int removeAgeMinutes = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_lowOnMememory_removeAgeMinutes, DEFAULT_lowOnMememory_removeAgeMinutes);
 		
 		int countBeforeClean = _cache.size();
@@ -236,7 +240,7 @@ public abstract class XmlPlanCache
 			{
 				ContentValue val = it.next(); // Must be called before we can call remove()
 
-				long ageInMinutes = now - val._lastAccessed / 1000 / 60;  // remove: milliseconds(1000) and minutes(60)
+				long ageInMinutes = (now - val._lastAccessed) / 1000 / 60;  // remove: milliseconds(1000) and minutes(60)
 				if (ageInMinutes >= removeAgeMinutes)
 				{
 					it.remove();
@@ -289,6 +293,9 @@ public abstract class XmlPlanCache
 	 */
 	public boolean isPlanCached(String planName, int planId)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName))
+			return false;
+
 		_statLogicalRead++;
 		if ( (_statLogicalRead % _statReportModulus) == 0 )
 			printStatistics();
@@ -339,6 +346,9 @@ public abstract class XmlPlanCache
 //	}
 	public String getPlan(String planName, int planId)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName))
+			return null;
+
 		String key = composeKey(planName, planId);
 
 		_statLogicalRead++;
@@ -426,6 +436,9 @@ public abstract class XmlPlanCache
 	 */
 	public String setPlan(String planName, int planId, String planContent)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName) || planContent == null)
+			return null;
+
 		_statLogicalWrite++;
 //		return _cache.put(composeKey(planName, planId), planContent);
 		ContentValue oldVal = _cache.put(composeKey(planName, planId), new ContentValue(planContent));

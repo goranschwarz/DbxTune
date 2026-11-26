@@ -919,6 +919,7 @@ extends CountersModelAppend
 		int pos__sql_state_code_desc = newSample.findColumn("sql_state_code_desc");
 		int pos__pg_current_logfile  = newSample.findColumn("pg_current_logfile");
 		int pos__message             = newSample.findColumn("message");
+		int pos__query_id            = newSample.findColumn("query_id");
 
 		boolean countForTrendGraphs  = !isFirstTimeSample();
 
@@ -962,7 +963,8 @@ extends CountersModelAppend
 					String trimmedMsg = message.trim();
 					if (trimmedMsg.startsWith("duration: "))
 					{
-						handleLogMessage_duration(message);
+						String rowQueryId = (pos__query_id != -1) ? newSample.getValueAsString(r, pos__query_id) : null;
+						handleLogMessage_duration(message, rowQueryId);
 						if (countForTrendGraphs)
 							_lastSampleSlowQueriesCount++;
 					}
@@ -997,8 +999,9 @@ extends CountersModelAppend
 	/**
 	 * Break-out the logic so we don't have to do EVERYTHING in localCalculation()
 	 * @param message
+	 * @param rowQueryId Fallback query_id from the errorlog row (when auto_explain.log_verbose is off)
 	 */
-	private void handleLogMessage_duration(String message)
+	private void handleLogMessage_duration(String message, String rowQueryId)
 	{
 		// If NO PCS, get out of here
 //		if ( ! PersistentCounterHandler.hasInstance() )
@@ -1008,25 +1011,35 @@ extends CountersModelAppend
 		// duration: 11011.113 ms  plan:\n{..."Query Text": "select pg_sleep(11)\n",\n "Plan": {...}
 
 //		boolean isFrom_logMinDurationStatement = message.indexOf(" execute : ") != -1;
-		boolean isFrom_autoExaplain            = message.indexOf(" plan:\n")    != -1;
+		boolean isFrom_autoExaplain            = message.indexOf(" plan:\n") != -1 || message.indexOf(" plan:\r\n") != -1;
 
 		if (isFrom_autoExaplain)
 		{
-			// Parse and get QueryId, then store the plan in PCS DDL Storage as StatementCache entry
+			// Parse and get QueryId, then store the plan in PCS DDL Storage as StatementCache entry.
+			// Note: 'Query Identifier' is only emitted in auto_explain output on PG 14+ when both
+			//       compute_query_id and auto_explain.log_verbose are enabled. Fall back to the row's
+			//       'query_id' column (present in CSV/JSON logs on PG 14+ even when log_verbose=off).
 			String queryId = getQueryIdentifier(message);
-
-			// Send it to the PCS DDL Storage
-			if (PersistentCounterHandler.hasInstance())
+			if (StringUtil.isNullOrBlank(queryId) && StringUtil.hasValue(rowQueryId) && !"0".equals(rowQueryId.trim()))
 			{
-				String pcsMessage = CM_NAME + "|" + message;
-				PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+				queryId = rowQueryId.trim();
 			}
-			
-			// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)
-			if (XmlPlanCache.hasInstance())
+
+			if (StringUtil.hasValue(queryId) && !"0".equals(queryId))
 			{
-				XmlPlanCache.getInstance().setPlan(queryId, message);
+				// Send it to the PCS DDL Storage
+				if (PersistentCounterHandler.hasInstance())
+				{
+					String pcsMessage = CM_NAME + "|" + message;
+					PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+				}
+				
+				// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)
+				if (XmlPlanCache.hasInstance())
+				{
+					XmlPlanCache.getInstance().setPlan(queryId, message);
 //XmlPlanCache.getInstance().printStatistics();
+				}
 			}
 //System.out.println("handleLogMessage_duration(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", queryId='" + queryId + "', plan=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().getPlan(queryId) : "-no-XmlPlanInstance-" ));
 //			TODO; // In CmActiveStatements get from PcsReader (hopefully backed by some "some cache" at least the QueryId)
@@ -1070,7 +1083,7 @@ extends CountersModelAppend
 			{
 				char ch = tmp.charAt(c);
 
-				if (ch == ' ' || ch == ',' || ch == '<' || ch == '\n' || ch == '\r')
+				if (ch == ' ' || ch == ',' || ch == '<' || ch == '"' || ch == '\n' || ch == '\r')
 					break;
 
 				queryId += ch;

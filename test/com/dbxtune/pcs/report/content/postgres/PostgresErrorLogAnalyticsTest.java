@@ -29,6 +29,8 @@ import java.util.Arrays;
 
 import com.dbxtune.CounterController;
 import com.dbxtune.CounterControllerNoOp;
+import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.postgres.CmErrorLog;
@@ -264,11 +266,17 @@ public class PostgresErrorLogAnalyticsTest
 
 	private static java.util.List<Object> createLogRow(Timestamp ts, String severity, String sqlState, String message)
 	{
+		return createLogRow(ts, severity, sqlState, message, null);
+	}
+
+	private static java.util.List<Object> createLogRow(Timestamp ts, String severity, String sqlState, String message, Long queryId)
+	{
 		CloudLogEntry entry = new CloudLogEntry();
 		entry.setLogTime(ts);
 		entry.setErrorSeverity(severity);
 		entry.setSqlStateCode(sqlState);
 		entry.setMessage(message);
+		entry.setQueryId(queryId);
 		entry.setLogfile("postgres.log");
 		return entry.toCmErrorLogRow();
 	}
@@ -380,6 +388,126 @@ public class PostgresErrorLogAnalyticsTest
 		System.out.println("  [OK] testCmErrorLogLiveTrendGraphs passed");
 	}
 
+	public static void testAutoExplainPlanCaching()
+	throws Exception
+	{
+		if (!CounterController.hasInstance())
+			CounterController.setInstance(new CounterControllerNoOp(false));
+
+		XmlPlanCache prevCache = XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance() : null;
+		XmlPlanCachePostgres cache = new XmlPlanCachePostgres(null);
+		XmlPlanCache.setInstance(cache);
+		try
+		{
+			// 1. Direct XmlPlanCache null/blank safety on ConcurrentHashMap
+			assertEquals(null, cache.setPlan(null, "plan"), "setPlan(null, ...) must return null without NPE");
+			assertEquals(null, cache.setPlan("", "plan"), "setPlan(\"\", ...) must return null without NPE");
+			assertEquals(null, cache.setPlan("   ", "plan"), "setPlan(blank, ...) must return null without NPE");
+			assertEquals(null, cache.setPlan("123", null), "setPlan(..., null) must return null without NPE");
+			assertEquals(null, cache.getPlan(null), "getPlan(null) must return null without NPE");
+			assertEquals(false, cache.isPlanCached(null), "isPlanCached(null) must return false without NPE");
+			assertEquals(0, cache.size(), "XmlPlanCache must remain empty after null/blank inputs");
+
+			// 2. CmErrorLog.localCalculation() with auto_explain messages
+			CmErrorLog cm = new CmErrorLog(CounterController.getInstance(), null);
+			cm.setFirstTimeSample(false);
+
+			try (DbxConnection conn = DbxConnection.createDbxConnection(DriverManager.getConnection("jdbc:h2:mem:pgerrlog_autoexplain_test;DB_CLOSE_DELAY=-1")))
+			{
+				CounterController.getInstance().setMonConnection(conn);
+				String schemaSql = "SELECT "
+						+ "CAST(NULL AS TIMESTAMP) AS \"log_time\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"user_name\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"database_name\", "
+						+ "CAST(NULL AS INT) AS \"process_id\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"connection_from\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"session_id\", "
+						+ "CAST(NULL AS BIGINT) AS \"session_line_num\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"command_tag\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"session_start_time\", "
+						+ "CAST(NULL AS VARCHAR(32)) AS \"virtual_transaction_id\", "
+						+ "CAST(NULL AS VARCHAR(32)) AS \"transaction_id\", "
+						+ "CAST(NULL AS VARCHAR(15)) AS \"error_severity\", "
+						+ "CAST(NULL AS VARCHAR(15)) AS \"sql_state_code\", "
+						+ "CAST(NULL AS VARCHAR(60)) AS \"sql_state_code_desc\", "
+						+ "CAST(NULL AS VARCHAR(4000)) AS \"message\", "
+						+ "CAST(NULL AS VARCHAR(512)) AS \"detail\", "
+						+ "CAST(NULL AS VARCHAR(512)) AS \"hint\", "
+						+ "CAST(NULL AS VARCHAR(4000)) AS \"internal_query\", "
+						+ "CAST(NULL AS INT) AS \"internal_query_pos\", "
+						+ "CAST(NULL AS VARCHAR(512)) AS \"context\", "
+						+ "CAST(NULL AS VARCHAR(4000)) AS \"query\", "
+						+ "CAST(NULL AS BIGINT) AS \"query_pos\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"location\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"application_name\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"backend_type\", "
+						+ "CAST(NULL AS INT) AS \"leader_pid\", "
+						+ "CAST(NULL AS BIGINT) AS \"query_id\", "
+						+ "CAST(NULL AS VARCHAR(128)) AS \"pg_current_logfile\" "
+						+ "WHERE 1=2";
+
+				CounterSample sample = new CounterSample("autoexplain", true, new String[0], null);
+				sample.getSample(cm, conn, schemaSql, null);
+				sample.setSampleInterval(10_000L);
+				Timestamp ts = Timestamp.valueOf("2026-11-27 00:01:47");
+
+				// Row A: auto_explain without 'Query Identifier' and query_id=null (the exact NPE case!)
+				String planNoQueryId = "duration: 1205.123 ms  plan:\n"
+						+ "Query Text: SELECT count(*) FROM pg_class\n"
+						+ "Aggregate  (cost=12.50..12.51 rows=1 width=8)\n";
+				sample.addRow(cm, createLogRow(ts, "LOG", "00000", planNoQueryId, null));
+
+				// Row B: auto_explain without 'Query Identifier' and query_id=0 -> should NOT cache under "0"
+				sample.addRow(cm, createLogRow(ts, "LOG", "00000", planNoQueryId, Long.valueOf(0L)));
+
+				// Row C: auto_explain without 'Query Identifier', but CSV/JSON log row has query_id=-777888999000111222
+				String planRowQueryId = "duration: 2105.456 ms  plan:\n"
+						+ "Query Text: SELECT * FROM orders WHERE id = 42\n"
+						+ "Index Scan using orders_pkey on orders  (cost=0.42..8.44 rows=1 width=64)\n";
+				sample.addRow(cm, createLogRow(ts, "LOG", "00000", planRowQueryId, Long.valueOf(-777888999000111222L)));
+
+				// Row D: auto_explain WITH 'Query Identifier' in plan text (log_verbose=on) and query_id=null
+				String planInlineQueryId = "duration: 4001.386 ms  plan:\n"
+						+ "Query Text: select pg_sleep(4)\n"
+						+ "Result  (cost=0.00..0.03 rows=1 width=4)\n"
+						+ "Query Identifier: -3416356442043621232\n";
+				sample.addRow(cm, createLogRow(ts, "LOG", "00000", planInlineQueryId, null));
+
+				cm.localCalculation(sample);
+				cm.updateGraphData();
+
+				assertEquals(2, cache.size(), "Only the 2 plans with valid query identifiers should be cached");
+				assertEquals(planRowQueryId, cache.getPlan("-777888999000111222"), "Row query_id fallback should cache plan");
+				assertEquals(planInlineQueryId, cache.getPlan("-3416356442043621232"), "Inline Query Identifier should cache plan");
+				assertEquals(false, cache.isPlanCached("0"), "query_id=0 must not be cached");
+
+				TrendGraphDataPoint opsGraph = cm.getTrendGraphData(CmErrorLog.GRAPH_NAME_OPERATIONAL_EVENTS);
+				assertEquals(4.0, opsGraph.getData()[5], "All 4 slow query duration rows should be counted without aborting localCalculation");
+
+				// 3. lowOnMemoryHandler() must keep fresh entries (< 60 min) and evict expired ones
+				cache.lowOnMemoryHandler();
+				assertEquals(2, cache.size(), "Freshly cached plans must not be evicted by lowOnMemoryHandler()");
+
+				Configuration tempConf = Configuration.getInstance(Configuration.USER_TEMP);
+				tempConf.setProperty(XmlPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes, 0);
+				try
+				{
+					cache.lowOnMemoryHandler();
+					assertEquals(0, cache.size(), "Plans at/above removeAgeInMinutes=0 should be evicted by lowOnMemoryHandler()");
+				}
+				finally
+				{
+					tempConf.remove(XmlPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes);
+				}
+			}
+		}
+		finally
+		{
+			XmlPlanCache.setInstance(prevCache);
+		}
+		System.out.println("  [OK] testAutoExplainPlanCaching passed");
+	}
+
 	public static void main(String[] args)
 	throws Exception
 	{
@@ -387,6 +515,7 @@ public class PostgresErrorLogAnalyticsTest
 		testBgParserAllCategories();
 		testPostgresErrorLogDsrEndToEndWithH2();
 		testCmErrorLogLiveTrendGraphs();
+		testAutoExplainPlanCaching();
 		System.out.println("ALL POSTGRES ERRORLOG ANALYTICS TESTS PASSED!");
 	}
 }
