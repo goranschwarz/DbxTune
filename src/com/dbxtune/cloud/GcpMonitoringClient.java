@@ -119,11 +119,20 @@ public class GcpMonitoringClient
 	// Metric types that returned HTTP 404 (descriptor does not exist in project), skipped on subsequent polls
 	private final Set<String> _unsupportedMetrics = ConcurrentHashMap.newKeySet();
 
-	// Metrics that return no data on this instance (like data_cache/* on Enterprise, provisioning/* on PD disks, replication/* on a primary):
+	// Metrics that only have data on some editions/setups (data_cache/* on Enterprise Plus, provisioning/* on Hyperdisk, replication/* on a replica, HA):
 	// after EMPTY_METRIC_SKIP_AFTER empty answers in a row (while other metrics have data) they are skipped, and asked again after EMPTY_METRIC_RECHECK_MS.
-	// Each timeSeries.list call is counted (and billed above the free allowance)
-	static final int  EMPTY_METRIC_SKIP_AFTER = 3;
-	static final long EMPTY_METRIC_RECHECK_MS = 60 * 60 * 1000L; // 1 hour
+	// Each timeSeries.list call is counted (and billed above the free allowance).
+	// Only these: core CPU/memory/swap/disk/network metrics are never skipped (DELTA metrics can be late after an instance start, and must not be silenced for an hour)
+	static final Set<String> EMPTY_METRIC_SKIPPABLE = Set.of(
+		"cloudsql.googleapis.com/database/data_cache/quota",
+		"cloudsql.googleapis.com/database/data_cache/bytes_used",
+		"cloudsql.googleapis.com/database/disk/provisioning/iops",
+		"cloudsql.googleapis.com/database/disk/provisioning/throughput",
+		"cloudsql.googleapis.com/database/available_for_failover",
+		"cloudsql.googleapis.com/database/replication/replica_lag",
+		"cloudsql.googleapis.com/database/replication/network_lag");
+	static final int  EMPTY_METRIC_SKIP_AFTER = 10;               // about 5 minutes with the default cacheTtlSec=30
+	static final long EMPTY_METRIC_RECHECK_MS = 60 * 60 * 1000L;  // 1 hour
 	private final Map<String, Integer> _emptyMetricCount  = new ConcurrentHashMap<>();
 	private final Map<String, Long>    _emptyMetricSkipTo = new ConcurrentHashMap<>();
 
@@ -529,6 +538,7 @@ public class GcpMonitoringClient
 				emptyMetrics.add(entry.getKey());
 		}
 		boolean otherMetricsHaveData = emptyMetrics.size() < bodies.size();
+		List<String> newlySkipped = new ArrayList<>();
 		for (String metricType : bodies.keySet())
 		{
 			if ( ! emptyMetrics.contains(metricType) )
@@ -536,17 +546,19 @@ public class GcpMonitoringClient
 				_emptyMetricCount .remove(metricType);
 				_emptyMetricSkipTo.remove(metricType);
 			}
-			else if (otherMetricsHaveData)
+			else if (otherMetricsHaveData && EMPTY_METRIC_SKIPPABLE.contains(metricType))
 			{
 				int count = _emptyMetricCount.merge(metricType, 1, Integer::sum);
 				if (count >= EMPTY_METRIC_SKIP_AFTER)
 				{
 					if ( ! _emptyMetricSkipTo.containsKey(metricType) )
-						_logger.info("GCP Cloud Monitoring: metric '" + metricType + "' has no data for this instance (" + count + " times in a row). It is skipped, and asked for again every " + (EMPTY_METRIC_RECHECK_MS / 60_000) + " minutes.");
+						newlySkipped.add(metricType.replace("cloudsql.googleapis.com/database/", ""));
 					_emptyMetricSkipTo.put(metricType, System.currentTimeMillis() + EMPTY_METRIC_RECHECK_MS);
 				}
 			}
 		}
+		if ( ! newlySkipped.isEmpty() )
+			_logger.info("GCP Cloud Monitoring: no data for this instance (" + EMPTY_METRIC_SKIP_AFTER + " times in a row), not used by its edition/setup: " + newlySkipped + ". They are skipped, and asked for again every " + (EMPTY_METRIC_RECHECK_MS / 60_000) + " minutes.");
 
 		return bodies;
 	}
@@ -586,6 +598,7 @@ public class GcpMonitoringClient
 			double netRxBytesSum      = 0.0; boolean hasNetRx       = false;
 			double netTxBytesSum      = 0.0; boolean hasNetTx       = false;
 			long   numBackendsSum     = 0L;  boolean hasNumBackends = false;
+			long   diskWalBytesSum    = 0L;  boolean hasDiskWal     = false; // wal + Archived_wal_log (+ binlog) are separate series
 			long   diskLogBytesSum    = snap.getDiskLogBytes();
 			long   diskOtherBytesSum  = snap.getDiskOtherBytes();
 
@@ -748,7 +761,10 @@ public class GcpMonitoringClient
 						if ("data".equalsIgnoreCase(dataType))
 							snap.setDiskDataBytes(longVal);
 						else if ("binlog".equalsIgnoreCase(dataType) || "wal".equalsIgnoreCase(dataType) || "Archived_wal_log".equalsIgnoreCase(dataType)) // Archived_wal_log: seen live on Postgres
-							snap.setDiskBinlogBytes(longVal);
+						{
+							diskWalBytesSum += longVal;
+							hasDiskWal       = true;
+						}
 						else if ("tmp_data".equalsIgnoreCase(dataType) || "tmp".equalsIgnoreCase(dataType))
 							snap.setDiskTmpBytes(longVal);
 						else if ("slow_log".equalsIgnoreCase(dataType) || "general_log".equalsIgnoreCase(dataType) || "log".equalsIgnoreCase(dataType))
@@ -812,6 +828,7 @@ public class GcpMonitoringClient
 			if (hasNetRx)      snap.setNetRxBytesPerSec(netRxBytesSum);
 			if (hasNetTx)      snap.setNetTxBytesPerSec(netTxBytesSum);
 			if (hasNumBackends)snap.setActiveConnections((int) numBackendsSum);
+			if (hasDiskWal)    snap.setDiskBinlogBytes(diskWalBytesSum);
 			if (diskLogBytesSum   > 0) snap.setDiskLogBytes(diskLogBytesSum);
 			if (diskOtherBytesSum > 0) snap.setDiskOtherBytes(diskOtherBytesSum);
 

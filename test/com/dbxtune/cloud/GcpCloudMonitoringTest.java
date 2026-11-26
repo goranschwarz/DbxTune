@@ -1034,7 +1034,9 @@ public class GcpCloudMonitoringTest
 			"{ \"timeSeries\": ["
 			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"data\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"10000000000\" } } ] },"
 			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"slow_log\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"50000000\" } } ] },"
-			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"other\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"20000000\" } } ] }"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"other\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"20000000\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"wal\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"3000000\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"Archived_wal_log\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"2000000\" } } ] }"
 			+ "] }", snap);
 		client.parseMetricResponse("cloudsql.googleapis.com/database/available_for_failover",
 			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"boolValue\": true } } ] } ] }", snap);
@@ -1076,14 +1078,16 @@ public class GcpCloudMonitoringTest
 		assertEquals(50L * 1024 * 1024 * 1024, snap.getDataCacheQuotaBytes());
 		assertEquals(50_000_000L, snap.getDiskLogBytes());
 		assertEquals(20_000_000L, snap.getDiskOtherBytes());
-		assertEquals(10_070_000_000L, snap.getDiskBytesUsed());
+		assertEquals(5_000_000L,  snap.getDiskBinlogBytes()); // wal + Archived_wal_log
+		assertEquals(10_075_000_000L, snap.getDiskBytesUsed());
 		assertEquals(Boolean.TRUE, snap.getAvailableForFailover());
 		assertEquals(0.75, snap.getReplicaLagSec(), 0.001);
 	}
 
 	/**
 	 * Verify metrics without data (like data_cache/* on Enterprise, provisioning/* on PD disks) are skipped after
-	 * EMPTY_METRIC_SKIP_AFTER empty answers in a row, but only while other metrics have data (instance down = skip nothing).
+	 * EMPTY_METRIC_SKIP_AFTER empty answers in a row, but only while other metrics have data (instance down = skip nothing),
+	 * and only the edition/setup metrics in EMPTY_METRIC_SKIPPABLE: core metrics (CPU, disk, swap, ...) are never skipped.
 	 */
 	public void testGcpSkipMetricsWithoutData() throws Exception
 	{
@@ -1117,7 +1121,7 @@ public class GcpCloudMonitoringTest
 			assertEquals(perRound, tsUrls.size());
 		}
 
-		// 2. Instance up, only cpu/utilization has data: the others are skipped after EMPTY_METRIC_SKIP_AFTER rounds
+		// 2. Instance up, only cpu/utilization has data: after EMPTY_METRIC_SKIP_AFTER rounds only EMPTY_METRIC_SKIPPABLE are skipped
 		instanceDown[0] = false;
 		for (int i = 0; i < GcpMonitoringClient.EMPTY_METRIC_SKIP_AFTER; i++)
 		{
@@ -1127,8 +1131,12 @@ public class GcpCloudMonitoringTest
 		}
 		tsUrls.clear();
 		CloudMetricsSnapshot snap = client.fetchMetricsSnapshot();
-		assertEquals(1, tsUrls.size());
-		assertTrue(tsUrls.get(0).contains("database/cpu/utilization\""));
+		assertEquals(perRound - GcpMonitoringClient.EMPTY_METRIC_SKIPPABLE.size(), tsUrls.size());
+		for (String skippable : GcpMonitoringClient.EMPTY_METRIC_SKIPPABLE)
+			assertFalse(tsUrls.stream().anyMatch(u -> u.contains(skippable + "\"")));
+		assertTrue(tsUrls.stream().anyMatch(u -> u.contains("database/cpu/usage_time\"")));          // DELTA: can be late after a start, never skipped
+		assertTrue(tsUrls.stream().anyMatch(u -> u.contains("database/swap/pages_swapped_in_count\"")));
+		assertTrue(tsUrls.stream().anyMatch(u -> u.contains("database/disk/read_ops_count\"")));
 		assertEquals(12.0, snap.getCpuUtilizationPct(), 0.01);
 	}
 

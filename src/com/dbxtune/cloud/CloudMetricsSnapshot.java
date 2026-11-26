@@ -322,7 +322,7 @@ public class CloudMetricsSnapshot
 		}
 		if (_cpuUtilizationPct <= 0.0 && _cpuUsageTimeSecPerS > 0.0 && _cpuReservedCores > 0)
 		{
-			_cpuUtilizationPct = Math.min(100.0, (_cpuUsageTimeSecPerS / _cpuReservedCores) * 100.0);
+			_cpuUtilizationPct = (_cpuUsageTimeSecPerS / _cpuReservedCores) * 100.0; // can be above 100 (as cpu/utilization)
 		}
 		if (_cpuUsageTimeSecPerS <= 0.0 && _cpuUtilizationPct > 0.0 && _cpuReservedCores > 0)
 		{
