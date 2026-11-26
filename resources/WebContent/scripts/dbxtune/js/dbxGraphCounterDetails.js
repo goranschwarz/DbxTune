@@ -1557,11 +1557,33 @@ function cmDetailRenderFiltered(r, filter)
 				stickyColCandidateIdxs.push(targetIdx);
 		});
 	}
+	// Explicit stickyColumns declared by the CM (e.g. CmErrorLog timestamp column across DBMS vendors:
+	// log_time / LogTime / LOG_TIME / LogDate / Time / TIMESTAMP), plus a client-side fallback for older recordings/collectors.
+	var extraStickyCols = (r.stickyColumns && r.stickyColumns.length > 0) ? r.stickyColumns : null;
+	if (!extraStickyCols && (!r.pkColumns || r.pkColumns.length === 0) && r.cmName === 'CmErrorLog') {
+		extraStickyCols = ['log_time', 'LogTime', 'LOG_TIME', 'LogDate', 'Time', 'TIMESTAMP'];
+	}
+	if (extraStickyCols && extraStickyCols.length > 0) {
+		extraStickyCols.forEach(function(sc) {
+			if (!sc) return;
+			var scLC  = String(sc).toLowerCase();
+			var scIdx = dispCols.findIndex(function(c2) { return c2.toLowerCase() === scLC; });
+			if (scIdx >= 0 && stickyColCandidateIdxs.indexOf(scIdx) < 0)
+				stickyColCandidateIdxs.push(scIdx);
+		});
+	}
 	stickyColCandidateIdxs.sort(function(a, b) { return a - b; });
 
-	// Show "Sticky PK" checkbox in toolbar whenever this CM has resolvable PK / DisplayPK column(s)
+	// Show "Sticky PK" (or "Sticky col" when driven by stickyColumns without a PK) checkbox in toolbar
 	var hasStickyCandidates = stickyColCandidateIdxs.length > 0;
+	var hasPkSticky         = !!(r.pkColumns && r.pkColumns.length > 0);
 	$('#cm-detail-sticky-pk-bar').css('display', hasStickyCandidates ? 'inline-flex' : 'none');
+	if (hasStickyCandidates) {
+		$('#cm-detail-sticky-pk-text').html(hasPkSticky ? 'Sticky&nbsp;PK' : 'Sticky&nbsp;col');
+		$('#cm-detail-sticky-pk-lbl').attr('title', hasPkSticky
+			? 'Keep Primary Key (or Display PK) column(s) pinned to the left edge when scrolling horizontally'
+			: 'Keep sticky column(s) pinned to the left edge when scrolling horizontally');
+	}
 	var stickyPkActive = hasStickyCandidates && _cmStickyPkIsOn();
 	var stickyRankByCol = {};   // dispColIdx -> 0..K-1
 	if (stickyPkActive) {

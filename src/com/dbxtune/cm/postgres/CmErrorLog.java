@@ -491,6 +491,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("log_time");
+	}
+
+	@Override
 	public void addMonTableDictForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String name = "pg_srv_errorlog";
@@ -499,7 +505,7 @@ extends CountersModelAppend
 			MonTablesDictionary mtd = MonTablesDictionaryManager.getInstance();
 			mtd.addTable(name, "Reading the errorlog via SQL.");
 			
-			mtd.addColumn(name, "log_name"          ,       "<html>Time stamp with milliseconds</html>");
+			mtd.addColumn(name, "log_time"          ,       "<html>Time stamp with milliseconds</html>");
 			mtd.addColumn(name, "user_name"         ,       "<html>User name</html>");
 			mtd.addColumn(name, "database_name"     ,       "<html>Database name</html>");
 			mtd.addColumn(name, "process_id"        ,       "<html>Process ID</html>");
@@ -637,9 +643,12 @@ extends CountersModelAppend
 
 			// NOTE: This is called BEFORE checkDependsOnOther() (which disables the CM if the login can't read the log), and inside a transaction:
 			//       a "permission denied" must not abort the transaction (then every CM that is initialized after this one fails), so: in a savepoint.
+			//       Also check catalog EXECUTE privilege first so PostgreSQL does not log "ERROR: permission denied for function pg_current_logfile".
 			if (conn != null)
 			{
-				_pg_current_logfile = PostgresCmUtils.getFirstString(conn, sql); // pg_current_logfile('csvlog')
+				_pg_current_logfile = PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)")
+						? PostgresCmUtils.getFirstString(conn, sql) // pg_current_logfile('csvlog' / 'jsonlog')
+						: null;
 				if (_pg_current_logfile == null)
 					_logger.debug("Problems getting current logfile name using SQL=|" + sql + "| (no permission, or no such log). The check of the requirements tells why.");
 			}
@@ -1376,8 +1385,10 @@ extends CountersModelAppend
 			// NOTE: The initialization runs in ONE transaction (AutoCommit off): a failing statement aborts it, and then every CM initialized after this one fails
 			//       (seen: CmPgReplication fell back to the pre-10 SQL). So everything that can fail is done in a SAVEPOINT.
 
-			// Get CSV log name
-			_pg_current_logfile = PostgresCmUtils.getFirstString(conn, "select pg_current_logfile('csvlog')");
+			// Get CSV log name (check catalog EXECUTE privilege first to avoid server-side permission denied log entry)
+			_pg_current_logfile = PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)")
+					? PostgresCmUtils.getFirstString(conn, "select pg_current_logfile('csvlog')")
+					: null;
 			_pg_data_directory  = PostgresCmUtils.getFirstString(conn, "select current_setting('data_directory')");
 			if (StringUtil.isNullOrBlank(_pg_current_logfile))
 			{
@@ -1426,6 +1437,36 @@ extends CountersModelAppend
 		// CHECK JSON requirements
 		if ( UseLogType.JSON.equals(_useLogType) )
 		{
+			// Check catalog EXECUTE privileges first so PostgreSQL does not log
+			// "ERROR: permission denied for function pg_read_file" in the server error log.
+			if ( ! PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_read_file(text)")
+			  || ! PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)") )
+			{
+				String username = "<currentUserName>";
+				if (conn.getConnPropOrDefault() != null)
+					username = conn.getConnPropOrDefault().getUsername();
+
+				setActive(false, 
+						"You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' \n" +
+						"Fix: GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username + " \n" +
+						"Fix: GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username + " \n" +
+						""); 
+
+				_logger.info("FIX: GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username);
+				_logger.info("FIX: GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username);
+
+				TabularCntrPanel tcp = getTabPanel();
+				if (tcp != null)
+				{
+					tcp.setToolTipText(
+							"<html>You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' <br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username + "</code><br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username + "</code><br>" +
+							"</html>");
+				}
+				return false; // <<<<<------ GET OUT OF HERE
+			}
+
 			sql = "select pg_read_file('postmaster.pid'), pg_current_logfile('jsonlog'), current_setting('data_directory')";
 			Savepoint savepoint = null; // a failure must not abort the initialization transaction (see the CSV part)
 			try (Statement stmnt = conn.createStatement())

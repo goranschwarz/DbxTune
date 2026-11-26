@@ -1606,10 +1606,10 @@ at pc:
 			</label>
 			<span id="cm-detail-sticky-pk-bar" style="display:none;align-items:center;gap:8px;">
 				<span style="color:#ccc;">|</span>
-				<label style="margin:0;font-weight:normal;cursor:pointer;white-space:nowrap;flex-shrink:0;"
+				<label id="cm-detail-sticky-pk-lbl" style="margin:0;font-weight:normal;cursor:pointer;white-space:nowrap;flex-shrink:0;"
 					title="Keep Primary Key (or Display PK) column(s) pinned to the left edge when scrolling horizontally">
 					<input type="checkbox" id="cm-detail-sticky-pk" checked onchange="cmDetailStickyPkChanged();">
-					Sticky&nbsp;PK
+					<span id="cm-detail-sticky-pk-text">Sticky&nbsp;PK</span>
 				</label>
 			</span>
 			<!-- Only shown for a Counter that holds ONE row (it has no Primary Key). See "UNPIVOT" in dbxGraphCounterDetails.js -->

@@ -158,6 +158,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("LogTime");
+	}
+
+	@Override
 	public void reset()
 	{
 		super.reset();

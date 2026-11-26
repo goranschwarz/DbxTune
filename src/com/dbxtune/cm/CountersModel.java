@@ -2335,6 +2335,19 @@ implements Cloneable, ITableTooltip
 	}
 
 	/**
+	 * Optional column names to pin ("stick") to the left edge when scrolling horizontally
+	 * in the Web UI Counter Details table, for CMs that have no Primary Key (such as
+	 * {@link CountersModelAppend} errorlog tables) or want extra sticky columns beyond
+	 * {@link #getPk()} / {@link #getPkRewriteColumns()}.
+	 *
+	 * @return list of column names (matched case-insensitively against result columns), or {@code null}
+	 */
+	public List<String> getStickyColumns()
+	{
+		return null;
+	}
+
+	/**
 	 * Get 1 rows as a HTML Table. <br>
 	 * Left column is column names (in bold)<br>
 	 * Right column is row content

@@ -161,6 +161,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("timestamp");
+	}
+
+	@Override
 	public void addMonTableDictForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String name = "pg_json_errorlog";

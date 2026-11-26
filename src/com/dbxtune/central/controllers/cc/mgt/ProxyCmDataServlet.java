@@ -224,6 +224,7 @@ extends ProxyHelper
 		List<String>  diffColumns            = new ArrayList<>();
 		List<String>  pctColumns             = new ArrayList<>();
 		List<String>  pkColumns              = new ArrayList<>();
+		List<String>  stickyColumns          = new ArrayList<>();
 		Map<String, String> pkRewrite        = new LinkedHashMap<>();
 		List<String>  tooltips               = new ArrayList<>(result.columns.size());
 		String        description            = null;
@@ -279,6 +280,18 @@ extends ProxyHelper
 					for (String p : cmMeta.getPk()) pkSet.add(p);
 				for (String col : result.columns)
 					if (pkSet.contains(col)) pkColumns.add(col);
+
+				// --- Explicit sticky columns (e.g. CmErrorLog timestamp column across DBMS vendors) ---
+				List<String> cmSticky = cmMeta.getStickyColumns();
+				if (cmSticky != null && !cmSticky.isEmpty())
+				{
+					Set<String> stickySetLc = new HashSet<>();
+					for (String sc : cmSticky)
+						if (sc != null) stickySetLc.add(sc.toLowerCase());
+					for (String col : result.columns)
+						if (col != null && stickySetLc.contains(col.toLowerCase()))
+							stickyColumns.add(col);
+				}
 
 				// --- PK rewrite: raw PK column -> friendlier column already present in the
 				// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip
@@ -342,6 +355,7 @@ extends ProxyHelper
 		response.put("pctColumns",   pctColumns);
 		response.put("pkColumns",    pkColumns);
 		response.put("pkRewrite",    pkRewrite);
+		if (!stickyColumns.isEmpty()) response.put("stickyColumns", stickyColumns);
 		response.put("isNumeric",    result.isNumeric);
 		response.put("tooltips",     tooltips);
 		if (description            != null) response.put("description",            description);

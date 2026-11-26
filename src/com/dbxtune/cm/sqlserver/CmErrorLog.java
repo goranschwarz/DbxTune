@@ -143,6 +143,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("LogDate");
+	}
+
+	@Override
 	public boolean checkDependsOnVersion(DbxConnection conn)
 	{
 		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();

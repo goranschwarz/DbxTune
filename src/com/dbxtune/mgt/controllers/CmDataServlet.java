@@ -891,9 +891,10 @@ extends HttpServlet
 			//   For regular CMs _cmToolTipSupplier may be null in NoGUI/collector mode, so we
 			//   add a manual fallback via getLocalToolTipTextOnTableColumnHeader + MonTablesDictionary.
 			SimpleDateFormat outFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
-			List<String> diffCols = new ArrayList<>();
-			List<String> pctCols  = new ArrayList<>();
-			List<String> pkCols   = new ArrayList<>();
+			List<String> diffCols   = new ArrayList<>();
+			List<String> pctCols    = new ArrayList<>();
+			List<String> pkCols     = new ArrayList<>();
+			List<String> stickyCols = new ArrayList<>();
 			Map<String, String> pkRewrite = new LinkedHashMap<>();
 			List<String> tooltips = new ArrayList<>(columns.size());
 			CountersModel cmMeta  = null;
@@ -948,6 +949,18 @@ extends HttpServlet
 						for (String p : cmMeta.getPk()) pkSet.add(p);
 					for (String col : columns)
 						if (pkSet.contains(col)) pkCols.add(col);
+
+					// --- Explicit sticky columns (e.g. CmErrorLog timestamp column across DBMS vendors) ---
+					List<String> cmSticky = cmMeta.getStickyColumns();
+					if (cmSticky != null && !cmSticky.isEmpty())
+					{
+						Set<String> stickySetLc = new HashSet<>();
+						for (String sc : cmSticky)
+							if (sc != null) stickySetLc.add(sc.toLowerCase());
+						for (String col : columns)
+							if (col != null && stickySetLc.contains(col.toLowerCase()))
+								stickyCols.add(col);
+					}
 
 					// --- PK rewrite: raw PK column -> friendlier column already present in the
 					// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip
@@ -1038,6 +1051,7 @@ extends HttpServlet
 			root.put("pctColumns",    pctCols);
 			root.put("pkColumns",     pkCols);
 			root.put("pkRewrite",     pkRewrite);
+			if (!stickyCols.isEmpty()) root.put("stickyColumns", stickyCols);
 			root.put("isNumeric",     colTypes);
 			root.put("tooltips",      tooltips);
 			root.put("columns",       columns);
