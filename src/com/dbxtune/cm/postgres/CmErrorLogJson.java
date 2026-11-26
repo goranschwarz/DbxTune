@@ -32,6 +32,7 @@ import java.util.List;
 import javax.naming.NameNotFoundException;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -437,8 +438,8 @@ extends CountersModelAppend
 				{
 					tcp.setToolTipText(
 							"<html>You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' <br>" +
-							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username + "</code><br>" +
-							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username + "</code><br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
 							"</html>");
 				}
 			}

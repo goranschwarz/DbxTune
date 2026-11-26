@@ -225,7 +225,7 @@ extends CountersModelAppend
 				{
 					tcp.setToolTipText(
 							"<html>You currently do not have execution permissions on 'xp_readerrorlog'.<br>" +
-							"Fix: <code>grant exec on xp_readerrorlog to " + username + "</code></html>");
+							"Fix: <code>grant exec on xp_readerrorlog to " + StringEscapeUtils.escapeHtml4(username) + "</code></html>");
 				}
 			}
 			else
