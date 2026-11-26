@@ -628,6 +628,8 @@ public class GcpCloudMonitoringTest
 		System.out.println("PASS: testGcpMonitoringClientMetricParsingAndOrderIndependence");
 		test.testGcpFetchOneCallPerMetric();
 		System.out.println("PASS: testGcpFetchOneCallPerMetric");
+		test.testGcpSkipMetricsWithoutData();
+		System.out.println("PASS: testGcpSkipMetricsWithoutData");
 		test.testGcpListCloudSqlMetrics();
 		System.out.println("PASS: testGcpListCloudSqlMetrics");
 		test.testGcpIamPostgresAuthHelpers();
@@ -1077,6 +1079,57 @@ public class GcpCloudMonitoringTest
 		assertEquals(10_070_000_000L, snap.getDiskBytesUsed());
 		assertEquals(Boolean.TRUE, snap.getAvailableForFailover());
 		assertEquals(0.75, snap.getReplicaLagSec(), 0.001);
+	}
+
+	/**
+	 * Verify metrics without data (like data_cache/* on Enterprise, provisioning/* on PD disks) are skipped after
+	 * EMPTY_METRIC_SKIP_AFTER empty answers in a row, but only while other metrics have data (instance down = skip nothing).
+	 */
+	public void testGcpSkipMetricsWithoutData() throws Exception
+	{
+		String cpuJson = "{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { \"interval\": { \"startTime\": \"2026-11-26T09:00:00Z\", \"endTime\": \"2026-11-26T09:01:00Z\" }, \"value\": { \"doubleValue\": 0.12 } } ] } ] }";
+		boolean[] instanceDown = { true };
+		java.util.List<String> tsUrls = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+		GcpHttpClient mockHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			if (url.contains("sqladmin.googleapis.com"))
+				return new GcpHttpClient.Response(200, "{ \"databaseVersion\": \"POSTGRES_16\" }");
+			if ( ! url.contains("/timeSeries") )
+				return new GcpHttpClient.Response(200, "{}");
+			String decoded = java.net.URLDecoder.decode(url, java.nio.charset.StandardCharsets.UTF_8);
+			tsUrls.add(decoded);
+			if ( ! instanceDown[0] && decoded.contains("database/cpu/utilization\"") )
+				return new GcpHttpClient.Response(200, cpuJson);
+			return new GcpHttpClient.Response(200, "{}");
+		});
+		GcpCredentialsHelper stubCreds = new GcpCredentialsHelper("")
+		{
+			@Override public synchronized String getAccessToken() { return "fake-token"; }
+		};
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "proj-1", "europe-north1", "inst-1", "");
+		GcpMonitoringClient client = new GcpMonitoringClient(cfg, stubCreds, mockHttp);
+		int perRound = GcpMonitoringClient.CLOUDSQL_METRICS.length - 1; // all but network/connections (Postgres)
+
+		// 1. Instance down: no metric has data -> nothing is skipped
+		for (int i = 0; i < GcpMonitoringClient.EMPTY_METRIC_SKIP_AFTER + 1; i++)
+		{
+			tsUrls.clear();
+			client.fetchMetricsSnapshot();
+			assertEquals(perRound, tsUrls.size());
+		}
+
+		// 2. Instance up, only cpu/utilization has data: the others are skipped after EMPTY_METRIC_SKIP_AFTER rounds
+		instanceDown[0] = false;
+		for (int i = 0; i < GcpMonitoringClient.EMPTY_METRIC_SKIP_AFTER; i++)
+		{
+			tsUrls.clear();
+			client.fetchMetricsSnapshot();
+			assertEquals(perRound, tsUrls.size());
+		}
+		tsUrls.clear();
+		CloudMetricsSnapshot snap = client.fetchMetricsSnapshot();
+		assertEquals(1, tsUrls.size());
+		assertTrue(tsUrls.get(0).contains("database/cpu/utilization\""));
+		assertEquals(12.0, snap.getCpuUtilizationPct(), 0.01);
 	}
 
 	/**

@@ -119,6 +119,14 @@ public class GcpMonitoringClient
 	// Metric types that returned HTTP 404 (descriptor does not exist in project), skipped on subsequent polls
 	private final Set<String> _unsupportedMetrics = ConcurrentHashMap.newKeySet();
 
+	// Metrics that return no data on this instance (like data_cache/* on Enterprise, provisioning/* on PD disks, replication/* on a primary):
+	// after EMPTY_METRIC_SKIP_AFTER empty answers in a row (while other metrics have data) they are skipped, and asked again after EMPTY_METRIC_RECHECK_MS.
+	// Each timeSeries.list call is counted (and billed above the free allowance)
+	static final int  EMPTY_METRIC_SKIP_AFTER = 3;
+	static final long EMPTY_METRIC_RECHECK_MS = 60 * 60 * 1000L; // 1 hour
+	private final Map<String, Integer> _emptyMetricCount  = new ConcurrentHashMap<>();
+	private final Map<String, Long>    _emptyMetricSkipTo = new ConcurrentHashMap<>();
+
 	// Synthetic monotonic counters for network bytes so DIFF/RATE CounterModels work naturally
 	private long    _lastNetUpdateMs     = 0L;
 	private long    _cumulativeRxBytes   = 0L;
@@ -450,6 +458,11 @@ public class GcpMonitoringClient
 			if (_unsupportedMetrics.contains(metricType))
 				continue;
 
+			// No data the last times: ask again after EMPTY_METRIC_RECHECK_MS
+			Long skipTo = _emptyMetricSkipTo.get(metricType);
+			if (skipTo != null && System.currentTimeMillis() < skipTo)
+				continue;
+
 			// Connections: 'network/connections' exists for MySQL and SQL Server only, 'postgresql/num_backends' for Postgres only (both when the version is unknown)
 			String dbVersion = _cachedDbVersion.toUpperCase(Locale.US);
 			if (metricType.endsWith("/database/postgresql/num_backends") && (dbVersion.startsWith("MYSQL") || dbVersion.startsWith("SQLSERVER")))
@@ -505,6 +518,35 @@ public class GcpMonitoringClient
 
 		if (bodies.isEmpty() && firstError != null)
 			throw new IOException("GCP Cloud Monitoring API failed: " + firstError);
+
+		// Count metrics without data. Only when other metrics have data: if the instance is down (or the data is late), nothing has data, and nothing should be skipped
+		Set<String> emptyMetrics = new java.util.HashSet<>();
+		for (Map.Entry<String, String> entry : bodies.entrySet())
+		{
+			boolean hasData = false;
+			try { hasData = MAPPER.readTree(entry.getValue()).path("timeSeries").size() > 0; } catch (Exception ignore) {}
+			if ( ! hasData )
+				emptyMetrics.add(entry.getKey());
+		}
+		boolean otherMetricsHaveData = emptyMetrics.size() < bodies.size();
+		for (String metricType : bodies.keySet())
+		{
+			if ( ! emptyMetrics.contains(metricType) )
+			{
+				_emptyMetricCount .remove(metricType);
+				_emptyMetricSkipTo.remove(metricType);
+			}
+			else if (otherMetricsHaveData)
+			{
+				int count = _emptyMetricCount.merge(metricType, 1, Integer::sum);
+				if (count >= EMPTY_METRIC_SKIP_AFTER)
+				{
+					if ( ! _emptyMetricSkipTo.containsKey(metricType) )
+						_logger.info("GCP Cloud Monitoring: metric '" + metricType + "' has no data for this instance (" + count + " times in a row). It is skipped, and asked for again every " + (EMPTY_METRIC_RECHECK_MS / 60_000) + " minutes.");
+					_emptyMetricSkipTo.put(metricType, System.currentTimeMillis() + EMPTY_METRIC_RECHECK_MS);
+				}
+			}
+		}
 
 		return bodies;
 	}
@@ -705,7 +747,7 @@ public class GcpMonitoringClient
 						String dataType = metricLabels.path("data_type").asText("");
 						if ("data".equalsIgnoreCase(dataType))
 							snap.setDiskDataBytes(longVal);
-						else if ("binlog".equalsIgnoreCase(dataType) || "wal".equalsIgnoreCase(dataType))
+						else if ("binlog".equalsIgnoreCase(dataType) || "wal".equalsIgnoreCase(dataType) || "Archived_wal_log".equalsIgnoreCase(dataType)) // Archived_wal_log: seen live on Postgres
 							snap.setDiskBinlogBytes(longVal);
 						else if ("tmp_data".equalsIgnoreCase(dataType) || "tmp".equalsIgnoreCase(dataType))
 							snap.setDiskTmpBytes(longVal);
