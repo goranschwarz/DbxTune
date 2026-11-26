@@ -165,6 +165,18 @@ public class DbxTuneCentral
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer = "DbxCentral.management.http.auth.bearer";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Bearer = "";
 	
+	/** Kill switch: the admin "SQL Query Tool" (/admin/sql.html), which sends SQL to the monitored DBMS via its Collector */
+	public static final String  PROPKEY_admin_sqlQueryTool_enabled   = "DbxTuneCentral.admin.sqlQueryTool.enabled";
+	public static final boolean DEFAULT_admin_sqlQueryTool_enabled   = true;
+
+	/** SQL Query Tool: servers it can NOT be used for. A comma separated list of regular expressions for the server name (they are still listed, but marked as disabled) */
+	public static final String  PROPKEY_admin_sqlQueryTool_disabledServers = "DbxTuneCentral.admin.sqlQueryTool.disabledServers";
+	public static final String  DEFAULT_admin_sqlQueryTool_disabledServers = "";
+
+	/** Kill switch: the H2 Console inside DbxCentral's web server (/admin/h2console/), needs a restart of DbxCentral */
+	public static final String  PROPKEY_admin_h2Console_enabled      = "DbxTuneCentral.admin.h2Console.enabled";
+	public static final boolean DEFAULT_admin_h2Console_enabled      = true;
+
 	public static final String  PROPKEY_login_mandatory              = "DbxTuneCentral.login.mandatory";
 	public static final boolean DEFAULT_login_mandatory              = false;
 

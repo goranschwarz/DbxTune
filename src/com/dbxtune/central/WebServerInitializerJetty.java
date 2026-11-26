@@ -236,6 +236,16 @@ public class WebServerInitializerJetty
 		webapp.addServlet(LogLevelAdminServlet.class,                 "/admin/log-level");                  // View/Change Log4j log levels in DbxCentral and the Collectors (admin only)
 		webapp.addServlet(H2WriterStatServlet.class,                  "/h2ws");
 
+		// H2 Console inside our own web server, so it's protected by the '/admin/*' login (admin only)
+		// Can open any H2 database on this host (DbxCentral PCS, Collector recordings, ...)
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_admin_h2Console_enabled, DbxTuneCentral.DEFAULT_admin_h2Console_enabled))
+		{
+			ServletHolder h2Console = new ServletHolder("H2Console", org.h2.server.web.WebServlet.class);
+			h2Console.setInitParameter("webAllowOthers", "true"); // Browsers are remote; Jetty does the authentication
+			h2Console.setInitParameter("ifExists"      , "true"); // Do NOT create a new database on a misspelled URL
+			webapp.addServlet(h2Console, "/admin/h2console/*");
+		}
+
 		// NavBar: Desktop App
 		webapp.addServlet(DownloadServlet.class,                      "/download-local-dbxtune");           // Download the "public" or "local" DbxTune.zip this server is Using (so we can install it at any client)
 
@@ -310,6 +320,7 @@ public class WebServerInitializerJetty
 		webapp.addServlet(ProxyTableInfoServlet.class,                "/api/cc/mgt/table-info");            // Vendor-generic: Get Table/Index Info from DDL Storage from the Collector instance
 		webapp.addServlet(ProxyDeadlockServlet.class,                 "/api/cc/mgt/deadlock");              // SQL Server: Extract/Get Deadlock     Information from the Collector instance
 		webapp.addServlet(ProxyJobSchedulerServlet.class,             "/api/cc/mgt/job-scheduler");         // SQL Server: Extract/Get JobScheduler Information from the Collector instance
+		webapp.addServlet(ProxyExecSqlServlet.class,                  "/api/cc/mgt/exec-sql");              // Admin: SQL Query Tool -- execute ad-hoc SQL on the monitored DBMS (via the Collector)
 
 		// Async-supported servlets -- NOT SURE THI IS USED ANYMORE - We started to use WebSockets MANY years ago
 //		ServletHolder sseBroadcast = new ServletHolder("ChartBroadcastServlet", ChartBroadcastServlet.class);

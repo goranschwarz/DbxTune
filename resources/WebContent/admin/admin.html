@@ -506,6 +506,20 @@
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
 
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- SQL Query Tool + H2 Console (the buttons are hidden by the kill switches: DbxTuneCentral.admin.sqlQueryTool.enabled / DbxTuneCentral.admin.h2Console.enabled) -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-sql-tools' class='card border-dark mb-3' data-toc='SQL Query Tool'>
+        <h5 class='card-header'>SQL Query Tool</h5>
+        <div class='card-body'>
+          <p class='mb-2'>Run SQL on a monitored DBMS, even in the cloud: the SQL is sent to the server's Collector, which executes it on a new connection (with the Collector's login).</p>
+          <a id='dbx-sql-tools-sql' href='/admin/sql.html' class='btn btn-sm btn-primary' style='display: none;'><i class='fa fa-terminal'></i> SQL Query Tool</a>
+          <a id='dbx-sql-tools-h2'  href='/admin/h2console/' target='_blank' class='btn btn-sm btn-outline-secondary' style='display: none;'
+             title='Query DbxCentral&apos;s own H2 database, or any H2 recording database on this host'><i class='fa fa-database'></i> H2 Console</a>
+          <span id='dbx-sql-tools-off' class='text-body-secondary small' style='display: none;'></span>
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
     </div>
   </main>
 
@@ -2837,6 +2851,21 @@
 			}
 		});
 	}
+
+	//-----------------------------------------------------------
+	// SQL Query Tool / H2 Console: show the buttons that are enabled (kill switches in DbxCentral's configuration)
+	//-----------------------------------------------------------
+	$.ajax({ url: '/api/cc/mgt/exec-sql', type: 'get', dataType: 'json', success: function(cfg)
+	{
+		if (cfg.sqlQueryTool) $('#dbx-sql-tools-sql').show();
+		if (cfg.h2Console)    $('#dbx-sql-tools-h2' ).show();
+
+		var off = [];
+		if (!cfg.sqlQueryTool) off.push('DbxTuneCentral.admin.sqlQueryTool.enabled=false');
+		if (!cfg.h2Console)    off.push('DbxTuneCentral.admin.h2Console.enabled=false');
+		if (off.length > 0)
+			$('#dbx-sql-tools-off').text('Disabled by the configuration: ' + off.join(', ')).show();
+	}});
 
 	//-----------------------------------------------------------
 	// Check for login and set props
