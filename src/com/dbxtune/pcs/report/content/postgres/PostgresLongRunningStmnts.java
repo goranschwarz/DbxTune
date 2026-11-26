@@ -95,9 +95,8 @@ extends PostgresAbstract
 			_CmSummary_oldestXactInSec .writeHtmlContent(sb, null, null);
 			_CmSummary_oldestStmntInSec.writeHtmlContent(sb, null, null);
 			_CmSummary_oldestStateInSec.writeHtmlContent(sb, null, postText);
-			
-			_CmSummary_blkLockCount    .writeHtmlContent(sb, null, null);
-			_CmSummary_blkMaxWaitTime  .writeHtmlContent(sb, null, null);
+
+			writeBlockingLockCharts(sb);
 			_CmPgDatabase_Deadlocks    .writeHtmlContent(sb, null, null);
 		}
 		else
@@ -111,8 +110,7 @@ extends PostgresAbstract
 			_CmSummary_oldestComboInSec.writeHtmlContent(sb, null, postText);
 			_CmSummary_oldestStateInSec.writeHtmlContent(sb, null, null);
 			
-			_CmSummary_blkLockCount    .writeHtmlContent(sb, null, null, "No Blocking Locks was detected");
-			_CmSummary_blkMaxWaitTime  .writeHtmlContent(sb, null, null, "No Blocking Locks was detected");
+			writeBlockingLockCharts(sb);
 			_CmPgDatabase_Deadlocks    .writeHtmlContent(sb, null, null, "No Deadlocks was detected");
 		}
 
@@ -368,6 +366,22 @@ extends PostgresAbstract
 	private IReportChart _CmSummary_oldestStmntInSec;
 	private IReportChart _CmSummary_oldestStateInSec;
 	
+	/**
+	 * No blocking locks (the count chart is all 0): one line instead of the two charts.
+	 * The wait time chart can't tell: older recordings have -1 for "no waiting lock"
+	 */
+	private void writeBlockingLockCharts(Writer sb)
+	throws IOException
+	{
+		if (_CmSummary_blkLockCount.isAllDataValuesNearZero())
+		{
+			sb.append("<p style='color:green;'>No Blocking Locks was found, and therefore no blocking wait time.</p>\n");
+			return;
+		}
+		_CmSummary_blkLockCount  .writeHtmlContent(sb, null, null);
+		_CmSummary_blkMaxWaitTime.writeHtmlContent(sb, null, null);
+	}
+
 	private IReportChart _CmSummary_blkLockCount;
 	private IReportChart _CmSummary_blkMaxWaitTime;
 	

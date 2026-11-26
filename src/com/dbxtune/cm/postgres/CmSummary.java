@@ -567,7 +567,7 @@ extends CmSummaryAbstract
 		{
 			Double[] arr = new Double[1];
 
-			arr[0] = this.getAbsValueAsDouble(0, "blocking_lock_wait_in_sec", 0d);
+			arr[0] = Math.max(0d, this.getAbsValueAsDouble(0, "blocking_lock_wait_in_sec", 0d)); // -1 = no waiting lock: 0 in the graph
 
 			// Set the values
 			tgdp.setDataPoint(this.getTimestamp(), arr);
