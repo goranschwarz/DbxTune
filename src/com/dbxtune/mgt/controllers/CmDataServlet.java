@@ -69,6 +69,7 @@ import com.dbxtune.gui.swing.ColumnHeaderPropsEntry;
 import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -271,6 +272,291 @@ extends HttpServlet
 		return null;
 	}
 
+	/** True when {@code ts} belongs to the collector's active recording database (today), false for rolled historical H2 files. */
+	static boolean isLiveRecording(Timestamp ts, PersistWriterJdbc writer)
+	{
+		if (writer == null)
+			return false;
+		if (!writer.isH2DateRolling())
+			return true;
+		String dateKey = writer.formatDateKeyForDbRecording(new Date(ts.getTime()));
+		String liveKey = writer.getCurrentRecordingDatabaseDateKey();
+		return dateKey != null && dateKey.equals(liveKey);
+	}
+
+	/** Descriptive error message when {@link #getConnectionForTimestamp} returns {@code null}. */
+	static String buildNoConnectionMessage(Timestamp ts, PersistWriterJdbc writer)
+	{
+		if (writer != null && writer.isH2DateRolling())
+		{
+			String dateKey = writer.formatDateKeyForDbRecording(new Date(ts.getTime()));
+			String liveKey = writer.getCurrentRecordingDatabaseDateKey();
+			if (dateKey != null && !dateKey.equals(liveKey))
+				return "No historical database found for date '" + dateKey + "'. "
+						+ "The .mv.db file may have been deleted or is beyond the retention period.";
+		}
+		return "No storage connection available";
+	}
+
+	static String trimToNull(String s)
+	{
+		if (s == null) return null;
+		String t = s.trim();
+		return t.isEmpty() ? null : t;
+	}
+
+	/**
+	 * Load {@code Type='cm.info'} parameters from {@code MonSessionParams} for the session active at {@code ts}
+	 * (or the latest session in that recording database if {@code ts} precedes the first session start).
+	 */
+	static Map<String, String> loadHistoricalCmInfo(DbxConnection conn, Timestamp ts)
+	{
+		Map<String, String> map = new LinkedHashMap<>();
+		if (conn == null || ts == null)
+			return map;
+
+		Timestamp sessTs = null;
+		String sqlSess = conn.quotifySqlString(
+				"SELECT MAX([SessionStartTime]) FROM [MonSessionParams] WHERE [Type] = 'cm.info' AND [SessionStartTime] <= ?");
+		try (PreparedStatement ps = conn.prepareStatement(sqlSess))
+		{
+			ps.setTimestamp(1, ts);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next()) sessTs = rs.getTimestamp(1);
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("loadHistoricalCmInfo(<=ts): {}", ex.getMessage());
+		}
+
+		if (sessTs == null)
+		{
+			String sqlAny = conn.quotifySqlString(
+					"SELECT MAX([SessionStartTime]) FROM [MonSessionParams] WHERE [Type] = 'cm.info'");
+			try (PreparedStatement ps = conn.prepareStatement(sqlAny);
+			     ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next()) sessTs = rs.getTimestamp(1);
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("loadHistoricalCmInfo(max): {}", ex.getMessage());
+			}
+		}
+		if (sessTs == null)
+			return map;
+
+		String sqlParams = conn.quotifySqlString(
+				"SELECT [ParamName], [ParamValue] FROM [MonSessionParams] WHERE [SessionStartTime] = ? AND [Type] = 'cm.info'");
+		try (PreparedStatement ps = conn.prepareStatement(sqlParams))
+		{
+			ps.setTimestamp(1, sessTs);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				while (rs.next())
+				{
+					String k = rs.getString(1);
+					String v = rs.getString(2);
+					if (k != null)
+						map.put(k, v != null ? v : "");
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("loadHistoricalCmInfo(params): {}", ex.getMessage());
+		}
+		return map;
+	}
+
+	/** Summary of the most recent MonSessionSampleDetailes row for a CM at or before a timestamp. */
+	static class LastAttemptInfo
+	{
+		Timestamp sampleTime;
+		int       absRows;
+		int       diffRows;
+		int       rateRows;
+		int       sqlRefreshTime;
+		boolean   hasNonConfiguredMonitoring;
+		String    nonConfiguredMonitoringMissingParams;
+		String    nonConfiguredMonitoringMessage;
+		String    exceptionMsg;
+		String    exceptionFullText;
+	}
+
+	static LastAttemptInfo loadLastAttemptAtOrBefore(DbxConnection conn, String cmName, Timestamp tsTo)
+	{
+		if (conn == null || cmName == null || tsTo == null)
+			return null;
+
+		String sql = conn.quotifySqlString(
+				  "SELECT [SessionSampleTime], [absRows], [diffRows], [rateRows], [sqlRefreshTime], "
+				+ "[nonCfgMonHappened], [nonCfgMonMissingParams], [nonCfgMonMessages], "
+				+ "[exceptionMsg], [exceptionFullText] "
+				+ "FROM [MonSessionSampleDetailes] "
+				+ "WHERE [CmName] = ? AND [SessionSampleTime] <= ? "
+				+ "ORDER BY [SessionSampleTime] DESC");
+		try (PreparedStatement ps = conn.prepareStatement(sql))
+		{
+			ps.setMaxRows(1);
+			ps.setString(1, cmName);
+			ps.setTimestamp(2, tsTo);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next())
+				{
+					LastAttemptInfo info = new LastAttemptInfo();
+					info.sampleTime                           = rs.getTimestamp("SessionSampleTime");
+					info.absRows                              = rs.getInt("absRows");
+					info.diffRows                             = rs.getInt("diffRows");
+					info.rateRows                             = rs.getInt("rateRows");
+					info.sqlRefreshTime                       = rs.getInt("sqlRefreshTime");
+					info.hasNonConfiguredMonitoring           = rs.getInt("nonCfgMonHappened") != 0;
+					info.nonConfiguredMonitoringMissingParams = trimToNull(rs.getString("nonCfgMonMissingParams"));
+					info.nonConfiguredMonitoringMessage       = trimToNull(rs.getString("nonCfgMonMessages"));
+					info.exceptionMsg                         = trimToNull(rs.getString("exceptionMsg"));
+					info.exceptionFullText                    = trimToNull(rs.getString("exceptionFullText"));
+					return info;
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("loadLastAttemptAtOrBefore: error querying MonSessionSampleDetailes for '{}': {}", cmName, ex.getMessage());
+		}
+		return null;
+	}
+
+	/**
+	 * Populate diagnostic fields explaining WHY a CM has no table or no rows at {@code requestedTs}:
+	 * version/role/config prerequisite ({@code problemDesc}), disabled in collector config, paused,
+	 * collection exception ({@code lastExceptionMsg}), or active CM that simply returned 0 rows.
+	 */
+	static void populateCmDiagnostics(
+			Map<String, Object> target,
+			String              cmName,
+			Timestamp           requestedTs,
+			DbxConnection       conn,
+			boolean             isLive,
+			Map<String, String> histCmInfo)
+	{
+		CountersModel cmMeta = CounterController.hasInstance() ? CounterController.getInstance().getCmByName(cmName) : null;
+		boolean isAppend        = cmMeta instanceof CountersModelAppend;
+		boolean isActive        = true;
+		boolean isPersist       = true;
+		boolean isPaused        = false;
+		String  problemDesc     = null;
+		String  stateDesc       = null;
+		String  needSrvVersion  = null;
+		String  srvVersion      = null;
+		int     postponeTime    = 0;
+		boolean postponeEnabled = true;
+		long    lastSampleMs    = 0L;
+
+		if (cmMeta != null)
+		{
+			String disp = trimToNull(cmMeta.getDisplayName());
+			if (disp != null)                    target.put("displayName", disp);
+			if (cmMeta.getDescription() != null) target.put("description", cmMeta.getDescription());
+			if (cmMeta.getDependsOnVersion() > 0) needSrvVersion = trimToNull(cmMeta.getDependsOnVersionStr());
+		}
+		target.put("isAppend", isAppend);
+
+		boolean nearNow = isLive && Math.abs(System.currentTimeMillis() - requestedTs.getTime()) <= 120_000L;
+
+		if (isLive && cmMeta != null)
+		{
+			isActive        = cmMeta.isActive();
+			isPersist       = cmMeta.isPersistCountersEnabled();
+			isPaused        = cmMeta.isDataPollingPaused();
+			problemDesc     = trimToNull(cmMeta.getProblemDesc());
+			stateDesc       = trimToNull(cmMeta.getStateDescription());
+			if (cmMeta.isRuntimeInitialized())
+				srvVersion  = trimToNull(cmMeta.getServerVersionStr());
+			postponeTime    = cmMeta.getPostponeTime();
+			postponeEnabled = cmMeta.isPostponeEnabled();
+			lastSampleMs    = cmMeta.getLastLocalRefreshTime();
+		}
+		else if (histCmInfo != null && !histCmInfo.isEmpty())
+		{
+			if (histCmInfo.containsKey(cmName + ".isEnabled"))
+				isActive = StringUtil.parseBoolean(histCmInfo.get(cmName + ".isEnabled"), true);
+			else if (cmMeta != null)
+				isActive = cmMeta.isActive();
+			if ("CmSummary".equals(cmName))
+				isActive = true;
+
+			if (histCmInfo.containsKey(cmName + ".persistCounters"))
+				isPersist = StringUtil.parseBoolean(histCmInfo.get(cmName + ".persistCounters"), true);
+			problemDesc = trimToNull(histCmInfo.get(cmName + ".problemDesc"));
+			String histNeedVer = trimToNull(histCmInfo.get(cmName + ".needSrvVersion"));
+			if (histNeedVer != null) needSrvVersion = histNeedVer;
+			srvVersion = trimToNull(histCmInfo.get(cmName + ".srvVersion"));
+			if (histCmInfo.containsKey(cmName + ".postponeTime"))
+				postponeTime = StringUtil.parseInt(histCmInfo.get(cmName + ".postponeTime"), cmMeta != null ? cmMeta.getPostponeTime() : 0);
+			else if (cmMeta != null)
+				postponeTime = cmMeta.getPostponeTime();
+			postponeEnabled = postponeTime > 0;
+		}
+
+		// Fall back to MAX(SessionSampleTime) from [CmName_abs] when live refresh timestamp is 0
+		if (lastSampleMs <= 0 && conn != null)
+		{
+			String sqlLast = conn.quotifySqlString("SELECT MAX([SessionSampleTime]) FROM [" + cmName + "_abs]");
+			try (PreparedStatement psLast = conn.prepareStatement(sqlLast);
+			     ResultSet rsLast = psLast.executeQuery())
+			{
+				if (rsLast.next())
+				{
+					Timestamp lastTs = rsLast.getTimestamp(1);
+					if (lastTs != null) lastSampleMs = lastTs.getTime();
+				}
+			}
+			catch (Exception ex)
+			{
+				// Expected when [CmName_abs] has never received any rows yet
+				_logger.debug("populateCmDiagnostics: table [{}_abs] not present or empty: {}", cmName, ex.getMessage());
+			}
+		}
+
+		target.put("isActive",         isActive);
+		target.put("isPersistEnabled", isPersist);
+		target.put("isPaused",         isPaused);
+		target.put("postponeTime",     postponeTime);
+		target.put("postponeEnabled",  postponeEnabled);
+		target.put("lastSampleMs",     lastSampleMs);
+		if (problemDesc    != null) target.put("problemDesc",    problemDesc);
+		if (stateDesc      != null) target.put("stateDesc",      stateDesc);
+		if (needSrvVersion != null) target.put("needSrvVersion", needSrvVersion);
+		if (srvVersion     != null) target.put("srvVersion",     srvVersion);
+
+		// Check MonSessionSampleDetailes for the most recent attempt at or before requestedTs (+1s sub-second slack)
+		if (conn != null)
+		{
+			LastAttemptInfo last = loadLastAttemptAtOrBefore(conn, cmName, new Timestamp(requestedTs.getTime() + WINDOW_MS));
+			if (last != null && last.sampleTime != null)
+			{
+				SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+				target.put("lastAttemptTime",      fmt.format(last.sampleTime));
+				target.put("lastAttemptRefreshMs", last.sqlRefreshTime);
+				target.put("lastAttemptRows",      last.absRows);
+				long diffMs = Math.abs(last.sampleTime.getTime() - requestedTs.getTime());
+				target.put("wasSampled",           diffMs <= 2_000L);
+				if (last.exceptionMsg      != null) target.put("lastExceptionMsg",      last.exceptionMsg);
+				if (last.exceptionFullText != null) target.put("lastExceptionFullText", last.exceptionFullText);
+			}
+		}
+
+		// Live collector fallback: surface in-memory exception if PCS hasn't written it yet (or if refresh threw earlier)
+		if (!target.containsKey("lastExceptionMsg") && nearNow && cmMeta != null && cmMeta.getSampleException() != null)
+		{
+			target.put("lastExceptionMsg",      cmMeta.getSampleException().toString());
+			target.put("lastExceptionFullText", StringUtil.exceptionToString(cmMeta.getSampleException()));
+		}
+	}
+
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException
 	{
@@ -343,22 +629,18 @@ extends HttpServlet
 		boolean showAll = "true".equalsIgnoreCase(showAllParam);
 
 		// Get storage connection — live (today) or cached read-only (historical date)
-		DbxConnection conn     = null;
+		DbxConnection conn      = null;
+		boolean       isLive    = true;
 		String        noConnMsg = "No storage connection available";
 		if (PersistentCounterHandler.hasInstance())
 		{
 			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
 			if (writer != null)
 			{
-				conn = getConnectionForTimestamp(ts, writer);
-				if (conn == null && writer.isH2DateRolling())
-				{
-					String dateKey = writer.formatDateKeyForDbRecording(new Date(ts.getTime()));
-					String liveKey = writer.getCurrentRecordingDatabaseDateKey();
-					if (dateKey != null && !dateKey.equals(liveKey))
-						noConnMsg = "No historical database found for date '" + dateKey + "'. "
-								+ "The .mv.db file may have been deleted or is beyond the retention period.";
-				}
+				isLive = isLiveRecording(ts, writer);
+				conn   = getConnectionForTimestamp(ts, writer);
+				if (conn == null)
+					noConnMsg = buildNoConnectionMessage(ts, writer);
 			}
 		}
 
@@ -450,39 +732,8 @@ extends HttpServlet
 				noData.put("cmName",        cmName);
 				noData.put("type",          typeParam);
 				noData.put("requestedTime", timeParam);
-				if (CounterController.hasInstance())
-				{
-					CountersModel noDataMeta = CounterController.getInstance().getCmByName(cmName);
-					if (noDataMeta != null)
-					{
-						// getLastLocalRefreshTime() is 0 when the CM hasn't collected in this
-						// server session (e.g. server just restarted, or postpone > server uptime).
-						// Fall back to the last SessionSampleTime from the DB so the JS retry
-						// can still locate the last available data.
-						long lastMs = noDataMeta.getLastLocalRefreshTime();
-						if (lastMs <= 0)
-						{
-							String sqlLast = conn.quotifySqlString("SELECT MAX([SessionSampleTime]) FROM [" + cmName + "_abs]");
-							try (PreparedStatement psLast = conn.prepareStatement(sqlLast);
-							     ResultSet rsLast = psLast.executeQuery())
-							{
-								if (rsLast.next())
-								{
-									Timestamp lastTs = rsLast.getTimestamp(1);
-									if (lastTs != null) lastMs = lastTs.getTime();
-								}
-							}
-							catch (Exception ex) 
-							{
-								_logger.warn("Problems getting Last 'SessionSampleTime'. " + ex + ". SQL=" + sqlLast); 
-							}
-						}
-
-						noData.put("postponeTime",    noDataMeta.getPostponeTime());
-						noData.put("postponeEnabled", noDataMeta.isPostponeEnabled());
-						noData.put("lastSampleMs",    lastMs);
-					}
-				}
+				Map<String, String> histCmInfo = isLive ? null : loadHistoricalCmInfo(conn, ts);
+				populateCmDiagnostics(noData, cmName, ts, conn, isLive, histCmInfo);
 				om.writeValue(out, noData);
 				out.flush(); out.close();
 				return;
@@ -699,9 +950,10 @@ extends HttpServlet
 						if (pkSet.contains(col)) pkCols.add(col);
 
 					// --- PK rewrite: raw PK column -> friendlier column already present in the
-					// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip.
+					// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip
+					// and sticky DisplayPK columns.
 					Map<String, String> rewriteCols = null;
-					try { rewriteCols = cmMeta.getPkRewriteColumns(); } catch (Exception ignored) {}
+					try { rewriteCols = cmMeta.resolvePkRewriteColumns(columns); } catch (Exception ignored) {}
 					if (rewriteCols != null)
 					{
 						Set<String> colSet = new HashSet<>(columns);
@@ -805,6 +1057,29 @@ extends HttpServlet
 				// If not (PCS writes async, or an older sample was requested) the Web UI must NOT treat 'lastSampleMs' as "already shown".
 				Timestamp cmLatestTs = cmMeta.getTimestamp();
 				root.put("isLatestSample",  cmSampleTime != null && cmLatestTs != null && cmSampleTime.getTime() == cmLatestTs.getTime());
+
+				// If a postponed CM is showing rows from an earlier sample while a NEWER refresh failed with an exception,
+				// include that exception so the Web UI can display an amber warning banner above the older rows.
+				if (isLive && cmMeta.isPostponeEnabled() && cmMeta.getPostponeTime() > 0
+						&& cmMeta.getSampleException() != null
+						&& cmMeta.getLastLocalRefreshTime() > closest.getTime() + 1_500L)
+				{
+					root.put("latestExceptionMsg",      cmMeta.getSampleException().toString());
+					root.put("latestExceptionFullText", StringUtil.exceptionToString(cmMeta.getSampleException()));
+				}
+			}
+
+			// Surface non-configured monitoring warnings stored in MonSessionSampleDetailes for this sample
+			LastAttemptInfo sampleDetail = loadLastAttemptAtOrBefore(conn, cmName, new Timestamp(closest.getTime() + WINDOW_MS));
+			if (sampleDetail != null && sampleDetail.sampleTime != null
+					&& Math.abs(sampleDetail.sampleTime.getTime() - closest.getTime()) <= 2_000L
+					&& sampleDetail.hasNonConfiguredMonitoring)
+			{
+				root.put("hasNonConfiguredMonitoring", true);
+				if (sampleDetail.nonConfiguredMonitoringMissingParams != null)
+					root.put("nonConfiguredMonitoringMissingParams", sampleDetail.nonConfiguredMonitoringMissingParams);
+				if (sampleDetail.nonConfiguredMonitoringMessage != null)
+					root.put("nonConfiguredMonitoringMessage", sampleDetail.nonConfiguredMonitoringMessage);
 			}
 
 			// Preferred column order (declared by the CM for a better visual layout)
@@ -834,7 +1109,8 @@ extends HttpServlet
 		{
 			String msg = ex.getMessage();
 			Map<String, Object> errResp;
-			if (msg != null && (msg.contains("not found") || msg.contains("Table") || msg.contains("table")))
+			boolean isTableNotFound = msg != null && (msg.contains("not found") || msg.contains("Table") || msg.contains("table"));
+			if (isTableNotFound)
 			{
 				_logger.debug("CmDataServlet: table " + tableName + " not found: " + msg);
 				errResp = errMap("table-not-found", "Table " + tableName + " not found");
@@ -847,6 +1123,11 @@ extends HttpServlet
 			errResp.put("cmName",        cmName);
 			errResp.put("type",          typeParam);
 			errResp.put("requestedTime", timeParam);
+			if (isTableNotFound && "abs".equals(typeParam))
+			{
+				Map<String, String> histCmInfo = isLive ? null : loadHistoricalCmInfo(conn, ts);
+				populateCmDiagnostics(errResp, cmName, ts, conn, isLive, histCmInfo);
+			}
 			om.writeValue(out, errResp);
 			out.flush();
 			out.close();

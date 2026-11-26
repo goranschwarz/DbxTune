@@ -207,6 +207,15 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DbName",
+			"object_id",   "TableName",
+			"index_id",    "IndexName");
+	}
+
 	private List<SortOptions> _localSortOptions = null;
 
 	@Override

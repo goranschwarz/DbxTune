@@ -3431,6 +3431,9 @@ public class PersistWriterJdbc
 
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                    , cm.getName());
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                 , cm.isActive()        + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"               , cm.getProblemDesc());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"            , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"              , cm.getPostponeTime() + "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"              , cm.getQueryTimeout() + "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero", cm.isNegativeDiffCountersToZero() + "");

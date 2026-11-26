@@ -158,16 +158,17 @@ public interface IReportEntry
 	/**
 	 * How much this entry has to report. The report gets the highest level of all entries:
 	 * <ul>
-	 *   <li>NONE  - Nothing To Report: mail subject 'Daily Report ✅ for: PROD_A1_ASE'</li>
-	 *   <li>FYI   - For Your Information (INFO or REPORT alarms, design findings...): 'Daily Report ℹ️ for: PROD_A1_ASE'</li>
-	 *   <li>ISSUE - something to act on: 'Daily Report 🔴 for: PROD_A1_ASE'</li>
+	 *   <li>NONE    - Nothing To Report: mail subject 'Daily Report ✅ for: PROD_A1_ASE'</li>
+	 *   <li>FYI     - For Your Information (INFO or REPORT alarms, design findings...): 'Daily Report ℹ️ for: PROD_A1_ASE'</li>
+	 *   <li>WARNING - warning to look into (WARNING alarms, failed jobs...): 'Daily Report 🟠 for: PROD_A1_ASE'</li>
+	 *   <li>ERROR   - something urgent to act on (ERROR alarms, critical findings...): 'Daily Report 🔴 for: PROD_A1_ASE'</li>
 	 * </ul>
 	 */
-	public enum IssueLevel { NONE, FYI, ISSUE }
+	public enum IssueLevel { NONE, FYI, WARNING, ERROR }
 
 	/**
-	 * Old style: TRUE == ISSUE, FALSE == NONE (see {@link #getIssueLevel()}).<br>
-	 * Override {@link #getIssueLevel()} + {@link #getIssueReason()} instead when the entry can be FYI.
+	 * Old style: TRUE == WARNING, FALSE == NONE (see {@link #getIssueLevel()}).<br>
+	 * Override {@link #getIssueLevel()} + {@link #getIssueReason()} instead when the entry can be FYI, WARNING or ERROR.
 	 */
 	default boolean hasIssueToReport()
 	{
@@ -177,10 +178,10 @@ public interface IReportEntry
 	/** The level of this entry, see {@link IssueLevel} */
 	default IssueLevel getIssueLevel()
 	{
-		return hasIssueToReport() ? IssueLevel.ISSUE : IssueLevel.NONE;
+		return hasIssueToReport() ? IssueLevel.WARNING : IssueLevel.NONE;
 	}
 
-	/** Short text (HTML) for the "Report Status" section, why the entry has level FYI or ISSUE. eg: "2 ERROR alarms" */
+	/** Short text (HTML) for the "Report Status" section, why the entry has level FYI, WARNING or ERROR. eg: "2 ERROR alarms" */
 	default String getIssueReason()
 	{
 		return "";

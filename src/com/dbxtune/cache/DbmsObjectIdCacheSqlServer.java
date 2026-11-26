@@ -31,11 +31,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
@@ -53,6 +55,9 @@ extends DbmsObjectIdCache
 
 	public static final String  PROPKEY_lockTimeoutMs = "SqlServerTune.objectIdCahe.lockTimeout";
 	public static final int     DEFAULT_lockTimeoutMs = 1000;
+
+	/** Databases that we failed to access (e.g. Error 916 or Azure Error 40515), cleared on bulk refresh */
+	private final Set<String> _dbNoAccessSet = ConcurrentHashMap.newKeySet();
 
 	public DbmsObjectIdCacheSqlServer(ConnectionProvider connProvider)
 	{
@@ -158,6 +163,14 @@ extends DbmsObjectIdCache
 			return null;
 		}
 
+		// Skip managed cloud admin databases (GCP Cloud SQL: 'cloudsqladmin', AWS RDS: 'rdsadmin*') or databases we know we cannot access
+		if (CounterSampleCatalogIteratorSqlServer.isManagedServiceAdminDb(dbname) || _dbNoAccessSet.contains(dbname))
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("Skipping ObjectName lookup for dbid=" + dbid + ", dbname='" + dbname + "' (managed service admin database or no access).");
+			return null;
+		}
+
 		String whereClause = "Unknown-Lookup-Type-" + lookupType;
 		if      (LookupType.ObjectId   .equals(lookupType)) whereClause = "where o.object_id    = ? \n";
 		else if (LookupType.PartitionId.equals(lookupType)) whereClause = "where p.partition_id = ? \n";
@@ -252,6 +265,12 @@ extends DbmsObjectIdCache
 				_logger.warn("DbmsObjectIdCacheSqlServer.get(conn, lookupType=" + lookupType + ", dbid=" + dbid + " [dbname=" + dbname + "], lookupId=" + lookupId + "): Problems when executing sql: " + sql + ". SQLException Error=" + ex.getErrorCode() + ", Msg='" + StringUtil.stripNewLine(ex.getMessage()) + "', execTime=" + execTime + " ms. Clear the ObjectIdCache for dbid=" + dbid, ex);
 				clearCacheForDbid(dbid);
 			}
+			// Error 916 (principal not able to access database) or Azure Error 40515 (cross-database reference not supported)
+			else if ( ex.getErrorCode() == 916 || ex.getErrorCode() == 40515 )
+			{
+				if (_dbNoAccessSet.add(dbname))
+					_logger.info("Skipping ObjectId lookup for database '" + dbname + "' (no access). Adding to skip list. Error=" + ex.getErrorCode() + ", Msg='" + StringUtil.stripNewLine(ex.getMessage()) + "'.");
+			}
 			else
 			{
 				_logger.warn("DbmsObjectIdCacheSqlServer.get(conn, lookupType=" + lookupType + ", dbid=" + dbid + " [dbname=" + dbname + "], lookupId=" + lookupId + ")): Problems when executing sql: " + sql + ". SQLException Error=" + ex.getErrorCode() + ", Msg='" + StringUtil.stripNewLine(ex.getMessage()) + "', execTime=" + execTime + " ms.", ex);
@@ -276,6 +295,7 @@ extends DbmsObjectIdCache
 		
 		// Clear all cached values
 		super.clear();
+		_dbNoAccessSet.clear();
 		
 		// First: get all databases
 		Map<Long, String> dbNameMap = new LinkedHashMap<>();
@@ -309,6 +329,9 @@ extends DbmsObjectIdCache
 		{
 			long   dbid   = e.getKey();
 			String dbname = e.getValue();
+
+			if (CounterSampleCatalogIteratorSqlServer.isManagedServiceAdminDb(dbname))
+				continue;
 
 			// If we just wanted to fetch SOME databases
 			if (dbnameSet != null && !dbnameSet.contains(dbname))
@@ -391,9 +414,11 @@ extends DbmsObjectIdCache
 				if (ex.getErrorCode() == 40515)
 				{
 					// Azure: Error=40515, Msg='Reference to database and/or server name in 'master.sys.objects' is not supported in this version of SQL Server.'
+					_dbNoAccessSet.add(dbname);
 					_logger.info("Skipping BULK load of ObjectId's for database '" + dbname + "', Error 40515 should only happen in Azure environments where we dont have access to all databases. Error=" + ex.getErrorCode() + ", Msg=|" + ex.getMessage() + "|.");
 				}
-				else if (ex.getErrorCode() == 921 // Error=921, Msg='Database 'xxx' has not been recovered yet. Wait and try again.'
+				else if (ex.getErrorCode() == 916 // Error=916, Msg='The server principal "..." is not able to access the database "xxx" under the current security context.'
+				      || ex.getErrorCode() == 921 // Error=921, Msg='Database 'xxx' has not been recovered yet. Wait and try again.'
 				      || ex.getErrorCode() == 922 // Error=922, Msg='Database 'xxx' is being recovered. Waiting until recovery is finished.'
 				      || ex.getErrorCode() == 923 // Error=923, Msg='Database 'xxx' is in restricted mode. Only the database owner and members of the dbcreator and sysadmin roles can access it.'
 				      || ex.getErrorCode() == 924 // Error=924, Msg='Database 'xxx' is already open and can only have one user at a time.'
@@ -406,6 +431,7 @@ extends DbmsObjectIdCache
 				      || ex.getErrorCode() == 983 // Error=983, Msg='Unable to access availability database 'xxx' because the database replica is not in the PRIMARY or SECONDARY role. Connections to an availability database is permitted only when the database replica is in the PRIMARY or SECONDARY role. Try the operation again later.'
 				      )
 				{
+					_dbNoAccessSet.add(dbname);
 					_logger.info("Skipping BULK load of ObjectId's for database '" + dbname + "', We have NO ACCESS -- Error=" + ex.getErrorCode() + ", Msg=|" + ex.getMessage() + "|.");
 				}
 				else

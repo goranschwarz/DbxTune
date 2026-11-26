@@ -182,13 +182,41 @@ extends ProxyHelper
 			return;
 		}
 
-		// Table doesn't exist or no data in window — tell JS to fall back to abs
+		// Table doesn't exist or no data in window — tell JS to fall back to abs (or return diagnostic metadata for abs)
 		if (result == null)
 		{
 			if (!"abs".equalsIgnoreCase(typeParam))
+			{
 				sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "table-not-found", "No " + typeParam + " counters for CM: " + cmName);
+			}
 			else
-				sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "no-data-in-window", "No local metrics data near requested time for CM: " + cmName);
+			{
+				Map<String, Object> noData = new LinkedHashMap<>();
+				noData.put("error",         "no-data-in-window");
+				noData.put("message",       "No local metrics data near requested time for CM: " + cmName);
+				noData.put("cmName",        cmName);
+				noData.put("type",          typeParam);
+				noData.put("requestedTime", timeParam);
+				if (CounterController.hasInstance())
+				{
+					CountersModel cmMeta = CounterController.getInstance().getCmByName(cmName);
+					if (cmMeta != null)
+					{
+						if (cmMeta.getDisplayName() != null) noData.put("displayName",      cmMeta.getDisplayName());
+						if (cmMeta.getDescription() != null) noData.put("description",      cmMeta.getDescription());
+						noData.put("isActive",         cmMeta.isActive());
+						noData.put("isPersistEnabled", cmMeta.isPersistCountersEnabled());
+						noData.put("isPaused",         cmMeta.isDataPollingPaused());
+						String pd = cmMeta.getProblemDesc();
+						if (pd != null && !pd.trim().isEmpty())
+							noData.put("problemDesc", pd);
+					}
+				}
+				resp.setStatus(HttpServletResponse.SC_OK);
+				resp.setContentType(APPLICATION_JSON);
+				resp.setCharacterEncoding("UTF-8");
+				new ObjectMapper().writeValue(resp.getOutputStream(), noData);
+			}
 			return;
 		}
 
@@ -253,9 +281,10 @@ extends ProxyHelper
 					if (pkSet.contains(col)) pkColumns.add(col);
 
 				// --- PK rewrite: raw PK column -> friendlier column already present in the
-				// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip.
+				// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip
+				// and sticky DisplayPK columns.
 				Map<String, String> rewriteCols = null;
-				try { rewriteCols = cmMeta.getPkRewriteColumns(); } catch (Exception ignored) {}
+				try { rewriteCols = cmMeta.resolvePkRewriteColumns(result.columns); } catch (Exception ignored) {}
 				if (rewriteCols != null)
 				{
 					Set<String> colSet = new HashSet<>(result.columns);

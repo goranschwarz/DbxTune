@@ -44,6 +44,7 @@ import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CounterSample;
+import com.dbxtune.cm.CounterSampleCatalogIteratorPostgres;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
 import com.dbxtune.cm.CountersModel;
@@ -378,6 +379,14 @@ extends CountersModel
 	}
 
 	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"userid", "usename",
+			"dbid",   "datname");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		long srvVersion = versionInfo.getLongVersion();
@@ -624,8 +633,12 @@ extends CountersModel
 			if (obj_total_time instanceof Number && ((Number)obj_total_time).doubleValue() == 0d)
 				continue;
 			
+			Object datnameObj = sorted.get(rowId).get(datname_pos);
+			String dbname     = datnameObj == null ? null : datnameObj.toString();
+			if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+				continue;
+
 			String sqlText = "" + sorted.get(rowId).get(query_pos);
-			String dbname  = "" + sorted.get(rowId).get(datname_pos);
 			String queryid = "" + sorted.get(rowId).get(queryid_pos);
 
 			// If we already has parsed this QueryID, we don't need to do it again!

@@ -98,6 +98,7 @@ public abstract class PostgresConfigText
 		@Override public    String     getName()                              { return ConfigType.PostgresPgConfig.toString(); }
 		@Override public    String     getConfigType()                        { return getName(); }
 		@Override public    long       needVersion()                          { return Ver.ver(9,6); } // https://pgpedia.info/p/pg_config-view.html
+		@Override public  List<String> needRole()                             { return Lists.newArrayList("superuser"); }
 		@Override protected String     getSqlCurrentConfig(DbmsVersionInfo v) { return "select * from pg_config"; }
 	}
 
@@ -166,7 +167,8 @@ public abstract class PostgresConfigText
 				    + "     current_database()  AS at_dbname \n"
 				    + "    ,srvname             AS server_name \n"
 //				    + "    ,srvowner::regrole   AS owner \n"
-				    + "    ,(select a.rolname from pg_authid a where s.oid = a.oid) AS owner"
+//				    + "    ,(select a.rolname from pg_authid a where s.oid = a.oid) AS owner \n"
+				    + "    ,pg_get_userbyid(s.srvowner) AS owner \n"
 				    + "    ,fdwname             AS wrapper_name \n"
 				    + "    ,srvoptions          AS options \n"
 				    + "from pg_foreign_server s \n"
@@ -228,6 +230,8 @@ public abstract class PostgresConfigText
 			{
 //				long   dbid   = e.getKey();
 				String dbname = e.getValue();
+				if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+					continue;
 
 //				long startTime = System.currentTimeMillis();
 

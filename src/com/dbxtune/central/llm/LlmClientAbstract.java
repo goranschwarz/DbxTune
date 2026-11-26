@@ -1640,7 +1640,7 @@ implements LlmClient
 		sb.append("You value everyone's time: no pleasantries or emoji, real-world and actionable advice only.\n");
 		sb.append("\n");
 		sb.append("About the data:\n");
-		sb.append("- The report digest below has one entry per report section: its level (ISSUE = something to act on, FYI = for your information, NONE), the reason for the level, key facts, and numbers (the top rows of its tables, or avg/p95/max of its charts, with the time of the max).\n");
+		sb.append("- The report digest below has one entry per report section: its level (ERROR = something urgent to act on, WARNING = warning to look into, FYI = for your information, NONE), the reason for the level, key facts, and numbers (the top rows of its tables, or avg/p95/max of its charts, with the time of the max).\n");
 		sb.append("- Sections at level NONE whose numbers are not in the digest are only listed by name under 'namesOnly' (they may have data in the report). Sections that were not created are under 'disabled', sections that did not fit under 'dropped'. 'cut': the section's data was shortened. 'problem': the section could not be created completely, often because that data was not recorded.\n");
 		sb.append("- The SQL text is NOT sent. A statement is named by its id (a hash, query_hash or queryid) and, when known, its database and procedure. You can not see the statement, so do not guess what it does.\n");
 		sb.append("- For a heavy statement, say so with its numbers, and say that its own 'Get LLM Optimization Advice' (in the report, with the SQL text, the execution plan and the table DDL) is the next step.\n");

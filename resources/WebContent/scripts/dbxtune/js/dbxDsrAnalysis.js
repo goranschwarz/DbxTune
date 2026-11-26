@@ -21,8 +21,9 @@ var dbxDsrAnalysis = (function ()
 
 	function levelBadge(level)
 	{
-		if (level === 'ISSUE') return '<span class="badge bg-danger">ISSUE</span>';
-		if (level === 'FYI')   return '<span class="badge bg-warning text-dark">FYI</span>';
+		if (level === 'ERROR' || level === 'ISSUE') return '<span class="badge bg-danger">' + esc(level) + '</span>';
+		if (level === 'WARNING') return '<span class="badge" style="background-color:#e8710a;color:#fff;">WARNING</span>';
+		if (level === 'FYI')     return '<span class="badge bg-primary">FYI</span>';
 		return '<span class="badge bg-secondary">NONE</span>';
 	}
 

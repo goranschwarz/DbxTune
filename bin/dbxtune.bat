@@ -147,6 +147,16 @@ rem	set JAVA_START_CLASS=com.dbxtune.central.pcs.H2CentralDbCopy2
 	set JAVA_START_PARAMS=
 	set SPLASH=
 
+) ELSE IF /I "%APP_NAME%" == "dbxConfUpdate" (
+	set JAVA_START_CLASS=com.dbxtune.utils.DbxConfUpdater
+	set JAVA_START_PARAMS=
+	set SPLASH=
+
+) ELSE IF /I "%APP_NAME%" == "confUpdate" (
+	set JAVA_START_CLASS=com.dbxtune.utils.DbxConfUpdater
+	set JAVA_START_PARAMS=
+	set SPLASH=
+
 ) ELSE IF "%APP_NAME%" == "h2srv" (
 	set JAVA_START_CLASS=org.h2.tools.Server
 	set JAVA_START_PARAMS=-tcp -tcpAllowOthers -ifExists
@@ -209,6 +219,7 @@ rem	set JAVA_START_CLASS=com.dbxtune.central.pcs.H2CentralDbCopy2
 	echo " h2upgrade   - Upgrade H2 database files (recordings/Central DB) written by an older H2 version"
 	echo " dbxPassword - Manage Encrypted Passwords"
 	echo " dbxPasswordUpgrade - Upgrade the encrypted password file from v1 to v2"
+	echo " dbxConfUpdate - Upgrade or create config files in ~/.dbxtune/dbxc/conf/ from release templates"
 	echo " loadgen     - Load generator for test servers (SQL Server, ASE, Postgres, Oracle)"
 	echo ""
 

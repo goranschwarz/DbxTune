@@ -733,11 +733,42 @@ at pc:
 	#cm-detail-table .table-sm th             { padding: 1px 4px !important; }
 	/* Sticky top: postpone watermark + info bar + column headers stay visible when scrolling the table.
 	   Padding lives on #cm-detail-table (not the scroll pane) so sticky top:0 hits the pane's top edge.
-	   container-type lets the sticky bar use 100cqw = visible pane width (stays put on horizontal scroll). */
+	   container-type lets the sticky bar use 100cqw = visible pane width (stays put on horizontal scroll).
+	   z-index stacking: sticky-top(4) > sticky-PK thead th(3) > normal thead th(2) > sticky-PK td(1) > normal td(auto) */
 	#cm-detail-table-wrap                      { container-type: inline-size; }
 	#cm-detail-table                           { padding: 0 6px 4px; width: max-content; min-width: 100%; }
-	#cm-detail-sticky-top                      { position: sticky; top: 0; left: 0; z-index: 3; background: #fff; width: 100cqw; margin-left: -6px; padding: 4px 6px 1px; }
+	#cm-detail-sticky-top                      { position: sticky; top: 0; left: 0; z-index: 4; background: #fff; width: 100cqw; margin-left: -6px; padding: 4px 6px 1px; }
 	#cm-detail-table thead th                  { position: sticky; top: var(--cm-sticky-h, 0px); z-index: 2; }
+	/* Sticky PK / DisplayPK columns (pinned on horizontal scroll) */
+	#cm-detail-table th.cm-sticky-col,
+	#cm-detail-table td.cm-sticky-col          { position: sticky; }
+	#cm-detail-table thead th.cm-sticky-col    { z-index: 3; background-color: #f8f9fa; box-shadow: inset -1px 0 0 #dee2e6; }
+	#cm-detail-table tbody td.cm-sticky-col    { z-index: 1; background-color: #ffffff; box-shadow: inset -1px 0 0 #dee2e6; }
+	#cm-detail-table tfoot td.cm-sticky-col    { z-index: 1; background-color: var(--cm-sum-bg, rgb(222,246,250)); box-shadow: inset -1px 0 0 #dee2e6; }
+	#cm-detail-table .table-hover tbody tr:hover > td.cm-sticky-col:not([style*="--hl-bg"]) { background-color: #ececec; }
+	#cm-detail-table thead th.cm-sticky-col-last,
+	#cm-detail-table tbody td.cm-sticky-col-last,
+	#cm-detail-table tfoot td.cm-sticky-col-last { box-shadow: inset -2px 0 0 #adb5bd, 3px 0 6px -2px rgba(0,0,0,0.12); }
+	/* Marked / selected row (single-click to mark, double-click for Row Detail) */
+	#cm-detail-table tbody tr.cm-row-selected > td:not([style*="--hl-bg"]) { background-color: #d6e8ff !important; }
+	#cm-detail-table .table-hover tbody tr.cm-row-selected:hover > td:not([style*="--hl-bg"]) { background-color: #c5defe !important; }
+	#cm-detail-table tbody tr.cm-row-selected > td {
+		--cm-sel-shadow: inset 0 1.5px 0 #0d6efd, inset 0 -1.5px 0 #0d6efd;
+		box-shadow: var(--cm-sel-shadow);
+	}
+	#cm-detail-table tbody tr.cm-row-selected > td.cm-row-lead-marker {
+		--cm-sel-shadow: inset 4px 0 0 #0d6efd, inset 0 1.5px 0 #0d6efd, inset 0 -1.5px 0 #0d6efd;
+	}
+	#cm-detail-table tbody tr.cm-row-selected > td.cm-sticky-col {
+		box-shadow: var(--cm-sel-shadow), inset -1px 0 0 #dee2e6;
+	}
+	#cm-detail-table tbody tr.cm-row-selected > td.cm-sticky-col-last {
+		box-shadow: var(--cm-sel-shadow), inset -2px 0 0 #adb5bd, 3px 0 6px -2px rgba(0,0,0,0.12);
+	}
+	#cm-detail-table tbody tr.cm-row-selected > td.cm-cell-selected {
+		outline: 1.5px dotted rgba(13, 110, 253, 0.75);
+		outline-offset: -2px;
+	}
 	.cm-tab-has-data > a.nav-link              { color: #0066cc !important; }
 	.cm-tab-has-data > a.nav-link.active       { color: #0066cc !important; font-weight: 600; box-shadow: inset 0 -3px 0 #0066cc; }
 	.cm-tab-no-data  > a.nav-link              { color: #6c757d !important; text-decoration: line-through; }
@@ -745,8 +776,19 @@ at pc:
 	/* Postponed CM (samples every N sec): no data in this sample, but other samples have data */
 	.cm-tab-postponed > a.nav-link             { color: #5a8fc4 !important; text-decoration: line-through dashed; text-decoration-thickness: 1.5px; }
 	.cm-tab-postponed > a.nav-link.active      { color: #5a8fc4 !important; text-decoration: line-through dashed; text-decoration-thickness: 1.5px; font-weight: 600; box-shadow: inset 0 -3px 0 #5a8fc4; }
+	/* Collection exception or runtime timeout auto-disable: Amber */
+	.cm-tab-error > a.nav-link                 { color: #c26a00 !important; }
+	.cm-tab-error > a.nav-link.active          { color: #c26a00 !important; font-weight: 600; box-shadow: inset 0 -3px 0 #d97706 !important; }
 	.cm-tab-disabled > a.nav-link              { color: #b0b0b0 !important; text-decoration: line-through double !important; opacity: 0.7; }
 	.cm-tab-disabled > a.nav-link.active       { color: #b0b0b0 !important; text-decoration: line-through double !important; opacity: 0.7; font-weight: 600; box-shadow: inset 0 -3px 0 #b0b0b0; }
+	/* Counter Details status / reason cards (prerequisite, config-disabled, exception, 0-rows) */
+	.cm-status-card                            { margin: 10px 6px; padding: 10px 14px; border-radius: 5px; border: 1px solid #dee2e6; font-size: 0.85em; max-width: 920px; white-space: normal; }
+	.cm-status-card code                       { padding: 2px 5px; border-radius: 3px; background: rgba(0,0,0,0.06); color: inherit; }
+	.cm-status-amber                           { background: #fff8e6; border-color: #f59e0b; border-left: 4px solid #d97706; color: #78350f; }
+	.cm-status-prereq                          { background: #f8f9fa; border-color: #cbd5e1; border-left: 4px solid #64748b; color: #334155; }
+	.cm-status-config                          { background: #f8f9fa; border-color: #cbd5e1; border-left: 4px solid #94a3b8; color: #475569; }
+	.cm-status-empty                           { background: #f8fafc; border-color: #cbd5e1; border-left: 4px solid #5a8fc4; color: #334155; }
+	.cm-status-desc                            { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0,0,0,0.1); color: #6c757d; font-size: 0.94em; }
 	/* Fallback ribbon for tabs not in a has/no-data li (e.g. group tabs) */
 	#cm-detail-panel .nav-tabs .nav-link.active { box-shadow: inset 0 -3px 0 #0066cc; }
 	/* Wide tooltip for CM tab descriptions + color legend */
@@ -787,6 +829,16 @@ at pc:
 	#cm-detail-panel.cm-dark .cm-tab-has-data > a.nav-link.active { color:#5bc8ff !important; box-shadow: inset 0 -3px 0 #5bc8ff !important; }
 	#cm-detail-panel.cm-dark .cm-tab-postponed > a.nav-link        { color:#7fa6c9 !important; }
 	#cm-detail-panel.cm-dark .cm-tab-postponed > a.nav-link.active { color:#7fa6c9 !important; box-shadow: inset 0 -3px 0 #7fa6c9 !important; }
+	#cm-detail-panel.cm-dark .cm-tab-error > a.nav-link            { color:#fbbf24 !important; }
+	#cm-detail-panel.cm-dark .cm-tab-error > a.nav-link.active     { color:#fbbf24 !important; box-shadow: inset 0 -3px 0 #f59e0b !important; }
+	#cm-detail-panel.cm-dark .cm-tab-disabled > a.nav-link         { color:#6e6e6e !important; }
+	#cm-detail-panel.cm-dark .cm-tab-disabled > a.nav-link.active  { color:#8a8a8a !important; box-shadow: inset 0 -3px 0 #6e6e6e !important; }
+	#cm-detail-panel.cm-dark .cm-status-card code                  { background: rgba(255,255,255,0.1); }
+	#cm-detail-panel.cm-dark .cm-status-amber                      { background:#33260d; border-color:#92400e; border-left-color:#f59e0b; color:#fde68a; }
+	#cm-detail-panel.cm-dark .cm-status-prereq                     { background:#26292e; border-color:#444b54; border-left-color:#8b95a5; color:#d8dee9; }
+	#cm-detail-panel.cm-dark .cm-status-config                     { background:#25272a; border-color:#444; border-left-color:#6c757d; color:#ced4da; }
+	#cm-detail-panel.cm-dark .cm-status-empty                      { background:#222831; border-color:#3d4a5c; border-left-color:#5bc8ff; color:#d8dee9; }
+	#cm-detail-panel.cm-dark .cm-status-desc                       { border-top-color: rgba(255,255,255,0.12); color:#9aa4b2; }
 	#cm-detail-panel.cm-dark .nav-tabs .nav-link.active           { box-shadow: inset 0 -3px 0 #5bc8ff !important; }
 	#cm-detail-panel.cm-dark #cm-detail-type-bar          { background:#2a2a2a !important; border-bottom-color:#444 !important; color:#ccc; }
 	#cm-detail-panel.cm-dark #cm-detail-type-bar font[color="blue"] { color:#5bc8ff; } /* "Delta", "Rate/s" labels (same blue as the delta/rate columns) */
@@ -808,6 +860,30 @@ at pc:
 	#cm-detail-panel.cm-dark .table th                   { background:#2d2d2d !important; color:#ddd; border-color:#444; }
 	#cm-detail-panel.cm-dark .table td                   { border-color:#3a3a3a; color:#e0e0e0; background-color:#1e1e1e; }
 	#cm-detail-panel.cm-dark .table-hover tbody tr:hover td { background-color:#2a2a2a; color:#fff; }
+	#cm-detail-panel.cm-dark #cm-detail-table thead th.cm-sticky-col { background-color:#2d2d2d !important; box-shadow:inset -1px 0 0 #444; }
+	#cm-detail-panel.cm-dark #cm-detail-table tbody td.cm-sticky-col { background-color:#1e1e1e; box-shadow:inset -1px 0 0 #3a3a3a; }
+	#cm-detail-panel.cm-dark #cm-detail-table tfoot td.cm-sticky-col { background-color:var(--cm-sum-bg, #1d3a40) !important; box-shadow:inset -1px 0 0 #444; }
+	#cm-detail-panel.cm-dark #cm-detail-table .table-hover tbody tr:hover > td.cm-sticky-col:not([style*="--hl-bg"]) { background-color:#2a2a2a; }
+	#cm-detail-panel.cm-dark #cm-detail-table thead th.cm-sticky-col-last,
+	#cm-detail-panel.cm-dark #cm-detail-table tbody td.cm-sticky-col-last,
+	#cm-detail-panel.cm-dark #cm-detail-table tfoot td.cm-sticky-col-last { box-shadow:inset -2px 0 0 #6c757d, 3px 0 8px -2px rgba(0,0,0,0.55); }
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td:not([style*="--hl-bg"]) { background-color:#1a3556 !important; color:#fff; }
+	#cm-detail-panel.cm-dark #cm-detail-table .table-hover tbody tr.cm-row-selected:hover > td:not([style*="--hl-bg"]) { background-color:#21426b !important; color:#fff; }
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td {
+		--cm-sel-shadow: inset 0 1.5px 0 #5bc8ff, inset 0 -1.5px 0 #5bc8ff;
+	}
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td.cm-row-lead-marker {
+		--cm-sel-shadow: inset 4px 0 0 #5bc8ff, inset 0 1.5px 0 #5bc8ff, inset 0 -1.5px 0 #5bc8ff;
+	}
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td.cm-sticky-col {
+		box-shadow: var(--cm-sel-shadow), inset -1px 0 0 #444;
+	}
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td.cm-sticky-col-last {
+		box-shadow: var(--cm-sel-shadow), inset -2px 0 0 #6c757d, 3px 0 8px -2px rgba(0,0,0,0.55);
+	}
+	#cm-detail-panel.cm-dark #cm-detail-table tbody tr.cm-row-selected > td.cm-cell-selected {
+		outline-color: rgba(91, 200, 255, 0.85);
+	}
 	/* Highlighted rows/cells (collector highlight rules, e.g. yellow system sessions): the light colour mixed into a dark tint,
 	   text stays light; explicit text colours are lightened (dbxGraphCounterDetails.js puts them in --hl-bg / --hl-fg) */
 	#cm-detail-panel.cm-dark .table td[style*="--hl-bg"]  { background-color:color-mix(in srgb, var(--hl-bg) 35%, #1e1e1e) !important; }
@@ -1528,6 +1604,14 @@ at pc:
 					onchange="cmDetailApplyFilter(document.getElementById('cm-detail-filter-input').value);">
 				Hide&nbsp;unchanged
 			</label>
+			<span id="cm-detail-sticky-pk-bar" style="display:none;align-items:center;gap:8px;">
+				<span style="color:#ccc;">|</span>
+				<label style="margin:0;font-weight:normal;cursor:pointer;white-space:nowrap;flex-shrink:0;"
+					title="Keep Primary Key (or Display PK) column(s) pinned to the left edge when scrolling horizontally">
+					<input type="checkbox" id="cm-detail-sticky-pk" checked onchange="cmDetailStickyPkChanged();">
+					Sticky&nbsp;PK
+				</label>
+			</span>
 			<!-- Only shown for a Counter that holds ONE row (it has no Primary Key). See "UNPIVOT" in dbxGraphCounterDetails.js -->
 			<span id="cm-detail-unpivot-bar" style="display:none;align-items:center;gap:8px;">
 				<span style="color:#ccc;">|</span>

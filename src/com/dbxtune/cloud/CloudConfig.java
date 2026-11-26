@@ -20,6 +20,10 @@
  ******************************************************************************/
 package com.dbxtune.cloud;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 
@@ -49,6 +53,9 @@ public class CloudConfig
 	public static final String PROPKEY_logFilter            = "conn.hostmon.cloud.logFilter";
 	public static final String DEFAULT_logFilter            = "";
 
+	public static final String PROPKEY_logResourceNames     = "conn.hostmon.cloud.logResourceNames";
+	public static final String DEFAULT_logResourceNames     = "";
+
 	public static final String PROPKEY_maxLogRowsPerSample  = "conn.hostmon.cloud.maxLogRowsPerSample";
 	public static final int    DEFAULT_maxLogRowsPerSample  = 500;
 
@@ -59,6 +66,7 @@ public class CloudConfig
 	private String        _credentialsFile     = "";
 	private int           _cacheTtlSec         = DEFAULT_cacheTtlSec;
 	private String        _logFilter           = "";
+	private String        _logResourceNames    = "";
 	private int           _maxLogRowsPerSample = DEFAULT_maxLogRowsPerSample;
 
 	public CloudConfig()
@@ -93,6 +101,7 @@ public class CloudConfig
 		cfg.setCredentialsFile(conf.getProperty   (PROPKEY_credentialsFile,     DEFAULT_credentialsFile));
 		cfg.setCacheTtlSec    (conf.getIntProperty(PROPKEY_cacheTtlSec,         DEFAULT_cacheTtlSec));
 		cfg.setLogFilter      (conf.getProperty   (PROPKEY_logFilter,           DEFAULT_logFilter));
+		cfg.setLogResourceNames(conf.getProperty  (PROPKEY_logResourceNames,    DEFAULT_logResourceNames));
 		cfg.setMaxLogRowsPerSample(conf.getIntProperty(PROPKEY_maxLogRowsPerSample, DEFAULT_maxLogRowsPerSample));
 
 		if (StringUtil.hasValue(shorthandInstance))
@@ -370,6 +379,35 @@ public class CloudConfig
 	public String        getLogFilter()                        { return _logFilter; }
 	public void          setLogFilter(String filter)           { _logFilter = filter != null ? filter.trim() : ""; }
 
+	public String        getLogResourceNames()                 { return _logResourceNames; }
+	public void          setLogResourceNames(String names)     { _logResourceNames = names != null ? names.trim() : ""; }
+
+	/**
+	 * Returns explicitly configured Cloud Logging <code>resourceNames</code> (e.g. a centralized Log View path
+	 * <code>projects/log-proj/locations/region/buckets/bucket/views/view</code>), expanding optional
+	 * <code>{project}</code>, <code>{region}</code>, and <code>{instance}</code> placeholders.
+	 * Returns an empty list when not set (meaning auto-detect from <code>projects/&lt;projectId&gt;</code> and Log Router sinks).
+	 */
+	public List<String> getResolvedLogResourceNames()
+	{
+		if (StringUtil.isNullOrBlank(_logResourceNames))
+			return Collections.emptyList();
+
+		List<String> list = new ArrayList<>();
+		for (String part : _logResourceNames.split("[,;]"))
+		{
+			String s = part.trim();
+			if (s.isEmpty())
+				continue;
+
+			s = s.replace("${project}",  _projectId) .replace("{project}",  _projectId);
+			s = s.replace("${region}",   _region)    .replace("{region}",   _region);
+			s = s.replace("${instance}", _instanceId).replace("{instance}", _instanceId);
+			list.add(s);
+		}
+		return list;
+	}
+
 	public int           getMaxLogRowsPerSample()              { return _maxLogRowsPerSample; }
 	public void          setMaxLogRowsPerSample(int maxRows)   { _maxLogRowsPerSample = maxRows > 0 ? maxRows : DEFAULT_maxLogRowsPerSample; }
 
@@ -418,6 +456,7 @@ public class CloudConfig
 			+ ", region=" + _region
 			+ ", instance=" + _instanceId
 			+ ", credentialsFile=" + (StringUtil.hasValue(_credentialsFile) ? _credentialsFile : "<ADC>")
+			+ (StringUtil.hasValue(_logResourceNames) ? ", logResourceNames=" + _logResourceNames : "")
 			+ ", cacheTtlSec=" + _cacheTtlSec
 			+ "]";
 	}

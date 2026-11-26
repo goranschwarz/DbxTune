@@ -150,6 +150,14 @@ extends CountersModel
 	}
 
 	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"ModuleID",    "ModuleName",
+			"AllocatorID", "AllocatorName");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		DbmsVersionInfoSybaseAse aseVersionInfo = (DbmsVersionInfoSybaseAse) versionInfo;

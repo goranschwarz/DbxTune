@@ -21,21 +21,22 @@
 package com.dbxtune.cloud;
 
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.invoke.MethodHandles;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -51,8 +52,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * REST client for Google Cloud Monitoring v3 (<code>monitoring.googleapis.com</code>)
  * and optional Cloud SQL Admin metadata (<code>sqladmin.googleapis.com</code>).
  * <p>
- * Uses Java 11+ {@link HttpClient} with HTTP/2 multiplexing so all Cloud SQL metric series
- * are fetched concurrently over a single connection in one poll cycle.
+ * Uses {@link GcpHttpClient} so all Cloud SQL metric series are fetched concurrently in one poll cycle.
  */
 public class GcpMonitoringClient
 {
@@ -65,34 +65,53 @@ public class GcpMonitoringClient
 
 	/** Cloud SQL metric types queried in a snapshot refresh */
 	public static final String[] CLOUDSQL_METRICS = new String[] {
+		// CPU
 		"cloudsql.googleapis.com/database/cpu/utilization",
 		"cloudsql.googleapis.com/database/cpu/reserved_cores",
 		"cloudsql.googleapis.com/database/cpu/usage_time",
+
+		// Memory & Swap
 		"cloudsql.googleapis.com/database/memory/quota",
+		"cloudsql.googleapis.com/database/memory/usage",
 		"cloudsql.googleapis.com/database/memory/total_usage",
+		"cloudsql.googleapis.com/database/memory/utilization",
 		"cloudsql.googleapis.com/database/memory/components",
-		"cloudsql.googleapis.com/database/memory/swap_utilization",
+		"cloudsql.googleapis.com/database/swap/bytes_used",
+		"cloudsql.googleapis.com/database/swap/pages_swapped_in_count",
+		"cloudsql.googleapis.com/database/swap/pages_swapped_out_count",
+
+		// Disk I/O, Provisioning & Enterprise Plus Data Cache
+		// Note: GCP Cloud SQL does NOT expose block-level database/disk/read_latency or write_latency on cloudsql_database
 		"cloudsql.googleapis.com/database/disk/read_ops_count",
 		"cloudsql.googleapis.com/database/disk/write_ops_count",
-		"cloudsql.googleapis.com/database/disk/read_ops_quota",
-		"cloudsql.googleapis.com/database/disk/write_ops_quota",
 		"cloudsql.googleapis.com/database/disk/read_bytes_count",
 		"cloudsql.googleapis.com/database/disk/write_bytes_count",
-		"cloudsql.googleapis.com/database/disk/read_bytes_quota",
-		"cloudsql.googleapis.com/database/disk/write_bytes_quota",
+		"cloudsql.googleapis.com/database/disk/provisioning/iops",
+		"cloudsql.googleapis.com/database/disk/provisioning/throughput",
+		"cloudsql.googleapis.com/database/data_cache/quota",
+		"cloudsql.googleapis.com/database/data_cache/bytes_used",
+
+		// Disk Space
 		"cloudsql.googleapis.com/database/disk/quota",
 		"cloudsql.googleapis.com/database/disk/bytes_used",
+		"cloudsql.googleapis.com/database/disk/utilization",
 		"cloudsql.googleapis.com/database/disk/bytes_used_by_data_type",
+
+		// Network, State, HA & Replication
 		"cloudsql.googleapis.com/database/network/received_bytes_count",
 		"cloudsql.googleapis.com/database/network/sent_bytes_count",
 		"cloudsql.googleapis.com/database/network/connections",
-		"cloudsql.googleapis.com/database/state"
+		"cloudsql.googleapis.com/database/state",
+		"cloudsql.googleapis.com/database/up",
+		"cloudsql.googleapis.com/database/available_for_failover",
+		"cloudsql.googleapis.com/database/replication/replica_lag",
+		"cloudsql.googleapis.com/database/replication/network_lag"
 		// Not 'database/uptime': it is a DELTA metric (seconds up per minute). The uptime is from the DBMS start time (see fetchMetricsSnapshot)
 	};
 
 	private final CloudConfig          _config;
 	private final GcpCredentialsHelper _credentialsHelper;
-	private final HttpClient           _httpClient;
+	private final GcpHttpClient        _httpClient;
 
 	// Cached instance metadata from Cloud SQL Admin API (queried once if permitted)
 	private boolean _sqlAdminChecked     = false;
@@ -103,6 +122,9 @@ public class GcpMonitoringClient
 	// true when the API refused one call for all metrics (HTTP 400/404): then one call per metric
 	private boolean _useOneCallPerMetric = false;
 
+	// Metric types that returned HTTP 404 (descriptor does not exist in project), skipped on subsequent polls
+	private final Set<String> _unsupportedMetrics = ConcurrentHashMap.newKeySet();
+
 	// Synthetic monotonic counters for network bytes so DIFF/RATE CounterModels work naturally
 	private long    _lastNetUpdateMs     = 0L;
 	private long    _cumulativeRxBytes   = 0L;
@@ -110,11 +132,15 @@ public class GcpMonitoringClient
 
 	public GcpMonitoringClient(CloudConfig config, GcpCredentialsHelper credentialsHelper)
 	{
+		this(config, credentialsHelper, new GcpHttpClient(Duration.ofSeconds(10)));
+	}
+
+	/** Package-private constructor for unit testing with a mock {@link GcpHttpClient}. */
+	GcpMonitoringClient(CloudConfig config, GcpCredentialsHelper credentialsHelper, GcpHttpClient httpClient)
+	{
 		_config            = config;
 		_credentialsHelper = credentialsHelper;
-		_httpClient        = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(10))
-			.build();
+		_httpClient        = httpClient != null ? httpClient : new GcpHttpClient(Duration.ofSeconds(10));
 	}
 
 	/**
@@ -134,12 +160,214 @@ public class GcpMonitoringClient
 			sb.append("  Instance Tier:    ").append(snap.getInstanceTier()).append("\n");
 		if (StringUtil.hasValue(snap.getDatabaseVersion()))
 			sb.append("  Database Version: ").append(snap.getDatabaseVersion()).append("\n");
-		sb.append("  Instance State:   ").append(snap.getInstanceState()).append("\n");
+		sb.append("  Instance State:   ").append(snap.getInstanceState())
+			.append(" (up=").append(snap.isInstanceUp()).append(")\n");
+		if (snap.getAvailableForFailover() != null)
+			sb.append("  HA Failover Rdy:  ").append(snap.getAvailableForFailover()).append("\n");
 		sb.append("  Reserved vCPUs:   ").append(snap.getCpuReservedCores()).append("\n");
-		sb.append("  CPU Utilization:  ").append(String.format("%.1f%%", snap.getCpuUtilizationPct())).append("\n");
-		sb.append("  Memory Quota:     ").append(String.format("%.2f GB", snap.getMemoryQuotaBytes() / (1024.0 * 1024.0 * 1024.0))).append("\n");
-		sb.append("  Storage Quota:    ").append(String.format("%.2f GB", snap.getDiskQuotaBytes() / (1024.0 * 1024.0 * 1024.0))).append("\n");
+		sb.append("  CPU Utilization:  ").append(String.format(Locale.US, "%.1f%% (%.3f core-s/s)", snap.getCpuUtilizationPct(), snap.getCpuUsageTimeSecPerS())).append("\n");
+		sb.append("  Memory Quota:     ").append(String.format(Locale.US, "%.2f GB (used=%.2f GB, cache=%.2f GB, swap=%.1f MB)",
+				snap.getMemoryQuotaBytes() / (1024.0 * 1024.0 * 1024.0),
+				snap.getMemoryUsageBytes() / (1024.0 * 1024.0 * 1024.0),
+				snap.getMemoryCacheBytes() / (1024.0 * 1024.0 * 1024.0),
+				snap.getSwapUsedBytes()    / (1024.0 * 1024.0))).append("\n");
+		if (snap.getDataCacheQuotaBytes() > 0)
+			sb.append("  Data Cache (NVMe):").append(String.format(Locale.US, " %.2f GB / %.2f GB",
+					snap.getDataCacheBytesUsed()  / (1024.0 * 1024.0 * 1024.0),
+					snap.getDataCacheQuotaBytes() / (1024.0 * 1024.0 * 1024.0))).append("\n");
+		sb.append("  Storage Quota:    ").append(String.format(Locale.US, "%.2f GB (used=%.2f GB)",
+				snap.getDiskQuotaBytes() / (1024.0 * 1024.0 * 1024.0),
+				snap.getDiskBytesUsed()  / (1024.0 * 1024.0 * 1024.0))).append("\n");
+		sb.append("  Disk I/O:         ").append(String.format(Locale.US, "read=%.1f IOPS (%.1f KB/s), write=%.1f IOPS (%.1f KB/s)",
+				snap.getDiskReadOpsPerSec(),  snap.getDiskReadBytesPerSec()  / 1024.0,
+				snap.getDiskWriteOpsPerSec(), snap.getDiskWriteBytesPerSec() / 1024.0));
+		if (snap.getDiskProvisionedIops() > 0 || snap.getDiskProvisionedThroughputBytes() > 0)
+		{
+			sb.append(String.format(Locale.US, " [provisioned=%d IOPS, %.0f MB/s]",
+					snap.getDiskProvisionedIops(),
+					snap.getDiskProvisionedThroughputBytes() / (1024.0 * 1024.0)));
+		}
+		sb.append("\n");
+		if (snap.getReplicaLagSec() >= 0.0)
+			sb.append("  Replica Lag:      ").append(String.format(Locale.US, "%.2f s (network=%.2f s)", snap.getReplicaLagSec(), Math.max(0.0, snap.getNetworkLagSec()))).append("\n");
 		return sb.toString();
+	}
+
+	/**
+	 * List all <code>cloudsql.googleapis.com/*</code> metric descriptors in the GCP project and probe which
+	 * <code>cloudsql_database</code> metrics currently return live data points for this instance.
+	 */
+	public void listCloudSqlMetrics(PrintStream out)
+	throws IOException
+	{
+		String token      = _credentialsHelper.getAccessToken();
+		String projectId  = _config.getProjectId();
+		String databaseId = _config.getGcpDatabaseId();
+
+		out.println("");
+		out.println("==========================================================================");
+		out.println(" GCP Cloud SQL Metric Descriptors & Live Instance Values");
+		out.println(" Project: " + projectId + "   Instance: " + databaseId);
+		out.println("==========================================================================");
+
+		// 1. Fetch all cloudsql.googleapis.com/* metricDescriptors
+		List<JsonNode> descriptors = new ArrayList<>();
+		String filter    = "metric.type = starts_with(\"cloudsql.googleapis.com/\")";
+		String pageToken = "";
+		int    pages     = 0;
+		do
+		{
+			String url = MONITORING_BASE_URL + encode(projectId) + "/metricDescriptors"
+				+ "?filter=" + encode(filter)
+				+ "&pageSize=500"
+				+ (StringUtil.hasValue(pageToken) ? "&pageToken=" + encode(pageToken) : "");
+
+			GcpHttpClient.Response resp = send(url, token);
+			if (resp.statusCode() != 200)
+				throw new IOException("metricDescriptors.list failed: HTTP " + resp.statusCode() + ": " + resp.body());
+
+			JsonNode root = MAPPER.readTree(resp.body());
+			for (JsonNode md : root.path("metricDescriptors"))
+				descriptors.add(md);
+
+			pageToken = root.path("nextPageToken").asText("");
+			pages++;
+		}
+		while (StringUtil.hasValue(pageToken) && pages < 20);
+
+		descriptors.sort((a, b) -> a.path("type").asText("").compareTo(b.path("type").asText("")));
+		out.println("Discovered " + descriptors.size() + " metric descriptors under 'cloudsql.googleapis.com/'.");
+
+		// 2. Probe live values (last 10 minutes) for database/* descriptors on this instance in small parallel batches
+		Instant now          = Instant.now();
+		String  startTimeIso = now.minusSeconds(600).toString();
+		String  endTimeIso   = now.toString();
+
+		Set<String> dbxCollected = Set.of(CLOUDSQL_METRICS);
+		List<String> databaseMetricTypes = new ArrayList<>();
+		for (JsonNode md : descriptors)
+		{
+			String type = md.path("type").asText("");
+			if (type.startsWith("cloudsql.googleapis.com/database/"))
+				databaseMetricTypes.add(type);
+		}
+
+		Map<String, String> liveSummaryByType = new LinkedHashMap<>();
+		int batchSize = 25;
+		for (int i = 0; i < databaseMetricTypes.size(); i += batchSize)
+		{
+			List<String> batch = databaseMetricTypes.subList(i, Math.min(i + batchSize, databaseMetricTypes.size()));
+			Map<String, CompletableFuture<GcpHttpClient.Response>> futures = new LinkedHashMap<>();
+			for (String metricType : batch)
+			{
+				String tsFilter = "resource.type = \"cloudsql_database\""
+					+ " AND resource.labels.database_id = \"" + databaseId + "\""
+					+ " AND metric.type = \"" + metricType + "\"";
+				String tsUrl = MONITORING_BASE_URL + encode(projectId) + "/timeSeries"
+					+ "?filter=" + encode(tsFilter)
+					+ "&interval.startTime=" + encode(startTimeIso)
+					+ "&interval.endTime=" + encode(endTimeIso)
+					+ "&pageSize=5";
+				futures.put(metricType, _httpClient.getAsync(tsUrl, token, Duration.ofSeconds(15)));
+			}
+			CompletableFuture.allOf(futures.values().toArray(new CompletableFuture[0])).join();
+
+			for (Map.Entry<String, CompletableFuture<GcpHttpClient.Response>> entry : futures.entrySet())
+			{
+				GcpHttpClient.Response resp = entry.getValue().join();
+				if (resp.statusCode() == 200)
+				{
+					String summary = summarizeLiveTimeSeries(resp.body());
+					if (StringUtil.hasValue(summary))
+						liveSummaryByType.put(entry.getKey(), summary);
+				}
+			}
+		}
+
+		out.println("Metrics with live data on '" + databaseId + "' (last 10m): " + liveSummaryByType.size() + " / " + databaseMetricTypes.size());
+		out.println("");
+		out.println(String.format(Locale.US, "%-62s | %-10s | %-12s | %-8s | %-9s | %s",
+				"Metric Type (short)", "Kind", "ValueType", "Unit", "DbxTune", "Live Sample / Description"));
+		out.println("-".repeat(140));
+
+		for (JsonNode md : descriptors)
+		{
+			String fullType  = md.path("type").asText("");
+			String shortType = fullType.startsWith("cloudsql.googleapis.com/")
+				? fullType.substring("cloudsql.googleapis.com/".length())
+				: fullType;
+			String kind      = md.path("metricKind").asText("");
+			String valType   = md.path("valueType").asText("");
+			String unit      = md.path("unit").asText("");
+			String desc      = md.path("description").asText("").replace('\n', ' ').trim();
+			String inDbx     = dbxCollected.contains(fullType) ? "YES" : "-";
+			String live      = liveSummaryByType.get(fullType);
+
+			StringBuilder labelsStr = new StringBuilder();
+			for (JsonNode lbl : md.path("labels"))
+			{
+				String key = lbl.path("key").asText("");
+				if (StringUtil.hasValue(key))
+					labelsStr.append(labelsStr.length() == 0 ? "labels=[" : ",").append(key);
+			}
+			if (labelsStr.length() > 0)
+				labelsStr.append("] ");
+
+			String detail = live != null
+				? ("LIVE: " + live + (labelsStr.length() > 0 ? " (" + labelsStr.toString().trim() + ")" : ""))
+				: (labelsStr + desc);
+
+			out.println(String.format(Locale.US, "%-62s | %-10s | %-12s | %-8s | %-9s | %s",
+					shortType, kind, valType, unit, inDbx, detail));
+		}
+	}
+
+	private static String summarizeLiveTimeSeries(String jsonBody)
+	{
+		try
+		{
+			JsonNode timeSeries = MAPPER.readTree(jsonBody).path("timeSeries");
+			if (!timeSeries.isArray() || timeSeries.isEmpty())
+				return null;
+
+			StringBuilder sb = new StringBuilder();
+			int count = 0;
+			for (JsonNode ts : timeSeries)
+			{
+				JsonNode points = ts.path("points");
+				if (!points.isArray() || points.isEmpty())
+					continue;
+
+				if (count > 0)
+					sb.append("; ");
+				if (count >= 3)
+				{
+					sb.append("... (").append(timeSeries.size()).append(" series)");
+					break;
+				}
+
+				JsonNode metricLabels = ts.path("metric").path("labels");
+				if (metricLabels.isObject() && metricLabels.size() > 0)
+				{
+					sb.append(metricLabels.toString()).append("=");
+				}
+
+				JsonNode val = points.get(0).path("value");
+				if      (val.has("doubleValue"))       sb.append(String.format(Locale.US, "%.4f", val.get("doubleValue").asDouble()));
+				else if (val.has("int64Value"))        sb.append(val.get("int64Value").asText());
+				else if (val.has("boolValue"))         sb.append(val.get("boolValue").asBoolean());
+				else if (val.has("stringValue"))       sb.append("'").append(val.get("stringValue").asText()).append("'");
+				else if (val.has("distributionValue")) sb.append("dist(count=").append(val.path("distributionValue").path("count").asText("0"))
+				                                         .append(", mean=").append(String.format(Locale.US, "%.2f", val.path("distributionValue").path("mean").asDouble(0.0))).append(")");
+				else                                   sb.append(val.toString());
+				count++;
+			}
+			return sb.toString();
+		}
+		catch (Exception ex)
+		{
+			return null;
+		}
 	}
 
 	/**
@@ -165,8 +393,7 @@ public class GcpMonitoringClient
 		String databaseId   = _config.getGcpDatabaseId();
 		String projectId    = _config.getProjectId();
 
-		// metricType -> timeSeries.list JSON body. One call for all metrics (each API call is counted, and billed above the free allowance),
-		// or one call per metric if the API refuses the combined filter
+		// metricType -> timeSeries.list JSON body. One call for all metrics, or one call per metric if the API refuses the combined filter
 		Map<String, String> bodies = null;
 		if ( ! _useOneCallPerMetric )
 			bodies = fetchAllMetricsInOneCall(token, projectId, databaseId, startTimeIso, endTimeIso);
@@ -196,7 +423,7 @@ public class GcpMonitoringClient
 			snap.setMetricTimestamp(Timestamp.from(latestPointInstant));
 		}
 
-		// Update synthetic monotonic network and uptime counters
+		// Update synthetic monotonic network counters
 		long elapsedMs = _lastNetUpdateMs > 0 ? Math.max(1000L, fetchMs - _lastNetUpdateMs) : 10000L;
 		_lastNetUpdateMs = fetchMs;
 		double elapsedSec = elapsedMs / 1000.0;
@@ -229,7 +456,11 @@ public class GcpMonitoringClient
 	{
 		StringBuilder oneOf = new StringBuilder();
 		for (String metricType : CLOUDSQL_METRICS)
+		{
+			if (_unsupportedMetrics.contains(metricType))
+				continue;
 			oneOf.append(oneOf.length() == 0 ? "" : ", ").append("\"").append(metricType).append("\"");
+		}
 
 		String filter = "resource.type = \"cloudsql_database\""
 			+ " AND resource.labels.database_id = \"" + databaseId + "\""
@@ -247,10 +478,10 @@ public class GcpMonitoringClient
 				+ "&pageSize=1000"
 				+ (StringUtil.hasValue(pageToken) ? "&pageToken=" + encode(pageToken) : "");
 
-			HttpResponse<String> resp = send(url, token);
+			GcpHttpClient.Response resp = send(url, token);
 			if (resp.statusCode() == 400 || resp.statusCode() == 404)
 			{
-				// For example a metric that does not exist on this edition. Remember it: no need to try again every sample
+				// GCP timeSeries.list requires a single metric.type per filter. Remember it: no need to try again every sample
 				_useOneCallPerMetric = true;
 				String apiMsg = "";
 				try { apiMsg = MAPPER.readTree(resp.body()).path("error").path("message").asText(""); } catch (Exception ignore) {}
@@ -283,15 +514,18 @@ public class GcpMonitoringClient
 	}
 
 	/**
-	 * One <code>timeSeries.list</code> call per metric (in parallel). A metric that does not exist on all tiers/editions (HTTP 400/404) is skipped.
+	 * One <code>timeSeries.list</code> call per metric (in parallel). A metric descriptor that does not exist (HTTP 404) is remembered and skipped.
 	 * @return metricType -&gt; JSON body
 	 */
 	private Map<String, String> fetchOneCallPerMetric(String token, String projectId, String databaseId, String startTimeIso, String endTimeIso)
 	throws IOException
 	{
-		Map<String, CompletableFuture<HttpResponse<String>>> futures = new LinkedHashMap<>();
+		Map<String, CompletableFuture<GcpHttpClient.Response>> futures = new LinkedHashMap<>();
 		for (String metricType : CLOUDSQL_METRICS)
 		{
+			if (_unsupportedMetrics.contains(metricType))
+				continue;
+
 			String filter = "resource.type = \"cloudsql_database\""
 				+ " AND resource.labels.database_id = \"" + databaseId + "\""
 				+ " AND metric.type = \"" + metricType + "\"";
@@ -300,12 +534,12 @@ public class GcpMonitoringClient
 				+ "?filter=" + encode(filter)
 				+ "&interval.startTime=" + encode(startTimeIso)
 				+ "&interval.endTime=" + encode(endTimeIso)
-				+ "&pageSize=10";
+				+ "&pageSize=20";
 
-			futures.put(metricType, _httpClient.sendAsync(newGet(url, token), HttpResponse.BodyHandlers.ofString()));
+			futures.put(metricType, _httpClient.getAsync(url, token, Duration.ofSeconds(15)));
 		}
 
-		// Wait for all multiplexed HTTP/2 requests
+		// Wait for all parallel requests
 		try
 		{
 			CompletableFuture.allOf(futures.values().toArray(new CompletableFuture[0])).join();
@@ -317,17 +551,18 @@ public class GcpMonitoringClient
 
 		Map<String, String> bodies = new LinkedHashMap<>();
 		String firstError = null;
-		for (Map.Entry<String, CompletableFuture<HttpResponse<String>>> entry : futures.entrySet())
+		for (Map.Entry<String, CompletableFuture<GcpHttpClient.Response>> entry : futures.entrySet())
 		{
 			String metricType = entry.getKey();
-			HttpResponse<String> resp = entry.getValue().join();
+			GcpHttpClient.Response resp = entry.getValue().join();
 			int status = resp.statusCode();
 
 			if (status == 200)
 				bodies.put(metricType, resp.body());
 			else if (status == 404 || status == 400)
 			{
-				// Some metrics (e.g. disk/read_bytes_count or swap_utilization) may not exist on all tiers/editions
+				if (status == 404)
+					_unsupportedMetrics.add(metricType);
 				if (_logger.isDebugEnabled())
 					_logger.debug("Metric '" + metricType + "' returned HTTP " + status + " (ignored).");
 			}
@@ -341,29 +576,10 @@ public class GcpMonitoringClient
 		return bodies;
 	}
 
-	private HttpRequest newGet(String url, String token)
-	{
-		return HttpRequest.newBuilder()
-			.uri(URI.create(url))
-			.timeout(Duration.ofSeconds(15))
-			.header("Authorization", "Bearer " + token)
-			.header("Accept", "application/json")
-			.GET()
-			.build();
-	}
-
-	private HttpResponse<String> send(String url, String token)
+	private GcpHttpClient.Response send(String url, String token)
 	throws IOException
 	{
-		try
-		{
-			return _httpClient.send(newGet(url, token), HttpResponse.BodyHandlers.ofString());
-		}
-		catch (InterruptedException ex)
-		{
-			Thread.currentThread().interrupt();
-			throw new IOException("Interrupted while fetching GCP Cloud Monitoring metrics", ex);
-		}
+		return _httpClient.get(url, token, Duration.ofSeconds(15));
 	}
 
 	/**
@@ -383,6 +599,19 @@ public class GcpMonitoringClient
 				return null;
 
 			Instant latestTime = null;
+
+			// Accumulators for metrics that may return multiple labeled time series
+			double cpuUsageSum        = 0.0; boolean hasCpuUsage    = false;
+			double swapPagesInSum     = 0.0; boolean hasSwapIn      = false;
+			double swapPagesOutSum    = 0.0; boolean hasSwapOut     = false;
+			double diskReadOpsSum     = 0.0; boolean hasReadOps     = false;
+			double diskWriteOpsSum    = 0.0; boolean hasWriteOps    = false;
+			double diskReadBytesSum   = 0.0; boolean hasReadBytes   = false;
+			double diskWriteBytesSum  = 0.0; boolean hasWriteBytes  = false;
+			double netRxBytesSum      = 0.0; boolean hasNetRx       = false;
+			double netTxBytesSum      = 0.0; boolean hasNetTx       = false;
+			long   diskLogBytesSum    = snap.getDiskLogBytes();
+			long   diskOtherBytesSum  = snap.getDiskOtherBytes();
 
 			for (JsonNode ts : timeSeriesArr)
 			{
@@ -429,7 +658,6 @@ public class GcpMonitoringClient
 				switch (metricType)
 				{
 					case "cloudsql.googleapis.com/database/cpu/utilization":
-						// GCP returns 0.0 - 1.0 fraction
 						snap.setCpuUtilizationPct(doubleVal <= 1.5 ? doubleVal * 100.0 : doubleVal);
 						break;
 
@@ -438,45 +666,108 @@ public class GcpMonitoringClient
 						break;
 
 					case "cloudsql.googleapis.com/database/cpu/usage_time":
-						snap.setCpuUsageTimeSecPerS(ratePerSec);
+						cpuUsageSum += ratePerSec;
+						hasCpuUsage  = true;
 						break;
 
 					case "cloudsql.googleapis.com/database/memory/quota":
 						snap.setMemoryQuotaBytes(longVal);
 						break;
 
+					case "cloudsql.googleapis.com/database/memory/usage":
+						snap.setMemoryUsageBytes(longVal);
+						break;
+
 					case "cloudsql.googleapis.com/database/memory/total_usage":
 						snap.setMemoryTotalUsageBytes(longVal);
+						break;
+
+					case "cloudsql.googleapis.com/database/memory/utilization":
+						snap.setMemoryUtilizationPct(doubleVal <= 1.5 ? doubleVal * 100.0 : doubleVal);
 						break;
 
 					case "cloudsql.googleapis.com/database/memory/components":
 					{
 						String comp = metricLabels.path("component").asText("");
-						// Note: memory/components reports percentage of memory quota (0-100) or bytes depending on metric version;
-						// if <= 100 and quota > 0, convert % to bytes, else treat as bytes
-						long bytes = (doubleVal <= 100.0 && snap.getMemoryQuotaBytes() > 0)
-							? Math.round((doubleVal / 100.0) * snap.getMemoryQuotaBytes())
-							: longVal;
-						if ("Usage".equalsIgnoreCase(comp))
-							snap.setMemoryUsageBytes(bytes);
-						else if ("Cache".equalsIgnoreCase(comp))
-							snap.setMemoryCacheBytes(bytes);
-						else if ("Free".equalsIgnoreCase(comp))
-							snap.setMemoryFreeBytes(bytes);
+						// memory/components reports percentage (0-100) of memory quota; defer byte conversion to computeDerivedFields()
+						// so parse order relative to database/memory/quota never matters!
+						if (doubleVal <= 100.0)
+						{
+							if      ("Usage".equalsIgnoreCase(comp)) snap.setMemoryCompUsagePct(doubleVal);
+							else if ("Cache".equalsIgnoreCase(comp)) snap.setMemoryCompCachePct(doubleVal);
+							else if ("Free" .equalsIgnoreCase(comp)) snap.setMemoryCompFreePct(doubleVal);
+						}
+						else
+						{
+							if      ("Usage".equalsIgnoreCase(comp)) snap.setMemoryUsageBytes(longVal);
+							else if ("Cache".equalsIgnoreCase(comp)) snap.setMemoryCacheBytes(longVal);
+							else if ("Free" .equalsIgnoreCase(comp)) snap.setMemoryFreeBytes(longVal);
+						}
 						break;
 					}
 
+					case "cloudsql.googleapis.com/database/swap/bytes_used":
 					case "cloudsql.googleapis.com/database/memory/swap_utilization":
 						snap.setSwapUsedBytes(longVal);
 						break;
 
+					case "cloudsql.googleapis.com/database/swap/pages_swapped_in_count":
+						swapPagesInSum += ratePerSec;
+						hasSwapIn       = true;
+						break;
+
+					case "cloudsql.googleapis.com/database/swap/pages_swapped_out_count":
+						swapPagesOutSum += ratePerSec;
+						hasSwapOut       = true;
+						break;
+
+					case "cloudsql.googleapis.com/database/data_cache/quota":
+						snap.setDataCacheQuotaBytes(longVal);
+						break;
+
+					case "cloudsql.googleapis.com/database/data_cache/bytes_used":
+						snap.setDataCacheBytesUsed(longVal);
+						break;
+
 					case "cloudsql.googleapis.com/database/disk/read_ops_count":
-						snap.setDiskReadOpsPerSec(ratePerSec);
+						diskReadOpsSum += ratePerSec;
+						hasReadOps      = true;
 						break;
 
 					case "cloudsql.googleapis.com/database/disk/write_ops_count":
-						snap.setDiskWriteOpsPerSec(ratePerSec);
+						diskWriteOpsSum += ratePerSec;
+						hasWriteOps      = true;
 						break;
+
+					case "cloudsql.googleapis.com/database/disk/read_bytes_count":
+						diskReadBytesSum += ratePerSec;
+						hasReadBytes      = true;
+						break;
+
+					case "cloudsql.googleapis.com/database/disk/write_bytes_count":
+						diskWriteBytesSum += ratePerSec;
+						hasWriteBytes      = true;
+						break;
+
+					case "cloudsql.googleapis.com/database/disk/provisioning/iops":
+					{
+						String ioType = metricLabels.path("io_type").asText("");
+						if      ("read" .equalsIgnoreCase(ioType)) snap.setDiskReadOpsQuota(longVal);
+						else if ("write".equalsIgnoreCase(ioType)) snap.setDiskWriteOpsQuota(longVal);
+						else                                       snap.setDiskProvisionedIops(longVal);
+						break;
+					}
+
+					case "cloudsql.googleapis.com/database/disk/provisioning/throughput":
+					{
+						// Hyperdisk provisioned throughput is configured in MiB/s (e.g. 140..2400); values >= 1,000,000 are already Bytes/s
+						long bytesPerSec = (longVal > 0L && longVal < 1_000_000L) ? (longVal * 1024L * 1024L) : longVal;
+						String ioType = metricLabels.path("io_type").asText("");
+						if      ("read" .equalsIgnoreCase(ioType)) snap.setDiskReadBytesQuota(bytesPerSec);
+						else if ("write".equalsIgnoreCase(ioType)) snap.setDiskWriteBytesQuota(bytesPerSec);
+						else                                       snap.setDiskProvisionedThroughputBytes(bytesPerSec);
+						break;
+					}
 
 					case "cloudsql.googleapis.com/database/disk/read_ops_quota":
 						snap.setDiskReadOpsQuota(longVal);
@@ -484,14 +775,6 @@ public class GcpMonitoringClient
 
 					case "cloudsql.googleapis.com/database/disk/write_ops_quota":
 						snap.setDiskWriteOpsQuota(longVal);
-						break;
-
-					case "cloudsql.googleapis.com/database/disk/read_bytes_count":
-						snap.setDiskReadBytesPerSec(ratePerSec);
-						break;
-
-					case "cloudsql.googleapis.com/database/disk/write_bytes_count":
-						snap.setDiskWriteBytesPerSec(ratePerSec);
 						break;
 
 					case "cloudsql.googleapis.com/database/disk/read_bytes_quota":
@@ -510,6 +793,10 @@ public class GcpMonitoringClient
 						snap.setDiskBytesUsed(longVal);
 						break;
 
+					case "cloudsql.googleapis.com/database/disk/utilization":
+						snap.setDiskUtilizationPct(doubleVal <= 1.5 ? doubleVal * 100.0 : doubleVal);
+						break;
+
 					case "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type":
 					{
 						String dataType = metricLabels.path("data_type").asText("");
@@ -519,17 +806,21 @@ public class GcpMonitoringClient
 							snap.setDiskBinlogBytes(longVal);
 						else if ("tmp_data".equalsIgnoreCase(dataType) || "tmp".equalsIgnoreCase(dataType))
 							snap.setDiskTmpBytes(longVal);
+						else if ("slow_log".equalsIgnoreCase(dataType) || "general_log".equalsIgnoreCase(dataType) || "log".equalsIgnoreCase(dataType))
+							diskLogBytesSum += longVal;
 						else if ("other".equalsIgnoreCase(dataType))
-							snap.setDiskOtherBytes(longVal);
+							diskOtherBytesSum += longVal;
 						break;
 					}
 
 					case "cloudsql.googleapis.com/database/network/received_bytes_count":
-						snap.setNetRxBytesPerSec(ratePerSec);
+						netRxBytesSum += ratePerSec;
+						hasNetRx       = true;
 						break;
 
 					case "cloudsql.googleapis.com/database/network/sent_bytes_count":
-						snap.setNetTxBytesPerSec(ratePerSec);
+						netTxBytesSum += ratePerSec;
+						hasNetTx       = true;
 						break;
 
 					case "cloudsql.googleapis.com/database/network/connections":
@@ -543,8 +834,36 @@ public class GcpMonitoringClient
 							snap.setInstanceState(strVal);
 						break;
 					}
+
+					case "cloudsql.googleapis.com/database/up":
+						snap.setInstanceUp(extractBooleanValue(valNode));
+						break;
+
+					case "cloudsql.googleapis.com/database/available_for_failover":
+						snap.setAvailableForFailover(Boolean.valueOf(extractBooleanValue(valNode)));
+						break;
+
+					case "cloudsql.googleapis.com/database/replication/replica_lag":
+						snap.setReplicaLagSec(doubleVal);
+						break;
+
+					case "cloudsql.googleapis.com/database/replication/network_lag":
+						snap.setNetworkLagSec(doubleVal);
+						break;
 				}
 			}
+
+			if (hasCpuUsage)   snap.setCpuUsageTimeSecPerS(cpuUsageSum);
+			if (hasSwapIn)     snap.setSwapPagesInPerSec(swapPagesInSum);
+			if (hasSwapOut)    snap.setSwapPagesOutPerSec(swapPagesOutSum);
+			if (hasReadOps)    snap.setDiskReadOpsPerSec(diskReadOpsSum);
+			if (hasWriteOps)   snap.setDiskWriteOpsPerSec(diskWriteOpsSum);
+			if (hasReadBytes)  snap.setDiskReadBytesPerSec(diskReadBytesSum);
+			if (hasWriteBytes) snap.setDiskWriteBytesPerSec(diskWriteBytesSum);
+			if (hasNetRx)      snap.setNetRxBytesPerSec(netRxBytesSum);
+			if (hasNetTx)      snap.setNetTxBytesPerSec(netTxBytesSum);
+			if (diskLogBytesSum   > 0) snap.setDiskLogBytes(diskLogBytesSum);
+			if (diskOtherBytesSum > 0) snap.setDiskOtherBytes(diskOtherBytesSum);
 
 			return latestTime;
 		}
@@ -566,15 +885,7 @@ public class GcpMonitoringClient
 			String url = SQLADMIN_BASE_URL + encode(_config.getProjectId())
 				+ "/instances/" + encode(_config.getInstanceId());
 
-			HttpRequest req = HttpRequest.newBuilder()
-				.uri(URI.create(url))
-				.timeout(Duration.ofSeconds(8))
-				.header("Authorization", "Bearer " + token)
-				.header("Accept", "application/json")
-				.GET()
-				.build();
-
-			HttpResponse<String> resp = _httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+			GcpHttpClient.Response resp = _httpClient.get(url, token, Duration.ofSeconds(8));
 			if (resp.statusCode() == 200)
 			{
 				JsonNode root = MAPPER.readTree(resp.body());
@@ -603,6 +914,8 @@ public class GcpMonitoringClient
 			return valNode.get("doubleValue").asDouble(0.0);
 		if (valNode.has("int64Value"))
 			return Double.parseDouble(valNode.get("int64Value").asText("0"));
+		if (valNode.has("boolValue"))
+			return valNode.get("boolValue").asBoolean(false) ? 1.0 : 0.0;
 		return 0.0;
 	}
 
@@ -614,7 +927,22 @@ public class GcpMonitoringClient
 			return Long.parseLong(valNode.get("int64Value").asText("0"));
 		if (valNode.has("doubleValue"))
 			return Math.round(valNode.get("doubleValue").asDouble(0.0));
+		if (valNode.has("boolValue"))
+			return valNode.get("boolValue").asBoolean(false) ? 1L : 0L;
 		return 0L;
+	}
+
+	private static boolean extractBooleanValue(JsonNode valNode)
+	{
+		if (valNode == null || valNode.isMissingNode())
+			return false;
+		if (valNode.has("boolValue"))
+			return valNode.get("boolValue").asBoolean(false);
+		if (valNode.has("int64Value"))
+			return Long.parseLong(valNode.get("int64Value").asText("0")) > 0L;
+		if (valNode.has("doubleValue"))
+			return valNode.get("doubleValue").asDouble(0.0) > 0.0;
+		return false;
 	}
 
 	private static String encode(String s)

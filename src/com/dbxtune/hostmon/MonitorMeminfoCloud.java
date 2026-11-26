@@ -48,7 +48,7 @@ extends MonitorMeminfoLinux
 	@Override
 	public String getCommand()
 	{
-		return "Cloud API: database/memory/quota, total_usage, components, swap_utilization";
+		return "Cloud API: database/memory/quota, usage, total_usage, components, database/swap/bytes_used, database/data_cache/*";
 	}
 
 	@Override
@@ -90,6 +90,17 @@ extends MonitorMeminfoLinux
 			addMemRow(table, md, "Active",       memActiveKb);
 			addMemRow(table, md, "SwapTotal",    swapUsedKb + swapFreeKb);
 			addMemRow(table, md, "SwapFree",     swapFreeKb);
+			addMemRow(table, md, "SwapUsed",     swapUsedKb);
+
+			if (snap.getDataCacheQuotaBytes() > 0 || snap.getDataCacheBytesUsed() > 0)
+			{
+				long dcTotalKb = snap.getDataCacheQuotaBytes() / 1024L;
+				long dcUsedKb  = snap.getDataCacheBytesUsed()  / 1024L;
+				long dcFreeKb  = Math.max(0L, dcTotalKb - dcUsedKb);
+				addMemRow(table, md, "DataCacheTotal", dcTotalKb);
+				addMemRow(table, md, "DataCacheUsed",  dcUsedKb);
+				addMemRow(table, md, "DataCacheFree",  dcFreeKb);
+			}
 
 			return table;
 		}

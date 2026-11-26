@@ -46,7 +46,7 @@ extends ReportEntryAbstract
 	private static final int SHORT_LIST_SHOW_MAX_ROWS = 30;
 	private boolean             _hasCancelDescription = false; // column 'cancelDescription' does not exist in older recordings
 	private boolean             _hasAlarmAction       = false; // column 'alarmAction' does not exist in older recordings
-	private int[]               _raiseCountByLevel    = new int[2]; // [0] = ISSUE, [1] = FYI, see countByIssueLevel()
+	private int[]               _raiseCountByLevel    = new int[3]; // [0] = ERROR, [1] = WARNING, [2] = FYI, see countByIssueLevel()
 //	private Exception           _problem = null;
 	
 
@@ -150,8 +150,11 @@ extends ReportEntryAbstract
 		if (_shortRstm == null || _shortRstm.getRowCount() == 0)
 			return IssueLevel.NONE;
 
+		if (_raiseCountByLevel[0] > 0) return IssueLevel.ERROR;
+		if (_raiseCountByLevel[1] > 0) return IssueLevel.WARNING;
+
 		// Only CANCEL rows (raised before the period) is also FYI
-		return _raiseCountByLevel[0] > 0 ? IssueLevel.ISSUE : IssueLevel.FYI;
+		return IssueLevel.FYI;
 	}
 
 	@Override
@@ -163,9 +166,14 @@ extends ReportEntryAbstract
 	@Override
 	public java.util.Map<String, String> getKeyFacts()
 	{
-		int issue = _raiseCountByLevel[0];
-		int fyi   = _raiseCountByLevel[1];
-		return java.util.Map.of("Alarms raised", "<b>" + (issue + fyi) + "</b> <span style='color:#5d6878;'>(" + issue + " WARNING/ERROR)</span>");
+		int error   = _raiseCountByLevel[0];
+		int warning = _raiseCountByLevel[1];
+		int fyi     = _raiseCountByLevel[2];
+		String detail = error > 0 && warning > 0 ? error + " ERROR, " + warning + " WARNING"
+		              : error > 0                ? error + " ERROR"
+		              : warning > 0              ? warning + " WARNING"
+		              :                            "0 WARNING/ERROR";
+		return java.util.Map.of("Alarms raised", "<b>" + (error + warning + fyi) + "</b> <span style='color:#5d6878;'>(" + detail + ")</span>");
 	}
 
 	@Override
@@ -178,13 +186,14 @@ extends ReportEntryAbstract
 	/**
 	 * Count alarms per level, from rows with columns: severity, alarmAction, cnt
 	 * <ul>
-	 *   <li>[0] ISSUE: WARNING/ERROR alarms that were sent to the alarm writers (alarmAction ALARM, or NULL/missing in older recordings)</li>
-	 *   <li>[1] FYI:   INFO alarms, or alarms that were only recorded (alarmAction REPORT)</li>
+	 *   <li>[0] ERROR:   ERROR alarms that were sent to the alarm writers (alarmAction ALARM, or NULL/missing in older recordings)</li>
+	 *   <li>[1] WARNING: WARNING (or other non-INFO/non-ERROR) alarms that were sent to the alarm writers (alarmAction ALARM, or NULL/missing)</li>
+	 *   <li>[2] FYI:     INFO alarms, or alarms that were only recorded (alarmAction REPORT)</li>
 	 * </ul>
 	 */
 	static int[] countByIssueLevel(ResultSetTableModel rstm)
 	{
-		int[] count = new int[2];
+		int[] count = new int[3];
 		if (rstm == null)
 			return count;
 
@@ -195,22 +204,32 @@ extends ReportEntryAbstract
 			int    cnt      = rstm.getValueAsInteger(r, "cnt",         false, 0);
 
 			boolean isFyi = "INFO".equalsIgnoreCase(severity) || "REPORT".equalsIgnoreCase(action);
-			count[isFyi ? 1 : 0] += cnt;
+			if (isFyi)
+				count[2] += cnt;
+			else if ("ERROR".equalsIgnoreCase(severity))
+				count[0] += cnt;
+			else
+				count[1] += cnt;
 		}
 		return count;
 	}
 
-	/** eg: "2 alarm(s) raised (WARNING/ERROR), 5 FYI alarm(s) (INFO or action REPORT)" */
+	/** eg: "1 ERROR + 2 WARNING alarm(s) raised, 5 FYI alarm(s) (INFO, or action REPORT)" */
 	static String issueReason(int[] countByLevel, String verb, int rowCount)
 	{
-		if (countByLevel[0] == 0 && countByLevel[1] == 0)
+		if (countByLevel[0] == 0 && countByLevel[1] == 0 && countByLevel[2] == 0)
 			return rowCount + " alarm cancel(s), of alarms raised before the report period";
 
 		String reason = "";
-		if (countByLevel[0] > 0)
-			reason += countByLevel[0] + " alarm(s) " + verb + " (WARNING/ERROR)";
-		if (countByLevel[1] > 0)
-			reason += (reason.isEmpty() ? "" : ", ") + countByLevel[1] + " FYI alarm(s) (INFO, or action REPORT)";
+		if (countByLevel[0] > 0 && countByLevel[1] > 0)
+			reason += countByLevel[0] + " ERROR + " + countByLevel[1] + " WARNING alarm(s) " + verb;
+		else if (countByLevel[0] > 0)
+			reason += countByLevel[0] + " ERROR alarm(s) " + verb;
+		else if (countByLevel[1] > 0)
+			reason += countByLevel[1] + " WARNING alarm(s) " + verb;
+
+		if (countByLevel[2] > 0)
+			reason += (reason.isEmpty() ? "" : ", ") + countByLevel[2] + " FYI alarm(s) (INFO, or action REPORT)";
 		return reason;
 	}
 
@@ -237,7 +256,7 @@ extends ReportEntryAbstract
 		getAlarmsHistoryShort(conn);
 		getAlarmsHistoryFull(conn);
 
-		// Raised alarms per severity and action: decides the Issue Level (NTR / FYI / ISSUE)
+		// Raised alarms per severity and action: decides the Issue Level (NTR / FYI / WARNING / ERROR)
 		String sql = "select [severity], " + (_hasAlarmAction ? "[alarmAction]" : "cast(null as varchar(10))") + " as [alarmAction], count(*) as [cnt] \n" +
 		             "from " + PersistWriterBase.getTableName(conn, schemaName, PersistWriterBase.ALARM_HISTORY, null, true) + " \n" +
 		             "where [action] = 'RAISE' \n" +

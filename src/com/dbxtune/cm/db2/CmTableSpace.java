@@ -237,6 +237,13 @@ extends CountersModel
 	}
 
 	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"TBSP_ID", "TBSP_NAME");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		// NOTE: TBSP_MAX_SIZE is in bytes (-1 = no limit), TBSP_INCREASE_SIZE in bytes (-1 = AUTOMATIC), TBSP_INCREASE_SIZE_PERCENT in percent (-1 = not used)

@@ -137,6 +137,14 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"datid", "datname",
+			"relid", "relation_name");
+	}
+
 // View "pg_catalog.pg_stat_progress_copy"
 // Column            |  Type   | Collation | Nullable | Default 
 // ------------------+---------+-----------+----------+---------

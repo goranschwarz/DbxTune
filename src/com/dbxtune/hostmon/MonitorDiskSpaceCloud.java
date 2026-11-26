@@ -24,6 +24,7 @@ import java.util.Locale;
 
 import com.dbxtune.cloud.CloudMetricsSnapshot;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 
 /**
  * Cloud implementation of {@link MonitorDiskSpace} (populates <code>CmOsDiskSpace</code> from {@link CloudMetricsSnapshot}).
@@ -50,7 +51,7 @@ extends MonitorDiskSpaceAllOs
 	@Override
 	public String getCommand()
 	{
-		return "Cloud API: database/disk/quota, bytes_used, bytes_used_by_data_type";
+		return "Cloud API: database/disk/quota, bytes_used, utilization, bytes_used_by_data_type";
 	}
 
 	@Override
@@ -82,16 +83,20 @@ extends MonitorDiskSpaceAllOs
 			double usedPct = sizeKb > 0 ? Math.min(100.0, (usedKb * 100.0) / sizeKb) : 0.0;
 
 			StringBuilder fsLabel = new StringBuilder("cloudsql-disk");
-			if (snap.getDiskDataBytes() > 0 || snap.getDiskBinlogBytes() > 0 || snap.getDiskTmpBytes() > 0)
+			if (snap.getDiskDataBytes() > 0 || snap.getDiskBinlogBytes() > 0 || snap.getDiskTmpBytes() > 0 || snap.getDiskLogBytes() > 0)
 			{
 				fsLabel.append(" [data=").append(formatBytes(snap.getDiskDataBytes()));
 				fsLabel.append(", wal=").append(formatBytes(snap.getDiskBinlogBytes()));
 				if (snap.getDiskTmpBytes() > 0)
 					fsLabel.append(", tmp=").append(formatBytes(snap.getDiskTmpBytes()));
+				if (snap.getDiskLogBytes() > 0)
+					fsLabel.append(", logs=").append(formatBytes(snap.getDiskLogBytes()));
 				if (snap.getDiskOtherBytes() > 0)
 					fsLabel.append(", other=").append(formatBytes(snap.getDiskOtherBytes()));
 				fsLabel.append("]");
 			}
+
+			String mountPoint = resolveDataMountPoint(snap.getDatabaseVersion());
 
 			String[] vals = new String[] {
 				"cloudsql-disk",
@@ -99,11 +104,11 @@ extends MonitorDiskSpaceAllOs
 				Long.toString(usedKb),
 				Long.toString(availKb),
 				String.format(Locale.US, "%.2f", usedPct),
-				"/var/lib/postgresql/data"
+				mountPoint
 			};
 
 			OsTableRow row = new OsTableRow(md, vals);
-			row.setValue(1, fsLabel.toString()); // Set Filesystem with full data/wal/tmp breakdown
+			row.setValue(1, fsLabel.toString()); // Set Filesystem with full data/wal/tmp/logs breakdown
 			table.addRow(row);
 
 			return table;
@@ -113,6 +118,19 @@ extends MonitorDiskSpaceAllOs
 			addException(ex);
 			return null;
 		}
+	}
+
+	private static String resolveDataMountPoint(String dbVersion)
+	{
+		if (StringUtil.hasValue(dbVersion))
+		{
+			String upper = dbVersion.toUpperCase(Locale.US);
+			if (upper.startsWith("MYSQL"))
+				return "/var/lib/mysql";
+			if (upper.startsWith("SQLSERVER"))
+				return "/var/opt/mssql/data";
+		}
+		return "/var/lib/postgresql/data";
 	}
 
 	private static String formatBytes(long bytes)

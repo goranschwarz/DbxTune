@@ -93,6 +93,16 @@ extends HostMonitorConnectionCloud
 			+ "' (vCPUs=" + _lastSnapshot.getCpuReservedCores()
 			+ ", memoryQuotaGB=" + String.format("%.1f", _lastSnapshot.getMemoryQuotaBytes() / (1024.0 * 1024.0 * 1024.0))
 			+ ", region=" + _lastSnapshot.getRegion() + ").");
+
+		try
+		{
+			String logMsg = _loggingClient.testConnection();
+			_logger.info(logMsg);
+		}
+		catch (Exception logEx)
+		{
+			_logger.warn("GCP Cloud Monitoring connected OK, but Cloud Logging (CmErrorLog) check failed: " + logEx.getMessage());
+		}
 	}
 
 	@Override

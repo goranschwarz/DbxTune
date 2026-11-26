@@ -20,6 +20,8 @@
  ******************************************************************************/
 package com.dbxtune.hostmon;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Locale;
 
 import com.dbxtune.cloud.CloudMetricsSnapshot;
@@ -50,7 +52,7 @@ extends MonitorIo
 	@Override
 	public String getCommand()
 	{
-		return "Cloud API: database/disk/read_ops_count, write_ops_count, read_bytes_count, write_bytes_count";
+		return "Cloud API: database/disk/read_ops_count, write_ops_count, read_bytes_count, write_bytes_count, provisioning/iops, provisioning/throughput";
 	}
 
 	@Override
@@ -61,25 +63,28 @@ extends MonitorIo
 
 		md.addStrColumn ("device",            1,  1, false, 30,    "Disk device name (cloudsql-disk)");
 		md.addIntColumn ("samples",           2,  0, true,         "Number of 'sub' sample entries for this device");
-		md.addDecColumn ("rrqmPerSec",        3,  2, true, 10, 2,  "Read requests merged per second (0.0 on Cloud)");
-		md.addDecColumn ("wrqmPerSec",        4,  3, true, 10, 2,  "Write requests merged per second (0.0 on Cloud)");
-		md.addDecColumn ("readsPerSec",       5,  4, true, 10, 2,  "Read IOPS (operations per second)");
-		md.addDecColumn ("writesPerSec",      6,  5, true, 10, 2,  "Write IOPS (operations per second)");
-		md.addDecColumn ("kbReadPerSec",      7,  6, true, 10, 2,  "Kilobytes read from disk per second");
-		md.addDecColumn ("kbWritePerSec",     8,  7, true, 10, 2,  "Kilobytes written to disk per second");
-		md.addStatColumn("avgReadKbPerIo",    9,  0, true, 10, 1,  "Average Read KB Per IO (kbReadPerSec / readsPerSec)");
-		md.addStatColumn("avgWriteKbPerIo",  10,  0, true, 10, 1,  "Average Write KB Per IO (kbWritePerSec / writesPerSec)");
-		md.addDecColumn ("avgrq_sz",         11,  8, true, 10, 2,  "Average size (in 512-byte sectors) of I/O requests");
-		md.addDecColumn ("avgqu_sz",         12,  9, true, 10, 2,  "Average queue length (not exposed by Cloud SQL)");
-		md.addDecColumn ("await",            13, 10, true, 10, 2,  "Average wait time in ms (not exposed by Cloud SQL)");
-		md.addDecColumn ("r_await",          14, 11, true, 10, 2,  "Average read wait time in ms (not exposed by Cloud SQL)");
-		md.addDecColumn ("w_await",          15, 12, true, 10, 2,  "Average write wait time in ms (not exposed by Cloud SQL)");
-		md.addDecColumn ("svctm",            16, 13, true, 10, 2,  "Average service time in ms (not exposed by Cloud SQL)");
-		md.addDecColumn ("utilPct",          17, 14, true,  5, 2,  "Disk Quota Utilization % (max of Read/Write IOPS and Throughput vs Cloud Quota)");
-		md.addStrColumn ("deviceDescription",18,  0, true, 255,    "Cloud Disk Quota details (IOPS and Throughput limits)");
+		md.addDecColumn ("totalIoPerSec",     3,  0, true, 10, 2,  "Total number of I/Os per second (readsPerSec + writesPerSec)");
+		md.addDecColumn ("readPct",           4,  0, true, 10, 1,  "Percent of Reads from total I/Os (readsPerSec / totalIoPerSec * 100)");
+		md.addDecColumn ("writePct",          5,  0, true, 10, 1,  "Percent of Writes from total I/Os (writesPerSec / totalIoPerSec * 100)");
+		md.addDecColumn ("rrqmPerSec",        6,  2, true, 10, 2,  "Read requests merged per second (0.0 on Cloud)");
+		md.addDecColumn ("wrqmPerSec",        7,  3, true, 10, 2,  "Write requests merged per second (0.0 on Cloud)");
+		md.addDecColumn ("readsPerSec",       8,  4, true, 10, 2,  "Read IOPS (operations per second, from database/disk/read_ops_count)");
+		md.addDecColumn ("writesPerSec",      9,  5, true, 10, 2,  "Write IOPS (operations per second, from database/disk/write_ops_count)");
+		md.addDecColumn ("kbReadPerSec",     10,  6, true, 10, 2,  "Kilobytes read from disk per second (from database/disk/read_bytes_count)");
+		md.addDecColumn ("kbWritePerSec",    11,  7, true, 10, 2,  "Kilobytes written to disk per second (from database/disk/write_bytes_count)");
+		md.addDecColumn ("avgReadKbPerIo",   12,  0, true, 10, 1,  "Average Read KB Per IO (kbReadPerSec / readsPerSec)");
+		md.addDecColumn ("avgWriteKbPerIo",  13,  0, true, 10, 1,  "Average Write KB Per IO (kbWritePerSec / writesPerSec)");
+		md.addDecColumn ("avgrq-sz",         14,  8, true, 10, 2,  "Average size (in 512-byte sectors) of I/O requests");
+		md.addDecColumn ("avgqu-sz",         15,  9, true, 10, 2,  "Average queue length (0.0 - not exposed by Cloud SQL)");
+		md.addDecColumn ("await",            16, 10, true, 10, 2,  "Average wait time in ms (0.0 - not exposed by Cloud SQL; see CmPgIo / CmPgDatabase)");
+		md.addDecColumn ("r_await",          17, 11, true, 10, 2,  "Average read wait time in ms (0.0 - not exposed by Cloud SQL; see CmPgIo / CmPgDatabase)");
+		md.addDecColumn ("w_await",          18, 12, true, 10, 2,  "Average write wait time in ms (0.0 - not exposed by Cloud SQL; see CmPgIo / CmPgDatabase)");
+		md.addDecColumn ("svctm",            19, 13, true, 10, 2,  "Average service time in ms (0.0 - not exposed by Cloud SQL)");
+		md.addDecColumn ("utilPct",          20, 14, true,  5, 2,  "Disk Quota Utilization % (max of IOPS and Throughput vs provisioned Cloud Quota)");
+		md.addStrColumn ("deviceDescription",21,  0, true, 255,    "Cloud Disk Quota details (Provisioned IOPS, Throughput, and Data Cache)");
 
 		md.setStatusCol("samples", HostMonitorMetaData.STATUS_COL_SUB_SAMPLE);
-		md.setPercentCol("utilPct");
+		md.setPercentCol("readPct", "writePct", "utilPct");
 		md.setPkCol("device");
 		md.setOsCommandStreaming(false);
 
@@ -103,26 +108,50 @@ extends MonitorIo
 			HostMonitorMetaData md = getMetaData();
 			OsTable table = new OsTable(md);
 
-			double rOps  = snap.getDiskReadOpsPerSec();
-			double wOps  = snap.getDiskWriteOpsPerSec();
-			double rKb   = snap.getDiskReadBytesPerSec()  / 1024.0;
-			double wKb   = snap.getDiskWriteBytesPerSec() / 1024.0;
+			double rOps   = snap.getDiskReadOpsPerSec();
+			double wOps   = snap.getDiskWriteOpsPerSec();
+			double rBytes = snap.getDiskReadBytesPerSec();
+			double wBytes = snap.getDiskWriteBytesPerSec();
+			double rKb    = rBytes / 1024.0;
+			double wKb    = wBytes / 1024.0;
 
-			double totOps = rOps + wOps;
-			double totKb  = rKb  + wKb;
-			// avgrq_sz is in 512-byte sectors (1 KB = 2 sectors)
+			double totOps   = rOps + wOps;
+			double totBytes = rBytes + wBytes;
+			double totKb    = rKb + wKb;
+
+			double readPct    = totOps > 0.0 ? (rOps / totOps) * 100.0 : 0.0;
+			double writePct   = totOps > 0.0 ? (wOps / totOps) * 100.0 : 0.0;
+			double avgReadKb  = rOps   > 0.0 ? (rKb  / rOps)           : 0.0;
+			double avgWriteKb = wOps   > 0.0 ? (wKb  / wOps)           : 0.0;
+
+			// avgrq-sz is in 512-byte sectors (1 KB = 2 sectors)
 			double avgrqSz = totOps > 0.0 ? (totKb * 2.0) / totOps : 0.0;
 
-			// Calculate utilPct as highest utilization against provisioned Cloud SQL IOPS/Throughput quotas
+			// Calculate utilPct as highest utilization against provisioned Cloud SQL IOPS / Throughput quotas
 			double quotaUtilPct = 0.0;
-			if (snap.getDiskReadOpsQuota() > 0)
-				quotaUtilPct = Math.max(quotaUtilPct, (rOps / snap.getDiskReadOpsQuota()) * 100.0);
-			if (snap.getDiskWriteOpsQuota() > 0)
-				quotaUtilPct = Math.max(quotaUtilPct, (wOps / snap.getDiskWriteOpsQuota()) * 100.0);
-			if (snap.getDiskReadBytesQuota() > 0)
-				quotaUtilPct = Math.max(quotaUtilPct, (snap.getDiskReadBytesPerSec() / snap.getDiskReadBytesQuota()) * 100.0);
-			if (snap.getDiskWriteBytesQuota() > 0)
-				quotaUtilPct = Math.max(quotaUtilPct, (snap.getDiskWriteBytesPerSec() / snap.getDiskWriteBytesQuota()) * 100.0);
+			if (snap.getDiskProvisionedIops() > 0)
+			{
+				quotaUtilPct = Math.max(quotaUtilPct, (totOps / snap.getDiskProvisionedIops()) * 100.0);
+			}
+			else
+			{
+				if (snap.getDiskReadOpsQuota() > 0)
+					quotaUtilPct = Math.max(quotaUtilPct, (rOps / snap.getDiskReadOpsQuota()) * 100.0);
+				if (snap.getDiskWriteOpsQuota() > 0)
+					quotaUtilPct = Math.max(quotaUtilPct, (wOps / snap.getDiskWriteOpsQuota()) * 100.0);
+			}
+
+			if (snap.getDiskProvisionedThroughputBytes() > 0)
+			{
+				quotaUtilPct = Math.max(quotaUtilPct, (totBytes / snap.getDiskProvisionedThroughputBytes()) * 100.0);
+			}
+			else
+			{
+				if (snap.getDiskReadBytesQuota() > 0)
+					quotaUtilPct = Math.max(quotaUtilPct, (rBytes / snap.getDiskReadBytesQuota()) * 100.0);
+				if (snap.getDiskWriteBytesQuota() > 0)
+					quotaUtilPct = Math.max(quotaUtilPct, (wBytes / snap.getDiskWriteBytesQuota()) * 100.0);
+			}
 			quotaUtilPct = Math.min(100.0, quotaUtilPct);
 
 			String[] vals = new String[] {
@@ -143,10 +172,28 @@ extends MonitorIo
 			};
 
 			OsTableRow row = new OsTableRow(md, vals);
-			row.setValue(2, Integer.valueOf(1)); // samples = 1
+			row.setValue( 2, Integer.valueOf(1)); // samples = 1
+			row.setValue( 3, BigDecimal.valueOf(totOps)   .setScale(2, RoundingMode.HALF_EVEN));
+			row.setValue( 4, BigDecimal.valueOf(readPct)  .setScale(1, RoundingMode.HALF_EVEN));
+			row.setValue( 5, BigDecimal.valueOf(writePct) .setScale(1, RoundingMode.HALF_EVEN));
+			row.setValue(12, BigDecimal.valueOf(avgReadKb).setScale(1, RoundingMode.HALF_EVEN));
+			row.setValue(13, BigDecimal.valueOf(avgWriteKb).setScale(1, RoundingMode.HALF_EVEN));
 
 			StringBuilder desc = new StringBuilder("Cloud SQL Disk");
-			if (snap.getDiskReadOpsQuota() > 0 || snap.getDiskWriteOpsQuota() > 0)
+			if (snap.getDiskProvisionedIops() > 0 || snap.getDiskProvisionedThroughputBytes() > 0)
+			{
+				desc.append(" [Provisioned=");
+				if (snap.getDiskProvisionedIops() > 0)
+					desc.append(snap.getDiskProvisionedIops()).append(" IOPS");
+				if (snap.getDiskProvisionedThroughputBytes() > 0)
+				{
+					if (snap.getDiskProvisionedIops() > 0)
+						desc.append(", ");
+					desc.append(String.format(Locale.US, "%.0f MB/s", snap.getDiskProvisionedThroughputBytes() / (1024.0 * 1024.0)));
+				}
+				desc.append("]");
+			}
+			else if (snap.getDiskReadOpsQuota() > 0 || snap.getDiskWriteOpsQuota() > 0)
 			{
 				desc.append(" [ReadQuota=").append(snap.getDiskReadOpsQuota()).append(" IOPS");
 				if (snap.getDiskReadBytesQuota() > 0)
@@ -156,7 +203,13 @@ extends MonitorIo
 					desc.append(" / ").append(String.format(Locale.US, "%.0f MB/s", snap.getDiskWriteBytesQuota() / (1024.0 * 1024.0)));
 				desc.append("]");
 			}
-			row.setValue(18, desc.toString());
+			if (snap.getDataCacheQuotaBytes() > 0)
+			{
+				desc.append(String.format(Locale.US, " [DataCache=%.1f/%.1f GB]",
+						snap.getDataCacheBytesUsed()  / (1024.0 * 1024.0 * 1024.0),
+						snap.getDataCacheQuotaBytes() / (1024.0 * 1024.0 * 1024.0)));
+			}
+			row.setValue(21, desc.toString());
 
 			table.addRow(row);
 			return table;

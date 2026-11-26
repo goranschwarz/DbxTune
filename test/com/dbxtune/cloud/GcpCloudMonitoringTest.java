@@ -39,6 +39,8 @@ import com.dbxtune.hostmon.MonitorNwInfo;
 import com.dbxtune.hostmon.MonitorNwInfoCloud;
 import com.dbxtune.hostmon.MonitorUpTime;
 import com.dbxtune.hostmon.MonitorUpTimeCloud;
+import com.dbxtune.hostmon.MonitorVmstat;
+import com.dbxtune.hostmon.MonitorVmstatCloud;
 import com.dbxtune.hostmon.OsTable;
 import com.dbxtune.utils.Configuration;
 
@@ -211,18 +213,26 @@ public class GcpCloudMonitoringTest
 	public void testCloudHostMonitorsPopulateOsTables() throws Exception
 	{
 		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "test-proj", "europe-north1", "test-inst", "");
+		cfg.setCacheTtlSec(1);
 
+		long baseFetchMs = 1_700_000_000_000L;
 		final CloudMetricsSnapshot snapshot = new CloudMetricsSnapshot();
+		snapshot.setFetchTimeMs(baseFetchMs);
 		snapshot.setMetricTimestamp(Timestamp.from(Instant.now()));
 		snapshot.setInstanceState("RUNNABLE");
 		snapshot.setUptimeSeconds(86400L * 5 + 3660L); // 5 days, 1 hour, 1 minute
 		snapshot.setCpuReservedCores(4);
 		snapshot.setCpuUtilizationPct(35.0);
+		snapshot.setCpuUsageTimeSecPerS(1.4);
 
 		snapshot.setMemoryQuotaBytes(16L * 1024 * 1024 * 1024); // 16 GB
 		snapshot.setMemoryUsageBytes(10L * 1024 * 1024 * 1024); // 10 GB
 		snapshot.setMemoryCacheBytes(2L * 1024 * 1024 * 1024);  // 2 GB
-		snapshot.setSwapUsedBytes(0L);
+		snapshot.setSwapUsedBytes(512L * 1024 * 1024);          // 512 MB swap used
+		snapshot.setSwapPagesInPerSec(5.0);                     // 5 pages/s = 20 KB/s
+		snapshot.setSwapPagesOutPerSec(2.5);                    // 2.5 pages/s = 10 KB/s
+		snapshot.setDataCacheQuotaBytes(100L * 1024 * 1024 * 1024); // 100 GB Enterprise Plus Data Cache
+		snapshot.setDataCacheBytesUsed(80L * 1024 * 1024 * 1024);   // 80 GB used
 
 		snapshot.setDiskQuotaBytes(100L * 1024 * 1024 * 1024); // 100 GB
 		snapshot.setDiskBytesUsed(40L * 1024 * 1024 * 1024);   // 40 GB
@@ -230,13 +240,16 @@ public class GcpCloudMonitoringTest
 		snapshot.setDiskWriteOpsPerSec(80.0);
 		snapshot.setDiskReadBytesPerSec(120.0 * 16384.0);
 		snapshot.setDiskWriteBytesPerSec(80.0 * 16384.0);
-		snapshot.setDiskReadOpsQuota(3000L);
-		snapshot.setDiskWriteOpsQuota(3000L);
+		snapshot.setDiskProvisionedIops(4000L);
+		snapshot.setDiskProvisionedThroughputBytes(200L * 1024 * 1024); // 200 MB/s
 
 		snapshot.setNetRxBytesTotal(1024L * 500); // 500 KB
 		snapshot.setNetTxBytesTotal(1024L * 300); // 300 KB
 		snapshot.setActiveConnections(42);
 		snapshot.computeDerivedFields();
+
+		// Ensure no bogus 'other' disk breakdown is synthesized when bytes_used_by_data_type was not returned
+		assertEquals(0L, snapshot.getDiskOtherBytes());
 
 		HostMonitorConnectionCloud mockConn = new HostMonitorConnectionCloud(cfg)
 		{
@@ -268,7 +281,7 @@ public class GcpCloudMonitoringTest
 		assertTrue(mockConn.isConnected());
 		assertEquals("Cloud-GCP", mockConn.getOsName());
 
-		// 1. MonitorMpstatCloud
+		// 1. MonitorMpstatCloud (includes reservedCores and cpuUsageSecPerS)
 		MonitorMpstatCloud mpstat = new MonitorMpstatCloud();
 		mpstat.setConnectedToVendor(MonitorMpstat.OsVendor.Cloud);
 		mpstat.setConnection(mockConn);
@@ -280,8 +293,25 @@ public class GcpCloudMonitoringTest
 		assertEquals("all", mpTable.getValueAt(0, 2));
 		assertEquals(35.0, ((Number) mpTable.getValueAt(0, 4)).doubleValue(), 0.01);
 		assertEquals(65.0, ((Number) mpTable.getValueAt(0, 12)).doubleValue(), 0.01);
+		assertEquals(4,    ((Number) mpTable.getValueAt(0, mpTable.findColumn("reservedCores"))).intValue());
+		assertEquals(1.4,  ((Number) mpTable.getValueAt(0, mpTable.findColumn("cpuUsageSecPerS"))).doubleValue(), 0.001);
 
-		// 2. MonitorIoCloud
+		// 2. MonitorVmstatCloud (swap_si/swap_so, memory_swpd, io_bi/io_bo, cpu_us/cpu_id)
+		MonitorVmstatCloud vmstat = new MonitorVmstatCloud();
+		vmstat.setConnectedToVendor(MonitorVmstat.OsVendor.Cloud);
+		vmstat.setConnection(mockConn);
+		vmstat.setMetaData(vmstat.createMetaData());
+		assertFalse(vmstat.isOsCommandStreaming());
+		OsTable vmTable = vmstat.executeAndParse();
+		assertNotNull(vmTable);
+		assertEquals(1, vmTable.getRowCount());
+		assertEquals(512 * 1024, ((Number) vmTable.getValueAt(0, vmTable.findColumn("memory_swpd"))).intValue());
+		assertEquals(20,         ((Number) vmTable.getValueAt(0, vmTable.findColumn("swap_si"))).intValue());
+		assertEquals(10,         ((Number) vmTable.getValueAt(0, vmTable.findColumn("swap_so"))).intValue());
+		assertEquals(35,         ((Number) vmTable.getValueAt(0, vmTable.findColumn("cpu_us"))).intValue());
+		assertEquals(65,         ((Number) vmTable.getValueAt(0, vmTable.findColumn("cpu_id"))).intValue());
+
+		// 3. MonitorIoCloud (21-col Linux-compatible layout with avgrq-sz, avgqu-sz, totalIoPerSec, readPct, writePct, provisioned utilPct)
 		MonitorIoCloud iostat = new MonitorIoCloud();
 		iostat.setConnectedToVendor(MonitorIo.OsVendor.Cloud);
 		iostat.setConnection(mockConn);
@@ -291,20 +321,34 @@ public class GcpCloudMonitoringTest
 		assertNotNull(ioTable);
 		assertEquals(1, ioTable.getRowCount());
 		assertEquals("cloudsql-disk", ioTable.getValueAt(0, 0));
-		assertEquals(120.0, ((Number) ioTable.getValueAt(0, 4)).doubleValue(), 0.01); // readsPerSec
-		assertEquals(80.0, ((Number) ioTable.getValueAt(0, 5)).doubleValue(), 0.01);  // writesPerSec
+		assertTrue(ioTable.findColumn("avgrq-sz") >= 0);
+		assertTrue(ioTable.findColumn("avgqu-sz") >= 0);
+		assertEquals(200.0, ((Number) ioTable.getValueAt(0, ioTable.findColumn("totalIoPerSec"))).doubleValue(), 0.01);
+		assertEquals(60.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("readPct"))).doubleValue(), 0.01);
+		assertEquals(40.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("writePct"))).doubleValue(), 0.01);
+		assertEquals(120.0, ((Number) ioTable.getValueAt(0, ioTable.findColumn("readsPerSec"))).doubleValue(), 0.01);
+		assertEquals(80.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("writesPerSec"))).doubleValue(), 0.01);
+		assertEquals(16.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("avgReadKbPerIo"))).doubleValue(), 0.01);
+		assertEquals(16.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("avgWriteKbPerIo"))).doubleValue(), 0.01);
+		assertEquals(5.0,   ((Number) ioTable.getValueAt(0, ioTable.findColumn("utilPct"))).doubleValue(), 0.01); // 200 / 4000 IOPS = 5.0%
+		String ioDesc = String.valueOf(ioTable.getValueAt(0, ioTable.findColumn("deviceDescription")));
+		assertTrue(ioDesc.contains("Provisioned=4000 IOPS, 200 MB/s"));
+		assertTrue(ioDesc.contains("DataCache=80.0/100.0 GB"));
 
-		// 3. MonitorMeminfoCloud
+		// 4. MonitorMeminfoCloud (includes SwapUsed and Enterprise Plus DataCache*)
 		MonitorMeminfoCloud meminfo = new MonitorMeminfoCloud();
 		meminfo.setConnectedToVendor(MonitorMeminfo.OsVendor.Cloud);
 		meminfo.setConnection(mockConn);
 		meminfo.setMetaData(meminfo.createMetaData());
 		OsTable memTable = meminfo.executeAndParse();
 		assertNotNull(memTable);
-		assertTrue(memTable.getRowCount() >= 5);
+		assertEquals(12, memTable.getRowCount());
 		assertEquals("MemTotal", memTable.getValueAt(0, 0));
+		assertNotNull(memTable.getRowByPk("SwapUsed"));
+		assertNotNull(memTable.getRowByPk("DataCacheTotal"));
+		assertNotNull(memTable.getRowByPk("DataCacheUsed"));
 
-		// 4. MonitorDiskSpaceCloud
+		// 5. MonitorDiskSpaceCloud
 		MonitorDiskSpaceCloud diskSpace = new MonitorDiskSpaceCloud();
 		diskSpace.setConnectedToVendor(MonitorDiskSpace.OsVendor.Cloud);
 		diskSpace.setConnection(mockConn);
@@ -315,7 +359,7 @@ public class GcpCloudMonitoringTest
 		assertEquals("cloudsql-disk", dfTable.getValueAt(0, 0));
 		assertEquals("/var/lib/postgresql/data", dfTable.getValueAt(0, 8));
 
-		// 5. MonitorNwInfoCloud
+		// 6. MonitorNwInfoCloud
 		MonitorNwInfoCloud nwInfo = new MonitorNwInfoCloud();
 		nwInfo.setConnectedToVendor(MonitorNwInfo.OsVendor.Cloud);
 		nwInfo.setConnection(mockConn);
@@ -325,18 +369,31 @@ public class GcpCloudMonitoringTest
 		assertEquals(1, nwTable.getRowCount());
 		assertEquals("cloudsql-nic0", nwTable.getValueAt(0, 0));
 
-		// 6. MonitorUpTimeCloud
+		// 7. MonitorUpTimeCloud (verify 1m, 5m, and 15m damped load averages diverge properly on load jump)
 		MonitorUpTimeCloud upTime = new MonitorUpTimeCloud();
 		upTime.setConnectedToVendor(MonitorUpTime.OsVendor.Cloud);
 		upTime.setConnection(mockConn);
 		upTime.setMetaData(upTime.createMetaData());
-		OsTable upTable = upTime.executeAndParse();
-		assertNotNull(upTable);
-		assertEquals(1, upTable.getRowCount());
-		assertEquals(5, ((Number) upTable.getValueAt(0, 1)).intValue()); // 5 days
+		OsTable upTable1 = upTime.executeAndParse();
+		assertNotNull(upTable1);
+		assertEquals(1, upTable1.getRowCount());
+		assertEquals(5, ((Number) upTable1.getValueAt(0, 1)).intValue()); // 5 days
+		assertEquals(1.40, ((Number) upTable1.getValueAt(0, upTable1.findColumn("loadAverage_1Min"))).doubleValue(), 0.01);
+		assertEquals(1.40, ((Number) upTable1.getValueAt(0, upTable1.findColumn("loadAverage_5Min"))).doubleValue(), 0.01);
+		assertEquals(1.40, ((Number) upTable1.getValueAt(0, upTable1.findColumn("loadAverage_15Min"))).doubleValue(), 0.01);
 
-		// Verify offline metadata creation works for all 6 monitors
+		// Advance snapshot by 60s and jump active CPU cores from 1.4 -> 3.8
+		snapshot.setFetchTimeMs(baseFetchMs + 60_000L);
+		snapshot.setCpuUsageTimeSecPerS(3.8);
+		OsTable upTable2 = upTime.executeAndParse();
+		double l1  = ((Number) upTable2.getValueAt(0, upTable2.findColumn("loadAverage_1Min"))).doubleValue();
+		double l5  = ((Number) upTable2.getValueAt(0, upTable2.findColumn("loadAverage_5Min"))).doubleValue();
+		double l15 = ((Number) upTable2.getValueAt(0, upTable2.findColumn("loadAverage_15Min"))).doubleValue();
+		assertTrue(l1 > l5 && l5 > l15 && l15 > 1.40);
+
+		// Verify offline metadata creation works for all 7 monitors
 		assertNotNull(MonitorMpstat.createOfflineMetaData());
+		assertNotNull(MonitorVmstat.createOfflineMetaData());
 		assertNotNull(MonitorIo.createOfflineMetaData());
 		assertNotNull(MonitorMeminfo.createOfflineMetaData());
 		assertNotNull(MonitorDiskSpace.createOfflineMetaData());
@@ -533,10 +590,18 @@ public class GcpCloudMonitoringTest
 	public static void main(String[] args) throws Exception
 	{
 		GcpCloudMonitoringTest test = new GcpCloudMonitoringTest();
+		test.testGcpHttpClientIpv6UnreachableFallbackToIpv4();
+		System.out.println("PASS: testGcpHttpClientIpv6UnreachableFallbackToIpv4");
+		test.testGcpLoggingRetrySurvivesNetworkBlipDuringSinkDiscovery();
+		System.out.println("PASS: testGcpLoggingRetrySurvivesNetworkBlipDuringSinkDiscovery");
 		test.testGcpIamAuthFlagScope();
 		System.out.println("PASS: testGcpIamAuthFlagScope");
+		test.testGcpConnectivityGenericSqlExecution();
+		System.out.println("PASS: testGcpConnectivityGenericSqlExecution");
 		test.testGcpLoggingLateArrivalAndOverlap();
 		System.out.println("PASS: testGcpLoggingLateArrivalAndOverlap");
+		test.testGcpLoggingCentralizedSinkRouting();
+		System.out.println("PASS: testGcpLoggingCentralizedSinkRouting");
 		test.testGcpCredentialsFileCheck();
 		System.out.println("PASS: testGcpCredentialsFileCheck");
 		test.testCloudConfigShorthandParsing();
@@ -547,8 +612,468 @@ public class GcpCloudMonitoringTest
 		System.out.println("PASS: testGcpLoggingClientJsonParsing");
 		test.testCloudHostMonitorsPopulateOsTables();
 		System.out.println("PASS: testCloudHostMonitorsPopulateOsTables");
+		test.testGcpMonitoringClientMetricParsingAndOrderIndependence();
+		System.out.println("PASS: testGcpMonitoringClientMetricParsingAndOrderIndependence");
+		test.testGcpListCloudSqlMetrics();
+		System.out.println("PASS: testGcpListCloudSqlMetrics");
 		test.testGcpIamPostgresAuthHelpers();
 		System.out.println("PASS: testGcpIamPostgresAuthHelpers");
 		System.out.println("ALL CLOUD MONITORING TESTS PASSED!");
+	}
+
+	/**
+	 * Verify GcpHttpClient falls back from an unreachable IPv6 AAAA record ('Network is unreachable') to IPv4 A
+	 * via MultiAddressSSLSocketFactory WITHOUT setting java.net.preferIPv4Stack, prefers IPv4 on subsequent
+	 * connections, and self-heals back to IPv6 if IPv4 fails on an IPv6-only network.
+	 */
+	public void testGcpHttpClientIpv6UnreachableFallbackToIpv4() throws Exception
+	{
+		GcpHttpClient.resetPreferIpv4ForTests();
+		assertFalse(Boolean.getBoolean("java.net.preferIPv4Stack"));
+
+		try
+		{
+			final String host = "logging.googleapis.com";
+			final java.net.InetAddress fakeIpv6 = java.net.InetAddress.getByAddress(host,
+				new byte[] { 0x2a, 0x00, 0x14, 0x50, 0x40, 0x0f, 0x08, 0x0d, 0, 0, 0, 0, 0, 0, 0x20, 0x0a });
+			final java.net.InetAddress fakeIpv4 = java.net.InetAddress.getByAddress(host,
+				new byte[] { (byte) 142, (byte) 250, 74, 106 });
+
+			final int[] ipv6Attempts  = { 0 };
+			final int[] ipv4Attempts  = { 0 };
+			final boolean[] allowIpv6 = { false };
+			final boolean[] allowIpv4 = { true };
+
+			GcpHttpClient.AddressResolver dualStackDns = h -> new java.net.InetAddress[] { fakeIpv6, fakeIpv4 };
+			GcpHttpClient.SocketConnector connector = (addr, port, connTimeout, soTimeout) -> {
+				if (addr instanceof java.net.Inet6Address)
+				{
+					ipv6Attempts[0]++;
+					if (!allowIpv6[0])
+						throw new java.net.SocketException("Network is unreachable");
+				}
+				else
+				{
+					ipv4Attempts[0]++;
+					if (!allowIpv4[0])
+						throw new java.net.SocketException("Network is unreachable");
+				}
+				return new java.net.Socket((java.net.SocketImpl) null)
+				{
+					@Override public java.net.InetAddress getInetAddress() { return addr; }
+					@Override public int                  getPort()        { return port; }
+					@Override public boolean              isConnected()    { return true; }
+				};
+			};
+
+			final java.net.Socket[] lastWrappedRawSocket = { null };
+			final String[]          lastWrappedSniHost   = { null };
+			javax.net.ssl.SSLSocketFactory spyTlsDelegate = new javax.net.ssl.SSLSocketFactory()
+			{
+				@Override public String[] getDefaultCipherSuites()   { return new String[0]; }
+				@Override public String[] getSupportedCipherSuites() { return new String[0]; }
+				@Override
+				public java.net.Socket createSocket(java.net.Socket s, String h, int p, boolean autoClose)
+				{
+					lastWrappedRawSocket[0] = s;
+					lastWrappedSniHost[0]   = h;
+					return s;
+				}
+				@Override public java.net.Socket createSocket(String h, int p) { throw new UnsupportedOperationException(); }
+				@Override public java.net.Socket createSocket(String h, int p, java.net.InetAddress lh, int lp) { throw new UnsupportedOperationException(); }
+				@Override public java.net.Socket createSocket(java.net.InetAddress h, int p) { throw new UnsupportedOperationException(); }
+				@Override public java.net.Socket createSocket(java.net.InetAddress a, int p, java.net.InetAddress la, int lp) { throw new UnsupportedOperationException(); }
+			};
+
+			javax.net.ssl.SSLSocketFactory multiSsl = new GcpHttpClient.MultiAddressSSLSocketFactory(
+				spyTlsDelegate, dualStackDns, connector);
+
+			// 1. Simulate HttpsURLConnection / HttpsClient flow: createSocket() -> connect() -> createSocket(Socket, host, port, true)
+			//    OS returns [IPv6, IPv4]; IPv6 fails with 'Network is unreachable' -> falls back to IPv4 in the same connect() call!
+			assertFalse(GcpHttpClient.isPreferIpv4());
+			java.net.Socket preTls1 = multiSsl.createSocket();
+			preTls1.connect(java.net.InetSocketAddress.createUnresolved(host, 443), 5000);
+			multiSsl.createSocket(preTls1, host, 443, true);
+
+			assertEquals(1, ipv6Attempts[0]);
+			assertEquals(1, ipv4Attempts[0]);
+			assertEquals(fakeIpv4, lastWrappedRawSocket[0].getInetAddress());
+			assertEquals(host,     lastWrappedSniHost[0]); // SNI hostname preserved (never replaced with raw IP!)
+			assertTrue(GcpHttpClient.isPreferIpv4());
+
+			// 2. Subsequent connection: because _preferIpv4 is now true, IPv4 is tried FIRST (0 extra IPv6 attempts!)
+			java.net.Socket preTls2 = multiSsl.createSocket();
+			preTls2.connect(java.net.InetSocketAddress.createUnresolved(host, 443), 5000);
+			multiSsl.createSocket(preTls2, host, 443, true);
+
+			assertEquals(1, ipv6Attempts[0]); // Still 1!
+			assertEquals(2, ipv4Attempts[0]);
+			assertEquals(fakeIpv4, lastWrappedRawSocket[0].getInetAddress());
+
+			// 3. Self-healing on an IPv6-only network: if IPv4 fails and IPv6 succeeds, falls back to IPv6 and clears _preferIpv4
+			allowIpv4[0] = false;
+			allowIpv6[0] = true;
+			java.net.Socket preTls3 = multiSsl.createSocket();
+			preTls3.connect(java.net.InetSocketAddress.createUnresolved(host, 443), 5000);
+			multiSsl.createSocket(preTls3, host, 443, true);
+
+			assertEquals(3, ipv4Attempts[0]);
+			assertEquals(2, ipv6Attempts[0]);
+			assertEquals(fakeIpv6, lastWrappedRawSocket[0].getInetAddress());
+			assertFalse(GcpHttpClient.isPreferIpv4());
+
+			// 4. Verify global JVM system property was never touched
+			assertFalse(Boolean.getBoolean("java.net.preferIPv4Stack"));
+		}
+		finally
+		{
+			GcpHttpClient.resetPreferIpv4ForTests();
+		}
+	}
+
+	/**
+	 * Reproduce the exact bug where a transient network error during the 5-minute '/sinks' retry previously poisoned
+	 * '_resolvedResourceNames' with 'projects/<db-project>' (killing future 5-minute retries and throwing in CmErrorLog).
+	 */
+	public void testGcpLoggingRetrySurvivesNetworkBlipDuringSinkDiscovery() throws Exception
+	{
+		String dbProj = "sandbox-team-p-1920f585";
+		String bucket = "projects/sandbox-logs-56337996/locations/europe-north1/buckets/sandbox-log-storage-fa87c726";
+		String sinksJson = "{\n"
+			+ "  \"sinks\": [\n"
+			+ "    { \"name\": \"_Default\", \"destination\": \"logging.googleapis.com/projects/" + dbProj + "/locations/global/buckets/_Default\", \"disabled\": true },\n"
+			+ "    { \"name\": \"sandbox-logging-sink\", \"destination\": \"logging.googleapis.com/" + bucket + "\" }\n"
+			+ "  ]\n"
+			+ "}";
+
+		// Phase 0: initial 403 on all candidate views
+		// Phase 1: transient ConnectException("Network is unreachable") on /sinks at the 5-minute retry
+		// Phase 2: network recovers, still 403 on candidate views
+		// Phase 3: IAM granted on views/cloudsql -> 200 OK + log entry returned!
+		final int[] phase     = { 0 };
+		final int[] httpCalls = { 0 };
+		Instant now = Instant.now().plusSeconds(5).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		String entriesJson = "{ \"entries\": [ { \"insertId\": \"id-1\", \"timestamp\": \"" + now + "\", \"receiveTimestamp\": \"" + now
+			+ "\", \"severity\": \"ERROR\", \"textPayload\": \"[321]: [1-1] db=appdb,user=u1 ERROR:  permission check passed\" } ] }";
+
+		GcpHttpClient mockHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			httpCalls[0]++;
+			if (phase[0] == 1)
+				throw new java.net.ConnectException("Network is unreachable");
+
+			if ("GET".equals(method) && url.endsWith("/sinks"))
+				return new GcpHttpClient.Response(200, sinksJson);
+			if ("GET".equals(method))
+				return new GcpHttpClient.Response(403, "{\"error\":\"denied\"}");
+
+			// POST entries:list (either probe pageSize=1 or live tail pageSize=1000)
+			if (phase[0] == 3 && body != null && body.contains(bucket + "/views/cloudsql"))
+				return new GcpHttpClient.Response(200, entriesJson);
+
+			return new GcpHttpClient.Response(403, "{\"error\":{\"code\":403,\"status\":\"PERMISSION_DENIED\"}}");
+		});
+
+		GcpCredentialsHelper stubCreds = new GcpCredentialsHelper("")
+		{
+			@Override
+			public synchronized String getAccessToken()
+			{
+				return "fake-oauth-token";
+			}
+		};
+
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, dbProj, "europe-north1", "pg-inst-1", "");
+		GcpLoggingClient client = new GcpLoggingClient(cfg, stubCreds, mockHttp);
+
+		// 1. Initial sample: hits HTTP 403 on all candidate views -> returns empty list, does NOT cache resourceNames
+		List<CloudLogEntry> s1 = client.fetchNewLogEntries();
+		assertTrue(s1.isEmpty());
+		assertNull(client.getResolvedResourceNamesForTest());
+		int callsAfterFirst = httpCalls[0];
+		assertTrue(callsAfterFirst > 0);
+
+		// 2. Next sample during 5-minute cooldown: makes 0 HTTP calls and returns empty list
+		List<CloudLogEntry> s2 = client.fetchNewLogEntries();
+		assertTrue(s2.isEmpty());
+		assertEquals(callsAfterFirst, httpCalls[0]);
+
+		// 3. 5-minute retry #1 hits "Network is unreachable" on /sinks:
+		//    Must NOT poison _resolvedResourceNames and must NOT throw to CmErrorLog!
+		client.expireResolutionCooldownForTest();
+		phase[0] = 1;
+		List<CloudLogEntry> s3 = client.fetchNewLogEntries();
+		assertTrue(s3.isEmpty());
+		assertNull(client.getResolvedResourceNamesForTest());
+
+		// 4. 5-minute retry #2: network is back, IAM still 403 -> still probes central bucket views and stays in retry mode
+		client.expireResolutionCooldownForTest();
+		phase[0] = 2;
+		int callsBeforeRetry2 = httpCalls[0];
+		List<CloudLogEntry> s4 = client.fetchNewLogEntries();
+		assertTrue(s4.isEmpty());
+		assertTrue(httpCalls[0] > callsBeforeRetry2 + 2); // queried /sinks + probed candidate views
+		assertNull(client.getResolvedResourceNamesForTest());
+
+		// 5. 5-minute retry #3: IAM granted on views/cloudsql -> auto-detected and tails logs!
+		client.expireResolutionCooldownForTest();
+		phase[0] = 3;
+		List<CloudLogEntry> s5 = client.fetchNewLogEntries();
+		assertEquals(1, s5.size());
+		assertEquals(Collections.singletonList(bucket + "/views/cloudsql"), client.getResolvedResourceNamesForTest());
+		assertTrue(s5.get(0).getMessage().contains("permission check passed"));
+	}
+
+	/** Centralized logging setup: '_Default' sink disabled in DB project and logs routed to a central log project/bucket */
+	public void testGcpLoggingCentralizedSinkRouting()
+	{
+		String sinksJson = "{\n"
+			+ "  \"sinks\": [\n"
+			+ "    {\n"
+			+ "      \"name\": \"_Default\",\n"
+			+ "      \"destination\": \"logging.googleapis.com/projects/sandbox-team-p-1920f585/locations/global/buckets/_Default\",\n"
+			+ "      \"disabled\": true\n"
+			+ "    },\n"
+			+ "    {\n"
+			+ "      \"name\": \"_Required\",\n"
+			+ "      \"destination\": \"logging.googleapis.com/projects/sandbox-team-p-1920f585/locations/global/buckets/_Required\"\n"
+			+ "    },\n"
+			+ "    {\n"
+			+ "      \"name\": \"sandbox-logging-sink\",\n"
+			+ "      \"destination\": \"logging.googleapis.com/projects/sandbox-logs-56337996/locations/europe-north1/buckets/sandbox-log-storage-fa87c726\"\n"
+			+ "    }\n"
+			+ "  ]\n"
+			+ "}";
+
+		GcpLoggingClient.SinkRoutingInfo routing = GcpLoggingClient.parseSinkRouting(sinksJson, "sandbox-team-p-1920f585");
+		assertTrue(routing.defaultSinkDisabled);
+		assertFalse(routing.defaultSinkExcludesPostgres);
+		assertEquals(1, routing.routedDestinations.size());
+		assertEquals("projects/sandbox-logs-56337996/locations/europe-north1/buckets/sandbox-log-storage-fa87c726", routing.routedDestinations.get(0));
+		assertEquals("sandbox-logging-sink", routing.sinkNames.get(0));
+
+		// Candidate views when logging.views.list is denied (empty listedViews): includes per-project, cloudsql, dbxtune, _AllLogs, _Default, and dest project
+		String bucket = routing.routedDestinations.get(0);
+		List<String> candidates = GcpLoggingClient.buildBucketViewCandidates(bucket, "sandbox-team-p-1920f585", Collections.emptyList());
+		assertEquals(bucket + "/views/sandbox-team-p-1920f585", candidates.get(0));
+		assertEquals(bucket + "/views/cloudsql",                candidates.get(1));
+		assertEquals(bucket + "/views/dbxtune",                 candidates.get(2));
+		assertEquals(bucket + "/views/_AllLogs",                candidates.get(3));
+		assertEquals(bucket + "/views/_Default",                candidates.get(4));
+		assertEquals("projects/sandbox-logs-56337996",          candidates.get(5));
+
+		// When logging.views.list succeeds and returns a custom view name, it is included before blind fallbacks
+		String viewsJson = "{ \"views\": [ { \"name\": \"" + bucket + "/views/team-p-custom\" }, { \"name\": \"" + bucket + "/views/_AllLogs\" } ] }";
+		List<String> listed = GcpLoggingClient.parseBucketViews(viewsJson);
+		assertEquals(2, listed.size());
+		List<String> withListed = GcpLoggingClient.buildBucketViewCandidates(bucket, "sandbox-team-p-1920f585", listed);
+		assertEquals(bucket + "/views/_AllLogs",      withListed.get(0));
+		assertEquals(bucket + "/views/team-p-custom", withListed.get(1));
+
+		// Normal setup where '_Default' is enabled -> defaultSinkDisabled is false
+		String normalSinksJson = "{ \"sinks\": [ { \"name\": \"_Default\", \"destination\": \"logging.googleapis.com/projects/p1/locations/global/buckets/_Default\" } ] }";
+		GcpLoggingClient.SinkRoutingInfo normalRouting = GcpLoggingClient.parseSinkRouting(normalSinksJson, "p1");
+		assertFalse(normalRouting.defaultSinkDisabled);
+		assertFalse(normalRouting.defaultSinkExcludesPostgres);
+
+		// Explicit conn.hostmon.cloud.logResourceNames with {project} placeholder expansion
+		Configuration conf = new Configuration();
+		conf.setProperty(CloudConfig.PROPKEY_project,          "sandbox-team-p-1920f585");
+		conf.setProperty(CloudConfig.PROPKEY_instance,         "sandbox-team-p-shared-pg16-c7d48d");
+		conf.setProperty(CloudConfig.PROPKEY_logResourceNames, bucket + "/views/{project}, " + bucket + "/views/cloudsql");
+		CloudConfig cfg = CloudConfig.fromConfiguration(conf, null);
+		List<String> resolved = cfg.getResolvedLogResourceNames();
+		assertEquals(2, resolved.size());
+		assertEquals(bucket + "/views/sandbox-team-p-1920f585", resolved.get(0));
+		assertEquals(bucket + "/views/cloudsql",                resolved.get(1));
+	}
+
+	/** Verify gcpconntest's executeGenericSql handles non-ResultSet commands (DO/RAISE WARNING) and multiple ResultSets */
+	public void testGcpConnectivityGenericSqlExecution() throws Exception
+	{
+		// 1. Non-ResultSet command (like DO $$ BEGIN RAISE WARNING 'dbxtune errorlog test'; END $$;) with SQLWarning + updateCount=0 -> -1
+		final int[] step1 = { 0 };
+		final java.sql.SQLWarning[] warnRef = { new java.sql.SQLWarning("dbxtune errorlog test", "01000") };
+		java.sql.Statement noRsStmt = (java.sql.Statement) java.lang.reflect.Proxy.newProxyInstance(
+			getClass().getClassLoader(),
+			new Class<?>[] { java.sql.Statement.class },
+			(proxy, method, args) -> {
+				String m = method.getName();
+				if ("execute".equals(m))        return Boolean.FALSE;
+				if ("getWarnings".equals(m))    return warnRef[0];
+				if ("clearWarnings".equals(m))  { warnRef[0] = null; return null; }
+				if ("getUpdateCount".equals(m)) return step1[0]++ == 0 ? 0 : -1;
+				if ("getMoreResults".equals(m)) return Boolean.FALSE;
+				return null;
+			});
+
+		java.io.ByteArrayOutputStream baos1 = new java.io.ByteArrayOutputStream();
+		com.dbxtune.test.GcpConnectivityTest.executeGenericSql(noRsStmt, "DO $$ BEGIN RAISE WARNING 'dbxtune errorlog test'; END $$;", new java.io.PrintStream(baos1));
+		String out1 = baos1.toString();
+		assertTrue(out1.contains("[SQLWarning (SQLState=01000)]: dbxtune errorlog test"));
+		assertTrue(out1.contains("updateCount=0"));
+
+		// 2. Multi-statement batch: ResultSet #1 -> updateCount=3 -> ResultSet #2 -> end (-1)
+		final int[] phase = { 0 };
+		java.sql.ResultSetMetaData mockMeta = (java.sql.ResultSetMetaData) java.lang.reflect.Proxy.newProxyInstance(
+			getClass().getClassLoader(),
+			new Class<?>[] { java.sql.ResultSetMetaData.class },
+			(proxy, method, args) -> {
+				if ("getColumnCount".equals(method.getName())) return 1;
+				if ("getColumnLabel".equals(method.getName())) return "col1";
+				return null;
+			});
+
+		final boolean[] rsRead = { false, false };
+		java.sql.Statement multiStmt = (java.sql.Statement) java.lang.reflect.Proxy.newProxyInstance(
+			getClass().getClassLoader(),
+			new Class<?>[] { java.sql.Statement.class },
+			(proxy, method, args) -> {
+				String m = method.getName();
+				if ("execute".equals(m))        { phase[0] = 0; return Boolean.TRUE; }
+				if ("getWarnings".equals(m))    return null;
+				if ("clearWarnings".equals(m))  return null;
+				if ("getResultSet".equals(m))
+				{
+					final int idx = phase[0] == 0 ? 0 : 1;
+					final String val = idx == 0 ? "firstRsVal" : "secondRsVal";
+					return java.lang.reflect.Proxy.newProxyInstance(
+						getClass().getClassLoader(),
+						new Class<?>[] { java.sql.ResultSet.class },
+						(rsProxy, rsMethod, rsArgs) -> {
+							String rm = rsMethod.getName();
+							if ("getMetaData".equals(rm)) return mockMeta;
+							if ("next".equals(rm))        { if (!rsRead[idx]) { rsRead[idx] = true; return Boolean.TRUE; } return Boolean.FALSE; }
+							if ("getString".equals(rm))   return val;
+							if ("close".equals(rm))       return null;
+							return null;
+						});
+				}
+				if ("getMoreResults".equals(m))
+				{
+					phase[0]++;
+					// phase 1: updateCount=3 (hasRs=false), phase 2: ResultSet #2 (hasRs=true), phase 3: done (hasRs=false, updateCount=-1)
+					return phase[0] == 2;
+				}
+				if ("getUpdateCount".equals(m))
+				{
+					return phase[0] == 1 ? 3 : -1;
+				}
+				return null;
+			});
+
+		java.io.ByteArrayOutputStream baos2 = new java.io.ByteArrayOutputStream();
+		com.dbxtune.test.GcpConnectivityTest.executeGenericSql(multiStmt, "SELECT 'firstRsVal'; DELETE FROM t; SELECT 'secondRsVal';", new java.io.PrintStream(baos2));
+		String out2 = baos2.toString();
+		assertTrue(out2.contains("col1 = firstRsVal"));
+		assertTrue(out2.contains("updateCount=3"));
+		assertTrue(out2.contains("=== ResultSet #2 ==="));
+		assertTrue(out2.contains("col1 = secondRsVal"));
+	}
+
+	/**
+	 * Verify GcpMonitoringClient parses all real Cloud SQL metrics (swap, provisioning, data_cache, cpu/usage_time,
+	 * slow_log breakdown, HA/replica lag) and resolves memory/components percentages even when parsed BEFORE memory/quota.
+	 */
+	public void testGcpMonitoringClientMetricParsingAndOrderIndependence()
+	{
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "test-proj", "europe-north1", "test-inst", "");
+		GcpMonitoringClient client = new GcpMonitoringClient(cfg, null);
+		CloudMetricsSnapshot snap = new CloudMetricsSnapshot();
+
+		String interval = "\"interval\": { \"startTime\": \"2026-11-26T09:00:00Z\", \"endTime\": \"2026-11-26T09:01:00Z\" }";
+
+		// 1. Parse memory/components BEFORE memory/quota (previously turned 62.5% into 63 bytes!)
+		String memCompJson = "{ \"timeSeries\": ["
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"component\": \"Usage\" } }, \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 62.5 } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"component\": \"Cache\" } }, \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 12.5 } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"component\": \"Free\"  } }, \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 25.0 } } ] }"
+			+ "] }";
+		client.parseMetricResponse("cloudsql.googleapis.com/database/memory/components", memCompJson, snap);
+
+		long quota16Gb = 16L * 1024 * 1024 * 1024;
+		String memQuotaJson = "{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"" + quota16Gb + "\" } } ] } ] }";
+		client.parseMetricResponse("cloudsql.googleapis.com/database/memory/quota", memQuotaJson, snap);
+
+		// 2. Parse CPU reserved_cores + multi-series cpu/usage_time (DELTA over 60s: 90s + 30s = 120s -> 2.0 cores/s -> 50% of 4 cores)
+		String coresJson = "{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"4\" } } ] } ] }";
+		String usageTimeJson = "{ \"timeSeries\": ["
+			+ "{ \"metricKind\": \"DELTA\", \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 90.0 } } ] },"
+			+ "{ \"metricKind\": \"DELTA\", \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 30.0 } } ] }"
+			+ "] }";
+		client.parseMetricResponse("cloudsql.googleapis.com/database/cpu/reserved_cores", coresJson, snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/cpu/usage_time", usageTimeJson, snap);
+
+		// 3. Parse Swap & Provisioning & Data Cache & Disk Breakdown
+		client.parseMetricResponse("cloudsql.googleapis.com/database/swap/bytes_used",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"104857600\" } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/swap/pages_swapped_in_count",
+			"{ \"timeSeries\": [ { \"metricKind\": \"DELTA\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"600\" } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/disk/provisioning/iops",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"12000\" } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/disk/provisioning/throughput",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"250\" } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/data_cache/quota",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"53687091200\" } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/disk/bytes_used_by_data_type",
+			"{ \"timeSeries\": ["
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"data\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"10000000000\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"slow_log\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"50000000\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"data_type\": \"other\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"20000000\" } } ] }"
+			+ "] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/available_for_failover",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"boolValue\": true } } ] } ] }", snap);
+		client.parseMetricResponse("cloudsql.googleapis.com/database/replication/replica_lag",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 0.75 } } ] } ] }", snap);
+
+		snap.computeDerivedFields();
+
+		assertEquals(10L * 1024 * 1024 * 1024, snap.getMemoryUsageBytes());
+		assertEquals( 2L * 1024 * 1024 * 1024, snap.getMemoryCacheBytes());
+		assertEquals( 4L * 1024 * 1024 * 1024, snap.getMemoryFreeBytes());
+		assertEquals( 2.0,  snap.getCpuUsageTimeSecPerS(), 0.001);
+		assertEquals(50.0,  snap.getCpuUtilizationPct(),   0.01); // derived from 2.0 / 4 cores!
+		assertEquals(104857600L, snap.getSwapUsedBytes());
+		assertEquals(10.0,       snap.getSwapPagesInPerSec(), 0.01); // 600 / 60s
+		assertEquals(12000L,     snap.getDiskProvisionedIops());
+		assertEquals(250L * 1024 * 1024, snap.getDiskProvisionedThroughputBytes()); // 250 MiB/s -> Bytes/s
+		assertEquals(50L * 1024 * 1024 * 1024, snap.getDataCacheQuotaBytes());
+		assertEquals(50_000_000L, snap.getDiskLogBytes());
+		assertEquals(20_000_000L, snap.getDiskOtherBytes());
+		assertEquals(10_070_000_000L, snap.getDiskBytesUsed());
+		assertEquals(Boolean.TRUE, snap.getAvailableForFailover());
+		assertEquals(0.75, snap.getReplicaLagSec(), 0.001);
+	}
+
+	/** Verify --listMetrics queries metricDescriptors and live timeSeries on the target Cloud SQL instance */
+	public void testGcpListCloudSqlMetrics() throws Exception
+	{
+		String descriptorsJson = "{ \"metricDescriptors\": ["
+			+ "{ \"type\": \"cloudsql.googleapis.com/database/cpu/usage_time\", \"metricKind\": \"DELTA\", \"valueType\": \"DOUBLE\", \"unit\": \"s{CPU}\", \"description\": \"Cumulative CPU usage time.\" },"
+			+ "{ \"type\": \"cloudsql.googleapis.com/database/disk/read_ops_count\", \"metricKind\": \"DELTA\", \"valueType\": \"INT64\", \"unit\": \"1\", \"description\": \"Delta count of disk read IOs.\" }"
+			+ "] }";
+		String liveCpuJson = "{ \"timeSeries\": [ { \"metricKind\": \"DELTA\", \"points\": [ { \"interval\": { \"startTime\": \"2026-11-26T09:00:00Z\", \"endTime\": \"2026-11-26T09:01:00Z\" }, \"value\": { \"doubleValue\": 42.5 } } ] } ] }";
+
+		GcpHttpClient mockHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			if (url.contains("/metricDescriptors"))
+				return new GcpHttpClient.Response(200, descriptorsJson);
+			if (url.contains("usage_time"))
+				return new GcpHttpClient.Response(200, liveCpuJson);
+			return new GcpHttpClient.Response(200, "{}");
+		});
+		GcpCredentialsHelper stubCreds = new GcpCredentialsHelper("")
+		{
+			@Override public synchronized String getAccessToken() { return "fake-token"; }
+		};
+
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "proj-1", "europe-north1", "inst-1", "");
+		GcpMonitoringClient client = new GcpMonitoringClient(cfg, stubCreds, mockHttp);
+
+		java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+		client.listCloudSqlMetrics(new java.io.PrintStream(baos));
+		String out = baos.toString();
+		assertTrue(out.contains("Discovered 2 metric descriptors"));
+		assertTrue(out.contains("database/cpu/usage_time"));
+		assertTrue(out.contains("LIVE: 42.5000"));
+		assertTrue(out.contains("database/disk/read_ops_count"));
 	}
 }

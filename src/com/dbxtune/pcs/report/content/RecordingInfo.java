@@ -1021,10 +1021,12 @@ extends ReportEntryAbstract
 			rstm.addColumn("Abs Samples"                    , 5, Types.INTEGER, "int"    , "int"         , 12 , 0, "", Integer.class);
 			rstm.addColumn("Diff Samples"                   , 6, Types.INTEGER, "int"    , "int"         , 12 , 0, "", Integer.class);
 			rstm.addColumn("Rate Samples"                   , 7, Types.INTEGER, "int"    , "int"         , 12 , 0, "", Integer.class);
+			rstm.addColumn("Disabled Reason"                , 8, Types.VARCHAR, "varchar", "varchar(512)", 512, 0, "", String.class);
 			
 			for (String cmName : cmNames)
 			{
 				boolean isEnabled                  = StringUtil.parseBoolean(cmInfo.getOrDefault(cmName + ".isEnabled"                 , "false"));
+				String  problemDesc                =                         cmInfo.getOrDefault(cmName + ".problemDesc"               , "");
 				String  postponeTime               =                         cmInfo.getOrDefault(cmName + ".postponeTime"              , "");
 				String  queryTimeout               =                         cmInfo.getOrDefault(cmName + ".queryTimeout"              , "");
 				String  negativeDiffCountersToZero =                         cmInfo.getOrDefault(cmName + ".negativeDiffCountersToZero", "");
@@ -1045,6 +1047,9 @@ extends ReportEntryAbstract
 					isEnabled = true;
 
 				String isEnabledStr = isEnabled ? "<font color='green'>yes</font>" : "<font color='red'>-no-</font>";
+				String reasonHtml   = (!isEnabled && StringUtil.hasValue(problemDesc))
+						? problemDesc.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
+						: "";
 
 				ArrayList<Object> row = new ArrayList<>();
 				/* col:0 */ row.add(cmName);
@@ -1055,6 +1060,7 @@ extends ReportEntryAbstract
 				/* col:5 */ row.add(absSamples);
 				/* col:6 */ row.add(diffSamples);
 				/* col:7 */ row.add(rateSamples);
+				/* col:8 */ row.add(reasonHtml);
 
 				rstm.addRow(row);
 			}

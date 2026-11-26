@@ -120,7 +120,9 @@ extends ReportEntryAbstract
 		if (_shortRstm == null || _shortRstm.getRowCount() == 0)
 			return IssueLevel.NONE;
 
-		return _activeCountByLevel[0] > 0 ? IssueLevel.ISSUE : IssueLevel.FYI;
+		if (_activeCountByLevel[0] > 0) return IssueLevel.ERROR;
+		if (_activeCountByLevel[1] > 0) return IssueLevel.WARNING;
+		return IssueLevel.FYI;
 	}
 
 	@Override
@@ -128,7 +130,7 @@ extends ReportEntryAbstract
 	{
 		return AlarmsHistory.issueReason(_activeCountByLevel, "still active", _shortRstm == null ? 0 : _shortRstm.getRowCount());
 	}
-	private int[] _activeCountByLevel = new int[2]; // [0] = ISSUE, [1] = FYI, see AlarmsHistory.countByIssueLevel()
+	private int[] _activeCountByLevel = new int[3]; // [0] = ERROR, [1] = WARNING, [2] = FYI, see AlarmsHistory.countByIssueLevel()
 
 	@Override
 	public java.util.Map<String, String> getKeyFacts()
@@ -162,7 +164,7 @@ extends ReportEntryAbstract
 		getAlarmsActiveShort(conn);
 		getAlarmsActiveFull(conn);
 
-		// Active alarms per severity and action: decides the Issue Level (NTR / FYI / ISSUE). Same rows as _shortRstm (the list that is shown)
+		// Active alarms per severity and action: decides the Issue Level (NTR / FYI / WARNING / ERROR). Same rows as _shortRstm (the list that is shown)
 		String sql = "select [severity], " + (_hasAlarmAction ? "[alarmAction]" : "cast(null as varchar(10))") + " as [alarmAction], count(*) as [cnt] \n" +
 		             "from " + tabName + " \n" +
 		             "where 1 = 1 \n" +

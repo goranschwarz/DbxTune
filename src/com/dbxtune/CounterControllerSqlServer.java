@@ -52,6 +52,7 @@ import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCacheSqlServer;
 import com.dbxtune.cache.SqlAgentJobInfoCache;
 import com.dbxtune.central.cleanup.DataDirectoryCleaner;
+import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.os.CmOsDiskSpace;
 import com.dbxtune.cm.os.CmOsIostat;
@@ -1406,7 +1407,7 @@ extends CounterControllerAbstract
 		String sql = ""
 			    + "declare @dbnames table(dbame nvarchar(128)) \n"
 			    + "INSERT INTO @dbnames \n"
-			    + "exec sys.sp_MSforeachdb 'select ''?'' from [?].sys.database_query_store_options where desired_state != 0' \n"
+			    + "exec sys.sp_MSforeachdb 'if has_dbaccess(''?'') = 1 and ''?'' not in (''model'', ''cloudsqladmin'', ''rdsadmin'', ''rdsadmin_ReportServer'', ''rdsadmin_ReportServerTempDB'') select ''?'' from [?].sys.database_query_store_options where desired_state != 0' \n"
 			    + "SELECT * FROM @dbnames \n"
 			    + "";
 		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
@@ -1414,7 +1415,7 @@ extends CounterControllerAbstract
 			while (rs.next())
 			{
 				String dbname = rs.getString(1);
-				if ("model".equals(dbname))
+				if ("model".equalsIgnoreCase(dbname) || CounterSampleCatalogIteratorSqlServer.isManagedServiceAdminDb(dbname))
 				{
 					_logger.info("On PCS Database Rollover: Database '" + dbname + "' has 'Query Store' enabled on '" + srvName + "'. SKIPPING 'Capture Query Store' for this database.");
 					continue;

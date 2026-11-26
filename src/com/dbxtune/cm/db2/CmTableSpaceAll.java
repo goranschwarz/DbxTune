@@ -256,6 +256,13 @@ extends CountersModel
 	}
 
 	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"TBSP_ID", "TBSP_NAME");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String sql = ""

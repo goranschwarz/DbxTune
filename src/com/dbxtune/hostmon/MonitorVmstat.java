@@ -94,13 +94,18 @@ extends HostMonitor
 			
 			//mon.setEnabled(false, "Not yet implemented");
 		}
+		else if (osname.startsWith("Cloud"))
+		{
+			mon = new MonitorVmstatCloud();
+			mon.setConnectedToVendor(OsVendor.Cloud);
+		}
 		else
 		{
 			throw new Exception("The OS Name '" + osname + "', is not supported by the module 'MonitorVmstat' for the moment.");
 		}
 
 		mon.setConnection(conn);
-		if (start)
+		if (start && mon.isOsCommandStreaming())
 			mon.start();
 		
 		return mon;
@@ -108,12 +113,13 @@ extends HostMonitor
 
 	public static HostMonitorMetaData[] createOfflineMetaData()
 	{
-		HostMonitorMetaData[] mdArr = new HostMonitorMetaData[4];
+		HostMonitorMetaData[] mdArr = new HostMonitorMetaData[5];
 
 		mdArr[0] = new MonitorVmstatSolaris().createMetaData();
 		mdArr[1] = new MonitorVmstatLinux()  .createMetaData();
 		mdArr[2] = new MonitorVmstatAix()    .createMetaData();
 		mdArr[3] = new MonitorVmstatHp()     .createMetaData();
+		mdArr[4] = new MonitorVmstatCloud()  .createMetaData();
 
 		return mdArr;
 	}

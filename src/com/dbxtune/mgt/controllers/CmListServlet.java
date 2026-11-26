@@ -51,6 +51,7 @@ import com.dbxtune.cm.CountersModelAppend;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 
 import com.dbxtune.central.controllers.Helper;
@@ -117,17 +118,24 @@ extends HttpServlet
 		}
 
 		// Get the appropriate connection — live for today's date, historical H2 for past dates
-		DbxConnection conn = null;
+		DbxConnection conn      = null;
+		boolean       isLive    = true;
+		String        noConnMsg = "No storage connection available";
 		if (PersistentCounterHandler.hasInstance())
 		{
 			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
 			if (writer != null)
-				conn = CmDataServlet.getConnectionForTimestamp(ts, writer);
+			{
+				isLive    = CmDataServlet.isLiveRecording(ts, writer);
+				conn      = CmDataServlet.getConnectionForTimestamp(ts, writer);
+				if (conn == null)
+					noConnMsg = CmDataServlet.buildNoConnectionMessage(ts, writer);
+			}
 		}
 
 		if (conn == null)
 		{
-			om.writeValue(out, errMap("no-data", "No storage connection available"));
+			om.writeValue(out, errMap("no-data", noConnMsg));
 			out.flush();
 			out.close();
 			return;
@@ -157,6 +165,8 @@ extends HttpServlet
 
 		// Single query to MonSessionSampleDetailes — same approach as the native GUI PersistReader
 		SampleDetails sampleDetails = loadSampleDetails(conn, ts, tsFrom, tsTo);
+		Map<String, String> histCmInfo = isLive ? null : CmDataServlet.loadHistoricalCmInfo(conn, ts);
+		boolean nearNow = isLive && Math.abs(System.currentTimeMillis() - ts.getTime()) <= 120_000L;
 
 		// Group CMs preserving registration order
 		Map<String, List<CountersModel>> groups = new LinkedHashMap<>();
@@ -211,47 +221,110 @@ extends HttpServlet
 					displayName = cmName;
 				String iconFile = cm.getIconFile();
 
-				boolean hasData           = false;
-				int     absRows           = 0;
-				int     diffRows          = 0;
-				int     rateRows          = 0;
-				String  exceptionMsg      = null;
-				String  exceptionFullText = null;
+				boolean isActive        = cm.isActive();
+				boolean isPersist       = cm.isPersistCountersEnabled();
+				boolean isPaused        = isLive && cm.isDataPollingPaused();
+				String  problemDesc     = CmDataServlet.trimToNull(cm.getProblemDesc());
+				String  stateDesc       = isLive ? CmDataServlet.trimToNull(cm.getStateDescription()) : null;
+				String  needSrvVersion  = cm.getDependsOnVersion() > 0 ? CmDataServlet.trimToNull(cm.getDependsOnVersionStr()) : null;
+				String  srvVersion      = (isLive && cm.isRuntimeInitialized()) ? CmDataServlet.trimToNull(cm.getServerVersionStr()) : null;
+				int     postponeTime    = cm.getPostponeTime();
+				boolean postponeEnabled = cm.isPostponeEnabled();
+
+				if (!isLive && histCmInfo != null && !histCmInfo.isEmpty())
+				{
+					if (histCmInfo.containsKey(cmName + ".isEnabled"))
+						isActive = StringUtil.parseBoolean(histCmInfo.get(cmName + ".isEnabled"), isActive);
+					if ("CmSummary".equals(cmName))
+						isActive = true;
+					if (histCmInfo.containsKey(cmName + ".persistCounters"))
+						isPersist = StringUtil.parseBoolean(histCmInfo.get(cmName + ".persistCounters"), true);
+					problemDesc = CmDataServlet.trimToNull(histCmInfo.get(cmName + ".problemDesc"));
+					String histNeedVer = CmDataServlet.trimToNull(histCmInfo.get(cmName + ".needSrvVersion"));
+					if (histNeedVer != null) needSrvVersion = histNeedVer;
+					srvVersion = CmDataServlet.trimToNull(histCmInfo.get(cmName + ".srvVersion"));
+					if (histCmInfo.containsKey(cmName + ".postponeTime"))
+					{
+						postponeTime    = StringUtil.parseInt(histCmInfo.get(cmName + ".postponeTime"), postponeTime);
+						postponeEnabled = postponeTime > 0;
+					}
+				}
+
+				boolean hasData                             = false;
+				boolean wasSampled                          = false;
+				int     absRows                             = 0;
+				int     diffRows                            = 0;
+				int     rateRows                            = 0;
+				int     sqlRefreshTime                      = -1;
+				boolean hasNonConfiguredMonitoring          = false;
+				String  nonConfiguredMonitoringMissingParams = null;
+				String  nonConfiguredMonitoringMessage      = null;
+				String  exceptionMsg                        = null;
+				String  exceptionFullText                   = null;
+				String  lastExceptionMsg                    = null;
+				String  lastExceptionFullText               = null;
 
 				if (sampleDetails != null)
 				{
 					CmSampleInfo info = sampleDetails.cms.get(cmName);
 					if (info != null)
 					{
-						absRows           = info.absRows;
-						diffRows          = info.diffRows;
-						rateRows          = info.rateRows;
-						hasData           = (absRows > 0 || diffRows > 0 || rateRows > 0);
-						exceptionMsg      = info.exceptionMsg;
-						exceptionFullText = info.exceptionFullText;
+						wasSampled                           = true;
+						absRows                              = info.absRows;
+						diffRows                             = info.diffRows;
+						rateRows                             = info.rateRows;
+						sqlRefreshTime                       = info.sqlRefreshTime;
+						hasData                              = (absRows > 0 || diffRows > 0 || rateRows > 0);
+						hasNonConfiguredMonitoring           = info.hasNonConfiguredMonitoring;
+						nonConfiguredMonitoringMissingParams = info.nonConfiguredMonitoringMissingParams;
+						nonConfiguredMonitoringMessage       = info.nonConfiguredMonitoringMessage;
+						exceptionMsg                         = info.exceptionMsg;
+						exceptionFullText                    = info.exceptionFullText;
 					}
+				}
+
+				// Postponed CM that didn't run in this exact sample, OR sample 1 exception still in memory:
+				// surface cm.getSampleException() so the tab stays Amber between postponed runs.
+				if (exceptionMsg == null && !wasSampled && nearNow && isActive
+						&& postponeEnabled && postponeTime > 0 && cm.getSampleException() != null)
+				{
+					lastExceptionMsg      = cm.getSampleException().toString();
+					lastExceptionFullText = StringUtil.exceptionToString(cm.getSampleException());
 				}
 
 				Map<String, Object> cmMap = new LinkedHashMap<>();
 				String description = cm.getDescription();
 				List<CmHighlighterDescriptor> highlighterDescriptors = cm.getHighlighterDescriptors();
 
-				cmMap.put("cmName",      cmName);
-				cmMap.put("displayName", displayName);
-				cmMap.put("iconFile",    iconFile);
-				cmMap.put("isActive",    cm.isActive());
-				cmMap.put("isAppend",    cm instanceof CountersModelAppend);
-				cmMap.put("hasData",       hasData);
-				cmMap.put("absRows",       absRows);
-				cmMap.put("diffRows",      diffRows);
-				cmMap.put("rateRows",      rateRows);
-				cmMap.put("postponeTime",    cm.getPostponeTime());
-				cmMap.put("postponeEnabled", cm.isPostponeEnabled());
-				cmMap.put("lastSampleMs",    cm.getLastLocalRefreshTime()); // when the CM last ran (Append CMs store no row when nothing new)
-				if (description            != null) cmMap.put("description",            description);
-				if (highlighterDescriptors != null) cmMap.put("highlighterDescriptors", highlighterDescriptors);
-				if (exceptionMsg      != null) cmMap.put("exceptionMsg",      exceptionMsg);
-				if (exceptionFullText != null) cmMap.put("exceptionFullText", exceptionFullText);
+				cmMap.put("cmName",           cmName);
+				cmMap.put("displayName",      displayName);
+				cmMap.put("iconFile",         iconFile);
+				cmMap.put("isActive",         isActive);
+				cmMap.put("isPersistEnabled", isPersist);
+				cmMap.put("isPaused",         isPaused);
+				cmMap.put("isAppend",         cm instanceof CountersModelAppend);
+				cmMap.put("hasData",          hasData);
+				cmMap.put("wasSampled",       wasSampled);
+				cmMap.put("absRows",          absRows);
+				cmMap.put("diffRows",         diffRows);
+				cmMap.put("rateRows",         rateRows);
+				if (sqlRefreshTime >= 0)      cmMap.put("sqlRefreshTime", sqlRefreshTime);
+				cmMap.put("postponeTime",     postponeTime);
+				cmMap.put("postponeEnabled",  postponeEnabled);
+				cmMap.put("lastSampleMs",     cm.getLastLocalRefreshTime()); // when the CM last ran (Append CMs store no row when nothing new)
+				if (problemDesc                          != null) cmMap.put("problemDesc",                          problemDesc);
+				if (stateDesc                            != null) cmMap.put("stateDesc",                            stateDesc);
+				if (needSrvVersion                       != null) cmMap.put("needSrvVersion",                       needSrvVersion);
+				if (srvVersion                           != null) cmMap.put("srvVersion",                           srvVersion);
+				if (description                          != null) cmMap.put("description",                          description);
+				if (highlighterDescriptors               != null) cmMap.put("highlighterDescriptors",               highlighterDescriptors);
+				if (hasNonConfiguredMonitoring)                   cmMap.put("hasNonConfiguredMonitoring",           true);
+				if (nonConfiguredMonitoringMissingParams != null) cmMap.put("nonConfiguredMonitoringMissingParams", nonConfiguredMonitoringMissingParams);
+				if (nonConfiguredMonitoringMessage       != null) cmMap.put("nonConfiguredMonitoringMessage",       nonConfiguredMonitoringMessage);
+				if (exceptionMsg                         != null) cmMap.put("exceptionMsg",                         exceptionMsg);
+				if (exceptionFullText                    != null) cmMap.put("exceptionFullText",                    exceptionFullText);
+				if (lastExceptionMsg                     != null) cmMap.put("lastExceptionMsg",                     lastExceptionMsg);
+				if (lastExceptionFullText                != null) cmMap.put("lastExceptionFullText",                lastExceptionFullText);
 				cmList2.add(cmMap);
 			}
 
@@ -273,18 +346,22 @@ extends HttpServlet
 	// -------------------------------------------------------------------------
 
 	/** Per-CM info read from one MonSessionSampleDetailes row. */
-	private static class CmSampleInfo
+	static class CmSampleInfo
 	{
 		boolean hasValidSampleData;
 		int     absRows;
 		int     diffRows;
 		int     rateRows;
+		int     sqlRefreshTime;
+		boolean hasNonConfiguredMonitoring;
+		String  nonConfiguredMonitoringMissingParams;
+		String  nonConfiguredMonitoringMessage;
 		String  exceptionMsg;      // null when no error
 		String  exceptionFullText; // null when no error (may be very long)
 	}
 
 	/** Result of a single MonSessionSampleDetailes query covering a time window. */
-	private static class SampleDetails
+	static class SampleDetails
 	{
 		Timestamp                 resolvedTime; // the SessionSampleTime actually chosen
 		Map<String, CmSampleInfo> cms = new LinkedHashMap<>();
@@ -305,10 +382,12 @@ extends HttpServlet
 	 * @return populated {@link SampleDetails}, or {@code null} on unexpected error
 	 *         (caller will default all CMs to hasData=false).
 	 */
-	private SampleDetails loadSampleDetails(DbxConnection conn, Timestamp ts, Timestamp tsFrom, Timestamp tsTo)
+	SampleDetails loadSampleDetails(DbxConnection conn, Timestamp ts, Timestamp tsFrom, Timestamp tsTo)
 	{
 		String sql = conn.quotifySqlString(
-				  "SELECT [CmName], [SessionSampleTime], [hasValidSampleData], [absRows], [diffRows], [rateRows], [exceptionMsg], [exceptionFullText] "
+				  "SELECT [CmName], [SessionSampleTime], [hasValidSampleData], [absRows], [diffRows], [rateRows], "
+				+ "[sqlRefreshTime], [nonCfgMonHappened], [nonCfgMonMissingParams], [nonCfgMonMessages], "
+				+ "[exceptionMsg], [exceptionFullText] "
 				+ "FROM [MonSessionSampleDetailes] "
 				+ "WHERE [SessionSampleTime] BETWEEN ? AND ? "
 				+ "ORDER BY [SessionSampleTime]");
@@ -326,23 +405,28 @@ extends HttpServlet
 				{
 					String    cmName   = rs.getString   ("CmName");
 					Timestamp sst      = rs.getTimestamp("SessionSampleTime");
-					boolean   hasValid = rs.getBoolean  ("hasValidSampleData");
+					boolean   hasValid = rs.getInt      ("hasValidSampleData") != 0;
 					int       absR     = rs.getInt      ("absRows");
 					int       diffR    = rs.getInt      ("diffRows");
 					int       rateR    = rs.getInt      ("rateRows");
-					String    excMsg   = rs.getString   ("exceptionMsg");
-					String    excFull  = rs.getString   ("exceptionFullText");
-
-					if (excMsg  != null && excMsg .trim().isEmpty()) excMsg  = null;
-					if (excFull != null && excFull.trim().isEmpty()) excFull = null;
+					int       sqlMs    = rs.getInt      ("sqlRefreshTime");
+					boolean   nonCfg   = rs.getInt      ("nonCfgMonHappened") != 0;
+					String    nonCfgP  = CmDataServlet.trimToNull(rs.getString("nonCfgMonMissingParams"));
+					String    nonCfgM  = CmDataServlet.trimToNull(rs.getString("nonCfgMonMessages"));
+					String    excMsg   = CmDataServlet.trimToNull(rs.getString("exceptionMsg"));
+					String    excFull  = CmDataServlet.trimToNull(rs.getString("exceptionFullText"));
 
 					CmSampleInfo info = new CmSampleInfo();
-					info.hasValidSampleData = hasValid;
-					info.absRows            = absR;
-					info.diffRows           = diffR;
-					info.rateRows           = rateR;
-					info.exceptionMsg       = excMsg;
-					info.exceptionFullText  = excFull;
+					info.hasValidSampleData                   = hasValid;
+					info.absRows                              = absR;
+					info.diffRows                             = diffR;
+					info.rateRows                             = rateR;
+					info.sqlRefreshTime                       = sqlMs;
+					info.hasNonConfiguredMonitoring           = nonCfg;
+					info.nonConfiguredMonitoringMissingParams = nonCfgP;
+					info.nonConfiguredMonitoringMessage       = nonCfgM;
+					info.exceptionMsg                         = excMsg;
+					info.exceptionFullText                    = excFull;
 
 					byTs.computeIfAbsent(sst.getTime(), k -> new LinkedHashMap<>()).put(cmName, info);
 				}

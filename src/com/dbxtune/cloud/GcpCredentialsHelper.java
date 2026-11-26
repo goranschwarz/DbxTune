@@ -128,7 +128,7 @@ public class GcpCredentialsHelper
 		{
 			try
 			{
-				creds = GoogleCredentials.getApplicationDefault();
+				creds = GoogleCredentials.getApplicationDefault(GcpHttpClient.getGoogleTransportFactory());
 			}
 			catch (IOException ex)
 			{
@@ -160,15 +160,15 @@ public class GcpCredentialsHelper
 		switch (type)
 		{
 			case "service_account":
-				return ServiceAccountCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ServiceAccountCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "authorized_user":
-				return UserCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return UserCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "external_account":
-				return ExternalAccountCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ExternalAccountCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "impersonated_service_account":
-				return ImpersonatedCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ImpersonatedCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			default:
-				return GoogleCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return GoogleCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 		}
 	}
 

@@ -147,7 +147,7 @@ extends PostgresAbstract
 	{
 		// As the XidWraparound alarm (default 1 billion)
 		long threshold = Configuration.getCombinedConfiguration().getLongProperty(CmPgDatabase.PROPKEY_alarm_XidWraparound, CmPgDatabase.DEFAULT_alarm_XidWraparound);
-		return _maxDbAge > threshold ? IssueLevel.ISSUE : IssueLevel.NONE;
+		return _maxDbAge > threshold ? IssueLevel.ERROR : IssueLevel.NONE;
 	}
 
 	@Override

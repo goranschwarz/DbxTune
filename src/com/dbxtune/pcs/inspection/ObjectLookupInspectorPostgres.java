@@ -91,6 +91,8 @@ extends ObjectLookupInspectorAbstract
 		
 		if (PersistentCounterHandler.STATEMENT_CACHE_NAME.equals(entry._dbname))
 			entry.setStatementCacheEntry(true);
+		else if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(entry._dbname))
+			return false;
 
 		// allow inspection
 		return true;
@@ -173,6 +175,12 @@ extends ObjectLookupInspectorAbstract
 		}
 		
 		
+		if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+		{
+			pch.markDdlDetailsAsDiscarded(dbname, qe._objectName);
+			return Collections.emptyList();
+		}
+
 		DbxConnection conn = null;
 		try
 		{
@@ -183,7 +191,18 @@ extends ObjectLookupInspectorAbstract
 		}
 		catch (Exception ex)
 		{
-			_logger.error("DDL Lookup: Problems getting a connection to Postgres database '" + dbname + "'.", ex);
+			if (ex instanceof SQLException)
+				pch.incDdlLookupIssue((SQLException) ex);
+
+			if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+			{
+				pch.markDdlDetailsAsDiscarded(dbname, qe._objectName);
+				_logger.info("DDL Lookup: Skipping object '" + qe._objectName + "' in database '" + dbname + "' because the database is in the skip list.");
+			}
+			else
+			{
+				_logger.error("DDL Lookup: Problems getting a connection to Postgres database '" + dbname + "'.", ex);
+			}
 			return Collections.emptyList();   // <<<<<<<<<<------------<<<<<<<<<<------------<<<<<<<<<<------------
 		}
 		finally

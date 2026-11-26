@@ -140,6 +140,14 @@ extends ReportSenderAbstract
 				return;
 			}
 		}
+		if (reportContent.getIssueLevel() == IssueLevel.WARNING)
+		{
+			if (_sendWarning == false)
+			{
+				_logger.info("Property '" + PROPKEY_sendWarning + "' is false. The WARNING report for server '" + serverName + "' will NOT be sent.");
+				return;
+			}
+		}
 
 		// Getting mail addresses to send the report to
 		// The report is sent with To: only (it has several fallback send methods), so any 'cc' of a matching rule is added to To:
@@ -206,8 +214,10 @@ extends ReportSenderAbstract
 		
 		if (reportContent.hasNothingToReport())
 			msgSubject = _subjectNtrTemplate.replace("${srvName}", serverName);
-		if (reportContent.getIssueLevel() == IssueLevel.FYI)
+		else if (reportContent.getIssueLevel() == IssueLevel.FYI)
 			msgSubject = _subjectFyiTemplate.replace("${srvName}", serverName);
+		else if (reportContent.getIssueLevel() == IssueLevel.WARNING)
+			msgSubject = _subjectWarningTemplate.replace("${srvName}", serverName);
 
 
 		try
@@ -709,7 +719,9 @@ extends ReportSenderAbstract
 		list.add( new CmSettingsHelper("hostname",         Type.MANDATORY, PROPKEY_smtpHostname,               String .class, conf.getProperty       (PROPKEY_smtpHostname              , DEFAULT_smtpHostname              ), DEFAULT_smtpHostname              , "Name of the host that holds the smtp server"));
 		list.add( new CmSettingsHelper("to",               Type.MANDATORY, PROPKEY_to,                         String .class, conf.getProperty       (PROPKEY_to                        , DEFAULT_to                        ), DEFAULT_to                        , AlarmWriterToMail.MAIL_ROUTING_HELP, new MailRoutingInputValidator() ));
 //		list.add( new CmSettingsHelper("cc",                               PROPKEY_cc,                         String .class, conf.getProperty       (PROPKEY_cc                        , DEFAULT_cc                        ), DEFAULT_cc                        , "To what CC mail adresses should we send the mail (if several ones, just comma separate them)"));
-		list.add( new CmSettingsHelper("Subject-Template",                 PROPKEY_subjectTemplate,            String .class, conf.getProperty       (PROPKEY_subjectTemplate           , DEFAULT_subjectTemplate           ), DEFAULT_subjectTemplate           , "What should be the subject (Note: this is a template)"));
+		list.add( new CmSettingsHelper("Subject-Template",                 PROPKEY_subjectTemplate,            String .class, conf.getProperty       (PROPKEY_subjectTemplate           , DEFAULT_subjectTemplate           ), DEFAULT_subjectTemplate           , "What should be the subject, when ERROR (something to act on) (Note: this is a template)"));
+		list.add( new CmSettingsHelper("Subject-Warning-Template",         PROPKEY_subjectWarningTemplate,     String .class, conf.getProperty       (PROPKEY_subjectWarningTemplate    , DEFAULT_subjectWarningTemplate    ), DEFAULT_subjectWarningTemplate    , "What should be the subject, when WARNING (WARNING alarms, failed jobs...) (Note: this is a template)"));
+		list.add( new CmSettingsHelper("Send-Warning",                     PROPKEY_sendWarning,                Boolean.class, conf.getBooleanProperty(PROPKEY_sendWarning               , DEFAULT_sendWarning               ), DEFAULT_sendWarning               , "Send email when the report is WARNING."));
 		list.add( new CmSettingsHelper("Subject-NTR-Template",             PROPKEY_subjectNtrTemplate,         String .class, conf.getProperty       (PROPKEY_subjectNtrTemplate        , DEFAULT_subjectNtrTemplate        ), DEFAULT_subjectNtrTemplate        , "What should be the subject, when NTR=Nothing To Report (Note: this is a template)"));
 		list.add( new CmSettingsHelper("Send-NothingToReport",             PROPKEY_sendNtr,                    Boolean.class, conf.getBooleanProperty(PROPKEY_sendNtr                   , DEFAULT_sendNtr                   ), DEFAULT_sendNtr                   , "Send email even when there is Nothing To Report (NTR)."));
 		list.add( new CmSettingsHelper("Subject-FYI-Template",             PROPKEY_subjectFyiTemplate,         String .class, conf.getProperty       (PROPKEY_subjectFyiTemplate        , DEFAULT_subjectFyiTemplate        ), DEFAULT_subjectFyiTemplate        , "What should be the subject, when FYI=For Your Information (only INFO/REPORT alarms, design findings...) (Note: this is a template)"));
@@ -740,6 +752,8 @@ extends ReportSenderAbstract
 	private String  _to                         = "";
 	private String  _from                       = "";
 	private String  _subjectTemplate            = "";
+	private String  _subjectWarningTemplate     = ""; // Warning
+	private boolean _sendWarning                = DEFAULT_sendWarning;
 	private String  _subjectNtrTemplate         = ""; // NothingToReport
 	private boolean _sendNtr                    = DEFAULT_sendNtr;
 	private String  _subjectFyiTemplate         = ""; // For Your Information
@@ -874,6 +888,8 @@ extends ReportSenderAbstract
 //		_cc                         = conf.getProperty       (PROPKEY_cc,                         DEFAULT_cc);
 		_from                       = conf.getProperty       (PROPKEY_from,                       DEFAULT_from);
 		_subjectTemplate            = conf.getProperty       (PROPKEY_subjectTemplate,            DEFAULT_subjectTemplate);
+		_subjectWarningTemplate     = conf.getProperty       (PROPKEY_subjectWarningTemplate,     DEFAULT_subjectWarningTemplate);
+		_sendWarning                = conf.getBooleanProperty(PROPKEY_sendWarning,                DEFAULT_sendWarning);
 		_subjectNtrTemplate         = conf.getProperty       (PROPKEY_subjectNtrTemplate,         DEFAULT_subjectNtrTemplate);
 		_sendNtr                    = conf.getBooleanProperty(PROPKEY_sendNtr,                    DEFAULT_sendNtr);
 		_subjectFyiTemplate         = conf.getProperty       (PROPKEY_subjectFyiTemplate,         DEFAULT_subjectFyiTemplate);
@@ -904,10 +920,11 @@ extends ReportSenderAbstract
 		//------------------------------------------
 		if ( StringUtil.isNullOrBlank(_smtpHostname      ) ) throw new Exception("The property '" + PROPKEY_smtpHostname       + "' is mandatory for the ReportSender named '" + getName() + "'.");
 		if ( StringUtil.isNullOrBlank(_to                ) ) throw new Exception("The property '" + PROPKEY_to                 + "' is mandatory for the ReportSender named '" + getName() + "'.");
-		if ( StringUtil.isNullOrBlank(_from              ) ) throw new Exception("The property '" + PROPKEY_from               + "' is mandatory for the ReportSender named '" + getName() + "'.");
-		if ( StringUtil.isNullOrBlank(_subjectTemplate   ) ) throw new Exception("The property '" + PROPKEY_subjectTemplate    + "' is mandatory for the ReportSender named '" + getName() + "'.");
-		if ( StringUtil.isNullOrBlank(_subjectNtrTemplate) ) throw new Exception("The property '" + PROPKEY_subjectNtrTemplate + "' is mandatory for the ReportSender named '" + getName() + "'.");
-		if ( StringUtil.isNullOrBlank(_subjectFyiTemplate) ) throw new Exception("The property '" + PROPKEY_subjectFyiTemplate + "' is mandatory for the ReportSender named '" + getName() + "'.");
+		if ( StringUtil.isNullOrBlank(_from                  ) ) throw new Exception("The property '" + PROPKEY_from                   + "' is mandatory for the ReportSender named '" + getName() + "'.");
+		if ( StringUtil.isNullOrBlank(_subjectTemplate       ) ) throw new Exception("The property '" + PROPKEY_subjectTemplate        + "' is mandatory for the ReportSender named '" + getName() + "'.");
+		if ( StringUtil.isNullOrBlank(_subjectWarningTemplate) ) throw new Exception("The property '" + PROPKEY_subjectWarningTemplate + "' is mandatory for the ReportSender named '" + getName() + "'.");
+		if ( StringUtil.isNullOrBlank(_subjectNtrTemplate    ) ) throw new Exception("The property '" + PROPKEY_subjectNtrTemplate     + "' is mandatory for the ReportSender named '" + getName() + "'.");
+		if ( StringUtil.isNullOrBlank(_subjectFyiTemplate    ) ) throw new Exception("The property '" + PROPKEY_subjectFyiTemplate     + "' is mandatory for the ReportSender named '" + getName() + "'.");
 //		if ( StringUtil.isNullOrBlank(_msgBodyTemplate   ) ) throw new Exception("The property '" + PROPKEY_msgBodyTemplate    + "' is mandatory for the ReportSender named '"+getName()+"'.");
 
 		// Parse the 'to string' into a list
@@ -935,6 +952,8 @@ extends ReportSenderAbstract
 			_logger.info("    " + StringUtil.left("", spaces) + "  rule " + rule.describe() + (rule.isAlarmOnly() ? "  (has alarm conditions: never used for a report)" : ""));
 		_logger.info("    " + StringUtil.left(PROPKEY_from                      , spaces) + ": " + _from);
 		_logger.info("    " + StringUtil.left(PROPKEY_subjectTemplate           , spaces) + ": " + _subjectTemplate);
+		_logger.info("    " + StringUtil.left(PROPKEY_subjectWarningTemplate    , spaces) + ": " + _subjectWarningTemplate);
+		_logger.info("    " + StringUtil.left(PROPKEY_sendWarning               , spaces) + ": " + _sendWarning);
 		_logger.info("    " + StringUtil.left(PROPKEY_subjectNtrTemplate        , spaces) + ": " + _subjectNtrTemplate);
 		_logger.info("    " + StringUtil.left(PROPKEY_sendNtr                   , spaces) + ": " + _sendNtr);
 		_logger.info("    " + StringUtil.left(PROPKEY_subjectFyiTemplate        , spaces) + ": " + _subjectFyiTemplate);
@@ -968,7 +987,13 @@ extends ReportSenderAbstract
 	public static final String  DEFAULT_from                       = "";
 	                                                               
 	public static final String  PROPKEY_subjectTemplate            = "ReportSenderToMail.msg.subject.template";
-	public static final String  DEFAULT_subjectTemplate            = "Daily Report 🔴 for: ${srvName}"; // red circle: something to act on
+	public static final String  DEFAULT_subjectTemplate            = "Daily Report 🔴 for: ${srvName}"; // red circle: ERROR (something urgent to act on)
+
+	public static final String  PROPKEY_subjectWarningTemplate     = "ReportSenderToMail.msg.subject.warning.template";
+	public static final String  DEFAULT_subjectWarningTemplate     = "Daily Report 🟠 for: ${srvName}"; // orange circle: WARNING (something to look into)
+
+	public static final String  PROPKEY_sendWarning                = "ReportSenderToMail.send.warning";
+	public static final boolean DEFAULT_sendWarning                = true;
 	                                                               
 	public static final String  PROPKEY_subjectNtrTemplate         = "ReportSenderToMail.msg.subject.nothingToReport.template";
 	public static final String  DEFAULT_subjectNtrTemplate         = "Daily Report ✅ for: ${srvName}"; // green check: Nothing To Report

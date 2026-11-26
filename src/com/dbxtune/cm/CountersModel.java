@@ -44,6 +44,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -2109,6 +2110,151 @@ implements Cloneable, ITableTooltip
 	}
 
 	/**
+	 * Default candidate display columns (case-insensitive) for common numeric/ID PK columns
+	 * when a CM has not explicitly overridden {@link #getPkRewriteColumns()}.
+	 */
+	private static final Map<String, String[]> DEFAULT_PK_DISPLAY_CANDIDATES;
+	static
+	{
+		Map<String, String[]> m = new HashMap<>();
+		m.put("dbid",            new String[] { "DBName", "DbName", "dbname", "datname", "DB_NAME" });
+		m.put("database_id",     new String[] { "DBName", "DbName", "dbname" });
+		m.put("datid",           new String[] { "datname", "dbname" });
+		m.put("reldatabase",     new String[] { "dbname", "datname" });
+		m.put("objectid",        new String[] { "ObjectName", "TableName" });
+		m.put("object_id",       new String[] { "ObjectName", "TableName", "OBJECT_NAME" });
+		m.put("data_object_id",  new String[] { "OBJECT_NAME" });
+		m.put("relid",           new String[] { "relname", "relation_name", "tablename" });
+		m.put("relfilenode",     new String[] { "relation_name", "relname" });
+		m.put("indexid",         new String[] { "IndexName" });
+		m.put("index_id",        new String[] { "IndexName", "INDEX_NAME" });
+		m.put("indexrelid",      new String[] { "indexrelname" });
+		m.put("partitionid",     new String[] { "PartitionName" });
+		m.put("partition_id",    new String[] { "PartitionName", "PARTITION_NAME" });
+		m.put("owneruserid",     new String[] { "OwnerName", "UserName" });
+		m.put("userid",          new String[] { "usename", "UserName", "username" });
+		m.put("usesysid",        new String[] { "usename" });
+		m.put("file_id",         new String[] { "LogicalName", "devicename", "FILE_NAME", "filename" });
+		m.put("devicenumber",    new String[] { "deviceName", "DeviceName" });
+		m.put("segmentnumber",   new String[] { "segmentName", "SegmentName" });
+		m.put("cacheid",         new String[] { "CacheName" });
+		m.put("moduleid",        new String[] { "ModuleName" });
+		m.put("allocatorid",     new String[] { "AllocatorName" });
+		m.put("operationid",     new String[] { "OperationName" });
+		m.put("waiteventid",     new String[] { "WaitEventDesc" });
+		m.put("event_id",        new String[] { "EVENT" });
+		m.put("statisticid",     new String[] { "Statistic" });
+		m.put("funcid",          new String[] { "funcname" });
+		m.put("tbsp_id",         new String[] { "TBSP_NAME" });
+		m.put("ts_id",           new String[] { "TABLESPACE_NAME", "TBSP_NAME" });
+		m.put("con_id",          new String[] { "CON_NAME" });
+		DEFAULT_PK_DISPLAY_CANDIDATES = Collections.unmodifiableMap(m);
+	}
+
+	/**
+	 * Helper for subclasses overriding {@link #getPkRewriteColumns()}: builds an ordered
+	 * {@code pkCol -> displayCol} map preserving {@code pkList} order, applying the supplied
+	 * {@code pkCol, displayCol} pairs (matched case-insensitively) and mapping any remaining
+	 * PK columns to themselves.
+	 */
+	protected static Map<String, String> buildPkRewriteColumns(List<String> pkList, String... pkToDisplayPairs)
+	{
+		if (pkList == null || pkList.isEmpty())
+			return null;
+
+		Map<String, String> overridesLc = new HashMap<>();
+		if (pkToDisplayPairs != null)
+		{
+			for (int i = 0; i + 1 < pkToDisplayPairs.length; i += 2)
+			{
+				if (pkToDisplayPairs[i] != null && pkToDisplayPairs[i + 1] != null)
+					overridesLc.put(pkToDisplayPairs[i].toLowerCase(), pkToDisplayPairs[i + 1]);
+			}
+		}
+
+		Map<String, String> map = new LinkedHashMap<>();
+		for (String pkCol : pkList)
+		{
+			if (pkCol == null)
+				continue;
+			String disp = overridesLc.get(pkCol.toLowerCase());
+			map.put(pkCol, disp != null ? disp : pkCol);
+		}
+		return map;
+	}
+
+	/**
+	 * Resolves {@link #getPkRewriteColumns()} against the actual columns present in a sample/query,
+	 * matching column names case-insensitively and applying curated ID-&gt;Name fallbacks for any
+	 * PK columns not explicitly overridden by the CM.
+	 *
+	 * @param availableColumns column names present in the result set (may be null)
+	 * @return LinkedHashMap&lt;pkColName, actualDisplayColName&gt;, or null if {@link #getPk()} is empty
+	 */
+	public Map<String, String> resolvePkRewriteColumns(Collection<String> availableColumns)
+	{
+		Map<String, String> base = getPkRewriteColumns();
+		if (base == null || base.isEmpty())
+			return null;
+		if (availableColumns == null || availableColumns.isEmpty())
+			return base;
+
+		Map<String, String> availByLc = new LinkedHashMap<>();
+		for (String col : availableColumns)
+		{
+			if (col != null)
+				availByLc.putIfAbsent(col.toLowerCase(), col);
+		}
+		Set<String> pkLcSet = new HashSet<>();
+		for (String pkCol : base.keySet())
+		{
+			if (pkCol != null)
+				pkLcSet.add(pkCol.toLowerCase());
+		}
+
+		Map<String, String> resolved = new LinkedHashMap<>();
+		for (Map.Entry<String, String> e : base.entrySet())
+		{
+			String pkCol     = e.getKey();
+			String mappedCol = e.getValue();
+			if (pkCol == null)
+				continue;
+
+			String pkLc   = pkCol.toLowerCase();
+			String target = null;
+
+			if (mappedCol != null && !pkCol.equalsIgnoreCase(mappedCol))
+			{
+				// Explicit override from subclass: match case-insensitively against available columns
+				target = availByLc.get(mappedCol.toLowerCase());
+			}
+			else
+			{
+				// Default identity mapping: try curated ID -> readable Name fallback candidates
+				String[] candidates = DEFAULT_PK_DISPLAY_CANDIDATES.get(pkLc);
+				if (candidates != null)
+				{
+					for (String cand : candidates)
+					{
+						String candLc = cand.toLowerCase();
+						if (!pkLcSet.contains(candLc) && availByLc.containsKey(candLc))
+						{
+							target = availByLc.get(candLc);
+							break;
+						}
+					}
+				}
+			}
+
+			if (target == null)
+				target = availByLc.getOrDefault(pkLc, pkCol);
+
+			resolved.put(pkCol, target);
+		}
+		return resolved;
+	}
+
+	/**
 	 * Get a readable PK value Map<br>
 	 * This can/will be used by tooltip to show "readable" values instead if ID fields.<br>
 	 * Example: DBID -> DBName
@@ -2117,7 +2263,48 @@ implements Cloneable, ITableTooltip
 	 */
 	public Map<String, String> getPkRewriteMap(int modelRow)
 	{
-		return null;
+		int colCnt = getColumnCount();
+		if (colCnt <= 0)
+			return null;
+
+		List<String> availCols = new ArrayList<>(colCnt);
+		for (int c = 0; c < colCnt; c++)
+			availCols.add(getColumnName(c));
+
+		Map<String, String> rewriteCols = resolvePkRewriteColumns(availCols);
+		if (rewriteCols == null || rewriteCols.isEmpty())
+			return null;
+
+		boolean hasAnyRewrite = false;
+		for (Map.Entry<String, String> e : rewriteCols.entrySet())
+		{
+			if (!e.getKey().equalsIgnoreCase(e.getValue()))
+			{
+				hasAnyRewrite = true;
+				break;
+			}
+		}
+		if (!hasAnyRewrite)
+			return null;
+
+		Map<String, String> map = new LinkedHashMap<>();
+		for (Map.Entry<String, String> e : rewriteCols.entrySet())
+		{
+			String pkCol      = e.getKey();
+			String displayCol = e.getValue();
+			String val        = getAbsString(modelRow, displayCol);
+			if (!pkCol.equalsIgnoreCase(displayCol) && StringUtil.isNullOrBlank(val))
+			{
+				String rawVal = getAbsString(modelRow, pkCol);
+				if (StringUtil.hasValue(rawVal))
+				{
+					map.put(pkCol, rawVal);
+					continue;
+				}
+			}
+			map.put(displayCol, val);
+		}
+		return map;
 	}
 
 	/**
@@ -2132,7 +2319,7 @@ implements Cloneable, ITableTooltip
 	 * is loaded (e.g. from a stateless REST endpoint that has its own copy of the row data).
 	 * <p>
 	 * Default implementation: identity map (every PK column maps to itself, i.e. no rewrite).
-	 * Override alongside {@link #getPkRewriteMap(int)} when a CM wants to expose readable names.
+	 * Override using {@link #buildPkRewriteColumns(List, String...)} when a CM wants to expose readable names.
 	 * @return LinkedHashMap&lt;pkColName, displayColName&gt;, or null if {@link #getPk()} is empty
 	 */
 	public Map<String, String> getPkRewriteColumns()
@@ -4343,7 +4530,7 @@ implements Cloneable, ITableTooltip
 				_logger.debug(getName() + ": should be HIDDEN.");
 			_logger.warn("When trying to initialize Counters Model '" + getName() + "', named '" + getDisplayName() + "' in DBMS Version " + getServerVersionStr() + ", I need at least DBMS Version " + getDependsOnVersionStr() + " for that.");
 
-			setActive(false, "This info is only available if DBMS Version is above " + getDependsOnVersionStr());
+			setActive(false, "This info is only available in DBMS Version " + getDependsOnVersionStr() + " or later" + (isRuntimeInitialized() ? " (connected server is " + getServerVersionStr() + ")." : "."));
 
 			TabularCntrPanel tcp = getTabPanel();
 			if (tcp != null)
@@ -4371,7 +4558,7 @@ implements Cloneable, ITableTooltip
 				_logger.debug(getName() + ": should be HIDDEN.");
 			_logger.warn("When trying to initialize Counters Model '" + getName() + ")', named '" + getDisplayName() + "' in DBMS Cluster Edition Version " + getServerVersionStr() + ", I need at least DBMS Cluster Edition Version " + getDependsOnCeVersionStr() + " for that.");
 
-			setActive(false, "This info is only available if DBMS Cluster Edition Server Version is above " + getDependsOnCeVersionStr());
+			setActive(false, "This info is only available in DBMS Cluster Edition Version " + getDependsOnCeVersionStr() + " or later" + (isRuntimeInitialized() ? " (connected server is " + getServerVersionStr() + ")." : "."));
 
 			TabularCntrPanel tcp = getTabPanel();
 			if (tcp != null)

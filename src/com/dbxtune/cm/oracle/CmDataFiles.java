@@ -149,6 +149,13 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"FILE_ID", "FILE_NAME");
+	}
+
 	/** If we can't read the views: disable the CM, and tell what to do about it */
 	@Override
 	public boolean checkDependsOnOther(DbxConnection conn)

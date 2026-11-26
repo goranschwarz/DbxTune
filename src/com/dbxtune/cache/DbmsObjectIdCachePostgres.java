@@ -131,6 +131,13 @@ extends DbmsObjectIdCache
 			return null;
 		}
 
+		if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("Skipping ObjectName lookup for dbid=" + dbid + ", dbname='" + dbname + "' (managed service admin database or in skip list).");
+			return null;
+		}
+
 		if ( ! CounterController.hasInstance() )
 			return null;
 
@@ -324,6 +331,9 @@ extends DbmsObjectIdCache
 			{
 				long   dbid   = e.getKey();
 				String dbname = e.getValue();
+
+				if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+					continue;
 
 				// If we just wanted to fetch SOME databases
 				if (dbnameSet != null && !dbnameSet.contains(dbname))

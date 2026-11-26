@@ -257,6 +257,13 @@ extends CountersModel
 	}
 
 	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"datid", "datname");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String checksum_failures_diff = "";

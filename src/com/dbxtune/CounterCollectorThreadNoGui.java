@@ -1724,6 +1724,10 @@ implements Memory.MemoryListener
 							// move this into cm.refresh()
 //							cm.setValidSampleData( (cm.getRowCount() > 0) ); 
 
+							// Ensure sampleTime is populated even if refresh failed on the very first sample
+							if (cm.getSampleTime() == null && headerInfo.getMainSampleTime() != null)
+								cm.setSampleTime(headerInfo.getMainSampleTime());
+
 							// Add the CM to the container, which will 
 							// be posted to persister thread later.
 							pc.add(cm);
@@ -1767,9 +1771,12 @@ implements Memory.MemoryListener
 								_logger.warn("Problem when refreshing cm '" + cm.getName() + "'. Caught: " + ex, ex);
 
 							cm.setSampleException(ex);
+							cm.setValidSampleData(false);
+							if (cm.getSampleTime() == null && headerInfo.getMainSampleTime() != null)
+								cm.setSampleTime(headerInfo.getMainSampleTime());
 
-							// move this into cm.refresh()
-//							cm.setValidSampleData(false);
+							// Also persist failed CM sample details (exceptionMsg / exceptionFullText) in MonSessionSampleDetailes
+							pc.add(cm);
 						}
 						finally
 						{

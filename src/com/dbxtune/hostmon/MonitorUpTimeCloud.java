@@ -29,10 +29,18 @@ import com.dbxtune.utils.Configuration;
 
 /**
  * Cloud implementation of {@link MonitorUpTime} (populates <code>CmOsUptime</code> from {@link CloudMetricsSnapshot}).
+ * <p>
+ * Computes continuous-time exponentially damped 1-minute, 5-minute, and 15-minute load averages from
+ * <code>database/cpu/usage_time</code> (active CPU core-seconds per second).
  */
 public class MonitorUpTimeCloud
 extends MonitorUpTime
 {
+	private long   _lastLoadUpdateMs = 0L;
+	private double _load1m           = 0.0;
+	private double _load5m           = 0.0;
+	private double _load15m          = 0.0;
+
 	public MonitorUpTimeCloud()
 	{
 		this(-1, null);
@@ -66,9 +74,9 @@ extends MonitorUpTime
 		md.addStrColumn ("hoursUp",              3, 3, true, 10,    "Instance has been up for (daysUp) + this HH:MM description");
 		md.addIntColumn ("users",                4, 4, true,        "Active network connections to the Cloud SQL instance");
 
-		md.addStatColumn("loadAverage_1Min",     5, 5, true, 8, 2,  "Effective active CPU core usage (1 min)");
-		md.addStatColumn("loadAverage_5Min",     6, 6, true, 8, 2,  "Effective active CPU core usage (5 min)");
-		md.addStatColumn("loadAverage_15Min",    7, 7, true, 8, 2,  "Effective active CPU core usage (15 min)");
+		md.addStatColumn("loadAverage_1Min",     5, 5, true, 8, 2,  "Effective active CPU core usage (1 min exponentially damped average)");
+		md.addStatColumn("loadAverage_5Min",     6, 6, true, 8, 2,  "Effective active CPU core usage (5 min exponentially damped average)");
+		md.addStatColumn("loadAverage_15Min",    7, 7, true, 8, 2,  "Effective active CPU core usage (15 min exponentially damped average)");
 
 		md.addIntColumn ("nproc",                8, 0, true,        "Reserved vCPUs on the Cloud SQL instance");
 		md.addStatColumn("adjLoadAverage_1Min",  9, 0, true, 8, 2,  "Adjusted load average (1 min) divided by reserved vCPUs");
@@ -110,16 +118,22 @@ extends MonitorUpTime
 			{
 				activeCores = (snap.getCpuUtilizationPct() / 100.0) * cores;
 			}
-			String loadStr = String.format(Locale.US, "%.2f", activeCores);
+
+			long sampleMs = snap.getFetchTimeMs() > 0L ? snap.getFetchTimeMs() : System.currentTimeMillis();
+			updateDampedLoadAverages(sampleMs, activeCores, cores);
+
+			String load1Str  = String.format(Locale.US, "%.2f", _load1m);
+			String load5Str  = String.format(Locale.US, "%.2f", _load5m);
+			String load15Str = String.format(Locale.US, "%.2f", _load15m);
 
 			String[] vals = new String[] {
 				timeStr,
 				Integer.toString(daysUp),
 				hoursUp,
 				Integer.toString(snap.getActiveConnections()),
-				loadStr,
-				loadStr,
-				loadStr
+				load1Str,
+				load5Str,
+				load15Str
 			};
 
 			OsTableRow row = new OsTableRow(md, vals);
@@ -132,5 +146,34 @@ extends MonitorUpTime
 			addException(ex);
 			return null;
 		}
+	}
+
+	private synchronized void updateDampedLoadAverages(long nowMs, double activeCores, int cores)
+	{
+		if (_lastLoadUpdateMs <= 0L)
+		{
+			_load1m = activeCores;
+			// Cap initial 5m/15m seed at 1.0x vCPUs so a brief CPU spike right at collector startup
+			// does not immediately trip 5m/15m sustained load average alarms before 5m/15m have elapsed
+			double maxInitialSeed = cores > 0 ? Math.min(activeCores, (double) cores) : activeCores;
+			_load5m  = maxInitialSeed;
+			_load15m = maxInitialSeed;
+			_lastLoadUpdateMs = nowMs;
+			return;
+		}
+
+		long elapsedMs = nowMs - _lastLoadUpdateMs;
+		if (elapsedMs <= 0L)
+			return;
+
+		double dtSec = Math.min(900.0, elapsedMs / 1000.0);
+		double f1    = Math.exp(-dtSec / 60.0);
+		double f5    = Math.exp(-dtSec / 300.0);
+		double f15   = Math.exp(-dtSec / 900.0);
+
+		_load1m  = _load1m  * f1  + activeCores * (1.0 - f1);
+		_load5m  = _load5m  * f5  + activeCores * (1.0 - f5);
+		_load15m = _load15m * f15 + activeCores * (1.0 - f15);
+		_lastLoadUpdateMs = nowMs;
 	}
 }

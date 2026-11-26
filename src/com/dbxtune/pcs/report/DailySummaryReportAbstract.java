@@ -284,10 +284,11 @@ implements IDailySummaryReport
 		String srvName = content.getServerName();
 		srvName = FileUtils.toSafeFileName(srvName);
 
-		// Nothing To Report (NTR) or For Your Information (FYI)? Nothing = an issue
+		// Nothing To Report (NTR), For Your Information (FYI), or Warning (WARN)? Nothing = ERROR (something urgent to act on)
 		String ntr = "";
-		if (content.getIssueLevel() == IReportEntry.IssueLevel.NONE) ntr = ".-NTR-";
-		if (content.getIssueLevel() == IReportEntry.IssueLevel.FYI ) ntr = ".-FYI-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.NONE   ) ntr = ".-NTR-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.FYI    ) ntr = ".-FYI-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.WARNING) ntr = ".-WARN-";
 
 		// Filename
 		String saveToFileName = saveDir + File.separatorChar + srvName + "." + ts + ntr + ".html";

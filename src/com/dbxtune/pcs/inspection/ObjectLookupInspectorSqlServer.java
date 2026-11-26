@@ -39,6 +39,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.Version;
+import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
@@ -125,6 +126,10 @@ extends ObjectLookupInspectorAbstract
 
 		// dbname 32767 
 		if (lookupEntry._dbname.equals("32767"))
+			return false;
+
+		// Skip managed cloud admin databases (GCP Cloud SQL: 'cloudsqladmin', AWS RDS: 'rdsadmin*')
+		if (CounterSampleCatalogIteratorSqlServer.isManagedServiceAdminDb(lookupEntry._dbname))
 			return false;
 
 		

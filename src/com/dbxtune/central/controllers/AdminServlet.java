@@ -471,8 +471,8 @@ public class AdminServlet extends HttpServlet
 						{
 							String fn = filename.substring(name.length() + 1);
 
-							// is it a TimeStamped file: {name}.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-].html
-							if (fn.matches("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9](\\.-NTR-|\\.-FYI-)?\\.html"))
+							// is it a TimeStamped file: {name}.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-|.-WARN-].html
+							if (fn.matches("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9](\\.-NTR-|\\.-FYI-|\\.-WARN-)?\\.html"))
 							{
 								f.delete();
 								removedList.add(f.getName());

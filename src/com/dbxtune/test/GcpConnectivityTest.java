@@ -21,11 +21,14 @@
 package com.dbxtune.test;
 
 import java.io.File;
+import java.io.PrintStream;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.Properties;
 
@@ -41,6 +44,7 @@ import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.hostmon.HostMonitorConnection;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
+import com.dbxtune.hostmon.HostMonitorConnectionGcp;
 import com.dbxtune.hostmon.HostMonitorConnectionSsh;
 import com.dbxtune.ssh.SshConnection;
 import com.dbxtune.utils.Configuration;
@@ -73,8 +77,17 @@ public class GcpConnectivityTest
 		+ "#    or a SQL login:     conn.dbmsUsername = dbxtune  +  conn.dbmsPassword = secret\n"
 		+ "#conn.dbmsPassword = \n"
 		+ "\n"
-		+ "#--- Extra SQL to run (optional), example: does the user have the pg_monitor role\n"
-		+ "#test.sql = select current_user, pg_has_role('pg_monitor', 'member') as has_pg_monitor, version()\n"
+		+ "#--- Extra SQL to run (optional): supports multiple statements, multiple ResultSets, and non-ResultSet commands\n"
+		+ "#test.sql = select current_user, pg_has_role('pg_monitor', 'member') as has_pg_monitor, version();\n"
+		+ "#test.sql = DO $$ BEGIN RAISE WARNING 'dbxtune errorlog test'; END $$;\n"
+		+ "\n"
+		+ "#--- ErrorLog & Monitoring test options (optional)\n"
+		+ "#    Emit a harmless RAISE LOG/WARNING marker at JDBC connect so Cloud Logging has a fresh entry to verify (default: true)\n"
+		+ "#test.errorlog.emitMarker     = true\n"
+		+ "#    Number of recent Postgres log records to fetch and display from GCP Cloud Logging (default: 10)\n"
+		+ "#test.errorlog.records        = 10\n"
+		+ "#    List all cloudsql.googleapis.com/* metric descriptors and live values on this instance (default: false)\n"
+		+ "#test.monitoring.listMetrics  = true\n"
 		+ "\n"
 		+ "#--- Host Monitor: GCP Cloud Monitoring + Cloud Logging\n"
 		+ "conn.sshUsername = gcp\n"
@@ -83,9 +96,11 @@ public class GcpConnectivityTest
 		+ "#    Key file (only when NOT on a GCP VM with an attached Service Account)\n"
 		+ "#conn.sshKeyFile = /etc/dbxtune/gcp-dbxtune-sa.json\n"
 		+ "#    Or explicit (optional if resolved from the above)\n"
-		+ "#conn.hostmon.cloud.project         = my-prod-project\n"
-		+ "#conn.hostmon.cloud.instance        = pg-orders-01\n"
-		+ "#conn.hostmon.cloud.credentialsFile = /etc/dbxtune/gcp-dbxtune-sa.json\n"
+		+ "#conn.hostmon.cloud.project          = my-prod-project\n"
+		+ "#conn.hostmon.cloud.instance         = pg-orders-01\n"
+		+ "#conn.hostmon.cloud.credentialsFile  = /etc/dbxtune/gcp-dbxtune-sa.json\n"
+		+ "#    Optional: only when '_Default' sink is disabled and logs go to a custom central Log View name\n"
+		+ "#conn.hostmon.cloud.logResourceNames = projects/my-log-project/locations/europe-north1/buckets/my-log-bucket/views/my-view\n"
 		+ "\n"
 		+ "#--- Host Monitor: SSH (instead of GCP)\n"
 		+ "#conn.sshUsername = dbxtune\n"
@@ -99,8 +114,9 @@ public class GcpConnectivityTest
 	{
 		if (errorMsg != null)
 			System.out.println("ERROR: " + errorMsg + "\n");
-		System.out.println("Usage: dbxtune.sh gcpconntest [file.props] [-S host[:port][/dbname]] [-U user] [-P passwd] [-A alias] [-u gcp|sshUser] [-s project:instance|sshHost[:port]] [-k keyFile] [-p sshPasswd]");
-		System.out.println("       Tests the JDBC connection and the Host Monitor connection (GCP Cloud SQL or SSH).");
+		System.out.println("Usage: dbxtune.sh gcpconntest [file.props] [-S host[:port][/dbname]] [-U user] [-P passwd] [-A alias] [-u gcp|sshUser] [-s project:instance|sshHost[:port]] [-k keyFile] [-p sshPasswd] [--logRecords N] [--listMetrics]");
+		System.out.println("       Tests the JDBC connection, the Host Monitor connection (GCP Cloud SQL or SSH), and GCP Cloud Logging (CmErrorLog).");
+		System.out.println("       Pass --listMetrics to dump all cloudsql.googleapis.com/* metric descriptors and live values on the instance.");
 		System.out.println("       The switches are the same as when starting the collector (postgrestune.sh), and they override the properties file.");
 		System.out.println("");
 		System.out.println("Example, the same switches as the collector in SERVER_LIST:");
@@ -110,6 +126,11 @@ public class GcpConnectivityTest
 		System.out.println("");
 		System.out.println(EXAMPLE_PROPS);
 	}
+
+	/** Marker emitted during testJdbc() so testHostMon() can verify end-to-end Cloud Logging delivery */
+	private static String  _emittedLogMarker   = null;
+	private static String  _dbmsLogMinMessages = null;
+	private static Boolean _cloudLoggingOk     = null;
 
 	public static void main(String[] args)
 	{
@@ -123,6 +144,8 @@ public class GcpConnectivityTest
 		options.addOption( Option.builder("p").longOpt("sshPasswd"  ).hasArg(true).build() );
 		options.addOption( Option.builder("s").longOpt("sshServer"  ).hasArg(true).build() );
 		options.addOption( Option.builder("k").longOpt("sshKeyFile" ).hasArg(true).build() );
+		options.addOption( Option.builder()   .longOpt("logRecords" ).hasArg(true).build() );
+		options.addOption( Option.builder()   .longOpt("listMetrics").hasArg(false).build() );
 
 		CommandLine cmd;
 		try
@@ -148,7 +171,7 @@ public class GcpConnectivityTest
 			printUsage("The file '" + propFile + "' does not exist.");
 			System.exit(1);
 		}
-		if (propFile == null && ! cmd.hasOption('S'))
+		if (propFile == null && ! cmd.hasOption('S') && ! (cmd.hasOption("listMetrics") && cmd.hasOption('s')))
 		{
 			printUsage(null);
 			System.exit(1);
@@ -170,6 +193,8 @@ public class GcpConnectivityTest
 		if (cmd.hasOption('u')) conf.setProperty("conn.sshUsername",     cmd.getOptionValue('u'));
 		if (cmd.hasOption('p')) conf.setProperty("conn.sshPassword",     cmd.getOptionValue('p'));
 		if (cmd.hasOption('k')) conf.setProperty("conn.sshKeyFile",      cmd.getOptionValue('k'));
+		if (cmd.hasOption("logRecords"))  conf.setProperty("test.errorlog.records",        cmd.getOptionValue("logRecords"));
+		if (cmd.hasOption("listMetrics")) conf.setProperty("test.monitoring.listMetrics", "true");
 		if (cmd.hasOption('s'))
 		{
 			// 'host:22' is host + port, other 'a:b' (like 'project:instance') is kept as it is
@@ -190,16 +215,20 @@ public class GcpConnectivityTest
 
 		printCollectorCommandLine(conf);
 
-		boolean jdbcOk    = testJdbc(conf);
+		boolean hasJdbcConfig = StringUtil.hasValue(conf.getProperty("conn.url", "")) || StringUtil.hasValue(conf.getProperty("conn.dbmsHostPort", ""));
+		Boolean jdbcOk    = (!hasJdbcConfig && conf.getBooleanProperty("test.monitoring.listMetrics", false)) ? null : testJdbc(conf);
 		Boolean hostMonOk = testHostMon(conf);
 
 		System.out.println("");
 		System.out.println("==========================================================================");
-		System.out.println(" JDBC:         " + (jdbcOk ? "OK" : "FAILED"));
-		System.out.println(" Host Monitor: " + (hostMonOk == null ? "not configured" : hostMonOk ? "OK" : "FAILED"));
+		System.out.println(" JDBC:          " + (jdbcOk    == null ? "skipped"        : jdbcOk    ? "OK" : "FAILED"));
+		System.out.println(" Host Monitor:  " + (hostMonOk == null ? "not configured" : hostMonOk ? "OK" : "FAILED"));
+		if (_cloudLoggingOk != null)
+			System.out.println(" Cloud Logging: " + (_cloudLoggingOk ? "OK" : "FAILED"));
 		System.out.println("==========================================================================");
 
-		System.exit(jdbcOk && (hostMonOk == null || hostMonOk) ? 0 : 1);
+		boolean allOk = (jdbcOk == null || jdbcOk) && (hostMonOk == null || hostMonOk) && (_cloudLoggingOk == null || _cloudLoggingOk);
+		System.exit(allOk ? 0 : 1);
 	}
 
 	/** Print how the collector would be started with the same settings (for SERVER_LIST, where the .conf is the shared GENERIC one) */
@@ -310,21 +339,18 @@ public class GcpConnectivityTest
 						System.out.println("    " + rs.getString(1));
 				}
 
+				if (url.startsWith("jdbc:postgresql:"))
+				{
+					inspectPostgresLoggingAndEmitMarker(conn, conf);
+				}
+
 				if (StringUtil.hasValue(testSql))
 				{
 					System.out.println("");
 					System.out.println("test.sql: " + testSql);
-					try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(testSql))
+					try (Statement stmnt = conn.createStatement())
 					{
-						ResultSetMetaData rsmd = rs.getMetaData();
-						int row = 0;
-						while (rs.next())
-						{
-							row++;
-							System.out.println("  --- row " + row);
-							for (int c = 1; c <= rsmd.getColumnCount(); c++)
-								System.out.println("    " + rsmd.getColumnLabel(c) + " = " + rs.getString(c));
-						}
+						executeGenericSql(stmnt, testSql, System.out);
 					}
 				}
 			}
@@ -338,6 +364,115 @@ public class GcpConnectivityTest
 		}
 	}
 
+	/**
+	 * Read PostgreSQL logging settings and (by default, when GCP Cloud HostMon is configured) emit a harmless
+	 * <code>RAISE LOG</code> + <code>RAISE WARNING</code> marker at the start of the test so Cloud Logging
+	 * is guaranteed to have a fresh entry to read in <code>testHostMon()</code>.
+	 */
+	private static void inspectPostgresLoggingAndEmitMarker(Connection conn, Configuration conf)
+	{
+		try (Statement stmnt = conn.createStatement();
+		     ResultSet rs = stmnt.executeQuery("SELECT current_setting('log_min_messages', true), current_setting('log_error_verbosity', true), current_setting('log_min_duration_statement', true)"))
+		{
+			if (rs.next())
+			{
+				_dbmsLogMinMessages = rs.getString(1);
+				System.out.println("");
+				System.out.println("Postgres Log Settings: log_min_messages=" + _dbmsLogMinMessages
+					+ ", log_error_verbosity=" + rs.getString(2)
+					+ ", log_min_duration_statement=" + rs.getString(3));
+			}
+		}
+		catch (SQLException ignore) {}
+
+		boolean emitMarker = conf.getBooleanProperty("test.errorlog.emitMarker", true);
+		CloudConfig cloudCfg = CloudConfig.fromConfiguration(conf,
+			conf.getProperty("conn.sshHostname"),
+			conf.getProperty("conn.sshUsername"),
+			conf.getProperty("conn.sshKeyFile"));
+
+		if (emitMarker && cloudCfg != null)
+		{
+			String marker = "dbxtune-gcpconntest-" + System.currentTimeMillis();
+			String sql    = "DO $$ BEGIN RAISE LOG '" + marker + "'; RAISE WARNING '" + marker + "'; END $$;";
+			try (Statement stmnt = conn.createStatement())
+			{
+				stmnt.execute(sql);
+				_emittedLogMarker = marker;
+				System.out.println("Emitted ErrorLog test marker via SQL: '" + marker + "'");
+			}
+			catch (SQLException ex)
+			{
+				System.out.println("NOTE: Could not emit ErrorLog test marker via DO block (continuing without marker): " + ex.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Execute arbitrary SQL that may contain multiple statements, return zero or multiple {@link ResultSet}s,
+	 * return update counts, or emit {@link SQLWarning}s (such as PostgreSQL <code>RAISE WARNING</code> / <code>RAISE NOTICE</code>).
+	 * Package-private for unit testing.
+	 */
+	public static void executeGenericSql(Statement stmnt, String sql, PrintStream out)
+	throws SQLException
+	{
+		boolean hasRs   = stmnt.execute(sql);
+		int     rsIndex = 0;
+		int     step    = 0;
+
+		while (true)
+		{
+			printSqlWarnings(stmnt.getWarnings(), out);
+			stmnt.clearWarnings();
+
+			if (hasRs)
+			{
+				rsIndex++;
+				step++;
+				try (ResultSet rs = stmnt.getResultSet())
+				{
+					if (rsIndex > 1)
+						out.println("  === ResultSet #" + rsIndex + " ===");
+					ResultSetMetaData rsmd = rs.getMetaData();
+					int row = 0;
+					while (rs.next())
+					{
+						row++;
+						out.println("  --- row " + row);
+						for (int c = 1; c <= rsmd.getColumnCount(); c++)
+							out.println("    " + rsmd.getColumnLabel(c) + " = " + rs.getString(c));
+					}
+					if (row == 0)
+						out.println("  (0 rows)");
+				}
+			}
+			else
+			{
+				int updateCount = stmnt.getUpdateCount();
+				if (updateCount == -1)
+				{
+					if (step == 0)
+						out.println("  (Statement executed OK; no ResultSet returned)");
+					break;
+				}
+				step++;
+				out.println("  (Statement executed OK; updateCount=" + updateCount + ")");
+			}
+
+			hasRs = stmnt.getMoreResults();
+		}
+	}
+
+	private static void printSqlWarnings(SQLWarning warn, PrintStream out)
+	{
+		while (warn != null)
+		{
+			String state = StringUtil.hasValue(warn.getSQLState()) ? " (SQLState=" + warn.getSQLState() + ")" : "";
+			out.println("  [SQLWarning" + state + "]: " + warn.getMessage());
+			warn = warn.getNextWarning();
+		}
+	}
+
 	/** @return null if no Host Monitor is configured */
 	private static Boolean testHostMon(Configuration conf)
 	{
@@ -346,6 +481,7 @@ public class GcpConnectivityTest
 		String sshKeyFile = conf.getProperty("conn.sshKeyFile");
 		String sshHost    = conf.getProperty("conn.sshHostname");
 		int    sshPort    = conf.getIntProperty("conn.sshPort", 22);
+		int    logRecords = conf.getIntProperty("test.errorlog.records", 10);
 
 		// The same as the collector (CounterCollectorThreadNoGui): Cloud first, then SSH
 		CloudConfig cloudConfig = CloudConfig.fromConfiguration(conf, sshHost, sshUser, sshKeyFile);
@@ -371,7 +507,20 @@ public class GcpConnectivityTest
 
 				cloudConn.connect(); // Cloud Monitoring
 				System.out.println("");
-				System.out.println(cloudConn.testCloudConnection()); // Cloud Monitoring + Cloud Logging
+				if (cloudConn instanceof HostMonitorConnectionGcp)
+				{
+					HostMonitorConnectionGcp gcpConn = (HostMonitorConnectionGcp) cloudConn;
+					System.out.println(gcpConn.getMonitoringClient().testConnection());
+					if (conf.getBooleanProperty("test.monitoring.listMetrics", false))
+					{
+						gcpConn.getMonitoringClient().listCloudSqlMetrics(System.out);
+					}
+					_cloudLoggingOk = gcpConn.getLoggingClient().diagnoseErrorLog(logRecords, _emittedLogMarker, _dbmsLogMinMessages, System.out);
+				}
+				else
+				{
+					System.out.println(cloudConn.testCloudConnection());
+				}
 			}
 			else
 			{

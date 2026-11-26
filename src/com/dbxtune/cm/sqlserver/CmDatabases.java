@@ -883,34 +883,12 @@ extends CountersModel
 		return map;
 	}
 
-	// Present Database NAME instead of ID for PK tool-tip
+	// Present Database NAME instead of ID for PK tool-tip and sticky DisplayPK
 	@Override
 	public Map<String, String> getPkRewriteColumns()
 	{
-		List<String> pkList = getPk();
-		if (pkList == null)
-			return null;
-
-		Map<String, String> map = new LinkedHashMap<>();
-		for (String pkCol : pkList)
-		{
-			if ("database_id".equals(pkCol)) map.put(pkCol, "DBName");
-			else                             map.put(pkCol, pkCol);
-		}
-		return map;
-	}
-
-	@Override
-	public Map<String, String> getPkRewriteMap(int modelRow)
-	{
-		Map<String, String> rewriteCols = getPkRewriteColumns();
-		if (rewriteCols == null)
-			return null;
-
-		Map<String, String> map = new LinkedHashMap<>();
-		for (String displayCol : rewriteCols.values())
-			map.put(displayCol, getAbsString(modelRow, displayCol));
-		return map;
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DBName");
 	}
 
 	@Override

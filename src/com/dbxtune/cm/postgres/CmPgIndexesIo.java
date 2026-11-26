@@ -176,6 +176,14 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"relid",      "relname",
+			"indexrelid", "indexrelname");
+	}
+
 	/**
 	 * Create a special CounterSample, that will iterate over all databases that we will interrogate
 	 */

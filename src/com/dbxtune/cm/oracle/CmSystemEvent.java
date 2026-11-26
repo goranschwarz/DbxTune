@@ -203,6 +203,13 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"EVENT_ID", "EVENT");
+	}
+
 	/** If we can't read the views: disable the CM, and tell what to do about it */
 	@Override
 	public boolean checkDependsOnOther(DbxConnection conn)

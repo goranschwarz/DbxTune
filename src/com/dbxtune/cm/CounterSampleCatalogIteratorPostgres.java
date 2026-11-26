@@ -31,9 +31,12 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -61,14 +64,52 @@ extends CounterSampleCatalogIterator
 
 //	private static DbxConnectionPoolMap _cpm;
 
-	private static Set<String> _dbSkipSet = new HashSet<>();
+	private static Set<String> _dbSkipSet = ConcurrentHashMap.newKeySet();
 
 	/**
-	 * The admin databases of managed services (GCP Cloud SQL, AlloyDB, AWS RDS, Azure): CONNECT is granted to PUBLIC, but 'pg_hba.conf' refuses everyone else.
+	 * The admin databases of managed services (GCP Cloud SQL, AlloyDB, AWS RDS, Azure):
+	 * CONNECT is granted to PUBLIC, but 'pg_hba.conf' refuses everyone else.
+	 */
+	public static final Set<String> MANAGED_SERVICE_ADMIN_DBS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+			"cloudsqladmin",
+			"alloydbadmin",
+			"alloydbmetadata",
+			"rdsadmin",
+			"azure_maintenance",
+			"azure_sys"
+	)));
+
+	/**
 	 * An 'and ...' line for a 'where' clause on pg_database (also used by the ObjectId cache and the config text).
 	 */
-	public static final String SQL_SKIP_MANAGED_SERVICE_ADMIN_DBS = "  and datname not in ('cloudsqladmin', 'alloydbadmin', 'rdsadmin', 'azure_maintenance') \n";
+	public static final String SQL_SKIP_MANAGED_SERVICE_ADMIN_DBS = "  and datname not in ('cloudsqladmin', 'alloydbadmin', 'alloydbmetadata', 'rdsadmin', 'azure_maintenance', 'azure_sys') \n";
 
+	/**
+	 * Check whether a Postgres database should be skipped for per-database connections / DDL lookups / ObjectId cache lookups
+	 * (blank, template0/template1, managed cloud admin databases, or previously rejected by pg_hba.conf).
+	 */
+	public static boolean isSkippedDatabase(String dbname)
+	{
+		if (StringUtil.isNullOrBlank(dbname))
+			return true;
+
+		String lower = dbname.toLowerCase();
+		if ("template0".equals(lower) || "template1".equals(lower))
+			return true;
+
+		if (MANAGED_SERVICE_ADMIN_DBS.contains(lower))
+			return true;
+
+		return _dbSkipSet.contains(dbname) || _dbSkipSet.contains(lower);
+	}
+
+	/** Add a database to the dynamic skip list (used by tests and when HBA rejects a connection). */
+	public static boolean addSkippedDatabase(String dbname)
+	{
+		if (StringUtil.isNullOrBlank(dbname))
+			return false;
+		return _dbSkipSet.add(dbname);
+	}
 
 	public static void closeConnPool()
 	{
@@ -82,7 +123,7 @@ extends CounterSampleCatalogIterator
 		}
 		
 		// Reset some other locals
-		_dbSkipSet = new HashSet<>();
+		_dbSkipSet = ConcurrentHashMap.newKeySet();
 	}
 
 	/**
@@ -144,6 +185,9 @@ extends CounterSampleCatalogIterator
 	public static DbxConnection getConnection(CountersModel cm, DbxConnection srvConn, String dbname)
 	throws SQLException
 	{
+		if (isSkippedDatabase(dbname))
+			throw new SQLException("Database '" + dbname + "' is in the skip list (managed service admin database or previously rejected by pg_hba.conf). Connection attempt skipped.");
+
 		if (srvConn == null)
 			throw new RuntimeException("The 'template' Connection can not be null.");
 		
@@ -229,23 +273,26 @@ extends CounterSampleCatalogIterator
 				
 			// Check the problem... In some cases we might want to add the database to the "skip list"
 			
-			// For example in GCP - Google Cloud Platform, we MIGHT not have access to the database 'cloudsqladmin', which seems like it's protected by 'pg_hba.conf'
-			if (msg.contains("FATAL: pg_hba.conf rejects connection"))
+			// For example in GCP / AWS / Azure (or custom pg_hba.conf rules), a database may grant CONNECT to PUBLIC
+			// while 'pg_hba.conf' rejects the connection (or the database does not accept connections).
+			if (msg.contains("FATAL: pg_hba.conf rejects connection") || msg.contains("is not currently accepting connections"))
 			{
-				_logger.error("When trying to connect to database '" + dbname + "' we got rejected from HBA Conf subsystem. Adding this database to the 'skip list'...");
-				_dbSkipSet.add(dbname);
-
-				if (guiOwner != null)
+				if (_dbSkipSet.add(dbname))
 				{
-					SwingUtils.showErrorMessage(guiOwner, 
-							"Problems Connecting to '" + dbname + "'.", 
-							"<html>"
-							+ "Problems connecting to database '" + dbname + "'.<br>"
-							+ "Adding this database to a <b>skip list</b>, so we wont try do connect at next sample...<br>"
-							+ "<br>"
-							+ "Current Skip list: " + _dbSkipSet + "<br>"
-							+ "</html>"
-							, ex);
+					_logger.warn("When trying to connect to database '" + dbname + "' we got rejected ('" + msg.trim() + "'). Adding this database to the 'skip list' so we won't try to connect again...");
+
+					if (guiOwner != null)
+					{
+						SwingUtils.showErrorMessage(guiOwner, 
+								"Problems Connecting to '" + dbname + "'.", 
+								"<html>"
+								+ "Problems connecting to database '" + dbname + "'.<br>"
+								+ "Adding this database to a <b>skip list</b>, so we wont try do connect at next sample...<br>"
+								+ "<br>"
+								+ "Current Skip list: " + _dbSkipSet + "<br>"
+								+ "</html>"
+								, ex);
+					}
 				}
 			}
 			

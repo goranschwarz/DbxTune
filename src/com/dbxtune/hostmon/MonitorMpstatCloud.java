@@ -20,6 +20,8 @@
  ******************************************************************************/
 package com.dbxtune.hostmon;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -52,7 +54,7 @@ extends MonitorMpstat
 	@Override
 	public String getCommand()
 	{
-		return "Cloud API: database/cpu/utilization, database/cpu/reserved_cores";
+		return "Cloud API: database/cpu/utilization, database/cpu/reserved_cores, database/cpu/usage_time";
 	}
 
 	@Override
@@ -61,20 +63,22 @@ extends MonitorMpstat
 		HostMonitorMetaData md = new HostMonitorMetaData();
 		md.setTableName(getModuleName());
 
-		md.addDatetimeColumn("sampleTime",    1,  0, true,        "Approximately when this record was sampled");
-		md.addStrColumn     ("subSampleTime", 2,  1, true, 20,    "Time of the Cloud metric data point");
-		md.addStrColumn     ("CPU",           3,  2, false, 10,   "Processor number (all for Cloud instance aggregate, or vCPU count)");
-		md.addIntColumn     ("samples",       4,  0, true,        "Number of 'sub' sample entries for this entry");
+		md.addDatetimeColumn("sampleTime",      1,  0, true,        "Approximately when this record was sampled");
+		md.addStrColumn     ("subSampleTime",   2,  1, true, 20,    "Time of the Cloud metric data point");
+		md.addStrColumn     ("CPU",             3,  2, false, 10,   "Processor identifier ('all' for Cloud instance aggregate)");
+		md.addIntColumn     ("samples",         4,  0, true,        "Number of 'sub' sample entries for this entry");
 
-		md.addDecColumn     ("usrPct",        5,  3, true,  5, 1, "Cloud instance CPU utilization percentage (0.0 - 100.0).");
-		md.addDecColumn     ("nicePct",       6,  4, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
-		md.addDecColumn     ("sysPct",        7,  5, true,  5, 1, "Not split out by Cloud provider (included in usrPct).");
-		md.addDecColumn     ("iowaitPct",     8,  6, true,  5, 1, "Not split out by Cloud provider (0.0).");
-		md.addDecColumn     ("irqPct",        9,  7, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
-		md.addDecColumn     ("softPct",      10,  8, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
-		md.addDecColumn     ("stealPct",     11,  9, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
-		md.addDecColumn     ("guestPct",     12, 10, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
-		md.addDecColumn     ("idlePct",      13, 11, true,  5, 1, "Percentage of idle CPU capacity (100.0 - usrPct).");
+		md.addDecColumn     ("usrPct",          5,  3, true,  5, 1, "Cloud instance CPU utilization percentage (0.0 - 100.0, from database/cpu/utilization).");
+		md.addDecColumn     ("nicePct",         6,  4, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
+		md.addDecColumn     ("sysPct",          7,  5, true,  5, 1, "Not split out by Cloud provider (included in usrPct).");
+		md.addDecColumn     ("iowaitPct",       8,  6, true,  5, 1, "Not split out by Cloud provider (0.0).");
+		md.addDecColumn     ("irqPct",          9,  7, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
+		md.addDecColumn     ("softPct",        10,  8, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
+		md.addDecColumn     ("stealPct",       11,  9, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
+		md.addDecColumn     ("guestPct",       12, 10, true,  5, 1, "Not applicable on managed Cloud instances (0.0).");
+		md.addDecColumn     ("idlePct",        13, 11, true,  5, 1, "Percentage of idle CPU capacity (100.0 - usrPct).");
+		md.addIntColumn     ("reservedCores",  14,  0, true,        "Reserved vCPU cores allocated to the Cloud SQL instance (from database/cpu/reserved_cores).");
+		md.addDecColumn     ("cpuUsageSecPerS",15,  0, true, 10, 3, "Active CPU core-seconds consumed per second (from database/cpu/usage_time).");
 
 		md.setStatusCol("sampleTime", HostMonitorMetaData.STATUS_COL_SAMPLE_TIME);
 		md.setStatusCol("samples",    HostMonitorMetaData.STATUS_COL_SUB_SAMPLE);
@@ -122,7 +126,9 @@ extends MonitorMpstat
 			};
 
 			OsTableRow row = new OsTableRow(md, vals);
-			row.setValue(4, Integer.valueOf(1)); // samples = 1
+			row.setValue( 4, Integer.valueOf(1)); // samples = 1
+			row.setValue(14, Integer.valueOf(snap.getCpuReservedCores()));
+			row.setValue(15, BigDecimal.valueOf(snap.getCpuUsageTimeSecPerS()).setScale(3, RoundingMode.HALF_EVEN));
 			table.addRow(row);
 
 			return table;

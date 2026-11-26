@@ -205,6 +205,13 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public java.util.Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"CON_ID", "NAME");
+	}
+
 	/** Only for a Container Database (12.1 and above), and the views must be readable. Otherwise: disable the CM, and say why */
 	@Override
 	public boolean checkDependsOnOther(DbxConnection conn)

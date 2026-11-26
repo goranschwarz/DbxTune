@@ -224,7 +224,7 @@ extends CounterModelHostMonitor
 		{
 			String procs_r = null;
 			String procs_b = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { procs_r = "procs_r"; procs_b = "procs_b"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { procs_r = "procs_r"; procs_b = "procs_b"; }
 			else if (isConnectedToVendor(OsVendor.Solaris)) { procs_r = "kthr_r";  procs_b = "kthr_b";  }
 			else if (isConnectedToVendor(OsVendor.Aix))     { procs_r = "kthr_r";  procs_b = "kthr_b";  }
 			else if (isConnectedToVendor(OsVendor.Hp))      { procs_r = "procs_r"; procs_b = "procs_b"; }
@@ -243,7 +243,7 @@ extends CounterModelHostMonitor
 		if (GRAPH_NAME_SWAP_USAGE.equals(tgdp.getName()))
 		{
 			String memory_swpd = null;
-			if      (isConnectedToVendor(OsVendor.Linux))   { memory_swpd = "memory_swpd"; }
+			if      (isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { memory_swpd = "memory_swpd"; }
 			else if (isConnectedToVendor(OsVendor.Solaris)) { memory_swpd = "memory_swap"; } // INVESTIGATE HERE
 			else if (isConnectedToVendor(OsVendor.Aix))     { memory_swpd = "memory_avm";  } // INVESTIGATE HERE
 			else if (isConnectedToVendor(OsVendor.Hp))      { memory_swpd = "memory_avm";  } // INVESTIGATE HERE
@@ -261,7 +261,7 @@ extends CounterModelHostMonitor
 			String memory_free = null;
 			String memory_buff = null;
 			String memory_cache = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { memory_free = "memory_free"; memory_buff = "memory_buff"; memory_cache = "memory_cache"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { memory_free = "memory_free"; memory_buff = "memory_buff"; memory_cache = "memory_cache"; }
 //			else if (isConnectedToVendor(OsVendor.Solaris)) { memory_free = "memory_free"; memory_buff = "?????";       memory_cache = "????"; } // INVESTIGATE HERE
 //			else if (isConnectedToVendor(OsVendor.Aix))     { memory_free = "memory_free"; memory_buff = "?????";       memory_cache = "????"; } // INVESTIGATE HERE
 //			else if (isConnectedToVendor(OsVendor.Hp))      { memory_free = "memory_free"; memory_buff = "?????";       memory_cache = "????"; } // INVESTIGATE HERE
@@ -290,7 +290,7 @@ extends CounterModelHostMonitor
 		{
 			String swap_si = null;
 			String swap_so = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { swap_si = "swap_si"; swap_so = "swap_so"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { swap_si = "swap_si"; swap_so = "swap_so"; }
 			else if (isConnectedToVendor(OsVendor.Solaris)) { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Aix))     { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Hp))      { swap_si = "page_pi"; swap_so = "page_po"; }
@@ -310,7 +310,7 @@ extends CounterModelHostMonitor
 		{
 			String io_bi = null;
 			String io_bo = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { io_bi = "io_bi"; io_bo = "io_bo"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { io_bi = "io_bi"; io_bo = "io_bo"; }
 //			else if (isConnectedToVendor(OsVendor.Solaris)) { io_bi = "?????"; io_bo = "?????"; }  // INVESTIGATE HERE
 //			else if (isConnectedToVendor(OsVendor.Aix))     { io_bi = "?????"; io_bo = "?????"; }  // INVESTIGATE HERE
 //			else if (isConnectedToVendor(OsVendor.Hp))      { io_bi = "?????"; io_bo = "?????"; }  // INVESTIGATE HERE
@@ -446,7 +446,7 @@ extends CounterModelHostMonitor
 			// Get column name based on what OS we are connected to
 			String swap_si = null;
 			String swap_so = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { swap_si = "swap_si"; swap_so = "swap_so"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { swap_si = "swap_si"; swap_so = "swap_so"; }
 			else if (isConnectedToVendor(OsVendor.Solaris)) { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Aix))     { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Hp))      { swap_si = "page_pi"; swap_so = "page_po"; }
@@ -533,7 +533,7 @@ extends CounterModelHostMonitor
 			// Get column name based on what OS we are connected to
 			String swap_si = null;
 			String swap_so = null;
-			if (     isConnectedToVendor(OsVendor.Linux))   { swap_si = "swap_si"; swap_so = "swap_so"; }
+			if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { swap_si = "swap_si"; swap_so = "swap_so"; }
 			else if (isConnectedToVendor(OsVendor.Solaris)) { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Aix))     { swap_si = "page_pi"; swap_so = "page_po";  }
 			else if (isConnectedToVendor(OsVendor.Hp))      { swap_si = "page_pi"; swap_so = "page_po"; }

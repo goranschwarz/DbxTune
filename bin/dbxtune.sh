@@ -49,6 +49,7 @@ function printUsage
 	echo " dbxPasswordUpgrade - Upgrade the encrypted password file from v1 to v2"
 	echo "               Property/Configuration encryption utility"
 	echo " configUtil  - Encrypt a password that you can insert into a config file"
+	echo " dbxConfUpdate - Upgrade or create config files in ~/.dbxtune/dbxc/conf/ from release templates"
 	echo " loadgen     - Load generator for test servers (SQL Server, ASE, Postgres, Oracle)"
 	echo ""
 
@@ -247,6 +248,14 @@ case "${toolset}" in
 		javaMainParams=""
 		javaSplashScreen=""
 #		DBXTUNE_JVM_MEMORY_PARAMS="-Xmx4096m -Xms64m"
+		;;
+
+	dbxconfupdate|dbxConfUpdate|confupdate|confUpdate)
+		shortAppName="dbxConfUpdate"
+		longAppName="DbxConfUpdate"
+		javaMainClass="com.dbxtune.utils.DbxConfUpdater"
+		javaMainParams=""
+		javaSplashScreen=""
 		;;
 
 	h2srv)
