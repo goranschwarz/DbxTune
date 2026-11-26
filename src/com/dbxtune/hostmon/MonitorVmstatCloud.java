@@ -69,8 +69,8 @@ extends MonitorVmstat
 		md.addIntColumn("memory_buff",  6,  5, true, "Buffer memory in KB (0 on Cloud SQL)");
 		md.addIntColumn("memory_cache", 7,  6, true, "OS page cache memory in KB (from database/memory/components[Cache])");
 
-		md.addIntColumn("swap_si",      8,  7, true, "Memory swapped in from disk in KB/s (pages_swapped_in_count/s * 4 KB)");
-		md.addIntColumn("swap_so",      9,  8, true, "Memory swapped out to disk in KB/s (pages_swapped_out_count/s * 4 KB)");
+		md.addIntColumn("swap_si",      8,  7, true, "Memory swapped in from disk in KB/s (pages_swapped_in_count/s * 4 KB; the values are pages, although the metric unit says By)");
+		md.addIntColumn("swap_so",      9,  8, true, "Memory swapped out to disk in KB/s (pages_swapped_out_count/s * 4 KB; the values are pages, although the metric unit says By)");
 
 		md.addIntColumn("io_bi",       10,  9, true, "Kilobytes read from disk per second (from database/disk/read_bytes_count)");
 		md.addIntColumn("io_bo",       11, 10, true, "Kilobytes written to disk per second (from database/disk/write_bytes_count)");
@@ -120,7 +120,7 @@ extends MonitorVmstat
 			int ioBi     = (int) Math.round(snap.getDiskReadBytesPerSec()  / 1024.0);
 			int ioBo     = (int) Math.round(snap.getDiskWriteBytesPerSec() / 1024.0);
 
-			int cpuUs    = (int) Math.round(snap.getCpuUtilizationPct());
+			int cpuUs    = (int) Math.round(Math.min(100.0, snap.getCpuUtilizationPct())); // can be above 100% (more than the reserved CPU)
 			int cpuId    = Math.max(0, 100 - cpuUs);
 
 			String[] vals = new String[] {

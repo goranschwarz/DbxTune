@@ -286,8 +286,8 @@ extends HostMonitorConnection
 			sb.append("Storage Quota:    ").append(String.format("%.1f GB", diskBytes / (1024.0 * 1024.0 * 1024.0))).append("\n");
 		if (snap != null && snap.getDiskProvisionedIops() > 0)
 			sb.append("Provisioned IOPS: ").append(snap.getDiskProvisionedIops()).append("\n");
-		if (snap != null && snap.getDiskProvisionedThroughputBytes() > 0)
-			sb.append("Provisioned MB/s: ").append(String.format("%.0f MB/s", snap.getDiskProvisionedThroughputBytes() / (1024.0 * 1024.0))).append("\n");
+		if (snap != null && !snap.getDiskProvisionedThroughputText().isEmpty())
+			sb.append("Provisioned MB/s: ").append(snap.getDiskProvisionedThroughputText()).append("\n");
 		if (snap != null && snap.getDataCacheQuotaBytes() > 0)
 			sb.append("Data Cache Quota: ").append(String.format("%.1f GB", snap.getDataCacheQuotaBytes() / (1024.0 * 1024.0 * 1024.0))).append("\n");
 		if (snap != null && snap.getAvailableForFailover() != null)

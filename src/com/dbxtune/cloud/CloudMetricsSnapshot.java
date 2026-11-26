@@ -66,13 +66,11 @@ public class CloudMetricsSnapshot
 	private long      _memoryUsageBytes              = 0L;   // active resident memory (excl. OS page cache)
 	private long      _memoryCacheBytes              = 0L;   // OS page cache
 	private long      _memoryFreeBytes               = 0L;   // quota - total_usage
-	private double    _memoryUtilizationPct          = 0.0;  // 0.0 - 100.0
 	private double    _memoryCompUsagePct            = -1.0; // deferred % from database/memory/components
 	private double    _memoryCompCachePct            = -1.0;
 	private double    _memoryCompFreePct             = -1.0;
 
 	private long      _swapUsedBytes                 = 0L;   // database/swap/bytes_used
-	private long      _swapFreeBytes                 = 0L;
 	private double    _swapPagesInPerSec             = 0.0;  // database/swap/pages_swapped_in_count
 	private double    _swapPagesOutPerSec            = 0.0;  // database/swap/pages_swapped_out_count
 
@@ -87,15 +85,12 @@ public class CloudMetricsSnapshot
 	private double    _diskWriteBytesPerSec          = 0.0;
 	private long      _diskProvisionedIops           = 0L;   // database/disk/provisioning/iops (combined pool)
 	private long      _diskProvisionedThroughputBytes= 0L;   // database/disk/provisioning/throughput (combined pool)
-	private long      _diskReadOpsQuota              = 0L;
-	private long      _diskWriteOpsQuota             = 0L;
 	private long      _diskReadBytesQuota            = 0L;
 	private long      _diskWriteBytesQuota           = 0L;
 
 	// Disk Space metrics (in Bytes)
 	private long      _diskQuotaBytes                = 0L;
 	private long      _diskBytesUsed                 = 0L;
-	private double    _diskUtilizationPct            = 0.0;  // 0.0 - 100.0
 	private long      _diskDataBytes                 = 0L;
 	private long      _diskBinlogBytes               = 0L;   // WAL / binlog
 	private long      _diskTmpBytes                  = 0L;
@@ -152,7 +147,7 @@ public class CloudMetricsSnapshot
 	public void      setNetworkLagSec(double sec)                    { _networkLagSec = sec; }
 
 	public double    getCpuUtilizationPct()                          { return _cpuUtilizationPct; }
-	public void      setCpuUtilizationPct(double pct)                { _cpuUtilizationPct = Math.max(0.0, Math.min(100.0, pct)); }
+	public void      setCpuUtilizationPct(double pct)                { _cpuUtilizationPct = Math.max(0.0, pct); } // can be above 100 (more than the reserved CPU)
 
 	public int       getCpuReservedCores()                           { return _cpuReservedCores; }
 	public void      setCpuReservedCores(int cores)                  { _cpuReservedCores = Math.max(0, cores); }
@@ -175,9 +170,6 @@ public class CloudMetricsSnapshot
 	public long      getMemoryFreeBytes()                            { return _memoryFreeBytes; }
 	public void      setMemoryFreeBytes(long bytes)                  { _memoryFreeBytes = Math.max(0L, bytes); }
 
-	public double    getMemoryUtilizationPct()                       { return _memoryUtilizationPct; }
-	public void      setMemoryUtilizationPct(double pct)             { _memoryUtilizationPct = Math.max(0.0, Math.min(100.0, pct)); }
-
 	public double    getMemoryCompUsagePct()                         { return _memoryCompUsagePct; }
 	public void      setMemoryCompUsagePct(double pct)               { _memoryCompUsagePct = pct; }
 
@@ -189,9 +181,6 @@ public class CloudMetricsSnapshot
 
 	public long      getSwapUsedBytes()                              { return _swapUsedBytes; }
 	public void      setSwapUsedBytes(long bytes)                    { _swapUsedBytes = Math.max(0L, bytes); }
-
-	public long      getSwapFreeBytes()                              { return _swapFreeBytes; }
-	public void      setSwapFreeBytes(long bytes)                    { _swapFreeBytes = Math.max(0L, bytes); }
 
 	public double    getSwapPagesInPerSec()                          { return _swapPagesInPerSec; }
 	public void      setSwapPagesInPerSec(double pagesPerSec)        { _swapPagesInPerSec = Math.max(0.0, pagesPerSec); }
@@ -223,11 +212,16 @@ public class CloudMetricsSnapshot
 	public long      getDiskProvisionedThroughputBytes()             { return _diskProvisionedThroughputBytes; }
 	public void      setDiskProvisionedThroughputBytes(long bytes)   { _diskProvisionedThroughputBytes = Math.max(0L, bytes); }
 
-	public long      getDiskReadOpsQuota()                           { return _diskReadOpsQuota; }
-	public void      setDiskReadOpsQuota(long quota)                 { _diskReadOpsQuota = Math.max(0L, quota); }
-
-	public long      getDiskWriteOpsQuota()                          { return _diskWriteOpsQuota; }
-	public void      setDiskWriteOpsQuota(long quota)                { _diskWriteOpsQuota = Math.max(0L, quota); }
+	/** Provisioned throughput as text: "240 MB/s", "read=240 MB/s, write=240 MB/s", or "" if not provisioned (no Hyperdisk) */
+	public String    getDiskProvisionedThroughputText()
+	{
+		double mb = 1024.0 * 1024.0;
+		if (_diskProvisionedThroughputBytes > 0)
+			return String.format(java.util.Locale.US, "%.0f MB/s", _diskProvisionedThroughputBytes / mb);
+		if (_diskReadBytesQuota > 0 || _diskWriteBytesQuota > 0)
+			return String.format(java.util.Locale.US, "read=%.0f MB/s, write=%.0f MB/s", _diskReadBytesQuota / mb, _diskWriteBytesQuota / mb);
+		return "";
+	}
 
 	public long      getDiskReadBytesQuota()                         { return _diskReadBytesQuota; }
 	public void      setDiskReadBytesQuota(long quota)               { _diskReadBytesQuota = Math.max(0L, quota); }
@@ -240,9 +234,6 @@ public class CloudMetricsSnapshot
 
 	public long      getDiskBytesUsed()                              { return _diskBytesUsed; }
 	public void      setDiskBytesUsed(long bytes)                    { _diskBytesUsed = Math.max(0L, bytes); }
-
-	public double    getDiskUtilizationPct()                         { return _diskUtilizationPct; }
-	public void      setDiskUtilizationPct(double pct)                { _diskUtilizationPct = Math.max(0.0, Math.min(100.0, pct)); }
 
 	public long      getDiskDataBytes()                              { return _diskDataBytes; }
 	public void      setDiskDataBytes(long bytes)                    { _diskDataBytes = Math.max(0L, bytes); }
@@ -291,8 +282,6 @@ public class CloudMetricsSnapshot
 				_memoryUsageBytes = Math.round((_memoryCompUsagePct / 100.0) * _memoryQuotaBytes);
 			if (_memoryFreeBytes <= 0 && _memoryCompFreePct >= 0.0)
 				_memoryFreeBytes = Math.round((_memoryCompFreePct / 100.0) * _memoryQuotaBytes);
-			if (_memoryTotalUsageBytes <= 0 && _memoryUtilizationPct > 0.0)
-				_memoryTotalUsageBytes = Math.round((_memoryUtilizationPct / 100.0) * _memoryQuotaBytes);
 		}
 
 		if (_memoryTotalUsageBytes <= 0 && (_memoryUsageBytes > 0 || _memoryCacheBytes > 0))
@@ -313,10 +302,6 @@ public class CloudMetricsSnapshot
 		}
 
 		// 2. Disk Space derived fields
-		if (_diskBytesUsed <= 0 && _diskUtilizationPct > 0.0 && _diskQuotaBytes > 0)
-		{
-			_diskBytesUsed = Math.round((_diskUtilizationPct / 100.0) * _diskQuotaBytes);
-		}
 		long nonOtherBreakdown = _diskDataBytes + _diskBinlogBytes + _diskTmpBytes + _diskLogBytes;
 		long totalBreakdown    = nonOtherBreakdown + _diskOtherBytes;
 		if (_diskBytesUsed <= 0 && totalBreakdown > 0)
@@ -328,19 +313,7 @@ public class CloudMetricsSnapshot
 			_diskOtherBytes = _diskBytesUsed - nonOtherBreakdown;
 		}
 
-		// 3. Disk Provisioned IOPS / Throughput fallbacks
-		if (_diskProvisionedIops > 0)
-		{
-			if (_diskReadOpsQuota <= 0)  _diskReadOpsQuota  = _diskProvisionedIops;
-			if (_diskWriteOpsQuota <= 0) _diskWriteOpsQuota = _diskProvisionedIops;
-		}
-		if (_diskProvisionedThroughputBytes > 0)
-		{
-			if (_diskReadBytesQuota <= 0)  _diskReadBytesQuota  = _diskProvisionedThroughputBytes;
-			if (_diskWriteBytesQuota <= 0) _diskWriteBytesQuota = _diskProvisionedThroughputBytes;
-		}
-
-		// 4. CPU cross-derivation between utilization %, reserved_cores, and usage_time (core-seconds/s)
+		// 3. CPU cross-derivation between utilization %, reserved_cores, and usage_time (core-seconds/s)
 		if (_cpuReservedCores <= 0 && _cpuUtilizationPct > 0.5 && _cpuUsageTimeSecPerS > 0.0)
 		{
 			int estimated = (int) Math.round(_cpuUsageTimeSecPerS / (_cpuUtilizationPct / 100.0));

@@ -107,7 +107,8 @@ extends MonitorMpstat
 			HostMonitorMetaData md = getMetaData();
 			OsTable table = new OsTable(md);
 
-			double utilPct = snap.getCpuUtilizationPct();
+			// cpu/utilization can be above 100% (more than the reserved CPU); the real use is in cpuUsageSecPerS
+			double utilPct = Math.min(100.0, snap.getCpuUtilizationPct());
 			double idlePct = Math.max(0.0, 100.0 - utilPct);
 			String timeStr = new SimpleDateFormat("HH:mm:ss").format(snap.getMetricTimestamp() != null ? snap.getMetricTimestamp() : new Date());
 

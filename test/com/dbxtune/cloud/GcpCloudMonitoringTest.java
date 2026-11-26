@@ -323,13 +323,11 @@ public class GcpCloudMonitoringTest
 		assertEquals("cloudsql-disk", ioTable.getValueAt(0, 0));
 		assertTrue(ioTable.findColumn("avgrq-sz") >= 0);
 		assertTrue(ioTable.findColumn("avgqu-sz") >= 0);
-		assertEquals(200.0, ((Number) ioTable.getValueAt(0, ioTable.findColumn("totalIoPerSec"))).doubleValue(), 0.01);
-		assertEquals(60.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("readPct"))).doubleValue(), 0.01);
-		assertEquals(40.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("writePct"))).doubleValue(), 0.01);
+		// totalIoPerSec, readPct/writePct, avgRead/WriteKbPerIo: calculated by CmOsIostat.localCalculation() (as for all OS), not by the monitor
+		assertTrue(ioTable.findColumn("totalIoPerSec") >= 0);
+		assertNull(ioTable.getValueAt(0, ioTable.findColumn("totalIoPerSec")));
 		assertEquals(120.0, ((Number) ioTable.getValueAt(0, ioTable.findColumn("readsPerSec"))).doubleValue(), 0.01);
 		assertEquals(80.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("writesPerSec"))).doubleValue(), 0.01);
-		assertEquals(16.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("avgReadKbPerIo"))).doubleValue(), 0.01);
-		assertEquals(16.0,  ((Number) ioTable.getValueAt(0, ioTable.findColumn("avgWriteKbPerIo"))).doubleValue(), 0.01);
 		assertEquals(5.0,   ((Number) ioTable.getValueAt(0, ioTable.findColumn("utilPct"))).doubleValue(), 0.01); // 200 / 4000 IOPS = 5.0%
 		String ioDesc = String.valueOf(ioTable.getValueAt(0, ioTable.findColumn("deviceDescription")));
 		assertTrue(ioDesc.contains("Provisioned=4000 IOPS, 200 MB/s"));
@@ -342,9 +340,11 @@ public class GcpCloudMonitoringTest
 		meminfo.setMetaData(meminfo.createMetaData());
 		OsTable memTable = meminfo.executeAndParse();
 		assertNotNull(memTable);
-		assertEquals(12, memTable.getRowCount());
+		assertEquals(10, memTable.getRowCount());
 		assertEquals("MemTotal", memTable.getValueAt(0, 0));
 		assertNotNull(memTable.getRowByPk("SwapUsed"));
+		assertNull(memTable.getRowByPk("SwapTotal")); // Cloud SQL has no swap size: SwapTotal=SwapUsed + SwapFree=0 looked like a full swap
+		assertNull(memTable.getRowByPk("SwapFree"));
 		assertNotNull(memTable.getRowByPk("DataCacheTotal"));
 		assertNotNull(memTable.getRowByPk("DataCacheUsed"));
 
@@ -390,6 +390,18 @@ public class GcpCloudMonitoringTest
 		double l5  = ((Number) upTable2.getValueAt(0, upTable2.findColumn("loadAverage_5Min"))).doubleValue();
 		double l15 = ((Number) upTable2.getValueAt(0, upTable2.findColumn("loadAverage_15Min"))).doubleValue();
 		assertTrue(l1 > l5 && l5 > l15 && l15 > 1.40);
+
+		// CPU above 100% of the reserved CPU (cpu/utilization 1.6): usr capped at 100 / idle 0, the real use stays in cpuUsageSecPerS
+		snapshot.setCpuUtilizationPct(160.0);
+		snapshot.setCpuUsageTimeSecPerS(6.4);
+		assertEquals(160.0, snapshot.getCpuUtilizationPct(), 0.01);
+		OsTable mpTable2 = mpstat.executeAndParse();
+		assertEquals(100.0, ((Number) mpTable2.getValueAt(0, 4)).doubleValue(), 0.01);
+		assertEquals(  0.0, ((Number) mpTable2.getValueAt(0, 12)).doubleValue(), 0.01);
+		assertEquals(  6.4, ((Number) mpTable2.getValueAt(0, mpTable2.findColumn("cpuUsageSecPerS"))).doubleValue(), 0.001);
+		OsTable vmTable2 = vmstat.executeAndParse();
+		assertEquals(100, ((Number) vmTable2.getValueAt(0, vmTable2.findColumn("cpu_us"))).intValue());
+		assertEquals(  0, ((Number) vmTable2.getValueAt(0, vmTable2.findColumn("cpu_id"))).intValue());
 
 		// Verify offline metadata creation works for all 7 monitors
 		assertNotNull(MonitorMpstat.createOfflineMetaData());
@@ -614,6 +626,8 @@ public class GcpCloudMonitoringTest
 		System.out.println("PASS: testCloudHostMonitorsPopulateOsTables");
 		test.testGcpMonitoringClientMetricParsingAndOrderIndependence();
 		System.out.println("PASS: testGcpMonitoringClientMetricParsingAndOrderIndependence");
+		test.testGcpFetchOneCallPerMetric();
+		System.out.println("PASS: testGcpFetchOneCallPerMetric");
 		test.testGcpListCloudSqlMetrics();
 		System.out.println("PASS: testGcpListCloudSqlMetrics");
 		test.testGcpIamPostgresAuthHelpers();
@@ -1026,12 +1040,33 @@ public class GcpCloudMonitoringTest
 			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 0.75 } } ] } ] }", snap);
 
 		snap.computeDerivedFields();
+		assertEquals(50.0,  snap.getCpuUtilizationPct(),   0.01); // derived from 2.0 / 4 cores (no cpu/utilization parsed)
+
+		// 4. cpu/utilization is a fraction that can be above 1.0: 1.6 = 160% (was read as 1.6%)
+		client.parseMetricResponse("cloudsql.googleapis.com/database/cpu/utilization",
+			"{ \"timeSeries\": [ { \"metricKind\": \"GAUGE\", \"points\": [ { " + interval + ", \"value\": { \"doubleValue\": 1.6 } } ] } ] }", snap);
+		assertEquals(160.0, snap.getCpuUtilizationPct(), 0.01);
+
+		// 5. instance_state: one BOOL series per state, the TRUE one is the current state (the first series is FALSE, as seen live)
+		client.parseMetricResponse("cloudsql.googleapis.com/database/instance_state", "{ \"timeSeries\": ["
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"state\": \"FAILED\" } }, \"points\": [ { " + interval + ", \"value\": { \"boolValue\": false } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"state\": \"RUNNING\" } }, \"points\": [ { " + interval + ", \"value\": { \"boolValue\": true } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"state\": \"STOPPED\" } }, \"points\": [ { " + interval + ", \"value\": { \"boolValue\": false } } ] }"
+			+ "] }", snap);
+		assertEquals("RUNNING", snap.getInstanceState());
+
+		// 6. postgresql/num_backends: one series per database, the instance total is the sum
+		client.parseMetricResponse("cloudsql.googleapis.com/database/postgresql/num_backends", "{ \"timeSeries\": ["
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"database\": \"cloudsqladmin\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"2\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"database\": \"postgres\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"12\" } } ] },"
+			+ "{ \"metricKind\": \"GAUGE\", \"metric\": { \"labels\": { \"database\": \"appdb\" } }, \"points\": [ { " + interval + ", \"value\": { \"int64Value\": \"5\" } } ] }"
+			+ "] }", snap);
+		assertEquals(19, snap.getActiveConnections());
 
 		assertEquals(10L * 1024 * 1024 * 1024, snap.getMemoryUsageBytes());
 		assertEquals( 2L * 1024 * 1024 * 1024, snap.getMemoryCacheBytes());
 		assertEquals( 4L * 1024 * 1024 * 1024, snap.getMemoryFreeBytes());
 		assertEquals( 2.0,  snap.getCpuUsageTimeSecPerS(), 0.001);
-		assertEquals(50.0,  snap.getCpuUtilizationPct(),   0.01); // derived from 2.0 / 4 cores!
 		assertEquals(104857600L, snap.getSwapUsedBytes());
 		assertEquals(10.0,       snap.getSwapPagesInPerSec(), 0.01); // 600 / 60s
 		assertEquals(12000L,     snap.getDiskProvisionedIops());
@@ -1042,6 +1077,40 @@ public class GcpCloudMonitoringTest
 		assertEquals(10_070_000_000L, snap.getDiskBytesUsed());
 		assertEquals(Boolean.TRUE, snap.getAvailableForFailover());
 		assertEquals(0.75, snap.getReplicaLagSec(), 0.001);
+	}
+
+	/**
+	 * Verify fetchMetricsSnapshot() makes exactly one timeSeries.list call per metric (GCP refuses one_of(...) with HTTP 400:
+	 * "TimeSeries data are limited to a single metric per request"), with a pageSize that does not cut off multi-series metrics,
+	 * and skips 'network/connections' on Postgres (MySQL / SQL Server only).
+	 */
+	public void testGcpFetchOneCallPerMetric() throws Exception
+	{
+		java.util.List<String> tsUrls = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+		GcpHttpClient mockHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			if (url.contains("sqladmin.googleapis.com"))
+				return new GcpHttpClient.Response(200, "{ \"databaseVersion\": \"POSTGRES_16\", \"region\": \"europe-north1\", \"settings\": { \"tier\": \"db-g1-small\" } }");
+			if (url.contains("/timeSeries"))
+				tsUrls.add(java.net.URLDecoder.decode(url, java.nio.charset.StandardCharsets.UTF_8));
+			return new GcpHttpClient.Response(200, "{}");
+		});
+		GcpCredentialsHelper stubCreds = new GcpCredentialsHelper("")
+		{
+			@Override public synchronized String getAccessToken() { return "fake-token"; }
+		};
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "proj-1", "europe-north1", "inst-1", "");
+		GcpMonitoringClient client = new GcpMonitoringClient(cfg, stubCreds, mockHttp);
+
+		client.fetchMetricsSnapshot();
+		assertEquals(GcpMonitoringClient.CLOUDSQL_METRICS.length - 1, tsUrls.size()); // all but network/connections (Postgres)
+		for (String url : tsUrls)
+		{
+			assertFalse(url.contains("one_of("));
+			assertTrue(url.contains("pageSize=5000"));
+			assertFalse(url.contains("database/network/connections\""));
+		}
+		assertTrue(tsUrls.stream().anyMatch(u -> u.contains("database/postgresql/num_backends\"")));
+		assertTrue(tsUrls.stream().anyMatch(u -> u.contains("database/instance_state\"")));
 	}
 
 	/** Verify --listMetrics queries metricDescriptors and live timeSeries on the target Cloud SQL instance */

@@ -20,8 +20,6 @@
  ******************************************************************************/
 package com.dbxtune.hostmon;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Locale;
 
 import com.dbxtune.cloud.CloudMetricsSnapshot;
@@ -117,41 +115,22 @@ extends MonitorIo
 
 			double totOps   = rOps + wOps;
 			double totBytes = rBytes + wBytes;
-			double totKb    = rKb + wKb;
-
-			double readPct    = totOps > 0.0 ? (rOps / totOps) * 100.0 : 0.0;
-			double writePct   = totOps > 0.0 ? (wOps / totOps) * 100.0 : 0.0;
-			double avgReadKb  = rOps   > 0.0 ? (rKb  / rOps)           : 0.0;
-			double avgWriteKb = wOps   > 0.0 ? (wKb  / wOps)           : 0.0;
 
 			// avgrq-sz is in 512-byte sectors (1 KB = 2 sectors)
-			double avgrqSz = totOps > 0.0 ? (totKb * 2.0) / totOps : 0.0;
+			// Note: totalIoPerSec, readPct/writePct and avgRead/WriteKbPerIo are calculated by CmOsIostat.localCalculation() (as for all OS)
+			double avgrqSz = totOps > 0.0 ? ((rKb + wKb) * 2.0) / totOps : 0.0;
 
-			// Calculate utilPct as highest utilization against provisioned Cloud SQL IOPS / Throughput quotas
+			// utilPct: the highest use of the provisioned IOPS / throughput (Hyperdisk only; 0 when nothing is provisioned).
+			// Provisioned IOPS is one pool for reads and writes. Throughput is a pool, or one per direction (io_type)
 			double quotaUtilPct = 0.0;
 			if (snap.getDiskProvisionedIops() > 0)
-			{
 				quotaUtilPct = Math.max(quotaUtilPct, (totOps / snap.getDiskProvisionedIops()) * 100.0);
-			}
-			else
-			{
-				if (snap.getDiskReadOpsQuota() > 0)
-					quotaUtilPct = Math.max(quotaUtilPct, (rOps / snap.getDiskReadOpsQuota()) * 100.0);
-				if (snap.getDiskWriteOpsQuota() > 0)
-					quotaUtilPct = Math.max(quotaUtilPct, (wOps / snap.getDiskWriteOpsQuota()) * 100.0);
-			}
-
 			if (snap.getDiskProvisionedThroughputBytes() > 0)
-			{
 				quotaUtilPct = Math.max(quotaUtilPct, (totBytes / snap.getDiskProvisionedThroughputBytes()) * 100.0);
-			}
-			else
-			{
-				if (snap.getDiskReadBytesQuota() > 0)
-					quotaUtilPct = Math.max(quotaUtilPct, (rBytes / snap.getDiskReadBytesQuota()) * 100.0);
-				if (snap.getDiskWriteBytesQuota() > 0)
-					quotaUtilPct = Math.max(quotaUtilPct, (wBytes / snap.getDiskWriteBytesQuota()) * 100.0);
-			}
+			if (snap.getDiskReadBytesQuota() > 0)
+				quotaUtilPct = Math.max(quotaUtilPct, (rBytes / snap.getDiskReadBytesQuota()) * 100.0);
+			if (snap.getDiskWriteBytesQuota() > 0)
+				quotaUtilPct = Math.max(quotaUtilPct, (wBytes / snap.getDiskWriteBytesQuota()) * 100.0);
 			quotaUtilPct = Math.min(100.0, quotaUtilPct);
 
 			String[] vals = new String[] {
@@ -172,35 +151,17 @@ extends MonitorIo
 			};
 
 			OsTableRow row = new OsTableRow(md, vals);
-			row.setValue( 2, Integer.valueOf(1)); // samples = 1
-			row.setValue( 3, BigDecimal.valueOf(totOps)   .setScale(2, RoundingMode.HALF_EVEN));
-			row.setValue( 4, BigDecimal.valueOf(readPct)  .setScale(1, RoundingMode.HALF_EVEN));
-			row.setValue( 5, BigDecimal.valueOf(writePct) .setScale(1, RoundingMode.HALF_EVEN));
-			row.setValue(12, BigDecimal.valueOf(avgReadKb).setScale(1, RoundingMode.HALF_EVEN));
-			row.setValue(13, BigDecimal.valueOf(avgWriteKb).setScale(1, RoundingMode.HALF_EVEN));
+			row.setValue(2, Integer.valueOf(1)); // samples = 1
 
 			StringBuilder desc = new StringBuilder("Cloud SQL Disk");
-			if (snap.getDiskProvisionedIops() > 0 || snap.getDiskProvisionedThroughputBytes() > 0)
+			String throughput = snap.getDiskProvisionedThroughputText();
+			if (snap.getDiskProvisionedIops() > 0 || !throughput.isEmpty())
 			{
 				desc.append(" [Provisioned=");
 				if (snap.getDiskProvisionedIops() > 0)
 					desc.append(snap.getDiskProvisionedIops()).append(" IOPS");
-				if (snap.getDiskProvisionedThroughputBytes() > 0)
-				{
-					if (snap.getDiskProvisionedIops() > 0)
-						desc.append(", ");
-					desc.append(String.format(Locale.US, "%.0f MB/s", snap.getDiskProvisionedThroughputBytes() / (1024.0 * 1024.0)));
-				}
-				desc.append("]");
-			}
-			else if (snap.getDiskReadOpsQuota() > 0 || snap.getDiskWriteOpsQuota() > 0)
-			{
-				desc.append(" [ReadQuota=").append(snap.getDiskReadOpsQuota()).append(" IOPS");
-				if (snap.getDiskReadBytesQuota() > 0)
-					desc.append(" / ").append(String.format(Locale.US, "%.0f MB/s", snap.getDiskReadBytesQuota() / (1024.0 * 1024.0)));
-				desc.append(", WriteQuota=").append(snap.getDiskWriteOpsQuota()).append(" IOPS");
-				if (snap.getDiskWriteBytesQuota() > 0)
-					desc.append(" / ").append(String.format(Locale.US, "%.0f MB/s", snap.getDiskWriteBytesQuota() / (1024.0 * 1024.0)));
+				if (!throughput.isEmpty())
+					desc.append(snap.getDiskProvisionedIops() > 0 ? ", " : "").append(throughput);
 				desc.append("]");
 			}
 			if (snap.getDataCacheQuotaBytes() > 0)
