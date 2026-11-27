@@ -489,43 +489,63 @@ public class OverviewServlet extends HttpServlet
 		return sorted;
 	}
 
+	/** Number of (not disabled) servers in a SERVER_LIST layout group, sub groups included */
+	private static int countLayoutServers(List<DbxCentralServerLayout> entries)
+	{
+		int count = 0;
+		if (entries == null)
+			return count;
+		for (DbxCentralServerLayout e : entries)
+		{
+			if (e.isServerEntry() && e.getSrvSession() != null && ! e.getSrvSession().hasStatus(DbxCentralSessions.ST_DISABLED))
+				count++;
+			else if (e.isGroupEntry())
+				count += countLayoutServers(e.getEntries());
+		}
+		return count;
+	}
+
 	/**
-	 * Print "Collector Refresh Time" *BUTTONS* <br>
+	 * Print "Collector Refresh Time" *BUTTONS*, laid out like the Landing page (index.html: readServerLayoutEntry):
+	 * a group is a foldable &lt;details&gt; with a bold title and a server count, a label only breaks the line after a row of buttons. <br>
 	 * Note: This is called recursively...
 	 *
 	 * @param out
 	 * @param root
+	 * @param needNewLine [0] is true when buttons were printed since the last line break (same as global_layoutNeedNewLine in index.html)
 	 * @throws IOException
 	 */
-	private void printServerLayout_CmRefreshButtons(PrintWriter out, List<DbxCentralServerLayout> root)
+	private void printServerLayout_CmRefreshButtons(PrintWriter out, List<DbxCentralServerLayout> root, boolean[] needNewLine)
 	throws IOException
 	{
 		for (DbxCentralServerLayout layoutEntry : root)
 		{
 			if (layoutEntry.isGroupEntry())
 			{
-				String labelText = layoutEntry.getText();
+				// <details> is a block: no line break needed before it
+				needNewLine[0] = false;
 
-				out.println("<br>");
-				out.println(labelText);
+				int srvCount = countLayoutServers(layoutEntry.getEntries());
+				out.println("<details class='dbx-srv-group' open>");
+				out.println("  <summary><b class='dbx-grp-title'>" + layoutEntry.getText() + "</b>"
+					+ "&ensp;<span class='badge text-bg-secondary fw-normal'>" + srvCount + " server" + (srvCount != 1 ? "s" : "") + "</span></summary>");
 
-				if ( ! labelText.trim().toUpperCase().endsWith("<BR>")) // NOTE: This do NOT seems to work (I don't know why an extra <br> is added in some cases)
-					out.println("<br>");
+				printServerLayout_CmRefreshButtons(out, layoutEntry.getEntries(), needNewLine);
 
-				printServerLayout_CmRefreshButtons(out, layoutEntry.getEntries());
+				out.println("</details>");
+				needNewLine[0] = false;
 			}
 			else if (layoutEntry.isLabelEntry())
 			{
-				String labelText = layoutEntry.getText();
-
-				out.println("<br>");
-				if (StringUtil.hasValue(labelText))
+				if (needNewLine[0])
 				{
-					out.println(labelText);
-
-					if ( ! labelText.trim().toUpperCase().endsWith("<BR>")) // NOTE: This do NOT seems to work (I don't know why an extra <br> is added in some cases)
-						out.println("<br>");
+					out.println("<br>");
+					needNewLine[0] = false;
 				}
+
+				// An empty label only breaks the line (done above)
+				if (StringUtil.hasValue(layoutEntry.getText()))
+					out.println(layoutEntry.getText() + "<br>");
 			}
 			else if (layoutEntry.isServerEntry())
 			{
@@ -536,6 +556,12 @@ public class OverviewServlet extends HttpServlet
 					_logger.warn("In printServerLayout_CmRefreshButtons(), the layoutEntry.getSrvSession() returned NULL. " + info + ". Skipping this entry and continuing.");
 					continue;
 				}
+
+				// Same as the Landing page: disabled servers are not shown
+				if (srvEntry.hasStatus(DbxCentralSessions.ST_DISABLED))
+					continue;
+
+				needNewLine[0] = true;
 
 				String srvName   = srvEntry.getServerName();
 				String dbxType   = "dbx-button-" + srvEntry.getProductString().toLowerCase(); // dbx-button-asetune
@@ -1222,7 +1248,7 @@ public class OverviewServlet extends HttpServlet
 			// And the "individual servers"
 			if (orderedServerLayout != null)
 			{
-				printServerLayout_CmRefreshButtons(out, orderedServerLayout);
+				printServerLayout_CmRefreshButtons(out, orderedServerLayout, new boolean[] {false});
 			}
 			else
 			{

@@ -80,3 +80,10 @@
 .dbx-table-wrap .dbx-table thead th { position: static; }
 
 .dbx-sec pre[class*=language-] { max-height: 32rem; font-size: .8rem; margin: 0; }
+
+/* ---- Collector Refresh Time: server groups (SERVER_LIST) like the Landing page (index.html: details.dbx-srv-group) ---- */
+details.dbx-srv-group { margin: 0 0 2px 0; padding: 0; }
+details.dbx-srv-group > summary { cursor: pointer; user-select: none; list-style: none; padding: 1px 0; margin: 0 0 .25rem 0; width: fit-content; }
+details.dbx-srv-group > summary::-webkit-details-marker { display: none; }
+details.dbx-srv-group > summary::before { content: '\25B6\00a0'; font-size: 0.75em; }
+details.dbx-srv-group[open] > summary::before { content: '\25BC\00a0'; }
