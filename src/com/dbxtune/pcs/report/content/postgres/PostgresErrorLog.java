@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -39,6 +40,7 @@ import com.dbxtune.pcs.report.content.ReportChartAbstract;
 import com.dbxtune.pcs.report.content.ReportChartTimeSeriesStackedBar;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 
 /**
  * Errors, warnings, and operational analytics (pgbadger-style insights: checkpoints, autovacuum/autoanalyze,
@@ -116,7 +118,7 @@ extends PostgresAbstract
 		{
 			w.append(getSectionDescriptionHtml(_countRstm, true));
 			w.append("Row Count: " + _countRstm.getRowCount() + "<br>\n");
-			w.append(toHtmlTable(_countRstm));
+			w.append(toErrorLogHtmlTable(_countRstm));
 
 			// The rows (not in the short mail message)
 			if (isFullMessageType() && _rowsRstm != null && _rowsRstm.getRowCount() > 0)
@@ -124,7 +126,7 @@ extends PostgresAbstract
 				w.append("<br>\n");
 				w.append(getSectionDescriptionHtml(_rowsRstm, true));
 				w.append("Row Count: " + _rowsRstm.getRowCount() + "&emsp;&emsp; To change number of <i>top</i> records, set property <code>" + getTopRowsPropertyName() + "=##</code><br>\n");
-				w.append(toHtmlTable(_rowsRstm));
+				w.append(toErrorLogHtmlTable(_rowsRstm));
 			}
 		}
 
@@ -450,6 +452,98 @@ extends PostgresAbstract
 		{
 			_logConfigNote = "<b>Tip (Server Log Observability)</b>: To capture more operational insights in this section, consider enabling: "
 					+ String.join(", ", offTips) + ".";
+		}
+	}
+
+	/** Render an error log table with colour-coded badges on 'error_severity' (inline styles so mail &amp; full report match the severity charts) */
+	private String toErrorLogHtmlTable(ResultSetTableModel rstm)
+	{
+		if (rstm == null)
+			return "";
+		return rstm.toHtmlTableString("sortable", true, true, null, new ErrorSeverityTableStringRenderer());
+	}
+
+	/**
+	 * Render a Postgres {@code error_severity} value as an inline-styled badge (mail has no Bootstrap CSS),
+	 * using {@link ReportChartAbstract#SEVERITY_COLORS} so table badges match the severity charts right below.
+	 */
+	static String errorSeverityBadge(String value)
+	{
+		if (StringUtil.isNullOrBlank(value))
+			return null;
+
+		String v  = value.trim().toUpperCase();
+		Color  c  = ReportChartAbstract.SEVERITY_COLORS.get(v);
+		String bg;
+		String fg;
+		if (c != null)
+		{
+			bg = String.format("#%06x", c.getRGB() & 0xffffff);
+			double lum = 0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue();
+			fg = lum >= 145.0 ? "#000000" : "#ffffff";
+		}
+		else if ("INFO".equals(v))
+		{
+			bg = "#0dcaf0";
+			fg = "#000000";
+		}
+		else if ("NOTICE".equals(v))
+		{
+			bg = "#0d6efd";
+			fg = "#ffffff";
+		}
+		else
+		{
+			bg = "#6c757d";
+			fg = "#ffffff";
+		}
+
+		return "<span style='display:inline-block; padding:1px 7px; border-radius:4px; font-size:85%; font-weight:600; background-color:" + bg + "; color:" + fg + ";'>"
+				+ StringEscapeUtils.escapeHtml4(value) + "</span>";
+	}
+
+	private static int severitySortRank(String value)
+	{
+		if (value == null)
+			return 99;
+		switch (value.trim().toUpperCase())
+		{
+			case "PANIC":   return 1;
+			case "FATAL":   return 2;
+			case "ERROR":   return 3;
+			case "WARNING": return 4;
+			case "NOTICE":  return 5;
+			case "INFO":    return 6;
+			case "LOG":     return 7;
+			default:        return 8;
+		}
+	}
+
+	private static class ErrorSeverityTableStringRenderer
+	extends ReportEntryTableStringRenderer
+	{
+		@Override
+		public String tagTdAttr(ResultSetTableModel rstm, int row, int col, String colName, Object objVal, String strVal, boolean nowrapPreferred)
+		{
+			String attr = super.tagTdAttr(rstm, row, col, colName, objVal, strVal, nowrapPreferred);
+			if ("error_severity".equalsIgnoreCase(colName) && objVal != null)
+			{
+				int rank = severitySortRank(objVal.toString());
+				attr = (StringUtil.hasValue(attr) ? attr + " " : "") + "sorttable_customkey='" + rank + "'";
+			}
+			return attr;
+		}
+
+		@Override
+		public String cellValue(ResultSetTableModel rstm, int row, int col, String colName, Object objVal, String strVal)
+		{
+			if ("error_severity".equalsIgnoreCase(colName))
+			{
+				String badge = errorSeverityBadge(objVal == null ? null : objVal.toString());
+				if (badge != null)
+					return badge;
+			}
+			return super.cellValue(rstm, row, col, colName, objVal, strVal);
 		}
 	}
 

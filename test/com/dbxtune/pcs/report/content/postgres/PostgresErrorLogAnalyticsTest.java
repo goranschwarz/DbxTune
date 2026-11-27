@@ -222,7 +222,33 @@ public class PostgresErrorLogAnalyticsTest
 				ps.setString(14, "payment-svc");
 				ps.executeUpdate();
 
+				// 1 PANIC, 1 FATAL, 1 WARNING row (in addition to ERROR above) to verify severity ordering & badges
+				ps.setTimestamp(2, Timestamp.valueOf("2026-11-18 12:00:01"));
+				ps.setString(7, "WARNING");
+				ps.setString(8, "01000");
+				ps.setString(9, "warning");
+				ps.setString(10, "nonstandard use of escape in a string literal");
+				ps.setString(11, null);
+				ps.setString(12, null);
+				ps.setString(13, null);
+				ps.executeUpdate();
+
+				ps.setTimestamp(2, Timestamp.valueOf("2026-11-18 12:00:02"));
+				ps.setString(7, "FATAL");
+				ps.setString(8, "28P01");
+				ps.setString(9, "invalid_password");
+				ps.setString(10, "password authentication failed for user \"app_user\"");
+				ps.executeUpdate();
+
+				ps.setTimestamp(2, Timestamp.valueOf("2026-11-18 12:00:03"));
+				ps.setString(7, "PANIC");
+				ps.setString(8, "XX000");
+				ps.setString(9, "internal_error");
+				ps.setString(10, "could not locate a valid checkpoint record");
+				ps.executeUpdate();
+
 				// 1 Checkpoint Complete row with slow fsync
+				ps.setTimestamp(2, ts);
 				ps.setString(7, "LOG");
 				ps.setString(8, "00000");
 				ps.setString(9, "successful_completion");
@@ -247,7 +273,7 @@ public class PostgresErrorLogAnalyticsTest
 			PostgresErrorLog entry = new PostgresErrorLog(report);
 			entry.create(conn, "pg-test-srv", new Configuration(), new Configuration());
 
-			assertTrue(entry.getCountRstm() != null && entry.getCountRstm().getRowCount() == 1, "Should have 1 error group");
+			assertTrue(entry.getCountRstm() != null && entry.getCountRstm().getRowCount() == 4, "Should have 4 error/warning groups (PANIC, FATAL, ERROR, WARNING)");
 			assertTrue(entry.getCheckpointsRstm() != null && entry.getCheckpointsRstm().getRowCount() == 1, "Should have 1 checkpoint group");
 			assertTrue(entry.getAutovacuumRstm() != null && entry.getAutovacuumRstm().getRowCount() == 1, "Should have 1 autovacuum group");
 			assertEquals(3, entry.getVerdicts().size(), "Should generate 3 verdicts (slow fsync, anti-wraparound vacuum, and unremovable dead tuples)");
@@ -260,6 +286,26 @@ public class PostgresErrorLogAnalyticsTest
 			assertTrue(html.contains("Logged Autovacuum"), "HTML should contain Autovacuum section");
 			assertTrue(html.contains("log_lock_waits = on"), "HTML should suggest enabling log_lock_waits");
 			assertTrue(!html.contains("<user>") && !html.contains("<project>"), "HTML must not contain unescaped <user> or <project> tags");
+
+			// Verify error_severity badges (matching ReportChartAbstract.SEVERITY_COLORS) in both _countRstm and _rowsRstm
+			assertTrue(html.contains("background-color:#7e22ce; color:#ffffff;'>PANIC</span>"),   "PANIC badge should be purple (#7e22ce) with white text");
+			assertTrue(html.contains("background-color:#dc2626; color:#ffffff;'>FATAL</span>"),   "FATAL badge should be red (#dc2626) with white text");
+			assertTrue(html.contains("background-color:#fb923c; color:#000000;'>ERROR</span>"),   "ERROR badge should be orange (#fb923c) with black text");
+			assertTrue(html.contains("background-color:#facc15; color:#000000;'>WARNING</span>"), "WARNING badge should be yellow (#facc15) with black text");
+			assertTrue(html.contains("sorttable_customkey='1'"), "PANIC cell should have sorttable_customkey='1'");
+			assertTrue(html.contains("sorttable_customkey='2'"), "FATAL cell should have sorttable_customkey='2'");
+			assertTrue(html.contains("sorttable_customkey='3'"), "ERROR cell should have sorttable_customkey='3'");
+			assertTrue(html.contains("sorttable_customkey='4'"), "WARNING cell should have sorttable_customkey='4'");
+
+			// Verify short mail HTML also gets inline-styled badges
+			StringWriter shortSw = new StringWriter();
+			entry.writeMessageText(shortSw, MessageType.SHORT_MESSAGE);
+			String shortHtml = shortSw.toString();
+			assertTrue(shortHtml.contains("background-color:#dc2626; color:#ffffff;'>FATAL</span>"), "Short mail HTML must also render inline-styled severity badges");
+
+			// Verify LLM digest stays plain text (no <span> HTML injected into _countRstm cells)
+			String digest = entry.getLlmDigest();
+			assertTrue(digest != null && digest.contains("PANIC") && !digest.contains("<span"), "LLM digest must contain plain severity text without HTML tags");
 		}
 		System.out.println("  [OK] testPostgresErrorLogDsrEndToEndWithH2 passed");
 	}
