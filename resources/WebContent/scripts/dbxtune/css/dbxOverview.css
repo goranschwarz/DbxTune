@@ -30,6 +30,8 @@
 .dbx-section-toolbar input { max-width: 16rem; }
 
 /* ---- one foldable block per server (or group of files) ---- */
+/* A list of blocks is only as wide as its content (not the whole page), so the line is easy to read; it grows when a block with a wide table is opened */
+.dbx-srv-list { width: fit-content; min-width: min(100%, 40rem); max-width: 100%; }
 .dbx-srv { border: 1px solid var(--bs-border-color); border-radius: .4rem; margin-bottom: .35rem; background: var(--bs-body-bg);
            scroll-margin-top: calc(var(--dbx-navbar-h) + .75rem); }
 .dbx-srv > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
@@ -43,39 +45,38 @@
 .dbx-srv .srv-name { font-weight: 600; min-width: 13rem; }
 .dbx-srv .meta { color: var(--bs-secondary-color); font-size: .9rem; }
 .dbx-srv .meta b { color: var(--bs-body-color); font-weight: 500; }
-.dbx-srv .right { margin-left: auto; font-size: .9rem; }
-.dbx-srv .body { padding: .5rem .75rem .75rem; }
+.dbx-srv .right { font-size: .9rem; }
+/* an open block scrolls inside itself (sideways and down), so the table never wraps and its header stays visible */
+.dbx-srv .body { padding: 0 .75rem .75rem; overflow: auto; max-height: 70vh; }
 .dbx-srv .badge { font-weight: 500; }
 .dbx-srv .counts { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
 .dbx-srv.flash { box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb), .35); }
+/* collector meta-data: the file content (Prism) scrolls by itself */
+.dbx-grid-meta .dbx-srv .body { overflow: visible; max-height: none; padding-top: .5rem; }
 
-/* summary columns line up from block to block on wide screens; narrower screens just wrap */
+/* summary columns line up from block to block on wide screens (fixed widths); narrower screens just wrap */
 @media (min-width: 1400px) {
 	.dbx-srv > summary { display: grid; column-gap: 1rem; }
-	.dbx-grid-rep  .dbx-srv > summary { grid-template-columns: 1rem minmax(8rem,13rem) minmax(11rem,16rem) 6.5rem minmax(0,1fr) 4rem auto; }
-	.dbx-grid-off  .dbx-srv > summary { grid-template-columns: 1rem minmax(8rem,13rem) minmax(11rem,16rem) 5.5rem minmax(0,1fr) auto; }
-	.dbx-grid-meta .dbx-srv > summary { grid-template-columns: 1rem minmax(8rem,13rem) 7.5rem minmax(11rem,16rem) 7rem minmax(0,1fr); }
-	.dbx-grid-log  .dbx-srv > summary { grid-template-columns: 1rem minmax(8rem,13rem) 5rem 5.5rem minmax(0,1fr) auto; }
+	.dbx-grid-rep  .dbx-srv > summary { grid-template-columns: 1rem 13rem 16rem 6.5rem 15rem 5rem auto; }
+	.dbx-grid-off  .dbx-srv > summary { grid-template-columns: 1rem 13rem 16rem 5.5rem 9.5rem auto; }
+	.dbx-grid-meta .dbx-srv > summary { grid-template-columns: 1rem 13rem 7.5rem 17rem 7rem 6rem; }
+	.dbx-grid-log  .dbx-srv > summary { grid-template-columns: 1rem 13rem 5rem 5.5rem 13rem auto; }
+	.dbx-grid-conf .dbx-srv > summary { grid-template-columns: 1rem 13rem 5rem 5.5rem 27rem auto; }
 	.dbx-srv .srv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-	.dbx-srv .right { text-align: right; }
 }
 
-/* ---- tables ---- */
+/* ---- tables: never wrap a cell; a table wider than its box scrolls sideways inside the box ---- */
 .dbx-table { font-size: .9rem; width: auto; margin-bottom: 0; }
-.dbx-table thead th { position: sticky; top: var(--dbx-navbar-h); z-index: 2; white-space: nowrap; background: var(--bs-secondary-bg); font-weight: 600; }
+/* header: a light blue tint + a stronger line under it, so it does not blend in with the grey striped rows (opaque: it is sticky). Mixed from the theme colours, so it follows dark mode */
+.dbx-table thead th { position: sticky; top: 0; z-index: 2; white-space: nowrap; font-weight: 600; color: var(--bs-emphasis-color);
+                      background: color-mix(in srgb, var(--bs-primary) 14%, var(--bs-body-bg));
+                      border-bottom: 2px solid color-mix(in srgb, var(--bs-primary) 45%, var(--bs-body-bg)); }
+.dbx-table thead th[title] { cursor: help; text-decoration: underline dotted; text-decoration-color: var(--bs-secondary-color); text-underline-offset: 3px; }
 .dbx-table td { white-space: nowrap; }
-.dbx-table td.wrap { white-space: normal; }
-.dbx-table code { font-size: .85em; white-space: normal; word-break: break-all; }
-.dbx-table td:has(> a > code), .dbx-table td:has(> div > a > code) { white-space: normal; min-width: 18rem; }
-.dbx-table td pre { margin: 0; font-size: .85em; white-space: pre-wrap; }
-.dbx-table input.dbx-discard { min-width: 11rem; }
-/* narrow screens: a wide table scrolls sideways inside its own box (never the page); the sticky header is then off */
-/* the other (short) tables of the page always scroll sideways inside their own box when too wide */
+.dbx-table code { font-size: .85em; white-space: nowrap; }
+.dbx-table td pre { margin: 0; font-size: .85em; white-space: pre; }
+.dbx-table input.dbx-discard { min-width: 20rem; }
 .dbx-table-wrap { max-width: 100%; overflow-x: auto; }
 .dbx-table-wrap .dbx-table thead th { position: static; }
-@media (max-width: 1279.98px) {
-	.dbx-srv .body { overflow-x: auto; }
-	.dbx-table thead th { position: static; }
-}
 
 .dbx-sec pre[class*=language-] { max-height: 32rem; font-size: .8rem; margin: 0; }

@@ -943,12 +943,12 @@ public class OverviewServlet extends HttpServlet
 				out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 				out.println("<thead>");
 				out.println("  <tr>");
-				out.println("    <th>Name</th>");
-				out.println("    <th>Server</th>");
-				out.println("    <th>Chart Type</th>");
-				out.println("    <th>Description</th>");
-				out.println("    <th>URL</th>");
-				out.println("    <th>File Name</th>");
+				out.println("    <th title='Name of the chart'>Name</th>");
+				out.println("    <th title='Name of the server we are collecting data from'>Server</th>");
+				out.println("    <th title='Type of chart (timeline-gantt, line, bar)'>Chart Type</th>");
+				out.println("    <th title='Description, provided by your organization'>Description</th>");
+				out.println("    <th title='Click here to view the chart'>URL</th>");
+				out.println("    <th title='Source file for the chart'>File Name</th>");
 				out.println("  </tr>");
 				out.println("</thead>");
 				out.println("<tbody>");
@@ -1074,14 +1074,14 @@ public class OverviewServlet extends HttpServlet
 				out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 				out.println("<thead>");
 				out.println("  <tr>");
-				out.println("    <th>Name</th>");
-				out.println("    <th>Server</th>");
-				out.println("    <th>Action Type</th>");
-				out.println("    <th>Description</th>");
+				out.println("    <th title='Name of the action'>Name</th>");
+				out.println("    <th title='Name of the server we are executing the action at'>Server</th>");
+				out.println("    <th title='Type of action. Hover the value to see the command'>Action Type</th>");
+				out.println("    <th title='Description, provided by your organization'>Description</th>");
 //				out.println("    <th>URL</th>");
-				out.println("    <th>Authorization</th>");
-				out.println("    <th>Log File Name</th>");
-				out.println("    <th>File Name</th>");
+				out.println("    <th title='What user or role is needed to execute this action'>Authorization</th>");
+				out.println("    <th title='Log file for the action'>Log File Name</th>");
+				out.println("    <th title='Source file for the action'>File Name</th>");
 				out.println("  </tr>");
 				out.println("</thead>");
 				out.println("<tbody>");
@@ -1289,16 +1289,16 @@ public class OverviewServlet extends HttpServlet
 			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>AppName</th>");
-			out.println("    <th>Server</th>");
-			out.println("    <th>Description</th>");
-			out.println("    <th>RefreshRate</th>");
-			out.println("    <th>Age</th>");
-			out.println("    <th>IsLocal</th>");
-			out.println("    <th>URL</th>");
-			out.println("    <th>DbxTune Log File (full)</th>");
-			out.println("    <th>DbxTune Log File (discard)</th>");
-			out.println("    <th>DbxTune Log File (free-text discard)</th>");
+			out.println("    <th title='Type of DbxTune Collector'>AppName</th>");
+			out.println("    <th title='Name of the server we are collecting data from'>Server</th>");
+			out.println("    <th title='Description, from the conf/SERVER_LIST file'>Description</th>");
+			out.println("    <th title='How often (seconds) this collector fetches data'>RefreshRate</th>");
+			out.println("    <th title='Seconds since the last sample for this server (red: older than 5 sample intervals)'>Age</th>");
+			out.println("    <th title='Yes if the collector runs on the Dbx Central host (then its log files can be viewed)'>IsLocal</th>");
+			out.println("    <th title='Click to view the detailed recording in the native DbxTune application (it must be started on your PC)'>URL</th>");
+			out.println("    <th title='View the DbxTune log file'>DbxTune Log File (full)</th>");
+			out.println("    <th title='View the DbxTune log file without the lines with: Persisting Counters using'>DbxTune Log File (discard)</th>");
+			out.println("    <th title='View the DbxTune log file without the lines that match the text you type (regexp), hit Enter'>DbxTune Log File (free-text discard)</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
@@ -1461,13 +1461,13 @@ public class OverviewServlet extends HttpServlet
 			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>Server</th>");
-			out.println("    <th>Log File (history)</th>");
-			out.println("    <th>Last Updated</th>");
-			out.println("    <th>Age(M:S)</th>");
-			out.println("    <th>Alarms</th>");
-			out.println("    <th>LLL Age(H:M)</th>");
-			out.println("    <th>Last Log Line</th>");
+			out.println("    <th title='Server that is monitored (red: active alarms, green: no active alarms)'>Server</th>");
+			out.println("    <th title='file = the Alarm Log file as text, table = as a table you can sort and filter, pcs = alarm history from the Dbx Central database'>Log File (history)</th>");
+			out.println("    <th title='When the Active Alarm file was last updated'>Last Updated</th>");
+			out.println("    <th title='Minutes:Seconds since the Active Alarm file was updated. Also shows that the collector is running and doing checks (red: too old)'>Age(M:S)</th>");
+			out.println("    <th title='Content of the Active Alarm file. NO ACTIVE ALARMS = a good state'>Alarms</th>");
+			out.println("    <th title='Last Log Line Age in Hours:Minutes: the age of the last line in the Alarm Log'>LLL Age(H:M)</th>");
+			out.println("    <th title='Content of the last line in the Alarm Log'>Last Log Line</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
@@ -1789,7 +1789,7 @@ public class OverviewServlet extends HttpServlet
 			}
 
 			printBlockToolbar(out, "logfiles-list", "Filter servers...");
-			out.println("<div id='logfiles-list' class='dbx-grid-log'>");
+			out.println("<div id='logfiles-list' class='dbx-srv-list dbx-grid-log'>");
 
 			String urlDiscardStr = "&discard=Persisting Counters using|Sent subscription data for server";
 			for (String group : groupOrder)
@@ -1836,7 +1836,13 @@ public class OverviewServlet extends HttpServlet
 					+ "<span class='right'>" + right + "</span>"
 					+ "</summary>");
 				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
-				out.println("<thead><tr><th>File</th><th>View</th><th class='text-end'>Size</th><th>Last Modified</th><th>Discard Text</th></tr></thead>");
+				out.println("<thead><tr>"
+                    + "<th title='Click to view the file'>File</th>"
+                    + "<th title='plain = all records, discard = all except: Persisting Counters using|Sent subscription data for server, tail = the last 500 records and follow the file as it grows, tail+discard = both'>View</th>"
+                    + "<th class='text-end' title='File size'>Size</th>"
+                    + "<th title='When the file was last written'>Last Modified</th>"
+                    + "<th title='View the file without the lines that match this text (regexp), hit Enter'>Discard Text</th>"
+                    + "</tr></thead>");
 				out.println("<tbody>");
 				for (File f : files)
 				{
@@ -1850,7 +1856,7 @@ public class OverviewServlet extends HttpServlet
 						+ " | <a href='/log?name=" + fn + urlDiscardStr + "&tail=5000'>tail+discard</a></td>");
 					out.println("    <td class='text-end'>" + humanSize(f.length()) + "</td>");
 					out.println("    <td>" + (new Timestamp(f.lastModified())).toString().substring(0, 19) + "</td>");
-					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), Enter' onkeydown='openLogFileWithDiscard(this, \"" + fn + "\")'/></td>");
+					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), hit Enter' onkeydown='openLogFileWithDiscard(this, \"" + fn + "\")'/></td>");
 					out.println("  </tr>");
 				}
 				out.println("</tbody></table></div>");
@@ -1937,7 +1943,7 @@ public class OverviewServlet extends HttpServlet
 				+ "To filter out some content: type it in <b>Discard Text</b> and hit <i>Enter</i>.</p>");
 
 			printBlockToolbar(out, "conffiles-list", "Filter groups...");
-			out.println("<div id='conffiles-list' class='dbx-grid-log'>");
+			out.println("<div id='conffiles-list' class='dbx-srv-list dbx-grid-conf'>");
 			for (String group : groups.keySet())
 			{
 				List<File> files = groups.get(group);
@@ -1962,7 +1968,12 @@ public class OverviewServlet extends HttpServlet
 					+ "<span class='right'>" + right + "</span>"
 					+ "</summary>");
 				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
-				out.println("<thead><tr><th>File</th><th class='text-end'>Size</th><th>Last Modified</th><th>Discard Text</th></tr></thead>");
+				out.println("<thead><tr>"
+                    + "<th title='Click to view the file (secrets are masked, except for an admin)'>File</th>"
+                    + "<th class='text-end' title='File size'>Size</th>"
+                    + "<th title='When the file was last changed'>Last Modified</th>"
+                    + "<th title='View the file without the lines that match this text (regexp), hit Enter'>Discard Text</th>"
+                    + "</tr></thead>");
 				out.println("<tbody>");
 				for (File f : files)
 				{
@@ -1970,7 +1981,7 @@ public class OverviewServlet extends HttpServlet
 					out.println("    <td><a href='/conf?name=" + f.getName() + "'>" + f.getName() + "</a></td>");
 					out.println("    <td class='text-end'>" + humanSize(f.length()) + "</td>");
 					out.println("    <td>" + (new Timestamp(f.lastModified())).toString().substring(0, 19) + "</td>");
-					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), Enter' onkeydown='openConfFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
+					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), hit Enter' onkeydown='openConfFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
 					out.println("  </tr>");
 				}
 				out.println("</tbody></table></div>");
@@ -2036,7 +2047,7 @@ public class OverviewServlet extends HttpServlet
 				+ "<span class='badge text-bg-danger'>ERROR</span> no mark in the name: there is something to act on</p>");
 
 			printBlockToolbar(out, "reportfiles-list", "Filter servers...");
-			out.println("<div id='reportfiles-list' class='dbx-grid-rep'>");
+			out.println("<div id='reportfiles-list' class='dbx-srv-list dbx-grid-rep'>");
 			for (String srvName : groupOrder)
 			{
 				List<File> files = groups.get(srvName);
@@ -2123,7 +2134,14 @@ public class OverviewServlet extends HttpServlet
 					+ "<span class='right'><a href='/report?op=viewLatest&name=" + srvName + "' onclick='event.stopPropagation()'><i class='fa fa-file-lines'></i> Open latest</a></span>"
 					+ "</summary>");
 				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
-				out.println("<thead><tr><th>Report For Date</th><th>Day</th><th>Status</th><th>File</th><th class='text-end'>Size MB</th><th class='text-center'>Remove</th></tr></thead>");
+				out.println("<thead><tr>"
+                    + "<th title='The day the report is about (the file is created after midnight, the next day)'>Report For Date</th>"
+                    + "<th title='Day of week for the report date'>Day</th>"
+                    + "<th title='NTR = Nothing To Report, FYI = For Your Information, WARN = Warning, ERROR = something to act on'>Status</th>"
+                    + "<th title='Click to view the report'>File</th>"
+                    + "<th class='text-end' title='Report file size'>Size MB</th>"
+                    + "<th class='text-center' title='Remove the report file (asks first)'>Remove</th>"
+                    + "</tr></thead>");
 				out.println("<tbody>");
 				out.print(rows);
 				out.println("</tbody></table></div>");
@@ -2174,12 +2192,12 @@ public class OverviewServlet extends HttpServlet
 			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>File</th>");
-			out.println("    <th>Size GB</th>");
-			out.println("    <th>Size MB</th>");
-			out.println("    <th>Saved Info</th>");
-			out.println("    <th>JDBC Url</th>");
-			out.println("    <th>WEB Url</th>");
+			out.println("    <th title='H2 database file used by Dbx Central'>File</th>");
+			out.println("    <th title='Current file size in GB'>Size GB</th>");
+			out.println("    <th title='Current file size in MB'>Size MB</th>");
+			out.println("    <th title='H2 storage information (from the nightly defrag)'>Saved Info</th>");
+			out.println("    <th title='JDBC URL to connect to this database'>JDBC Url</th>");
+			out.println("    <th title='Open the H2 web query tool for this database'>WEB Url</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
@@ -2318,14 +2336,14 @@ public class OverviewServlet extends HttpServlet
 						out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 						out.println("<thead>");
 						out.println("  <tr>");
-						out.println("    <th>Server Name</th>");
-						out.println("    <th>On Host</th>");
-						out.println("    <th>Collector Type</th>");
-						out.println("    <th>First Sample</th>");
-						out.println("    <th>Last Sample</th>");
+						out.println("    <th title='Server that has data in the Dbx Central database'>Server Name</th>");
+						out.println("    <th title='Host the server runs on'>On Host</th>");
+						out.println("    <th title='Type of DbxTune Collector'>Collector Type</th>");
+						out.println("    <th title='First sample stored for this server'>First Sample</th>");
+						out.println("    <th title='Last sample stored for this server'>Last Sample</th>");
 //						out.println("    <th>Number Of Samples</th>");
-						out.println("    <th>Last Sample Age In Days</th>");
-						out.println("    <th>Num Of Days Sampled</th>");
+						out.println("    <th title='Days since the last sample (red: not today)'>Last Sample Age In Days</th>");
+						out.println("    <th title='Days between the first and the last sample'>Num Of Days Sampled</th>");
 						out.println("  </tr>");
 						out.println("</thead>");
 						out.println("<tbody>");
@@ -2456,7 +2474,7 @@ public class OverviewServlet extends HttpServlet
 			_logger.info("Loaded file '" + savedFileInfo.getFilename() + "' to store File Size Information, with " + savedFileInfo.size() + " entries.");
 
 			printBlockToolbar(out, "offline-list", "Filter servers...");
-			out.println("<div id='offline-list' class='dbx-grid-off'>");
+			out.println("<div id='offline-list' class='dbx-srv-list dbx-grid-off'>");
 			for (String srvName : groupOrder)
 			{
 				List<File> files = groups.get(srvName);
@@ -2572,7 +2590,15 @@ public class OverviewServlet extends HttpServlet
 					+ "<span class='right'>" + dsrLink + "</span>"
 					+ "</summary>");
 				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
-				out.println("<thead><tr><th>File" + (isDownloadRecordingEnabled ? " (click to download)" : "") + "</th><th>Day</th><th class='text-end'>Saved Max GB</th><th class='text-end'>File Size GB</th><th class='text-end'>Shrink GB</th><th>DSR</th><th>Url (desktop DbxTune)</th></tr></thead>");
+				out.println("<thead><tr>"
+                    + "<th title='Name of the database file" + (isDownloadRecordingEnabled ? ", click to download it" : "") + "'>File" + (isDownloadRecordingEnabled ? " (click to download)" : "") + "</th>"
+                    + "<th title='Day of week of the recording'>Day</th>"
+                    + "<th class='text-end' title='Max size of the file before it was compressed (shutdown defrag at the H2 rollover). Saved by DataDirectoryCleaner (default 23:54). n/a = not saved yet'>Saved Max GB</th>"
+                    + "<th class='text-end' title='Current file size in GB'>File Size GB</th>"
+                    + "<th class='text-end' title='Saved Max GB - File Size GB: space saved by the shutdown defrag'>Shrink GB</th>"
+                    + "<th title='Create a Daily Summary Report from this recording (you can choose begin and end time)'>DSR</th>"
+                    + "<th title='Click to view the detailed recording in the native DbxTune application (it must be started on your PC). Default H2 port: 9092'>Url (desktop DbxTune)</th>"
+                    + "</tr></thead>");
 				out.println("<tbody>");
 				out.print(rows);
 				out.println("</tbody></table></div>");
@@ -2619,7 +2645,7 @@ public class OverviewServlet extends HttpServlet
 				out.println("<div class='alert alert-info py-1 px-2 small d-inline-block'><b>Secrets are masked.</b> Tokens and passwords are shown as <code>" + DbxTuneConfServlet.SECRET_MASK + "</code> (an admin can see them, the same as for <code>/conf</code>).</div>");
 
 			printBlockToolbar(out, "active_filecontent-list", "Filter servers...");
-			out.println("<div id='active_filecontent-list' class='dbx-grid-meta'>");
+			out.println("<div id='active_filecontent-list' class='dbx-srv-list dbx-grid-meta'>");
 			for (String srvName : srvOrder)
 			{
 				String file = infoFileBySrv.get(srvName);
