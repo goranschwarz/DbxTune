@@ -198,8 +198,31 @@
             Run SQL on a monitored DBMS without a client tool, VPN or password: handy when the DBMS is in the cloud (GCP, Azure, AWS...) and hard to reach.
             The SQL is <b>not</b> executed by DbxCentral, it's sent to the server's <b>Collector</b>, which already has a working connection to the DBMS.
           </p>
-          <pre class="small bg-body-tertiary p-2 rounded">Browser  --&gt;  DbxCentral (admin login)  --&gt;  Collector (management token)  --&gt;  NEW connection to the DBMS  --&gt;  execute  --&gt;  close
-                                                                         (same login as the Collector)</pre>
+          <!-- The flow: a sequence diagram (time goes down), CONNECT and CLOSE marked in yellow -->
+          <pre class="bg-body-tertiary p-2 rounded d-inline-block mb-2"> Browser     DbxCentral     Collector          DBMS
+    │             │             │                │
+    │── 1 SQL ───►│             │                │
+    │             │── 2 SQL ───►│                │
+    │             │             │<mark>── 3 CONNECT ──►</mark>│  <mark>a NEW connection</mark>
+    │             │             │── 4 execute ──►│
+    │             │             │◄─ 5 result ────│
+    │             │             │<mark>── 6 CLOSE ────►</mark>│  <mark>connection CLOSED</mark>
+    │             │◄─ 7 result ─│                │
+    │◄─ 8 result ─│             │                │</pre>
+
+          <table class="table table-sm table-bordered w-auto small mb-3">
+            <thead>
+              <tr><th>Step</th><th>Where</th><th>What happens</th><th>Checks</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="text-center">1</td><td><b>Browser</b></td>   <td>You press <i>Execute</i>, the SQL is sent to DbxCentral</td><td></td></tr>
+              <tr><td class="text-center">2</td><td><b>DbxCentral</b></td><td>Forwards the SQL to the server's Collector</td><td>admin login &middot; server not disabled</td></tr>
+              <tr class="table-warning"><td class="text-center">3</td><td><b>Collector</b></td><td>Opens a <b>NEW</b> connection to the DBMS (same login as the Collector)</td><td>management token &middot; tool enabled &middot; login is not an admin</td></tr>
+              <tr><td class="text-center">4</td><td><b>DBMS</b></td>      <td>Executes the SQL</td><td>query timeout &middot; max rows</td></tr>
+              <tr class="table-warning"><td class="text-center">5-6</td><td><b>Collector</b></td><td>Reads rows, messages and row counts, then <b>CLOSES</b> the connection</td><td></td></tr>
+              <tr><td class="text-center">7-8</td><td><b>Browser</b></td>   <td>Shows the result</td><td></td></tr>
+            </tbody>
+          </table>
 
           <h6>One connection per Execute</h6>
           <p>
