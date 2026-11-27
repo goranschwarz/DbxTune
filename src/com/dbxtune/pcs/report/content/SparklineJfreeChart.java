@@ -66,6 +66,9 @@ import com.dbxtune.pcs.report.content.SparklineHelper.SparklineResultType;
 
 public class SparklineJfreeChart
 {
+	/** Default sparkline line color: matches the primary blue in ReportChartAbstract.DSR_COLORS (#2563eb) */
+	public static final Color DEFAULT_LINE_COLOR = ReportChartAbstract.DSR_COLORS[0];
+
 	private JFreeChart _chart;
 	private SparklineResult _data;
 	private SparklineResultType _type; 
@@ -230,7 +233,7 @@ public class SparklineJfreeChart
 		x.setNegativeArrowVisible(false);
 		x.setPositiveArrowVisible(false);
 		x.setVisible(false);
-		x.setAxisLinePaint(Color.RED);
+		x.setAxisLinePaint(DEFAULT_LINE_COLOR);
 
 		NumberAxis y = new NumberAxis();
 		y.setTickLabelsVisible(false);
@@ -256,7 +259,9 @@ public class SparklineJfreeChart
 		plot.setRangeGridlinesVisible(false);
 		plot.setRangeCrosshairVisible(false);
 		plot.setRangeAxis(y);
-		plot.setRenderer(new StandardXYItemRenderer(StandardXYItemRenderer.LINES));
+		StandardXYItemRenderer renderer = new StandardXYItemRenderer(StandardXYItemRenderer.LINES);
+		renderer.setSeriesPaint(0, DEFAULT_LINE_COLOR);
+		plot.setRenderer(renderer);
 
 		if (_indicatorDecimalPoints > 0)
 		{
@@ -371,7 +376,9 @@ public class SparklineJfreeChart
 		plot.setRangeGridlinesVisible(false);
 		plot.setRangeCrosshairVisible(false);
 		plot.setRangeAxis(y);
-		plot.setRenderer(new StandardXYItemRenderer(StandardXYItemRenderer.LINES));
+		StandardXYItemRenderer renderer = new StandardXYItemRenderer(StandardXYItemRenderer.LINES);
+		renderer.setSeriesPaint(0, DEFAULT_LINE_COLOR);
+		plot.setRenderer(renderer);
 
 ////		XYTextAnnotation annotation = new XYTextAnnotation("Hello!", 10.0, 10.0);
 //		XYTextAnnotation annotation = new XYTextAnnotation("Hello!", 0.58, 0.52);
