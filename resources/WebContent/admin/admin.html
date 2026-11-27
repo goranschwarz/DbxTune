@@ -34,6 +34,7 @@
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxSideToc.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxServerAdmin.js"></script>
 
   <!--
     =======================================================================
@@ -257,10 +258,11 @@
         <h5 class='card-header'>DBMS Server Administration</h5>
         <div class='card-body'>
 
-          <b>Add</b> a new DBMS server... (not yet implemented)
-          <div id="dbx-add-server-div">
-            <a class="btn btn-sm btn-primary mb-2" data-bs-toggle="tooltip" data-bs-placement="right" title="Open a dialog where you can add 'Servers' to the configuration." href="/admin?op=addServer&name=DUMMY_ASE" role="button">Add...</a>
-          </div>
+          <!-- The servers in conf/SERVER_LIST: Add/Edit, Start/Stop/Restart, ... (dbxServerAdmin.js, /admin/server-admin) -->
+          <div id="dbx-server-admin-root"></div>
+
+          <hr>
+          <div class="small fw-semibold mb-2">Recorded data in DbxCentral <span class="fw-normal text-muted">&mdash; the servers that have sent samples (also the ones that are no longer in SERVER_LIST)</span></div>
 
           <b>Remove</b> Any off the below servers... (a confirm dialog will be displayed)
           <div id="dbx-remove-server-list">
@@ -2654,6 +2656,11 @@
 	// Config Files - Check / Visual Diff / Upgrade / Create (/admin/conf-update, see ConfUpdateAdminServlet.java)
 	//-----------------------------------------------------------
 	dbxConfUpdateAdmin.init('dbx-conf-update-root');
+
+	//-----------------------------------------------------------
+	// DBMS Servers: the servers in SERVER_LIST, Add/Edit server, start/stop collectors (/admin/server-admin, see ServerAdminServlet.java)
+	//-----------------------------------------------------------
+	dbxServerAdmin.init('dbx-server-admin-root');
 
 	//-----------------------------------------------------------
 	// Log Levels (Log4j) - DbxCentral and Collectors (/admin/log-level, see LogLevelAdminServlet.java)

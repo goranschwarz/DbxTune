@@ -1,0 +1,406 @@
+/*******************************************************************************
+ * Copyright (C) 2010-2027 Goran Schwarz
+ *
+ * This file is part of DbxTune
+ * DbxTune is a family of sub-products *Tune, hence the Dbx
+ * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune,
+ *          SqlServerTune, PostgresTune, MySqlTune, MariaDbTune, Db2Tune, ...
+ *
+ * DbxTune is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * DbxTune is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
+ ******************************************************************************/
+package com.dbxtune.central.controllers;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import com.dbxtune.central.pcs.objects.ServerListFile;
+import com.dbxtune.central.pcs.objects.ServerListFile.Problem;
+import com.dbxtune.utils.Configuration;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * Tests for {@link ServerListFile} and {@link ServerAdminServlet} (the "DBMS Servers" card), on temp directories only.
+ * No password is saved (that would write the real password file), and no collector is started.
+ * Can be executed directly via {@code java com.dbxtune.central.controllers.ServerAdminServletTest} (from the repo root: it reads the start script templates).
+ */
+public class ServerAdminServletTest
+{
+	private static final ObjectMapper OM = new ObjectMapper();
+
+	private static void assertEquals(Object expected, Object actual)
+	{
+		if ( ! Objects.equals(expected, actual) )
+			throw new AssertionError("Expected <" + expected + "> but was <" + actual + ">");
+	}
+
+	private static void assertTrue(boolean cond, String msg)
+	{
+		if ( ! cond )
+			throw new AssertionError("Assertion failed: " + msg);
+	}
+
+	private static final String SERVER_LIST = ""
+			+ "##===========\r\n"
+			+ "## header\r\n"
+			+ "##===========\r\n"
+			+ "UNGROUPED_ASE    ; 1 ; Not in a group        ; ${DBXTUNE_CENTRAL_BASE}/bin/start_asetune.sh <SRVNAME>\r\n"
+			+ "\r\n"
+			+ "#FORMAT; GROUP; Production Servers\r\n"
+			+ "prod-1a-mssql    ; 1 ; Primary production    ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME>\r\n"
+			+ "#old-server      ; 1 ; commented out         ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME>\r\n"
+			+ "\r\n"
+			+ "#FORMAT; GROUP; Development/Test Servers\r\n"
+			+ "#FORMAT; LABEL; Postgres\r\n"
+			+ "dev-pg:5432      ; 0 ; Test server           ; ${DBXTUNE_CENTRAL_BASE}/bin/start_postgrestune.sh <SRVNAME> -A dev-pg -N _Dev_PG_\r\n";
+
+	//-------------------------------------------------------------------------
+	// ServerListFile
+	//-------------------------------------------------------------------------
+	public void testServerListFileParseAndRoundTrip() throws Exception
+	{
+		ServerListFile slf = ServerListFile.parse(SERVER_LIST);
+		assertEquals(SERVER_LIST, slf.toText()); // CRLF and everything kept
+
+		List<ServerListFile.Line> servers = slf.getServers();
+		assertEquals(3, servers.size());
+		assertEquals("UNGROUPED_ASE", servers.get(0).name);
+		assertEquals(null,            servers.get(0).groupName);
+		assertEquals("Production Servers", servers.get(1).groupName);
+		assertEquals("dev-pg:5432",   servers.get(2).name);
+		assertEquals("dev-pg",        servers.get(2).aliasName);
+		assertEquals("Dev PG",        servers.get(2).displayName);
+		assertEquals(false,           servers.get(2).enabled);
+		assertEquals("Development/Test Servers", servers.get(2).groupName);
+		assertEquals(slf.findServer("dev-pg"), slf.findServer("dev-pg:5432")); // by alias too
+		assertEquals(2, slf.getGroupNames().size());
+	}
+
+	public void testServerListFileUpsert() throws Exception
+	{
+		// Into an existing group: after its last server row (not after the commented row)
+		ServerListFile slf = ServerListFile.parse(SERVER_LIST);
+		slf.upsertServer(null, ServerListFile.formatRow("prod-1b-mssql", true, "Standby; production", "${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME>"), "Production Servers");
+		String[] lines = slf.toText().split("\r\n");
+		assertEquals("prod-1b-mssql ; 1 ; Standby\\; production ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME>", lines[7]);
+		assertEquals("Standby; production", slf.findServer("prod-1b-mssql").description);
+		assertEquals("Production Servers", slf.findServer("prod-1b-mssql").groupName);
+
+		// No group: before the first GROUP row, after the ungrouped server
+		slf = ServerListFile.parse(SERVER_LIST);
+		slf.upsertServer(null, ServerListFile.formatRow("NEW_ASE", true, "x", "cmd <SRVNAME>"), "");
+		assertEquals(null, slf.findServer("NEW_ASE").groupName);
+		assertEquals(5, slf.findServer("NEW_ASE").lineNo);
+
+		// A new group: at the end, with a blank line and the #FORMAT row
+		slf = ServerListFile.parse(SERVER_LIST);
+		slf.upsertServer(null, ServerListFile.formatRow("cloud-1", true, "x", "cmd <SRVNAME>"), "Cloud");
+		assertEquals("Cloud", slf.findServer("cloud-1").groupName);
+		assertTrue(slf.toText().endsWith("\r\n\r\n#FORMAT; GROUP; Cloud\r\ncloud-1 ; 1 ; x ; cmd <SRVNAME>\r\n"), "new group at the end: " + slf.toText());
+
+		// Replace in place (same group: null = keep the place)
+		slf = ServerListFile.parse(SERVER_LIST);
+		int lineNo = slf.findServer("prod-1a-mssql").lineNo;
+		assertTrue(slf.upsertServer("prod-1a-mssql", ServerListFile.formatRow("prod-1a-mssql", false, "changed", "cmd2 <SRVNAME>"), null) != null, "replace");
+		assertEquals(lineNo, slf.findServer("prod-1a-mssql").lineNo);
+		assertEquals("changed", slf.findServer("prod-1a-mssql").description);
+
+		// Move to another group
+		slf.upsertServer("prod-1a-mssql", ServerListFile.formatRow("prod-1a-mssql", true, "moved", "cmd2 <SRVNAME>"), "Development/Test Servers");
+		assertEquals("Development/Test Servers", slf.findServer("prod-1a-mssql").groupName);
+		assertEquals(3, slf.getServers().size());
+
+		// Unknown original name
+		assertEquals(null, slf.upsertServer("no-such-server", "x ; 1 ; y ; z", null));
+	}
+
+	public void testServerListFileSetEnabledKeepsAlignment() throws Exception
+	{
+		ServerListFile slf = ServerListFile.parse(SERVER_LIST);
+		assertTrue(slf.setEnabled("dev-pg", true), "setEnabled by alias");
+		assertEquals("dev-pg:5432      ; 1 ; Test server           ; ${DBXTUNE_CENTRAL_BASE}/bin/start_postgrestune.sh <SRVNAME> -A dev-pg -N _Dev_PG_", slf.findServer("dev-pg").raw);
+		assertEquals(true, slf.findServer("dev-pg").enabled);
+	}
+
+	public void testServerListFileValidate() throws Exception
+	{
+		String bad = ""
+				+ "SRV_A ; 1 ; a ; cmd <SRVNAME>\n"
+				+ "SRV_A ; 1 ; dup ; cmd <SRVNAME>\n"            // duplicate name
+				+ "SRV_B ; 1 ; only three fields\n"               // 3 fields
+				+ "host\\INST ; 1 ; no alias ; cmd <SRVNAME>\n"   // needs -A (warning)
+				+ "SRV_C ; 2 ; bad enabled ; cmd -x\n"            // field 2 (warning) + no <SRVNAME> (warning)
+				+ "SRV_D ; 1 ; d ; cmd <SRVNAME> -A SRV_C\n";     // alias clashes with SRV_C (error)
+		List<Problem> problems = ServerListFile.parse(bad).validate(null);
+		long errors   = problems.stream().filter(p ->   p.error).count();
+		long warnings = problems.stream().filter(p -> ! p.error).count();
+		assertEquals(3L, errors);
+		assertEquals(3L, warnings);
+		assertTrue(ServerListFile.hasErrors(problems), "hasErrors");
+		assertTrue(problems.stream().anyMatch(p -> p.error && p.lineNo == 2 && p.message.contains("already used")), "duplicate name at line 2");
+		assertTrue(problems.stream().anyMatch(p -> p.error && p.lineNo == 3 && p.message.contains("4 are needed")), "3 fields at line 3");
+		assertTrue(problems.stream().anyMatch(p -> ! p.error && p.lineNo == 4 && p.message.contains("-A")), "alias warning at line 4");
+
+		assertEquals(0, ServerListFile.parse(SERVER_LIST).validate(null).size());
+	}
+
+	//-------------------------------------------------------------------------
+	// ServerAdminServlet
+	//-------------------------------------------------------------------------
+	private static class Env
+	{
+		Path base, conf, bin, info, log;
+		ServerAdminServlet servlet;
+	}
+
+	private static Env newEnv() throws Exception
+	{
+		Env e = new Env();
+		e.base = Files.createTempDirectory("srvadm_test");
+		e.conf = Files.createDirectories(e.base.resolve("conf"));
+		e.bin  = Files.createDirectories(e.base.resolve("bin"));
+		e.info = Files.createDirectories(e.base.resolve("info"));
+		e.log  = Files.createDirectories(e.base.resolve("log"));
+		Files.write(e.conf.resolve("SERVER_LIST"), SERVER_LIST.getBytes(StandardCharsets.UTF_8));
+		Files.write(e.conf.resolve("postgres.GENERIC.conf"),       "x=1\n".getBytes(StandardCharsets.UTF_8));
+		Files.write(e.conf.resolve("postgres.GENERIC.SMALL.conf"), "x=1\n".getBytes(StandardCharsets.UTF_8));
+		File tplDir = new File("resources/dbxcentral/scripts").getAbsoluteFile();
+		Files.copy(new File(tplDir, "start_postgrestune.sh").toPath(),  e.bin.resolve("start_postgrestune.sh"));
+		Files.copy(new File(tplDir, "start_sqlservertune.sh").toPath(), e.bin.resolve("start_sqlservertune.sh"));
+		e.servlet = new ServerAdminServlet(e.conf.toFile(), e.info.toFile(), e.log.toFile(), tplDir, false);
+		return e;
+	}
+
+	private static JsonNode json(Map<String, Object> m) { return OM.valueToTree(m); }
+
+	private static JsonNode spec(String json) throws Exception { return OM.readTree(json.replace('\'', '"')); }
+
+	public void testListScriptsSwitches() throws Exception
+	{
+		Env e = newEnv();
+		try
+		{
+			JsonNode list = json(e.servlet.opList());
+			assertEquals("success", list.get("status").asText());
+			JsonNode rows = list.get("rows");
+			// group, server, group, label, server ... UNGROUPED_ASE first
+			assertEquals("server", rows.get(0).get("type").asText());
+			assertEquals("UNGROUPED_ASE", rows.get(0).get("name").asText());
+			assertEquals("ase", rows.get(0).get("dbmsType").asText());
+			assertEquals(false, rows.get(0).get("scriptExists").asBoolean()); // no start_asetune.sh in bin
+			assertEquals("group", rows.get(1).get("type").asText());
+			JsonNode pg = rows.get(rows.size() - 1);
+			assertEquals("dev-pg:5432", pg.get("name").asText());
+			assertEquals("dev-pg",      pg.get("nameOrAlias").asText());
+			assertEquals("disabled",    pg.get("state").asText());
+			assertEquals("existing",    pg.get("edit").get("scriptChoice").asText());
+			assertEquals("start_postgrestune.sh", pg.get("edit").get("script").asText());
+			assertEquals("-A",          pg.get("edit").get("switches").get(0).get("opt").asText());
+			assertEquals("dev-pg",      pg.get("edit").get("switches").get(0).get("value").asText());
+			assertEquals("-N",          pg.get("edit").get("switches").get(1).get("opt").asText());
+			assertTrue(pg.get("commandExpanded").asText().startsWith(e.base.toFile().getAbsolutePath()), "expanded: " + pg.get("commandExpanded").asText());
+			assertTrue(list.get("problems").toString().contains("does not exist"), "missing start_asetune.sh is a warning");
+
+			JsonNode scripts = json(e.servlet.opScripts());
+			JsonNode pgw = null;
+			for (JsonNode w : scripts.get("wrappers"))
+				if ("start_postgrestune.sh".equals(w.get("name").asText()))
+					pgw = w;
+			assertTrue(pgw != null, "start_postgrestune.sh is listed");
+			assertEquals("postgres", pgw.get("dbmsType").asText());
+			assertEquals("postgres", pgw.get("dbmsUser").asText());
+			assertTrue(pgw.get("cfgFile").asText().endsWith("postgres.GENERIC.conf"), "cfgFile");
+			String sw = pgw.get("switches").toString();
+			for (String s : new String[] { "-n", "-U", "-S", "-u", "-L", "-R" })
+				assertTrue(sw.contains("\"" + s + "\""), "wrapper sets " + s + ": " + sw);
+			assertTrue(scripts.get("templates").size() >= 7, "7 templates");
+			JsonNode pgType = null;
+			for (JsonNode t : scripts.get("types"))
+				if ("postgres".equals(t.get("key").asText()))
+					pgType = t;
+			assertEquals(2, pgType.get("confFiles").size());
+
+			JsonNode switches = json(e.servlet.opSwitches()).get("switches");
+			boolean foundA = false, foundLocal = false, foundP = false;
+			for (JsonNode s : switches)
+			{
+				if ("-A".equals(s.path("short").asText()) && "--serverAlias".equals(s.path("long").asText())) foundA = true;
+				if ("-localHostMon".equals(s.path("long").asText()) && s.get("short").isNull())          foundLocal = true;
+				if ("-P".equals(s.path("short").asText()))                                                 foundP = true;
+			}
+			assertTrue(foundA,     "-A / --serverAlias");
+			assertTrue(foundLocal, "-localHostMon (single dash long name)");
+			assertTrue( ! foundP,  "no -P (passwords go to the password file)");
+		}
+		finally
+		{
+			deleteRecursively(e.base);
+		}
+	}
+
+	public void testBuildRowAndSave() throws Exception
+	{
+		Env e = newEnv();
+		try
+		{
+			// (a) existing wrapper + -A
+			JsonNode r = json(e.servlet.opBuildRow(spec("{'name':'GS-1-WIN\\\\SS_2025','description':'Win; test','group':'Production Servers','dbmsType':'sqlserver','scriptChoice':'existing','script':'start_sqlservertune.sh','switches':[{'opt':'-A','value':'GS-1-WIN__SS_2025'}]}")));
+			assertEquals("GS-1-WIN\\SS_2025 ; 1 ; Win\\; test ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME> -A GS-1-WIN__SS_2025", r.get("row").asText());
+			assertEquals(false, r.get("hasErrors").asBoolean());
+			assertEquals("GS-1-WIN__SS_2025", r.get("passwordKey").asText());
+			assertEquals("dbxtune", r.get("dbmsUser").asText()); // from the wrapper's dbmsUser=
+
+			// duplicate name -> error, nothing to save
+			r = json(e.servlet.opBuildRow(spec("{'name':'prod-1a-mssql','dbmsType':'sqlserver','scriptChoice':'existing','script':'start_sqlservertune.sh'}")));
+			assertEquals(true, r.get("hasErrors").asBoolean());
+			// ... also when the new row is placed BEFORE the existing one (no group = before the first GROUP)
+			r = json(e.servlet.opBuildRow(spec("{'name':'prod-1a-mssql','group':'','dbmsType':'sqlserver','scriptChoice':'existing','script':'start_sqlservertune.sh'}")));
+			assertEquals(true, r.get("hasErrors").asBoolean());
+			// ... and an alias that is another server's alias
+			r = json(e.servlet.opBuildRow(spec("{'name':'other-pg','dbmsType':'postgres','scriptChoice':'existing','script':'start_postgrestune.sh','switches':[{'opt':'-A','value':'dev-pg'}]}")));
+			assertEquals(true, r.get("hasErrors").asBoolean());
+
+			// (c) direct
+			r = json(e.servlet.opBuildRow(spec("{'name':'pg2:5433','dbmsType':'postgres','scriptChoice':'direct','confFile':'postgres.GENERIC.SMALL.conf','dbmsUser':'dbxtune','sshUser':'gorans','switches':[{'opt':'-A','value':'pg2'}]}")));
+			assertEquals("pg2:5433 ; 1 ;  ; ${DBXTUNE_HOME}/bin/postgrestune.sh -n ${DBXTUNE_CENTRAL_BASE}/conf/postgres.GENERIC.SMALL.conf -Udbxtune -S<SRVNAME> -ugorans -L ${DBXTUNE_CENTRAL_BASE}/log --savedir ${DBXTUNE_CENTRAL_BASE}/data -A pg2", r.get("row").asText());
+			assertEquals("pg2", r.get("passwordKey").asText());
+
+			// bad input
+			r = json(e.servlet.opBuildRow(spec("{'name':'x;y','dbmsType':'postgres','scriptChoice':'existing','script':'start_postgrestune.sh'}")));
+			assertEquals(true, r.get("hasErrors").asBoolean());
+			r = json(e.servlet.opBuildRow(spec("{'name':'x','dbmsType':'postgres','scriptChoice':'existing','script':'../../evil.sh'}")));
+			assertEquals(true, r.get("hasErrors").asBoolean());
+
+			// (b) save with a new wrapper from the template: copy made, cfgFile + dbmsUser set, row added to the group, backup made
+			Map<String, Object> saved = e.servlet.opSave(spec("{'name':'pg3','description':'new','group':'Development/Test Servers','dbmsType':'postgres','scriptChoice':'template','newScriptName':'start_postgrestune_pg3.sh','confFile':'postgres.GENERIC.SMALL.conf','dbmsUser':'pgmon'}"), "test");
+			assertEquals("success", saved.get("status"));
+			File copy = e.bin.resolve("start_postgrestune_pg3.sh").toFile();
+			assertTrue(copy.isFile(), "copy made");
+			String copyText = new String(Files.readAllBytes(copy.toPath()), StandardCharsets.ISO_8859_1);
+			assertTrue(copyText.contains("cfgFile=${dbxCentralBase}/conf/postgres.GENERIC.SMALL.conf"), "cfgFile set: " + copyText);
+			assertTrue(copyText.contains("\ndbmsUser=pgmon"), "dbmsUser set");
+			ServerListFile slf = ServerListFile.read(e.conf.resolve("SERVER_LIST").toFile());
+			assertEquals("Development/Test Servers", slf.findServer("pg3").groupName);
+			assertTrue(slf.toText().contains("\r\n"), "CRLF kept");
+			File[] baks = e.conf.resolve("backup").toFile().listFiles((d, n) -> n.startsWith("SERVER_LIST.") && n.endsWith(".bak"));
+			assertEquals(1, baks.length);
+
+			// the same copy name again -> refused
+			try
+			{
+				e.servlet.opSave(spec("{'name':'pg4','dbmsType':'postgres','scriptChoice':'template','newScriptName':'start_postgrestune_pg3.sh','confFile':'postgres.GENERIC.conf','dbmsUser':'x'}"), "test");
+				throw new AssertionError("expected a refusal");
+			}
+			catch (ServerAdminServlet.UserException expected) { }
+
+			// update: rename + move out of the group, edit data of the new row
+			e.servlet.opSave(spec("{'originalName':'pg3','name':'pg3b','enabled':false,'description':'renamed','group':'','dbmsType':'postgres','scriptChoice':'existing','script':'start_postgrestune_pg3.sh'}"), "test");
+			slf = ServerListFile.read(e.conf.resolve("SERVER_LIST").toFile());
+			assertEquals(null, slf.findServer("pg3"));
+			assertEquals(null, slf.findServer("pg3b").groupName);
+			assertEquals(false, slf.findServer("pg3b").enabled);
+
+			// setEnabled
+			e.servlet.opSetEnabled("pg3b", true, "test");
+			assertEquals(true, ServerListFile.read(e.conf.resolve("SERVER_LIST").toFile()).findServer("pg3b").enabled);
+
+			// start a disabled server -> refused (nothing is started)
+			try
+			{
+				e.servlet.opStart("dev-pg", "test");
+				throw new AssertionError("expected a refusal");
+			}
+			catch (ServerAdminServlet.UserException expected) { assertTrue(expected.getMessage().contains("disabled"), expected.getMessage()); }
+		}
+		finally
+		{
+			deleteRecursively(e.base);
+		}
+	}
+
+	/** The password goes to the password file under the key the collector uses (the alias); user.home is a temp dir here */
+	public void testSavePassword() throws Exception
+	{
+		String oldHome = System.getProperty("user.home");
+		Env e = newEnv();
+		try
+		{
+			System.setProperty("user.home", e.base.toFile().getAbsolutePath());
+			File pwFile = new File(com.dbxtune.utils.OpenSslAesUtil.getPasswordFilename());
+			assertTrue(pwFile.getAbsolutePath().startsWith(e.base.toFile().getAbsolutePath()), "password file in the temp dir: " + pwFile);
+			pwFile.createNewFile();
+
+			e.servlet.opSave(spec("{'name':'pg5:5432','dbmsType':'postgres','scriptChoice':'existing','script':'start_postgrestune.sh','dbmsPassword':'s3cret-Test','switches':[{'opt':'-A','value':'pg5'}]}"), "test");
+			// the wrapper's dbmsUser=postgres, the key is the alias
+			assertEquals("s3cret-Test", com.dbxtune.utils.OpenSslAesUtil.readPasswdFromFile("postgres", "pg5"));
+			String row = ServerListFile.read(e.conf.resolve("SERVER_LIST").toFile()).findServer("pg5").raw;
+			assertTrue( ! row.contains("s3cret"), "no password in SERVER_LIST");
+		}
+		finally
+		{
+			System.setProperty("user.home", oldHome);
+			deleteRecursively(e.base);
+		}
+	}
+
+	public void testWrapperVariableAndHelpers() throws Exception
+	{
+		String sh  = "#cfgFile=old\ncfgFile=${dbxCentralBase}/conf/sqlserver.GENERIC.conf\ncfgFile=second\n";
+		assertEquals("#cfgFile=old\ncfgFile=${dbxCentralBase}/conf/sqlserver.GENERIC.SMALL.conf\ncfgFile=second\n",
+				ServerAdminServlet.setWrapperVariable(sh, "cfgFile", "sqlserver.GENERIC.SMALL.conf", true));
+		String bat = "set cfgFile=%DBXTUNE_CENTRAL_CONF%\\sqlserver.GENERIC.conf\r\nset dbmsUser=integratedSecurity\r\n";
+		assertEquals("set cfgFile=%DBXTUNE_CENTRAL_CONF%\\sqlserver.GENERIC.ALL.conf\r\nset dbmsUser=sa\r\n",
+				ServerAdminServlet.setWrapperVariable(ServerAdminServlet.setWrapperVariable(bat, "cfgFile", "sqlserver.GENERIC.ALL.conf", true), "dbmsUser", "sa", false));
+
+		assertEquals("host",   ServerAdminServlet.passwordKey("host:5432", null));
+		assertEquals("alias",  ServerAdminServlet.passwordKey("host:5432", "alias"));
+		assertEquals("H\\I",   ServerAdminServlet.passwordKey("H\\I", null));
+		assertEquals("db2",    ServerAdminServlet.typeFromCommand("${DBXTUNE_CENTRAL_BASE}/bin/start_db2tune.sh <SRVNAME>").key);
+		assertEquals("postgres", ServerAdminServlet.typeFromCommand("start_postgrestune_prod.sh").key);
+		assertEquals("rs",     ServerAdminServlet.typeFromCommand("C:\\x\\bin\\start_rstune.bat").key);
+		assertEquals(null,     ServerAdminServlet.typeFromCommand("service DbxTune__x"));
+	}
+
+	private static void deleteRecursively(Path root) throws Exception
+	{
+		if (root == null || ! Files.exists(root))
+			return;
+		List<Path> paths = Files.walk(root).sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+		for (Path p : paths)
+			Files.deleteIfExists(p);
+	}
+
+	public static void main(String[] args) throws Exception
+	{
+		Configuration.setInstance(Configuration.SYSTEM_CONF, new Configuration());
+		Configuration.setSearchOrder(Configuration.SYSTEM_CONF);
+
+		ServerAdminServletTest t = new ServerAdminServletTest();
+		System.out.println("Running testServerListFileParseAndRoundTrip...");     t.testServerListFileParseAndRoundTrip();
+		System.out.println("Running testServerListFileUpsert...");                t.testServerListFileUpsert();
+		System.out.println("Running testServerListFileSetEnabledKeepsAlignment..."); t.testServerListFileSetEnabledKeepsAlignment();
+		System.out.println("Running testServerListFileValidate...");              t.testServerListFileValidate();
+		System.out.println("Running testListScriptsSwitches...");                 t.testListScriptsSwitches();
+		System.out.println("Running testBuildRowAndSave...");                     t.testBuildRowAndSave();
+		System.out.println("Running testSavePassword...");                        t.testSavePassword();
+		System.out.println("Running testWrapperVariableAndHelpers...");           t.testWrapperVariableAndHelpers();
+		System.out.println("ALL ServerAdminServletTest TESTS PASSED!");
+	}
+}

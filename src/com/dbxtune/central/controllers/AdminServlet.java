@@ -166,21 +166,6 @@ public class AdminServlet extends HttpServlet
 			out.close();
 			return;
 		}
-		else if ("addSrv".equals(inputOp))
-		{
-		}
-		else if ("startSrv".equals(inputOp))
-		{
-		}
-		else if ("stopSrv".equals(inputOp))
-		{
-		}
-		else if ("getConfig".equals(inputOp))
-		{
-		}
-		else if ("setConfig".equals(inputOp))
-		{
-		}
 		else if ("refreshCc".equals(inputOp))
 		{
 			if (StringUtil.isNullOrBlank(inputName))
@@ -257,11 +242,6 @@ public class AdminServlet extends HttpServlet
 			return;
 			//throw new ServletException("No operation named '"+inputOp+"'.");
 		}
-		
-		
-		out.println("Not yet implemented...");
-		out.flush();
-		out.close();
 	}
 
 
@@ -584,7 +564,8 @@ public class AdminServlet extends HttpServlet
 	
 	
 	
-	private int stopCollector(String serverName)
+	/** kill the collector (pid from its info file), also used by ServerAdminServlet */
+	static int stopCollector(String serverName)
 	throws Exception
 	{
 		String directory = DbxTuneCentral.getAppInfoDir();

@@ -331,6 +331,91 @@ public class ConfUpdateAdminServletTest
 		}
 	}
 
+	/** conf/SERVER_LIST and bin/start_*.sh: list, read, conflict check, validation, save with .bak, no other paths */
+	public void testPlainFiles() throws Exception
+	{
+		Configuration sysConf = new Configuration();
+		Configuration.setInstance(Configuration.SYSTEM_CONF, sysConf);
+		Configuration.setSearchOrder(Configuration.SYSTEM_CONF);
+
+		Path base = Files.createTempDirectory("confupd_plain_test");
+		try
+		{
+			Path conf = Files.createDirectories(base.resolve("conf"));
+			Path bin  = Files.createDirectories(base.resolve("bin"));
+			String sl = "#FORMAT; GROUP; Prod\r\nSRV_A ; 1 ; a ; ${DBXTUNE_CENTRAL_BASE}/bin/start_postgrestune.sh <SRVNAME>\r\n";
+			Files.write(conf.resolve("SERVER_LIST"), sl.getBytes(StandardCharsets.UTF_8));
+			Files.copy(new File("resources/dbxcentral/scripts/start_postgrestune.sh").toPath(), bin.resolve("start_postgrestune_prod.sh"));
+			Files.write(bin.resolve("start_ALL.sh"), "x\n".getBytes(StandardCharsets.UTF_8)); // not offered
+
+			File tplDir = new File("resources/dbxcentral/scripts/conf").getAbsoluteFile();
+			ConfUpdateAdminServlet servlet = new ConfUpdateAdminServlet(conf.toFile(), tplDir);
+
+			Map<String, String> p = new LinkedHashMap<>();
+			p.put("op", "list");
+			MockExchange list = callServlet(servlet, "GET", true, p, null);
+			assertEquals(200, list.status);
+			JsonNode plain = list.json.get("plainFiles");
+			assertEquals(2, plain.size());
+			assertEquals("conf/SERVER_LIST",                plain.get(0).get("id").asText());
+			assertEquals("bin/start_postgrestune_prod.sh",  plain.get(1).get("id").asText());
+			assertEquals("start_postgrestune.sh",           plain.get(1).get("template").asText()); // by type
+
+			// read
+			p.clear(); p.put("op", "plainRead"); p.put("file", "conf/SERVER_LIST");
+			MockExchange read = callServlet(servlet, "GET", true, p, null);
+			assertEquals(200, read.status);
+			assertEquals(sl.replace("\r\n", "\n"), read.json.get("text").asText());
+			long mtime = read.json.get("lastModifiedMs").asLong();
+
+			// other paths are refused
+			for (String bad : new String[] { "conf/DBX_CENTRAL.conf", "bin/../conf/SERVER_LIST", "bin/start_ALL.sh", "SERVER_LIST", "/etc/passwd" })
+			{
+				p.put("file", bad);
+				assertEquals(400, callServlet(servlet, "GET", true, p, null).status);
+			}
+
+			// changed on disk since it was read -> 409
+			String body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "conf/SERVER_LIST", "content", sl + "SRV_B ; 1 ; b ; cmd <SRVNAME>\n", "expectedLastModifiedMs", mtime - 5000));
+			assertEquals(409, callServlet(servlet, "POST", true, null, body).status);
+
+			// errors in SERVER_LIST -> 400 + problems, nothing written
+			body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "conf/SERVER_LIST", "content", sl + "SRV_A ; 1 ; dup ; cmd <SRVNAME>\n", "expectedLastModifiedMs", mtime));
+			MockExchange bad = callServlet(servlet, "POST", true, null, body);
+			assertEquals(400, bad.status);
+			assertTrue(bad.json.get("problems").toString().contains("already used"), "duplicate reported");
+			assertEquals(sl, new String(Files.readAllBytes(conf.resolve("SERVER_LIST")), StandardCharsets.UTF_8));
+
+			// a good save: CRLF kept, .bak made, warnings returned
+			body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "conf/SERVER_LIST", "content", sl.replace("\r\n", "\n") + "host:1 ; 1 ; b ; cmd <SRVNAME>\n", "expectedLastModifiedMs", mtime));
+			MockExchange ok = callServlet(servlet, "POST", true, null, body);
+			assertEquals(200, ok.status);
+			assertEquals(sl + "host:1 ; 1 ; b ; cmd <SRVNAME>\r\n", new String(Files.readAllBytes(conf.resolve("SERVER_LIST")), StandardCharsets.UTF_8));
+			assertTrue(ok.json.get("problems").toString().contains("-A"), "warning about -A for host:1");
+			assertTrue(new File(conf.toFile(), "backup/" + ok.json.get("backupFile").asText()).isFile(), "backup made");
+
+			// the script: template text is returned, and its backup can be read
+			p.clear(); p.put("op", "plainRead"); p.put("file", "bin/start_postgrestune_prod.sh");
+			read = callServlet(servlet, "GET", true, p, null);
+			assertTrue(read.json.get("templateText").asText().contains("postgrestune.sh"), "template text");
+			body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "bin/start_postgrestune_prod.sh", "content", read.json.get("text").asText() + "# changed\n", "expectedLastModifiedMs", read.json.get("lastModifiedMs").asLong()));
+			ok = callServlet(servlet, "POST", true, null, body);
+			assertEquals(200, ok.status);
+			p.clear(); p.put("op", "plainBackup"); p.put("file", "bin/start_postgrestune_prod.sh"); p.put("backup", ok.json.get("backupFile").asText());
+			MockExchange bak = callServlet(servlet, "GET", true, p, null);
+			assertEquals(200, bak.status);
+			assertFalse(bak.json.get("backupText").asText().contains("# changed"), "backup has the old text");
+
+			// not admin
+			p.clear(); p.put("op", "plainRead"); p.put("file", "conf/SERVER_LIST");
+			assertEquals(403, callServlet(servlet, "GET", false, p, null).status);
+		}
+		finally
+		{
+			deleteRecursively(base);
+		}
+	}
+
 	private static void deleteRecursively(Path root) throws Exception
 	{
 		if (root == null || !Files.exists(root))
@@ -347,6 +432,8 @@ public class ConfUpdateAdminServletTest
 		t.testAdminRoleEnforcement();
 		System.out.println("Running testListPreviewSecretMaskingAndApply...");
 		t.testListPreviewSecretMaskingAndApply();
+		System.out.println("Running testPlainFiles...");
+		t.testPlainFiles();
 		System.out.println("ALL ConfUpdateAdminServletTest TESTS PASSED!");
 	}
 }

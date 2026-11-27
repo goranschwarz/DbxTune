@@ -1,0 +1,1450 @@
+/*******************************************************************************
+ * Copyright (C) 2010-2027 Goran Schwarz
+ *
+ * This file is part of DbxTune
+ * DbxTune is a family of sub-products *Tune, hence the Dbx
+ * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune,
+ *          SqlServerTune, PostgresTune, MySqlTune, MariaDbTune, Db2Tune, ...
+ *
+ * DbxTune is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * DbxTune is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
+ ******************************************************************************/
+package com.dbxtune.central.controllers;
+
+import java.io.File;
+import java.io.IOException;
+import java.lang.ProcessBuilder.Redirect;
+import java.lang.invoke.MethodHandles;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.DriverManager;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.servlet.ServletException;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+
+import org.apache.commons.cli.Option;
+import org.apache.commons.io.IOUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import com.dbxtune.DbxTune;
+import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.central.pcs.DbxCentralRealm;
+import com.dbxtune.central.pcs.objects.ServerListFile;
+import com.dbxtune.central.pcs.objects.ServerListFile.Line;
+import com.dbxtune.central.pcs.objects.ServerListFile.LineType;
+import com.dbxtune.central.pcs.objects.ServerListFile.Problem;
+import com.dbxtune.utils.AseConnectionFactory;
+import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxConfUpdater;
+import com.dbxtune.utils.OpenSslAesUtil;
+import com.dbxtune.utils.PlatformUtils;
+import com.dbxtune.utils.StringUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * Admin-only servlet behind the "DBMS Servers" card on {@code /admin/admin.html} (dbxServerAdmin.js).
+ * Mapped to {@code /admin/server-admin}, protected by the {@code /admin/*} security constraint.
+ * <p>
+ * The servers DbxCentral starts are the rows of {@code conf/SERVER_LIST}: {@code name ; 1|0 ; description ; start command}.
+ * The start command is normally a "start wrapper" in {@code ${DBXTUNE_CENTRAL_BASE}/bin/start_<type>tune.sh|bat}
+ * (templates in {@code ${DBXTUNE_HOME}/resources/dbxcentral/scripts}), which sets the collector switches.
+ * <p>
+ * Operations ({@code op}):
+ * <ul>
+ *   <li>{@code GET  list}           - the rows of SERVER_LIST (groups, labels, servers) + collector state + problems</li>
+ *   <li>{@code GET  scripts}        - the start wrappers in bin/ and the templates, with the switches each one sets</li>
+ *   <li>{@code GET  switches}       - the collector command line switches (short + long) from {@link DbxTune#buildCommandLineOptions()}</li>
+ *   <li>{@code POST buildRow}       - the SERVER_LIST row the "Add server" dialog will write (+ problems), nothing is written</li>
+ *   <li>{@code POST save}           - add/update a row (+ copy a wrapper from a template, + save the password), optionally start it</li>
+ *   <li>{@code POST testConnection} - connect to the DBMS with the given user/password (or the saved password)</li>
+ *   <li>{@code POST start|stop|restart} - the collector of a server (Windows: through the DbxStarter service when it runs)</li>
+ *   <li>{@code GET  status}         - running or not + the end of the {@code .console} file</li>
+ * </ul>
+ * The file itself (raw text, backups, diff) is edited in the "Config Files" card ({@link ConfUpdateAdminServlet}).
+ */
+public class ServerAdminServlet
+extends HttpServlet
+{
+	private static final long   serialVersionUID = 1L;
+	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	public static final String  PROPKEY_starterUrl = "DbxTuneCentral.starter.url";
+	public static final String  DEFAULT_starterUrl = "http://localhost:8055";
+
+	private static final Pattern SAFE_SCRIPT_NAME = Pattern.compile("^start_[A-Za-z0-9_.-]+\\.(sh|bat)$");
+
+	/** The DBMS types that have a start wrapper template */
+	static class DbmsType
+	{
+		final String key, product, confPrefix, defaultPort;
+		DbmsType(String key, String product, String confPrefix, String defaultPort) { this.key = key; this.product = product; this.confPrefix = confPrefix; this.defaultPort = defaultPort; }
+		String templateBase() { return "start_" + key + "tune"; }
+		String collectorScript() { return key + "tune"; }
+	}
+	static final List<DbmsType> TYPES = Arrays.asList(
+			new DbmsType("ase"      , "AseTune"      , "ase"      , "5000" ),
+			new DbmsType("rs"       , "RsTune"       , "rs"       , "5000" ),
+			new DbmsType("sqlserver", "SqlServerTune", "sqlserver", "1433" ),
+			new DbmsType("postgres" , "PostgresTune" , "postgres" , "5432" ),
+			new DbmsType("mysql"    , "MySqlTune"    , "mysql"    , "3306" ),
+			new DbmsType("oracle"   , "OracleTune"   , "oracle"   , "1521" ),
+			new DbmsType("db2"      , "Db2Tune"      , "db2"      , "50000"));
+	private static final Pattern TYPE_IN_NAME = Pattern.compile("(ase|rs|sqlserver|postgres|mysql|oracle|db2)tune");
+
+	static DbmsType getType(String key)
+	{
+		for (DbmsType t : TYPES)
+			if (t.key.equalsIgnoreCase(key))
+				return t;
+		return null;
+	}
+
+	/** The type from a start command or script name: start_sqlservertune.sh -> sqlserver */
+	static DbmsType typeFromCommand(String command)
+	{
+		if (StringUtil.isNullOrBlank(command))
+			return null;
+		String first = command.trim().split("\\s+")[0];
+		String base  = first.replace('\\', '/');
+		base = base.substring(base.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+		Matcher m = TYPE_IN_NAME.matcher(base);
+		return m.find() ? getType(m.group(1)) : null;
+	}
+
+	//-------------------------------------------------------------------------
+	// Directories (overridable for unit tests)
+	//-------------------------------------------------------------------------
+	private final File _confDir;
+	private final File _baseDir;
+	private final File _infoDir;
+	private final File _logDir;
+	private final File _scriptTemplateDir;
+	private final boolean _isWindows;
+
+	public ServerAdminServlet()
+	{
+		this(null, null, null, null, PlatformUtils.isWindows());
+	}
+
+	/** Package-private constructor for unit tests: confDir's parent is the DbxCentral base dir (with bin/) */
+	ServerAdminServlet(File confDir, File infoDir, File logDir, File scriptTemplateDir, boolean isWindows)
+	{
+		_confDir           = (confDir != null ? confDir : new File(DbxTuneCentral.getAppConfDir())).getAbsoluteFile();
+		_baseDir           = _confDir.getParentFile();
+		_infoDir           = (infoDir != null ? infoDir : new File(DbxTuneCentral.getAppInfoDir())).getAbsoluteFile();
+		_logDir            = (logDir  != null ? logDir  : new File(DbxTuneCentral.getAppLogDir() )).getAbsoluteFile();
+		File tplConf       = DbxConfUpdater.resolveDefaultTemplateDir();
+		_scriptTemplateDir = scriptTemplateDir != null ? scriptTemplateDir.getAbsoluteFile() : (tplConf != null ? tplConf.getAbsoluteFile().getParentFile() : null);
+		_isWindows         = isWindows;
+	}
+
+	File getServerListFile() { return new File(_confDir, "SERVER_LIST"); }
+	File getBinDir()         { return new File(_baseDir, "bin"); }
+	String getScriptExt()    { return _isWindows ? ".bat" : ".sh"; }
+
+	static String getDbxHome()
+	{
+		return System.getProperty("DBXTUNE_HOME", DbxTuneCentral.getAppHomeDir());
+	}
+
+	/** ${VAR}, $VAR and %VAR% in a start command: DbxCentral's own dirs first, then the environment */
+	String expandVars(String str)
+	{
+		if (str == null)
+			return null;
+		Map<String, String> vars = new LinkedHashMap<>();
+		vars.put("DBXTUNE_CENTRAL_BASE", _baseDir.getPath());
+		vars.put("DBXTUNE_CENTRAL_CONF", _confDir.getPath());
+		vars.put("DBXTUNE_CENTRAL_LOG" , _logDir.getPath());
+		vars.put("DBXTUNE_HOME"        , getDbxHome());
+		vars.put("HOME"                , System.getProperty("user.home"));
+		vars.put("USERPROFILE"         , System.getProperty("user.home"));
+
+		Pattern p = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}|\\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%");
+		Matcher m = p.matcher(str);
+		StringBuffer sb = new StringBuffer();
+		while (m.find())
+		{
+			String name = m.group(1) != null ? m.group(1) : (m.group(2) != null ? m.group(2) : m.group(3));
+			String val  = vars.containsKey(name) ? vars.get(name) : System.getenv(name);
+			m.appendReplacement(sb, Matcher.quoteReplacement(val != null ? val : m.group()));
+		}
+		m.appendTail(sb);
+		String out = sb.toString();
+		if (out.startsWith("~/"))
+			out = System.getProperty("user.home") + out.substring(1);
+		return out;
+	}
+
+	/** The script file a start command runs (null when it can't be told, for example "service xxx") */
+	File resolveScript(String command)
+	{
+		if (StringUtil.isNullOrBlank(command))
+			return null;
+		String[] tokens = StringUtil.translateCommandline(expandVars(command.trim()), false);
+		if (tokens.length == 0)
+			return null;
+		String first = tokens[0];
+		if ( ! first.contains("/") && ! first.contains("\\") )
+			return null;
+		return new File(first);
+	}
+
+	/** Name the collector's info file, log and console file use: the alias, else the name */
+	static String passwordKey(String serverName, String alias)
+	{
+		// Same as DbxTune: the -A alias, else the -S value up to the first ':' (host:port)
+		if (StringUtil.hasValue(alias))
+			return alias;
+		return serverName.contains(":") ? serverName.substring(0, serverName.indexOf(':')) : serverName;
+	}
+
+	//-------------------------------------------------------------------------
+	// HTTP
+	//-------------------------------------------------------------------------
+	private static boolean isAdmin(HttpServletRequest req)
+	{
+		return req.isUserInRole(DbxCentralRealm.ROLE_ADMIN) || "admin".equals(req.getRemoteUser());
+	}
+
+	@Override
+	protected void doGet(HttpServletRequest req, HttpServletResponse resp)
+	throws ServletException, IOException
+	{
+		resp.setContentType("application/json");
+		resp.setCharacterEncoding("UTF-8");
+		ObjectMapper om = Helper.createObjectMapper();
+
+		if ( ! isAdmin(req) )
+		{
+			sendError(resp, om, HttpServletResponse.SC_FORBIDDEN, "Admin role required.");
+			return;
+		}
+
+		String op = StringUtil.nullToValue(req.getParameter("op"), "list").trim();
+		try
+		{
+			Map<String, Object> out;
+			switch (op)
+			{
+				case "list":     out = opList();                                break;
+				case "scripts":  out = opScripts();                             break;
+				case "switches": out = opSwitches();                            break;
+				case "status":   out = opStatus(req.getParameter("name"));      break;
+				default:
+					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown GET operation: '" + op + "'.");
+					return;
+			}
+			om.writeValue(resp.getWriter(), out);
+		}
+		catch (UserException ex)
+		{
+			sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+		}
+		catch (Exception ex)
+		{
+			_logger.error("ServerAdminServlet GET op='" + op + "' failed.", ex);
+			sendError(resp, om, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ex.toString());
+		}
+	}
+
+	@Override
+	protected void doPost(HttpServletRequest req, HttpServletResponse resp)
+	throws ServletException, IOException
+	{
+		resp.setContentType("application/json");
+		resp.setCharacterEncoding("UTF-8");
+		ObjectMapper om = Helper.createObjectMapper();
+
+		if ( ! isAdmin(req) )
+		{
+			sendError(resp, om, HttpServletResponse.SC_FORBIDDEN, "Admin role required.");
+			return;
+		}
+
+		String   bodyStr = IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8);
+		JsonNode body    = StringUtil.hasValue(bodyStr) ? om.readTree(bodyStr) : om.createObjectNode();
+		String   op      = StringUtil.nullToValue(req.getParameter("op"), body.path("op").asText("")).trim();
+		String   actor   = "user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'";
+
+		try
+		{
+			Map<String, Object> out;
+			switch (op)
+			{
+				case "buildRow":       out = opBuildRow(body);                   break;
+				case "save":           out = opSave(body, actor);                break;
+				case "testConnection": out = opTestConnection(body);             break;
+				case "start":          out = opStart  (body.path("name").asText(), actor); break;
+				case "stop":           out = opStop   (body.path("name").asText(), actor); break;
+				case "restart":        out = opRestart(body.path("name").asText(), actor); break;
+				case "setEnabled":     out = opSetEnabled(body.path("name").asText(), body.path("enabled").asBoolean(true), actor); break;
+				default:
+					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
+					return;
+			}
+			om.writeValue(resp.getWriter(), out);
+		}
+		catch (UserException ex)
+		{
+			sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+		}
+		catch (Exception ex)
+		{
+			_logger.error("ServerAdminServlet POST op='" + op + "' failed.", ex);
+			sendError(resp, om, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ex.toString());
+		}
+	}
+
+	/** An error the user can fix (bad input): answered with HTTP 400 and the message */
+	static class UserException extends Exception
+	{
+		private static final long serialVersionUID = 1L;
+		UserException(String msg) { super(msg); }
+	}
+
+	private static void sendError(HttpServletResponse resp, ObjectMapper om, int httpStatus, String message)
+	throws IOException
+	{
+		resp.setStatus(httpStatus);
+		Map<String, Object> err = new LinkedHashMap<>();
+		err.put("status",  "FAILED");
+		err.put("message", message != null ? message : "Unexpected error");
+		om.writeValue(resp.getWriter(), err);
+	}
+
+	private ServerListFile readServerList()
+	throws IOException, UserException
+	{
+		File f = getServerListFile();
+		if ( ! f.exists() )
+			throw new UserException("The file '" + f + "' does not exist.");
+		return ServerListFile.read(f);
+	}
+
+	private List<Map<String, Object>> problemsToJson(List<Problem> problems)
+	{
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (Problem p : problems)
+		{
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("lineNo",  p.lineNo);
+			m.put("error",   p.error);
+			m.put("message", p.message);
+			list.add(m);
+		}
+		return list;
+	}
+
+	//-------------------------------------------------------------------------
+	// op = list
+	//-------------------------------------------------------------------------
+	Map<String, Object> opList()
+	throws IOException, UserException
+	{
+		ServerListFile slf = readServerList();
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (Line l : slf.getLines())
+		{
+			if (l.type == LineType.GROUP || l.type == LineType.LABEL)
+			{
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("type",   l.type == LineType.GROUP ? "group" : "label");
+				m.put("lineNo", l.lineNo);
+				m.put("text",   l.formatText);
+				rows.add(m);
+			}
+			else if (l.type == LineType.SERVER)
+			{
+				rows.add(serverToJson(l));
+			}
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",         "success");
+		out.put("isWindows",      _isWindows);
+		out.put("serverListFile", getServerListFile().getPath());
+		out.put("baseDir",        _baseDir.getPath());
+		out.put("binDir",         getBinDir().getPath());
+		out.put("dbxHome",        getDbxHome());
+		out.put("groups",         slf.getGroupNames());
+		out.put("rows",           rows);
+		out.put("problems",       problemsToJson(slf.validate(this::resolveScript)));
+		if (_isWindows)
+		{
+			Map<String, Object> st = new LinkedHashMap<>();
+			st.put("url",       getStarterUrl());
+			st.put("reachable", isStarterReachable());
+			out.put("starter", st);
+		}
+		return out;
+	}
+
+	private Map<String, Object> serverToJson(Line l)
+	{
+		DbmsType type   = typeFromCommand(l.command);
+		File     script = resolveScript(l.command);
+		String   key    = l.getNameOrAlias();
+		long     pid    = getRunningPid(key);
+
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("type",         "server");
+		m.put("lineNo",       l.lineNo);
+		m.put("name",         l.name);
+		m.put("alias",        l.aliasName);
+		m.put("displayName",  l.displayName);
+		m.put("nameOrAlias",  key);
+		m.put("enabled",      l.enabled);
+		m.put("description",  l.description);
+		m.put("command",      l.command);
+		m.put("commandExpanded", expandVars(StringUtil.nullToValue(l.command, "").replace("<SRVNAME>", l.name)));
+		m.put("group",        l.groupName);
+		m.put("dbmsType",     type != null ? type.key     : null);
+		m.put("product",      type != null ? type.product : null);
+		m.put("script",       script != null ? script.getName() : null);
+		m.put("scriptInBin",  script != null && script.getAbsoluteFile().getParentFile() != null && script.getAbsoluteFile().getParentFile().equals(getBinDir().getAbsoluteFile()));
+		m.put("scriptExists", script == null || script.exists());
+		m.put("running",      pid > 0);
+		m.put("pid",          pid > 0 ? pid : null);
+		m.put("state",        pid > 0 ? "running" : (l.enabled ? "stopped" : "disabled"));
+		m.put("logFile",      key + ".log");
+		m.put("consoleFile",  key + ".console");
+		m.put("edit",         parseCommandForEdit(l, script));
+		return m;
+	}
+
+	/**
+	 * How the "Edit" dialog shows the start command: a wrapper in bin/ + switches ('existing'),
+	 * or the command as it is ('custom', for everything else).
+	 */
+	Map<String, Object> parseCommandForEdit(Line l, File script)
+	{
+		Map<String, Object> e = new LinkedHashMap<>();
+		e.put("scriptChoice",  "custom");
+		e.put("customCommand", StringUtil.nullToValue(l.command, "").replace(";", "\\;"));
+
+		boolean inBin = script != null && script.getAbsoluteFile().getParentFile() != null
+				&& script.getAbsoluteFile().getParentFile().equals(getBinDir().getAbsoluteFile())
+				&& SAFE_SCRIPT_NAME.matcher(script.getName()).matches();
+		String[] tokens = StringUtil.translateCommandline(StringUtil.nullToValue(l.command, ""), false);
+		if ( ! inBin || tokens.length < 2 || ! "<SRVNAME>".equals(tokens[1]) )
+			return e;
+
+		// short/long name -> {short, hasArg}
+		Map<String, Object[]> opts = new LinkedHashMap<>();
+		for (Option o : DbxTune.buildCommandLineOptions().getOptions())
+		{
+			Object[] v = new Object[] { "-" + o.getOpt(), o.hasArg() || o.hasArgs() };
+			if (o.getOpt()     != null) opts.put("-"  + o.getOpt(),     v);
+			if (o.getLongOpt() != null) opts.put("--" + o.getLongOpt(), v);
+		}
+
+		List<Map<String, String>> switches = new ArrayList<>();
+		for (int i = 2; i < tokens.length; i++)
+		{
+			String tok = tokens[i];
+			String opt = null, val = "";
+			if (opts.containsKey(tok))
+			{
+				opt = (String) opts.get(tok)[0];
+				if ((Boolean) opts.get(tok)[1])
+				{
+					if (i + 1 >= tokens.length)
+						return e;
+					val = tokens[++i];
+				}
+			}
+			else if (tok.startsWith("--") && tok.contains("=") && opts.containsKey(tok.substring(0, tok.indexOf('='))))
+			{
+				opt = (String) opts.get(tok.substring(0, tok.indexOf('=')))[0];
+				val = tok.substring(tok.indexOf('=') + 1);
+			}
+			else if (tok.length() > 2 && tok.startsWith("-") && ! tok.startsWith("--") && opts.containsKey(tok.substring(0, 2)) && (Boolean) opts.get(tok.substring(0, 2))[1])
+			{
+				opt = tok.substring(0, 2);   // -Aalias
+				val = tok.substring(2);
+			}
+			else
+				return e; // something else: keep it as a custom command
+
+			Map<String, String> sw = new LinkedHashMap<>();
+			sw.put("opt",   opt);
+			sw.put("value", val);
+			switches.add(sw);
+		}
+		e.put("scriptChoice", "existing");
+		e.put("script",       script.getName());
+		e.put("switches",     switches);
+		return e;
+	}
+
+	Map<String, Object> opSetEnabled(String name, boolean enabled, String actor)
+	throws IOException, UserException
+	{
+		ServerListFile slf = readServerList();
+		if ( ! slf.setEnabled(name, enabled) )
+			throw new UserException("Server '" + name + "' is not in SERVER_LIST.");
+
+		File slFile = getServerListFile();
+		File bak    = ConfUpdateAdminServlet.createTimestampedBackup(slFile, "bak");
+		slf.write(slFile);
+		_logger.info("ServerAdminServlet: " + (enabled ? "ENABLE" : "DISABLE") + " '" + name + "' in '" + slFile + "' (backup '" + bak.getName() + "') by " + actor + ".");
+		if (_isWindows)
+			notifyStarterReload();
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  "success");
+		out.put("message", (enabled ? "Enabled '" : "Disabled '") + name + "' in SERVER_LIST (field 2 = " + (enabled ? "1" : "0") + "). "
+				+ (enabled ? "Start it with 'Start'." : "A running collector is not stopped by this: use 'Stop'."));
+		return out;
+	}
+
+	/** pid of the running collector (from its info file), or -1 */
+	long getRunningPid(String nameOrAlias)
+	{
+		File f = new File(_infoDir, nameOrAlias + ".dbxtune");
+		if ( ! f.exists() )
+			return -1;
+		try
+		{
+			Configuration conf = new Configuration(f.getAbsolutePath());
+			conf.load();
+			long pid = conf.getLongProperty("dbxtune.pid", -1);
+			if (pid <= 0)
+				return -1;
+			return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) ? pid : -1;
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("Problems reading info file '" + f + "'.", ex);
+			return -1;
+		}
+	}
+
+	//-------------------------------------------------------------------------
+	// op = scripts
+	//-------------------------------------------------------------------------
+	/** What a start wrapper sets: parsed from the line that calls the collector (xxxtune.sh / xxxtune.bat) */
+	static class WrapperInfo
+	{
+		String       name;
+		String       dbmsType;
+		String       cfgFile;
+		String       dbmsUser;
+		List<String> switches = new ArrayList<>(); // short names ('-U', '-n', '--savedir' -> '-R') of the switches it sets
+		String       collectorLine;
+	}
+
+	static WrapperInfo parseWrapper(File f)
+	throws IOException
+	{
+		WrapperInfo wi = new WrapperInfo();
+		wi.name = f.getName();
+		DbmsType t = typeFromCommand(f.getName());
+		wi.dbmsType = t != null ? t.key : null;
+
+		boolean isBat = f.getName().toLowerCase(Locale.ROOT).endsWith(".bat");
+		Pattern collectorCall = Pattern.compile("(?i)[/\\\\]bin[/\\\\][a-z0-9]+tune\\." + (isBat ? "bat" : "sh") + "\\b");
+		Pattern cfgAssign     = Pattern.compile("(?i)^\\s*(set\\s+)?cfgFile=(.*)$");
+		Pattern userAssign    = Pattern.compile("(?i)^\\s*(set\\s+)?dbmsUser=(.*)$");
+
+		for (String raw : Files.readAllLines(f.toPath(), StandardCharsets.ISO_8859_1))
+		{
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#") || line.toLowerCase(Locale.ROOT).startsWith("rem ") || line.startsWith("::") || line.toLowerCase(Locale.ROOT).startsWith("@rem"))
+				continue;
+
+			Matcher m;
+			if (wi.cfgFile  == null && (m = cfgAssign .matcher(line)).matches()) wi.cfgFile  = m.group(2).trim();
+			if (wi.dbmsUser == null && (m = userAssign.matcher(line)).matches()) wi.dbmsUser = m.group(2).trim();
+
+			if (collectorCall.matcher(line).find())
+				wi.collectorLine = line; // the last one wins (the active call)
+		}
+
+		if (wi.collectorLine != null)
+		{
+			Map<String, String> longToShort = new LinkedHashMap<>();
+			for (Option o : DbxTune.buildCommandLineOptions().getOptions())
+				if (o.getLongOpt() != null && o.getOpt() != null)
+					longToShort.put(o.getLongOpt().toLowerCase(Locale.ROOT), o.getOpt());
+
+			String[] tokens = wi.collectorLine.split("\\s+");
+			for (int i = 1; i < tokens.length; i++)
+			{
+				String tok = tokens[i];
+				String sw  = null;
+				if (tok.contains("osUserSwitch"))
+					sw = "-u";
+				else if (tok.startsWith("--"))
+				{
+					String lng = tok.substring(2).split("=")[0].toLowerCase(Locale.ROOT);
+					sw = longToShort.containsKey(lng) ? "-" + longToShort.get(lng) : tok.split("=")[0];
+				}
+				else if (tok.startsWith("-") && tok.length() >= 2)
+					sw = tok.startsWith("-localHostMon") ? tok.split("[^A-Za-z-]")[0] : tok.substring(0, 2);
+
+				if (sw != null && ! wi.switches.contains(sw))
+					wi.switches.add(sw);
+			}
+		}
+		return wi;
+	}
+
+	private Map<String, Object> wrapperToJson(WrapperInfo wi, boolean isTemplate)
+	{
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("name",       wi.name);
+		m.put("dbmsType",   wi.dbmsType);
+		m.put("cfgFile",    wi.cfgFile);
+		m.put("dbmsUser",   wi.dbmsUser);
+		m.put("switches",   wi.switches);
+		m.put("isTemplate", isTemplate);
+		// No line that calls the collector: it can't start one (the Windows .bat templates of some types are only "echo SORRY NOT YET IMPLEMENTED")
+		m.put("usable",     wi.collectorLine != null);
+		return m;
+	}
+
+	Map<String, Object> opScripts()
+	throws IOException
+	{
+		String ext = getScriptExt();
+
+		List<Map<String, Object>> wrappers = new ArrayList<>();
+		File[] binFiles = getBinDir().listFiles((d, n) -> n.startsWith("start_") && n.endsWith(ext) && ! n.equals("start_dbxcentral" + ext) && ! n.startsWith("start_ALL"));
+		if (binFiles != null)
+		{
+			Arrays.sort(binFiles);
+			for (File f : binFiles)
+				wrappers.add(wrapperToJson(parseWrapper(f), false));
+		}
+
+		List<Map<String, Object>> templates = new ArrayList<>();
+		if (_scriptTemplateDir != null)
+		{
+			for (DbmsType t : TYPES)
+			{
+				File f = new File(_scriptTemplateDir, t.templateBase() + ext);
+				if (f.isFile())
+					templates.add(wrapperToJson(parseWrapper(f), true));
+			}
+		}
+
+		List<Map<String, Object>> types = new ArrayList<>();
+		for (DbmsType t : TYPES)
+		{
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("key",         t.key);
+			m.put("product",     t.product);
+			m.put("defaultPort", t.defaultPort);
+			m.put("template",    t.templateBase() + ext);
+			List<String> confs = new ArrayList<>();
+			File[] cf = _confDir.listFiles((d, n) -> n.startsWith(t.confPrefix + ".GENERIC") && n.endsWith(".conf"));
+			if (cf != null)
+			{
+				Arrays.sort(cf);
+				for (File f : cf)
+					confs.add(f.getName());
+			}
+			m.put("confFiles", confs);
+			types.add(m);
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",    "success");
+		out.put("isWindows", _isWindows);
+		out.put("binDir",    getBinDir().getPath());
+		out.put("wrappers",  wrappers);
+		out.put("templates", templates);
+		out.put("types",     types);
+		return out;
+	}
+
+	//-------------------------------------------------------------------------
+	// op = switches
+	//-------------------------------------------------------------------------
+	/** The switches the dialog offers, with a description (DbxTune's Options have none). Passwords (-P, -p) are left out: they go to the password file. */
+	private static final String[][] SWITCH_DESC = {
+			// short, description, group
+			{ "A", "Alias: names the log files, recordings and the DbxCentral schema (needed when the name has / \\ : ;)", "common" },
+			{ "N", "Display name on the DbxCentral landing page and in alarm mails (_My_Name_ = spaces)",                  "common" },
+			{ "O", "Extra JDBC URL options (key=val;key=val)",                                                         "common" },
+			{ "u", "SSH user for host monitoring (OS counters)",                                                       "common" },
+			{ "s", "SSH host for host monitoring (default: the host of the server name)",                              "common" },
+			{ "k", "SSH key file for host monitoring",                                                                 "common" },
+			{ "localHostMon", "Host monitoring on this host (no SSH)",                                                 "common" },
+			{ "i", "Sample interval in seconds",                                                                       "common" },
+			{ "D", "Java system property: -Dname=value",                                                               "other"  },
+			{ "r", "ASE: configure the server for monitoring if needed",                                               "other"  },
+			{ "f", "Stop the collector after # hours",                                                                 "other"  },
+			{ "e", "Start recording at HH:MM",                                                                         "other"  },
+			{ "x", "Debug options: dbg1,dbg2",                                                                         "other"  },
+			{ "localHostMonWrapperCmd", "Wrapper command for local host monitoring",                                   "other"  },
+			{ "n", "No GUI collector: the .conf file",                                                                 "direct" },
+			{ "U", "DBMS user",                                                                                        "direct" },
+			{ "S", "Server to connect to (<SRVNAME>)",                                                                 "direct" },
+			{ "L", "Log file or directory",                                                                            "direct" },
+			{ "R", "Save directory (H2 recordings)",                                                                   "direct" },
+			{ "H", "Home directory",                                                                                   "direct" },
+	};
+
+	Map<String, Object> opSwitches()
+	{
+		Map<String, Option> byName = new LinkedHashMap<>();
+		for (Option o : DbxTune.buildCommandLineOptions().getOptions())
+			byName.put(o.getOpt() != null ? o.getOpt() : o.getLongOpt(), o);
+
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (String[] sd : SWITCH_DESC)
+		{
+			Option o = byName.get(sd[0]);
+			if (o == null)
+				continue;
+			// A single dash "long" name (-localHostMon) is an Option with only 'opt' set and more than one char
+			boolean singleDashLong = o.getOpt() != null && o.getOpt().length() > 1;
+
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("short",  singleDashLong ? null : "-" + o.getOpt());
+			m.put("long",   singleDashLong ? "-" + o.getOpt() : (o.getLongOpt() != null ? "--" + o.getLongOpt() : null));
+			m.put("key",    singleDashLong ? "-" + o.getOpt() : "-" + o.getOpt());
+			m.put("hasArg", o.hasArg() || o.hasArgs());
+			m.put("desc",   sd[1]);
+			m.put("group",  sd[2]);
+			list.add(m);
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",   "success");
+		out.put("switches", list);
+		return out;
+	}
+
+	//-------------------------------------------------------------------------
+	// op = buildRow / save
+	//-------------------------------------------------------------------------
+	/** The "Add server" dialog, as sent by dbxServerAdmin.js */
+	static class ServerSpec
+	{
+		String  originalName;   // null = add
+		String  name;
+		boolean enabled = true;
+		String  description;
+		String  group;          // null = keep place, "" = no group, else a group (new or existing)
+		String  dbmsType;
+		String  scriptChoice;   // existing | template | direct
+		String  script;         // existing: file name in bin/
+		String  newScriptName;  // template: file name of the copy in bin/
+		String  confFile;       // template/direct: <type>.GENERIC[.SIZE].conf
+		String  dbmsUser;       // template/direct
+		String  dbmsPassword;   // saved in the password file (never in SERVER_LIST)
+		String  sshUser;        // direct
+		String  customCommand;  // custom: field 4 as written
+		List<String[]> switches = new ArrayList<>(); // {"-A", "alias"} ...
+		boolean start;
+	}
+
+	static ServerSpec specFromJson(JsonNode b)
+	{
+		ServerSpec s = new ServerSpec();
+		s.originalName  = b.hasNonNull("originalName") && ! b.get("originalName").asText().isEmpty() ? b.get("originalName").asText() : null;
+		s.name          = b.path("name").asText("").trim();
+		s.enabled       = b.path("enabled").asBoolean(true);
+		s.description   = b.path("description").asText("");
+		s.group         = b.hasNonNull("group") ? b.get("group").asText("") : null;
+		s.dbmsType      = b.path("dbmsType").asText("");
+		s.scriptChoice  = b.path("scriptChoice").asText("existing");
+		s.script        = b.path("script").asText("");
+		s.newScriptName = b.path("newScriptName").asText("");
+		s.confFile      = b.path("confFile").asText("");
+		s.dbmsUser      = b.path("dbmsUser").asText("").trim();
+		s.dbmsPassword  = b.path("dbmsPassword").asText("");
+		s.sshUser       = b.path("sshUser").asText("").trim();
+		s.customCommand = b.path("customCommand").asText("").trim();
+		s.start         = b.path("start").asBoolean(false);
+		for (JsonNode sw : b.path("switches"))
+		{
+			String opt = sw.path("opt").asText("").trim();
+			String val = sw.path("value").asText("").trim();
+			if ( ! opt.isEmpty() )
+				s.switches.add(new String[] { opt, val });
+		}
+		return s;
+	}
+
+	/** Quote a switch value for the start command when it has blanks */
+	private static String quote(String val)
+	{
+		return val.matches(".*\\s.*") ? "\"" + val.replace("\"", "") + "\"" : val;
+	}
+
+	/** The extra switches, short form, as in all SERVER_LIST rows: '-A alias' */
+	static String switchesToString(List<String[]> switches)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (String[] sw : switches)
+		{
+			sb.append(' ').append(sw[0]);
+			if (StringUtil.hasValue(sw[1]))
+				sb.append(' ').append(quote(sw[1]));
+		}
+		return sb.toString();
+	}
+
+	/** Field 4 of the row */
+	String buildCommand(ServerSpec s)
+	throws UserException
+	{
+		String sep   = "/"; // SERVER_LIST uses ${DBXTUNE_CENTRAL_BASE}/bin/... on Windows too (see SERVER_LIST.windows)
+		String extra = switchesToString(s.switches);
+		String choice = StringUtil.nullToValue(s.scriptChoice, "existing");
+
+		if ("existing".equals(choice) || "template".equals(choice))
+		{
+			String script = "existing".equals(choice) ? s.script : s.newScriptName;
+			if (StringUtil.isNullOrBlank(script))
+				throw new UserException("Choose a start script.");
+			if ( ! SAFE_SCRIPT_NAME.matcher(script).matches() || ! script.endsWith(getScriptExt()) )
+				throw new UserException("Start script name '" + script + "' must look like start_xxx" + getScriptExt() + " (letters, digits, '.', '_', '-').");
+			return "${DBXTUNE_CENTRAL_BASE}" + sep + "bin" + sep + script + " <SRVNAME>" + extra;
+		}
+		else if ("direct".equals(choice))
+		{
+			DbmsType t = getType(s.dbmsType);
+			if (t == null)
+				throw new UserException("Choose a DBMS type.");
+			if (StringUtil.isNullOrBlank(s.confFile))
+				throw new UserException("Choose a config file (-n).");
+			if (StringUtil.isNullOrBlank(s.dbmsUser))
+				throw new UserException("Enter the DBMS user (-U).");
+
+			StringBuilder sb = new StringBuilder();
+			sb.append("${DBXTUNE_HOME}").append(sep).append("bin").append(sep).append(t.collectorScript()).append(getScriptExt());
+			sb.append(" -n ${DBXTUNE_CENTRAL_BASE}").append(sep).append("conf").append(sep).append(s.confFile);
+			sb.append(" -U").append(s.dbmsUser);
+			sb.append(" -S<SRVNAME>");
+			if (StringUtil.hasValue(s.sshUser))
+				sb.append(" -u").append(s.sshUser);
+			sb.append(" -L ${DBXTUNE_CENTRAL_BASE}").append(sep).append("log");
+			sb.append(" --savedir ${DBXTUNE_CENTRAL_BASE}").append(sep).append("data");
+			if ("ase".equals(t.key))
+				sb.append(" --reconfigure");
+			sb.append(extra);
+			return sb.toString();
+		}
+		else if ("custom".equals(choice))
+		{
+			if (StringUtil.isNullOrBlank(s.customCommand))
+				throw new UserException("Enter the start command.");
+			if (s.customCommand.contains("\n") || s.customCommand.contains("\r"))
+				throw new UserException("The start command must be one line.");
+			if (s.customCommand.replace("\\;", "").contains(";"))
+				throw new UserException("The start command can't have a ';' (write it as '\\;').");
+			return s.customCommand;
+		}
+		throw new UserException("Unknown start script choice '" + choice + "'.");
+	}
+
+	/** The alias in the spec's switches (-A or --serverAlias), or null */
+	static String aliasOf(ServerSpec s)
+	{
+		for (String[] sw : s.switches)
+			if (("-A".equals(sw[0]) || "--serverAlias".equals(sw[0])) && StringUtil.hasValue(sw[1]))
+				return sw[1];
+		return null;
+	}
+
+	/** The DBMS user the collector will use: from the dialog (template/direct) or the existing wrapper's dbmsUser */
+	String effectiveDbmsUser(ServerSpec s)
+	{
+		if ( ! "existing".equals(s.scriptChoice) )
+			return s.dbmsUser;
+		try
+		{
+			File f = new File(getBinDir(), s.script);
+			if (SAFE_SCRIPT_NAME.matcher(s.script).matches() && f.isFile())
+			{
+				String u = parseWrapper(f).dbmsUser;
+				if (StringUtil.hasValue(u) && ! u.contains("$") && ! u.contains("%"))
+					return u;
+			}
+		}
+		catch (IOException ignore) {}
+		return s.dbmsUser;
+	}
+
+	private void checkSpec(ServerSpec s)
+	throws UserException
+	{
+		if (StringUtil.isNullOrBlank(s.name))
+			throw new UserException("Enter the server name.");
+		if (s.name.contains(";") || s.name.matches(".*\\s.*"))
+			throw new UserException("The server name can't have a ';' or blanks.");
+		if (s.description != null && s.description.contains("\n"))
+			throw new UserException("The description must be one line.");
+		for (String[] sw : s.switches)
+		{
+			if ( ! sw[0].matches("^--?[A-Za-z][A-Za-z0-9]*$") )
+				throw new UserException("Bad switch '" + sw[0] + "'.");
+			if (sw[1].contains(";") || sw[1].contains("\n") || sw[1].contains("\""))
+				throw new UserException("The value of " + sw[0] + " can't have ';', '\"' or a line break.");
+		}
+		if ( ! StringUtil.nullToValue(s.dbmsUser, "").matches("^[^\\s;\"]*$") || ! StringUtil.nullToValue(s.sshUser, "").matches("^[^\\s;\"]*$"))
+			throw new UserException("A user name can't have blanks, ';' or '\"'.");
+	}
+
+	/** The file as it would be after the change, without writing it (newRow[0] = the added/changed row) */
+	private ServerListFile applySpec(ServerSpec s, String row, Line[] newRow)
+	throws IOException, UserException
+	{
+		ServerListFile slf = readServerList();
+		Line l = slf.upsertServer(s.originalName, row, s.group);
+		if (l == null)
+			throw new UserException("Server '" + s.originalName + "' was not found in SERVER_LIST (changed by someone else? Reload the page).");
+		if (newRow != null)
+			newRow[0] = l;
+		return slf;
+	}
+
+	Map<String, Object> opBuildRow(JsonNode body)
+	throws IOException, UserException
+	{
+		ServerSpec s = specFromJson(body);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", "success");
+
+		List<Problem> problems = new ArrayList<>();
+		String row = null;
+		try
+		{
+			checkSpec(s);
+			String cmd = buildCommand(s);
+			row = ServerListFile.formatRow(s.name, s.enabled, s.description, cmd);
+			out.put("command",         cmd);
+			out.put("commandExpanded", expandVars(cmd.replace("<SRVNAME>", s.name)));
+
+			Line[] me = new Line[1];
+			ServerListFile after = applySpec(s, row, me);
+			Function<String, File> resolver = c -> {
+				File f = resolveScript(c);
+				// A copy from a template does not exist yet: it is made by the save
+				if (f != null && "template".equals(s.scriptChoice) && f.getName().equals(s.newScriptName))
+					return null;
+				return f;
+			};
+			problems.addAll(after.validate(resolver));
+			// only the problems of this row; duplicates are checked here (validate() reports them on the later of the two rows)
+			problems.removeIf(p -> p.lineNo != me[0].lineNo || p.message.contains("already used"));
+			for (Line other : after.getServers())
+			{
+				if (other == me[0])
+					continue;
+				if (other.name.equals(me[0].name))
+					problems.add(new Problem(me[0].lineNo, true, "Server name '" + me[0].name + "' is already used at line " + other.lineNo + "."));
+				else if (other.getNameOrAlias().equals(me[0].getNameOrAlias()) || other.name.equals(me[0].getNameOrAlias()))
+					problems.add(new Problem(me[0].lineNo, true, "The name/alias '" + me[0].getNameOrAlias() + "' is already used by '" + other.name + "' at line " + other.lineNo + " (it names the log files, recordings and the DbxCentral schema)."));
+			}
+		}
+		catch (UserException ex)
+		{
+			problems.add(new Problem(0, true, ex.getMessage()));
+		}
+
+		String user = effectiveDbmsUser(s);
+		out.put("row",         row);
+		out.put("dbmsUser",    user);
+		out.put("passwordKey", StringUtil.hasValue(s.name) ? passwordKey(s.name, aliasOf(s)) : null);
+		out.put("problems",    problemsToJson(problems));
+		out.put("hasErrors",   ServerListFile.hasErrors(problems));
+		return out;
+	}
+
+	Map<String, Object> opSave(JsonNode body, String actor)
+	throws Exception
+	{
+		ServerSpec s = specFromJson(body);
+		checkSpec(s);
+		String cmd = buildCommand(s);
+		String row = ServerListFile.formatRow(s.name, s.enabled, s.description, cmd);
+
+		List<String> done = new ArrayList<>();
+
+		// The new start wrapper: a copy of the template, with cfgFile and dbmsUser set
+		File newScript = null;
+		if ("template".equals(s.scriptChoice))
+		{
+			DbmsType t = getType(s.dbmsType);
+			if (t == null)
+				throw new UserException("Choose a DBMS type.");
+			File tpl = _scriptTemplateDir != null ? new File(_scriptTemplateDir, t.templateBase() + getScriptExt()) : null;
+			if (tpl == null || ! tpl.isFile())
+				throw new UserException("The template '" + t.templateBase() + getScriptExt() + "' was not found in '" + _scriptTemplateDir + "'.");
+			if (parseWrapper(tpl).collectorLine == null)
+				throw new UserException("The template '" + tpl.getName() + "' does not start a collector (it is not done yet for " + t.product + " on this platform): choose 'No start script' instead.");
+			newScript = new File(getBinDir(), s.newScriptName);
+			if (newScript.exists())
+				throw new UserException("The start script '" + newScript.getName() + "' already exists in bin/: choose it as an existing script, or give the copy another name.");
+		}
+
+		ServerListFile after = applySpec(s, row, null);
+		final String newScriptName = newScript != null ? newScript.getName() : null;
+		Function<String, File> resolver = c -> {
+			File f = resolveScript(c);
+			return (f != null && f.getName().equals(newScriptName)) ? null : f;
+		};
+		List<Problem> problems = after.validate(resolver);
+		if (ServerListFile.hasErrors(problems))
+		{
+			StringBuilder sb = new StringBuilder("SERVER_LIST would have errors, nothing was saved:");
+			for (Problem p : problems)
+				if (p.error)
+					sb.append("\n - ").append(p.message);
+			throw new UserException(sb.toString());
+		}
+
+		if (newScript != null)
+		{
+			File tpl = new File(_scriptTemplateDir, getType(s.dbmsType).templateBase() + getScriptExt());
+			getBinDir().mkdirs();
+			String text = new String(Files.readAllBytes(tpl.toPath()), StandardCharsets.ISO_8859_1);
+			text = setWrapperVariable(text, "cfgFile",  s.confFile, true);
+			text = setWrapperVariable(text, "dbmsUser", s.dbmsUser, false);
+			Files.write(newScript.toPath(), text.getBytes(StandardCharsets.ISO_8859_1));
+			if ( ! _isWindows )
+			{
+				try { Files.setPosixFilePermissions(newScript.toPath(), PosixFilePermissions.fromString("rwxr-xr-x")); }
+				catch (UnsupportedOperationException ignore) {}
+			}
+			done.add("Created the start script bin/" + newScript.getName() + " from the template " + tpl.getName() + ".");
+			_logger.info("ServerAdminServlet: created start script '" + newScript + "' from template '" + tpl + "' by " + actor + ".");
+		}
+
+		// The file: backup + write
+		File slFile = getServerListFile();
+		File bak    = ConfUpdateAdminServlet.createTimestampedBackup(slFile, "bak");
+		long sizeBefore = slFile.length();
+		after.write(slFile);
+		done.add((s.originalName == null ? "Added '" : "Updated '") + s.name + "' in SERVER_LIST (backup: backup/" + bak.getName() + ").");
+		_logger.info("ServerAdminServlet: " + (s.originalName == null ? "ADD" : "UPDATE") + " server '" + s.name + "'"
+				+ (s.originalName != null && ! s.originalName.equals(s.name) ? " (was '" + s.originalName + "')" : "")
+				+ " in '" + slFile + "' (size " + sizeBefore + " -> " + slFile.length() + ", backup '" + bak.getName() + "') by " + actor + ". Row: " + row);
+
+		// The password: in the password file, never in SERVER_LIST
+		String user = effectiveDbmsUser(s);
+		if (StringUtil.hasValue(s.dbmsPassword))
+		{
+			if (StringUtil.isNullOrBlank(user) || "integratedSecurity".equalsIgnoreCase(user))
+				throw new UserException("Saved SERVER_LIST, but not the password: the DBMS user is not known (or is integratedSecurity, which needs no password).");
+			String key = passwordKey(s.name, aliasOf(s));
+			OpenSslAesUtil.writePasswdToFile(s.dbmsPassword, user, key);
+			done.add("Saved the password for user '" + user + "', server '" + key + "' in " + OpenSslAesUtil.getPasswordFilename() + ".");
+			_logger.info("ServerAdminServlet: saved the password for user '" + user + "', server '" + key + "' by " + actor + ".");
+		}
+
+		if (_isWindows)
+			notifyStarterReload();
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",   "success");
+		out.put("row",      row);
+		out.put("messages", done);
+		out.put("problems", problemsToJson(problems));
+
+		if (s.start)
+		{
+			Map<String, Object> st = opStart(s.name, actor);
+			out.put("start", st);
+		}
+		return out;
+	}
+
+	/** Set 'name=value' (sh) or 'set name=value' (bat) on the first active assignment in a start wrapper */
+	static String setWrapperVariable(String text, String name, String value, boolean isConfFile)
+	{
+		if (StringUtil.isNullOrBlank(value))
+			return text;
+		String[] lines = text.split("\n", -1);
+		Pattern p = Pattern.compile("(?i)^(\\s*)(set\\s+)?" + name + "=(.*?)(\\r?)$");
+		for (int i = 0; i < lines.length; i++)
+		{
+			Matcher m = p.matcher(lines[i]);
+			if (m.matches())
+			{
+				String oldVal = m.group(3);
+				String newVal = value;
+				if (isConfFile)
+				{
+					// keep the directory part: ${dbxCentralBase}/conf/xxx.conf or %DBXTUNE_CENTRAL_CONF%\xxx.conf
+					int idx = Math.max(oldVal.lastIndexOf('/'), oldVal.lastIndexOf('\\'));
+					newVal = (idx >= 0 ? oldVal.substring(0, idx + 1) : "") + value;
+				}
+				lines[i] = m.group(1) + (m.group(2) != null ? m.group(2) : "") + name + "=" + newVal + m.group(4);
+				break;
+			}
+		}
+		return String.join("\n", lines);
+	}
+
+	//-------------------------------------------------------------------------
+	// op = testConnection
+	//-------------------------------------------------------------------------
+	Map<String, Object> opTestConnection(JsonNode body)
+	throws Exception
+	{
+		ServerSpec s = specFromJson(body);
+		if (StringUtil.isNullOrBlank(s.name))
+			throw new UserException("Enter the server name.");
+		DbmsType t = getType(s.dbmsType);
+		if (t == null)
+			throw new UserException("Choose a DBMS type.");
+
+		String user = effectiveDbmsUser(s);
+		if (StringUtil.isNullOrBlank(user))
+			throw new UserException("The DBMS user is not known: enter it (or choose a start script that sets dbmsUser).");
+
+		boolean integrated = "integratedSecurity".equalsIgnoreCase(user);
+		String  passwd     = s.dbmsPassword;
+		String  pwdFrom    = "the dialog";
+		if (StringUtil.isNullOrBlank(passwd) && ! integrated)
+		{
+			String key = passwordKey(s.name, aliasOf(s));
+			passwd  = OpenSslAesUtil.readPasswdFromFile(user, key);
+			pwdFrom = "the password file (user '" + user + "', server '" + key + "')";
+			if (passwd == null)
+				throw new UserException("No password: enter one, or save it first. There is none in the password file for user '" + user + "', server '" + key + "'.");
+		}
+
+		String     name  = s.name;
+		Properties props = new Properties();
+		String     url;
+		switch (t.key)
+		{
+			case "ase":
+			case "rs":
+			{
+				String hostPort = name.contains(":") ? name : AseConnectionFactory.getIHostPortStr(name);
+				if (StringUtil.isNullOrBlank(hostPort))
+					throw new UserException("Server '" + name + "' is not in the interfaces file (" + AseConnectionFactory.getIFileName() + "): use host:port, or add it there.");
+				url = "jdbc:sybase:Tds:" + hostPort;
+				props.setProperty("ENCRYPT_PASSWORD", "true");
+				props.setProperty("LOGIN_TIMEOUT", "15");
+				break;
+			}
+			case "sqlserver":
+				url = "jdbc:sqlserver://" + name + ";encrypt=true;trustServerCertificate=true;loginTimeout=15" + (integrated ? ";integratedSecurity=true" : "");
+				break;
+			case "postgres":
+				url = "jdbc:postgresql://" + name + (name.contains("/") ? "" : "/postgres");
+				props.setProperty("connectTimeout", "15");
+				break;
+			case "mysql":
+				url = "jdbc:mysql://" + name;
+				props.setProperty("connectTimeout", "15000");
+				break;
+			case "oracle":
+				url = "jdbc:oracle:thin:@//" + name;
+				props.setProperty("oracle.net.CONNECT_TIMEOUT", "15000");
+				break;
+			case "db2":
+				url = "jdbc:db2://" + name;
+				props.setProperty("loginTimeout", "15");
+				break;
+			default:
+				throw new UserException("Test connection is not supported for '" + t.product + "'.");
+		}
+		if ( ! integrated )
+		{
+			props.setProperty("user",     user);
+			props.setProperty("password", passwd);
+		}
+
+		final String connUrl = url;
+		ExecutorService ex = Executors.newSingleThreadExecutor(r -> { Thread th = new Thread(r, "ServerAdmin-testConnection"); th.setDaemon(true); return th; });
+		long t0 = System.currentTimeMillis();
+		try
+		{
+			Future<String[]> fut = ex.submit(() -> {
+				try (Connection conn = DriverManager.getConnection(connUrl, props))
+				{
+					DatabaseMetaData md = conn.getMetaData();
+					return new String[] { md.getDatabaseProductName(), md.getDatabaseProductVersion() };
+				}
+			});
+			String[] res = fut.get(25, TimeUnit.SECONDS);
+
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status",  "success");
+			out.put("ok",      true);
+			out.put("product", res[0]);
+			out.put("version", res[1]);
+			out.put("url",     connUrl);
+			out.put("message", "Connected as '" + user + "' (password from " + pwdFrom + ") in " + (System.currentTimeMillis() - t0) + " ms: " + res[0] + " " + res[1]);
+			return out;
+		}
+		catch (TimeoutException tex)
+		{
+			return testFailed(connUrl, "No answer within 25 seconds (host/port right? firewall?).");
+		}
+		catch (java.util.concurrent.ExecutionException eex)
+		{
+			Throwable cause = eex.getCause() != null ? eex.getCause() : eex;
+			return testFailed(connUrl, cause.getMessage() != null ? cause.getMessage() : cause.toString());
+		}
+		finally
+		{
+			ex.shutdownNow();
+		}
+	}
+
+	private static Map<String, Object> testFailed(String url, String msg)
+	{
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  "success");
+		out.put("ok",      false);
+		out.put("url",     url);
+		out.put("message", msg);
+		return out;
+	}
+
+	//-------------------------------------------------------------------------
+	// op = start / stop / restart / status
+	//-------------------------------------------------------------------------
+	private Line findServerOrFail(String name)
+	throws IOException, UserException
+	{
+		if (StringUtil.isNullOrBlank(name))
+			throw new UserException("No server name.");
+		Line l = readServerList().findServer(name);
+		if (l == null)
+			throw new UserException("Server '" + name + "' is not in SERVER_LIST.");
+		return l;
+	}
+
+	Map<String, Object> opStatus(String name)
+	throws IOException, UserException
+	{
+		Line l = findServerOrFail(name);
+		Map<String, Object> out = serverToJson(l);
+		out.put("status",      "success");
+		out.put("consoleTail", tail(new File(_logDir, l.getNameOrAlias() + ".console"), 40));
+		return out;
+	}
+
+	Map<String, Object> opStart(String name, String actor)
+	throws Exception
+	{
+		Line l = findServerOrFail(name);
+		String key = l.getNameOrAlias();
+
+		if ( ! l.enabled )
+			throw new UserException("Server '" + l.name + "' is disabled in SERVER_LIST (field 2 = 0): enable it first.");
+		long pid = getRunningPid(key);
+		if (pid > 0)
+			throw new UserException("The collector for '" + l.name + "' is already running (pid " + pid + ").");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", "success");
+
+		// Windows + DbxStarter service: let it start (and own) the process
+		if (_isWindows && isStarterReachable())
+		{
+			notifyStarterReload();
+			String res = starterPost("/api/servers/" + URLEncoder.encode(l.name, StandardCharsets.UTF_8).replace("+", "%20") + "/start");
+			out.put("startedBy", "DbxStarter");
+			out.put("message",   "Asked the DbxStarter service (" + getStarterUrl() + ") to start '" + l.name + "': " + res);
+			_logger.info("ServerAdminServlet: START '" + l.name + "' through DbxStarter by " + actor + ": " + res);
+			return out;
+		}
+
+		String cmd = expandVars(l.command.replace("<SRVNAME>", l.name));
+		File console = new File(_logDir, key + ".console");
+		_logDir.mkdirs();
+
+		ProcessBuilder pb;
+		if (_isWindows)
+		{
+			// One argument per token: a single "whole command" argument gets an extra '"' at the end through cmd.exe's quote rules
+			List<String> args = new ArrayList<>(Arrays.asList("cmd.exe", "/c"));
+			args.addAll(Arrays.asList(StringUtil.translateCommandline(cmd, false)));
+			pb = new ProcessBuilder(args);
+		}
+		else
+		{
+			// As dbxc_start_ALL.sh: the command is shell text ("eval"), a '\' in the name (HOST\INSTANCE) must survive the shell
+			String shCmd = "exec " + cmd.replace("\\", "\\\\");
+			boolean hasSetsid = new File("/usr/bin/setsid").exists() || new File("/bin/setsid").exists();
+			pb = hasSetsid ? new ProcessBuilder("setsid", "bash", "-c", shCmd) : new ProcessBuilder("bash", "-c", shCmd);
+		}
+		pb.environment().putIfAbsent("DBXTUNE_CENTRAL_BASE", _baseDir.getPath());
+		pb.environment().putIfAbsent("DBXTUNE_HOME", getDbxHome());
+		pb.directory(getBinDir().isDirectory() ? getBinDir() : _baseDir);
+		pb.redirectErrorStream(true);
+		pb.redirectOutput(Redirect.to(console));
+		pb.redirectInput(Redirect.from(new File(_isWindows ? "NUL" : "/dev/null")));
+
+		Process p = pb.start();
+		_logger.info("ServerAdminServlet: START '" + l.name + "' (pid " + p.pid() + ", output to '" + console + "') by " + actor + ". Command: " + cmd);
+
+		// Like dbxc_start_ALL.sh: a few seconds, then check that it is still alive
+		if (p.waitFor(4, TimeUnit.SECONDS))
+		{
+			out.put("status",      "FAILED");
+			out.put("message",     "The start command ended at once (exit code " + p.exitValue() + "). See the output below (" + console.getName() + ").");
+			out.put("consoleTail", tail(console, 40));
+			out.put("command",     cmd);
+			return out;
+		}
+		out.put("startedBy", "DbxCentral");
+		out.put("pid",       p.pid());
+		out.put("message",   "Started '" + l.name + "' (pid " + p.pid() + "), output to " + console.getName() + ". Waiting for the collector to come up...");
+		return out;
+	}
+
+	Map<String, Object> opStop(String name, String actor)
+	throws Exception
+	{
+		Line l = findServerOrFail(name);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", "success");
+
+		if (_isWindows && isStarterReachable())
+		{
+			String res = starterPost("/api/servers/" + URLEncoder.encode(l.name, StandardCharsets.UTF_8).replace("+", "%20") + "/stop");
+			out.put("message", "Asked the DbxStarter service to stop '" + l.name + "': " + res);
+			_logger.info("ServerAdminServlet: STOP '" + l.name + "' through DbxStarter by " + actor + ": " + res);
+			return out;
+		}
+
+		if (getRunningPid(l.getNameOrAlias()) <= 0)
+			throw new UserException("The collector for '" + l.name + "' is not running.");
+		int pid = AdminServlet.stopCollector(l.getNameOrAlias());
+		_logger.info("ServerAdminServlet: STOP '" + l.name + "' (kill " + pid + ") by " + actor + ".");
+		out.put("message", "Asked the collector for '" + l.name + "' to stop (pid " + pid + ").");
+		return out;
+	}
+
+	Map<String, Object> opRestart(String name, String actor)
+	throws Exception
+	{
+		Line l = findServerOrFail(name);
+		List<String> msgs = new ArrayList<>();
+		if (getRunningPid(l.getNameOrAlias()) > 0)
+		{
+			msgs.add((String) opStop(name, actor).get("message"));
+			long timeout = Configuration.getCombinedConfiguration().getLongProperty("collector.stop.timeout", 65 * 1000);
+			long t0 = System.currentTimeMillis();
+			while (getRunningPid(l.getNameOrAlias()) > 0)
+			{
+				if (System.currentTimeMillis() - t0 > timeout)
+					throw new UserException("The collector for '" + l.name + "' did not stop within " + (timeout / 1000) + " seconds.");
+				Thread.sleep(1000);
+			}
+			msgs.add("Stopped after " + ((System.currentTimeMillis() - t0) / 1000) + " seconds.");
+		}
+		Map<String, Object> out = opStart(name, actor);
+		msgs.add((String) out.get("message"));
+		out.put("message", String.join(" ", msgs));
+		return out;
+	}
+
+	static String tail(File f, int lines)
+	{
+		if (f == null || ! f.isFile())
+			return null;
+		try
+		{
+			List<String> all = Files.readAllLines(f.toPath(), StandardCharsets.ISO_8859_1);
+			return String.join("\n", all.subList(Math.max(0, all.size() - lines), all.size()));
+		}
+		catch (IOException ex)
+		{
+			return "Problems reading '" + f + "': " + ex;
+		}
+	}
+
+	//-------------------------------------------------------------------------
+	// DbxStarter service (Windows)
+	//-------------------------------------------------------------------------
+	static String getStarterUrl()
+	{
+		return Configuration.getCombinedConfiguration().getProperty(PROPKEY_starterUrl, DEFAULT_starterUrl);
+	}
+
+	private static HttpClient httpClient()
+	{
+		return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+	}
+
+	static boolean isStarterReachable()
+	{
+		try
+		{
+			HttpRequest r = HttpRequest.newBuilder(URI.create(getStarterUrl() + "/api/status")).timeout(Duration.ofSeconds(3)).GET().build();
+			return httpClient().send(r, HttpResponse.BodyHandlers.discarding()).statusCode() == 200;
+		}
+		catch (Exception ex)
+		{
+			return false;
+		}
+	}
+
+	static String starterPost(String path)
+	throws IOException, InterruptedException
+	{
+		HttpRequest r = HttpRequest.newBuilder(URI.create(getStarterUrl() + path)).timeout(Duration.ofSeconds(30)).POST(HttpRequest.BodyPublishers.noBody()).build();
+		HttpResponse<String> res = httpClient().send(r, HttpResponse.BodyHandlers.ofString());
+		return "HTTP " + res.statusCode() + " " + StringUtil.nullToValue(res.body(), "").trim();
+	}
+
+	/** After SERVER_LIST changed: the DbxStarter service reads it again (if it runs) */
+	static void notifyStarterReload()
+	{
+		if ( ! isStarterReachable() )
+			return;
+		try
+		{
+			_logger.info("ServerAdminServlet: asked the DbxStarter service to reload SERVER_LIST: " + starterPost("/api/servers/reload"));
+		}
+		catch (Exception ex)
+		{
+			_logger.warn("ServerAdminServlet: problems asking the DbxStarter service to reload SERVER_LIST. Caught: " + ex);
+		}
+	}
+}

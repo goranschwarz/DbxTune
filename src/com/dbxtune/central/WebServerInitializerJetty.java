@@ -235,6 +235,7 @@ public class WebServerInitializerJetty
 		webapp.addServlet(LlmAdviceLogServlet.class,                  "/llm-log");                          // ONE saved request, for any user (the link under each answer) - 'view' only
 		webapp.addServlet(LogLevelAdminServlet.class,                 "/admin/log-level");                  // View/Change Log4j log levels in DbxCentral and the Collectors (admin only)
 		webapp.addServlet(ConfUpdateAdminServlet.class,               "/admin/conf-update");                // Check/Diff/Upgrade/Create config files in CONF_DIR (admin only)
+		webapp.addServlet(ServerAdminServlet.class,                   "/admin/server-admin");               // DBMS Servers: SERVER_LIST rows, Add/Edit server, start/stop collectors (admin only)
 		webapp.addServlet(H2WriterStatServlet.class,                  "/h2ws");
 
 		// H2 Console inside our own web server, so it's protected by the '/admin/*' login (admin only)

@@ -54,12 +54,14 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.pcs.DbxCentralRealm;
+import com.dbxtune.central.pcs.objects.ServerListFile;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbxConfUpdater;
 import com.dbxtune.utils.DbxConfUpdater.ChangeType;
 import com.dbxtune.utils.DbxConfUpdater.KeyChange;
 import com.dbxtune.utils.DbxConfUpdater.MergeOptions;
 import com.dbxtune.utils.DbxConfUpdater.MergeResult;
+import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -76,6 +78,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code POST ?op=upgradeAll}    - batch upgrade all outdated {@code *.conf} files in {@code CONF_DIR} (with {@code .bak} backups)</li>
  *   <li>{@code GET  ?op=backupContent} - read a {@code .bak} file alongside current file for visual diffing</li>
  *   <li>{@code POST ?op=restoreBackup} - restore a {@code .bak} file (saving a {@code .pre-restore.bak} safety backup first)</li>
+ * </ul>
+ * Plain text files (no template merge): {@code conf/SERVER_LIST} and the start wrappers {@code bin/start_*.sh|bat}
+ * (listed as {@code plainFiles} by {@code op=list}, opened from the "DBMS Servers" card):
+ * <ul>
+ *   <li>{@code GET  ?op=plainRead&file=conf/SERVER_LIST}  - the text + its shipped template (start scripts) + backups</li>
+ *   <li>{@code GET  ?op=plainBackup&file=..&backup=..}    - the text of one {@code .bak}</li>
+ *   <li>{@code POST ?op=plainWrite}                       - save (timestamped {@code .bak} first, refused if the file changed since it was read,
+ *                                                         SERVER_LIST is validated first, every save is logged)</li>
  * </ul>
  */
 public class ConfUpdateAdminServlet
@@ -189,6 +199,8 @@ extends HttpServlet
 				case "list":          handleList         (req, resp, om); break;
 				case "preview":       handlePreview      (req, resp, om, null); break;
 				case "backupContent": handleBackupContent(req, resp, om); break;
+				case "plainRead":     handlePlainRead    (req, resp, om); break;
+				case "plainBackup":   handlePlainBackup  (req, resp, om); break;
 				default:
 					sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown GET operation: '" + op + "'.");
 					break;
@@ -231,6 +243,7 @@ extends HttpServlet
 				case "apply":         handleApply        (req, resp, om, body); break;
 				case "upgradeAll":    handleUpgradeAll   (req, resp, om, body); break;
 				case "restoreBackup": handleRestoreBackup(req, resp, om, body); break;
+				case "plainWrite":    handlePlainWrite   (req, resp, om, body); break;
 				default:
 					sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
 					break;
@@ -286,6 +299,7 @@ extends HttpServlet
 		out.put("showSecrets", shouldShowSecrets());
 		out.put("files",       fileEntries);
 		out.put("templates",   templateEntries);
+		out.put("plainFiles",  listPlainFiles());
 
 		om.writeValue(resp.getWriter(), out);
 	}
@@ -864,6 +878,225 @@ extends HttpServlet
 	}
 
 	// -------------------------------------------------------------------------
+	// Plain text files: conf/SERVER_LIST and bin/start_*.sh|bat
+	// -------------------------------------------------------------------------
+
+	private static final Pattern SAFE_START_SCRIPT = Pattern.compile("^start_[A-Za-z0-9_.-]+\\.(sh|bat)$");
+
+	/** ${DBXTUNE_CENTRAL_BASE}/bin, next to the conf dir */
+	private File resolveBinDir()
+	{
+		return new File(resolveConfDir().getParentFile(), "bin");
+	}
+
+	/** Only 'conf/SERVER_LIST' and 'bin/start_*.sh|bat' (no other paths) */
+	private File resolvePlainFile(String id)
+	{
+		if (StringUtil.isNullOrBlank(id))
+			return null;
+		String clean = id.trim();
+		if ("conf/SERVER_LIST".equals(clean))
+			return new File(resolveConfDir(), "SERVER_LIST");
+		if (clean.startsWith("bin/"))
+		{
+			String name = clean.substring("bin/".length());
+			if ( ! SAFE_START_SCRIPT.matcher(name).matches() || name.startsWith("start_ALL") )
+				return null;
+			return resolveDirectFileInDir(resolveBinDir(), name);
+		}
+		return null;
+	}
+
+	/** The shipped template of a start script: same name, else start_<type>tune.<ext> (a copy like start_sqlservertune_prod.sh) */
+	private File resolvePlainTemplate(File f)
+	{
+		File tplConfDir = resolveTemplateDir();
+		File scriptsDir = tplConfDir != null ? tplConfDir.getParentFile() : null;
+		if (scriptsDir == null || ! f.getName().startsWith("start_"))
+			return null;
+		File same = new File(scriptsDir, f.getName());
+		if (same.isFile())
+			return same;
+		ServerAdminServlet.DbmsType t = ServerAdminServlet.typeFromCommand(f.getName());
+		if (t == null)
+			return null;
+		String ext = f.getName().substring(f.getName().lastIndexOf('.'));
+		File byType = new File(scriptsDir, t.templateBase() + ext);
+		return byType.isFile() ? byType : null;
+	}
+
+	private List<Map<String, Object>> listPlainFiles()
+	{
+		List<File> files = new ArrayList<>();
+		File sl = new File(resolveConfDir(), "SERVER_LIST");
+		if (sl.isFile())
+			files.add(sl);
+		File[] scripts = resolveBinDir().listFiles((d, n) -> SAFE_START_SCRIPT.matcher(n).matches() && ! n.startsWith("start_ALL") && new File(d, n).isFile());
+		if (scripts != null)
+		{
+			Arrays.sort(scripts, Comparator.comparing(f -> f.getName().toLowerCase(Locale.ROOT)));
+			files.addAll(Arrays.asList(scripts));
+		}
+
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (File f : files)
+		{
+			boolean isServerList = "SERVER_LIST".equals(f.getName());
+			File    tpl          = isServerList ? null : resolvePlainTemplate(f);
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("id",           (isServerList ? "conf/" : "bin/") + f.getName());
+			m.put("name",         f.getName());
+			m.put("kind",         isServerList ? "serverlist" : (f.getName().endsWith(".bat") ? "bat" : "sh"));
+			m.put("size",         f.length());
+			m.put("lastModified", formatTs(f.lastModified()));
+			m.put("template",     tpl != null ? tpl.getName() : null);
+			m.put("backups",      listBackupsFor(f.getParentFile(), f.getName()));
+			list.add(m);
+		}
+		return list;
+	}
+
+	private void handlePlainRead(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om)
+	throws IOException
+	{
+		String id = req.getParameter("file");
+		File   f  = resolvePlainFile(id);
+		if (f == null || ! f.isFile())
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Invalid or non-existent file: '" + id + "'.");
+			return;
+		}
+
+		boolean       showSecrets = shouldShowSecrets();
+		MaskedContent cur         = readAndMaskText(f, showSecrets);
+		File          tpl         = "SERVER_LIST".equals(f.getName()) ? null : resolvePlainTemplate(f);
+		MaskedContent tplText     = tpl != null ? readAndMaskText(tpl, showSecrets) : null;
+		boolean       masked      = ! showSecrets && cur.secretLineCount > 0;
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",           "success");
+		out.put("file",             id.trim());
+		out.put("name",             f.getName());
+		out.put("path",             f.getAbsolutePath());
+		out.put("kind",             "SERVER_LIST".equals(f.getName()) ? "serverlist" : (f.getName().endsWith(".bat") ? "bat" : "sh"));
+		out.put("text",             cur.text);
+		out.put("lastModifiedMs",   f.lastModified());
+		out.put("lastModified",     formatTs(f.lastModified()));
+		out.put("templateName",     tpl != null ? tpl.getName() : null);
+		out.put("templateText",     tplText != null ? tplText.text : null);
+		out.put("backups",          listBackupsFor(f.getParentFile(), f.getName()));
+		out.put("secretsMasked",    masked);
+		out.put("readOnly",         masked);
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	private void handlePlainBackup(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om)
+	throws IOException
+	{
+		String id       = req.getParameter("file");
+		String bakName  = req.getParameter("backup");
+		String location = StringUtil.nullToValue(req.getParameter("location"), "backup").trim();
+
+		File f   = resolvePlainFile(id);
+		File bak = f != null ? resolveBackupFile(f.getParentFile(), f.getName(), bakName, location) : null;
+		if (f == null || bak == null || ! bak.isFile())
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Invalid file or backup file.");
+			return;
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",     "success");
+		out.put("file",       id.trim());
+		out.put("backup",     bak.getName());
+		out.put("backupText", readAndMaskText(bak, shouldShowSecrets()).text);
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	private void handlePlainWrite(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, JsonNode body)
+	throws IOException
+	{
+		String id       = getParamOrJson(req, body, "file",    null);
+		String content  = getParamOrJson(req, body, "content", null);
+		long   expected = body != null && body.hasNonNull("expectedLastModifiedMs") ? body.get("expectedLastModifiedMs").asLong() : -1;
+
+		File f = resolvePlainFile(id);
+		if (f == null || ! f.isFile() || content == null)
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Invalid or non-existent file: '" + id + "' (or no content).");
+			return;
+		}
+
+		// Changed by someone else (or by the "Add server" dialog) since it was read
+		if (expected > 0 && f.lastModified() != expected)
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_CONFLICT,
+					"'" + f.getName() + "' was changed on disk (" + formatTs(f.lastModified()) + ") after you opened it. Reload it (your edits are lost), or copy your edits first.");
+			return;
+		}
+
+		// Prevent masked secrets ('********') from ever overwriting real values
+		if ( ! shouldShowSecrets() && content.contains(DbxTuneConfServlet.SECRET_MASK) )
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST,
+					"Saving is disabled when '" + DbxTuneConfServlet.PROPKEY_showSecretsToAdmin + " = false' and the file has masked secrets.");
+			return;
+		}
+
+		List<Map<String, Object>> problemsJson = new ArrayList<>();
+		if ("SERVER_LIST".equals(f.getName()))
+		{
+			ServerAdminServlet sa = new ServerAdminServlet(resolveConfDir(), null, null, null, PlatformUtils.isWindows());
+			List<ServerListFile.Problem> problems = ServerListFile.parse(content).validate(sa::resolveScript);
+			for (ServerListFile.Problem p : problems)
+			{
+				Map<String, Object> pm = new LinkedHashMap<>();
+				pm.put("lineNo",  p.lineNo);
+				pm.put("error",   p.error);
+				pm.put("message", p.message);
+				problemsJson.add(pm);
+			}
+			if (ServerListFile.hasErrors(problems))
+			{
+				resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+				Map<String, Object> err = new LinkedHashMap<>();
+				err.put("status",   "FAILED");
+				err.put("message",  "SERVER_LIST has errors, nothing was saved.");
+				err.put("problems", problemsJson);
+				om.writeValue(resp.getWriter(), err);
+				return;
+			}
+		}
+
+		// Keep the line endings of the file
+		byte[] oldBytes = Files.readAllBytes(f.toPath());
+		String oldText  = decodeUtf8OrLatin1(oldBytes);
+		String lineSep  = oldText.contains("\r\n") ? "\r\n" : "\n";
+		String newText  = normalizeLineSeparator(content, lineSep);
+		if ( ! newText.isEmpty() && ! newText.endsWith(lineSep) )
+			newText += lineSep;
+		Charset cs = oldText.equals(new String(oldBytes, StandardCharsets.UTF_8)) ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
+
+		File bak = createTimestampedBackup(f, "bak");
+		Files.write(f.toPath(), newText.getBytes(cs)); // an existing file keeps its permissions (the 'x' of a .sh)
+
+		String actor = "user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'";
+		_logger.info("ConfUpdateAdminServlet: SAVE '" + f.getAbsolutePath() + "' (size " + oldBytes.length + " -> " + f.length() + ", backup '" + bak.getName() + "') by " + actor + ".");
+
+		if ("SERVER_LIST".equals(f.getName()) && PlatformUtils.isWindows() && _confDirOverride == null) // not from unit tests
+			ServerAdminServlet.notifyStarterReload();
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",         "success");
+		out.put("file",           id.trim());
+		out.put("lastModifiedMs", f.lastModified());
+		out.put("backupFile",     bak.getName());
+		out.put("problems",       problemsJson);
+		out.put("message",        "Saved '" + f.getName() + "' (backup: backup/" + bak.getName() + ").");
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	// -------------------------------------------------------------------------
 	// Security, path validation & secret masking helpers
 	// -------------------------------------------------------------------------
 
@@ -927,7 +1160,8 @@ extends HttpServlet
 		return null;
 	}
 
-	private static File createTimestampedBackup(File targetFile, String suffix)
+	/** A copy in 'backup/' next to the file: name.yyyy-MM-dd_HHmmss_SSS.suffix (also used by ServerAdminServlet) */
+	static File createTimestampedBackup(File targetFile, String suffix)
 	throws IOException
 	{
 		File parent    = targetFile.getAbsoluteFile().getParentFile();

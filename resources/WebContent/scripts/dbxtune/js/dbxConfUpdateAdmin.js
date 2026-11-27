@@ -26,6 +26,8 @@ var dbxConfUpdateAdmin = (function()
 	var _diffLibsPromise = null;
 	var _cmLibsPromise   = null;
 	var _styleInjected   = false;
+	var _openPlainFn     = null;   // set by init(): open a plain file in the workspace
+	var _pendingOpen     = null;   // openFile() before init()
 
 	function esc(v)
 	{
@@ -102,6 +104,7 @@ var dbxConfUpdateAdmin = (function()
 				.then(function()
 				{
 					registerPropertiesMode();
+					registerPlainFileModes();
 					return loadScriptOnce(CM_ACTIVE_JS_URL, function() { return true; });
 				})
 				.catch(function(err) { _cmLibsPromise = null; throw err; });
@@ -186,6 +189,94 @@ var dbxConfUpdateAdmin = (function()
 						}
 						return 'string';
 					}
+				}
+			};
+		});
+	}
+
+	/**
+	 * Small modes for the plain files (no extra CodeMirror mode files are bundled):
+	 *  - 'dbx-script'     : start_*.sh / start_*.bat - comments (#, rem, ::), "strings", ${VAR} $VAR %VAR%, -switches
+	 *  - 'dbx-serverlist' : conf/SERVER_LIST - comments, #FORMAT rows, the ';' between the 4 fields, <SRVNAME>
+	 */
+	function registerPlainFileModes()
+	{
+		if (!window.CodeMirror || (window.CodeMirror.modes && window.CodeMirror.modes['dbx-script']))
+			return;
+
+		window.CodeMirror.defineMode('dbx-script', function()
+		{
+			return {
+				token: function(stream)
+				{
+					if (stream.sol())
+					{
+						stream.eatSpace();
+						if (stream.peek() === '#' || stream.match(/^(@?rem\b|::)/i, false))
+						{
+							stream.skipToEnd();
+							return 'comment';
+						}
+					}
+					if (stream.eatSpace())
+						return null;
+					if (stream.match(/^"(?:[^"\\]|\\.)*"?/) || stream.match(/^'[^']*'?/))
+						return 'string';
+					if (stream.match(/^\$\{[^}]*\}/) || stream.match(/^\$[A-Za-z_][A-Za-z0-9_]*/) || stream.match(/^%~?[A-Za-z0-9_]+%?/))
+						return 'variable-2';
+					if (stream.match(/^--?[A-Za-z][A-Za-z0-9]*/))
+						return 'attribute';
+					if (stream.match(/^<SRVNAME>/))
+						return 'keyword';
+					stream.next();
+					while (!stream.eol() && !/[\s"'$%<]/.test(stream.peek()))
+						stream.next();
+					return null;
+				}
+			};
+		});
+
+		window.CodeMirror.defineMode('dbx-serverlist', function()
+		{
+			return {
+				startState: function() { return { field: 0 }; },
+				token: function(stream, state)
+				{
+					if (stream.sol())
+					{
+						state.field = 0;
+						stream.eatSpace();
+						if (stream.match(/^#+\s*FORMAT\s*;/i))
+						{
+							stream.skipToEnd();
+							return 'keyword';
+						}
+						if (stream.peek() === '#')
+						{
+							stream.skipToEnd();
+							return 'comment';
+						}
+					}
+					if (stream.eatSpace())
+						return null;
+					if (stream.match(/^\\;/))
+						return 'string';
+					if (stream.peek() === ';')
+					{
+						stream.next();
+						state.field++;
+						return 'operator';
+					}
+					if (stream.match(/^<SRVNAME>/))
+						return 'keyword';
+					if (stream.match(/^\$\{[^}]*\}/))
+						return 'variable-2';
+					if (state.field === 3 && stream.match(/^--?[A-Za-z][A-Za-z0-9]*/))
+						return 'attribute';
+					stream.next();
+					while (!stream.eol() && !/[\s;<$\\]/.test(stream.peek()))
+						stream.next();
+					return state.field === 0 ? 'property' : (state.field === 1 ? 'number' : (state.field === 2 ? 'string' : null));
 				}
 			};
 		});
@@ -280,7 +371,16 @@ var dbxConfUpdateAdmin = (function()
 			// Optional inline CodeMirror editing
 			editEnabled:    false,
 			manualEdited:   false,
-			cmInstance:     null
+			cmInstance:     null,
+			// Plain files (conf/SERVER_LIST, bin/start_*.sh|bat): mode 'plain'
+			plainFiles:     [],
+			plainFile:      '',          // id: 'conf/SERVER_LIST' | 'bin/start_xxx.sh'
+			plainData:      null,        // op=plainRead answer
+			plainDirty:     false,
+			plainTab:       'edit',      // 'edit' | 'diff'
+			plainCompare:   'saved',     // 'saved' | 'template' | 'bak:<location>:<name>'
+			plainBakTexts:  {},          // backup name -> text
+			plainProblems:  null         // validation answer of the last save
 		};
 
 		function getSavedPref(key, defVal)
@@ -320,6 +420,7 @@ var dbxConfUpdateAdmin = (function()
 			+     '<tbody class="dbx-cu-tbody"></tbody>'
 			+   '</table>'
 			+ '</div>'
+			+ '<div class="dbx-cu-plain mt-3"></div>'
 			+ '<div class="dbx-confupd-workspace dbx-cu-ws" style="display:none;"></div>'
 		);
 
@@ -370,12 +471,14 @@ var dbxConfUpdateAdmin = (function()
 					state.showSecrets = data.showSecrets !== false;
 					state.files       = data.files || [];
 					state.templates   = data.templates || [];
+					state.plainFiles  = data.plainFiles || [];
 
 					$el('dbx-cu-dirs').html(
 						'Live conf dir: <code>' + esc(state.confDir) + '</code> &middot; '
 						+ 'Release templates: <code>' + esc(state.templateDir) + '</code>');
 
 					renderFileTable();
+					renderPlainTable();
 					if (onDone) onDone();
 				},
 				error: function(xhr)
@@ -494,6 +597,10 @@ var dbxConfUpdateAdmin = (function()
 			if (state.editEnabled && state.manualEdited)
 			{
 				return confirm('Discard your manual text edits in the editor?');
+			}
+			if (state.wsOpen && state.mode === 'plain' && state.plainDirty)
+			{
+				return confirm("Discard your unsaved changes to '" + state.plainFile + "'?");
 			}
 			return true;
 		}
@@ -641,6 +748,11 @@ var dbxConfUpdateAdmin = (function()
 			{
 				destroyCodeMirror();
 				$ws.hide().empty();
+				return;
+			}
+			if (state.mode === 'plain')
+			{
+				renderPlainWorkspaceShell();
 				return;
 			}
 
@@ -1424,8 +1536,440 @@ var dbxConfUpdateAdmin = (function()
 		}
 
 		// -----------------------------------------------------------------
+		// Plain files: conf/SERVER_LIST and bin/start_*.sh|bat (edit + visual diff, no template merge)
+		// -----------------------------------------------------------------
+		function findPlainMeta(id)
+		{
+			for (var i = 0; i < state.plainFiles.length; i++)
+				if (state.plainFiles[i].id === id)
+					return state.plainFiles[i];
+			return null;
+		}
+
+		function renderPlainTable()
+		{
+			var $box = $el('dbx-cu-plain');
+			if (state.plainFiles.length === 0)
+			{
+				$box.empty();
+				return;
+			}
+
+			var rows = '';
+			state.plainFiles.forEach(function(f)
+			{
+				var baks = f.backups || [];
+				var isSelected = state.wsOpen && state.mode === 'plain' && state.plainFile === f.id;
+				rows += '<tr' + (isSelected ? ' class="table-active"' : '') + '>'
+					+ '<td><code>' + esc(f.id) + '</code></td>'
+					+ '<td>' + (f.template ? '<code>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
+					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
+					+ '<td><div class="btn-group btn-group-sm">'
+					+   '<button type="button" class="btn btn-outline-primary dbx-cu-plain-open" data-file="' + esc(f.id) + '"><i class="fa fa-pencil"></i> Edit / Diff</button>'
+					+   (baks.length > 0
+						? '<button type="button" class="btn btn-outline-secondary dbx-cu-plain-open" data-file="' + esc(f.id) + '" data-compare="bak:' + esc((baks[0].location || 'backup') + ':' + baks[0].name) + '" title="Compare with the .bak backups"><i class="fa fa-history"></i> Backups (' + baks.length + ')</button>'
+						: '')
+					+ '</div></td>'
+					+ '</tr>';
+			});
+
+			$box.html(
+				  '<div class="small fw-semibold mb-1">SERVER_LIST and start scripts '
+				+   '<span class="fw-normal text-muted">&mdash; DbxCentral starts the collectors from these (see the "DBMS Servers" section). A save keeps a timestamped <code>.bak</code>.</span></div>'
+				+ '<div style="width:100%; overflow-x:auto;">'
+				+ '<table class="table table-sm table-bordered table-hover align-middle mb-0" style="width:100%; white-space:nowrap;">'
+				+   '<thead class="table-light"><tr><th>File</th><th>Shipped Template</th><th class="text-end">Size</th><th>Last Modified</th><th>Actions</th></tr></thead>'
+				+   '<tbody>' + rows + '</tbody>'
+				+ '</table></div>');
+		}
+
+		function openPlainWorkspace(id, compare)
+		{
+			if (!guardUnsavedManualEdits())
+				return;
+
+			state.wsOpen        = true;
+			state.mode          = 'plain';
+			state.currentFile   = '';
+			state.plainFile     = id;
+			state.plainData     = null;
+			state.plainDirty    = false;
+			state.plainTab      = compare ? 'diff' : 'edit';
+			state.plainCompare  = compare || 'saved';
+			state.plainBakTexts = {};
+			state.plainProblems = null;
+			state.editEnabled   = false;
+			state.manualEdited  = false;
+
+			renderFileTable();
+			renderPlainTable();
+			renderWorkspaceShell();
+			loadPlain(true);
+		}
+
+		function renderPlainWorkspaceShell()
+		{
+			var fileOpts = state.plainFiles.map(function(f)
+			{
+				return '<option value="' + esc(f.id) + '"' + (f.id === state.plainFile ? ' selected' : '') + '>' + esc(f.id) + '</option>';
+			}).join('');
+
+			$el('dbx-cu-ws').html(
+				  '<div class="d-flex align-items-center border-bottom pb-2 mb-2">'
+				+   '<span class="fw-semibold me-2"><i class="fa fa-pencil"></i> Edit file</span>'
+				+   '<span class="small text-muted dbx-cu-ws-status"></span>'
+				+   '<button type="button" class="btn-close ms-auto dbx-cu-ws-close" title="Close editor" aria-label="Close"></button>'
+				+ '</div>'
+				+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
+				+   '<label class="small fw-semibold">File:</label>'
+				+   '<select class="form-select form-select-sm dbx-cu-plain-sel" style="width:auto;">' + fileOpts + '</select>'
+				+   '<label class="small fw-semibold ms-1">Compare with:</label>'
+				+   '<select class="form-select form-select-sm dbx-cu-plain-cmp" style="width:auto;"></select>'
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-plain-usebak" style="display:none;" title="Put the text of this backup in the editor (then Save to restore it)"><i class="fa fa-undo"></i> Use this backup in the editor</button>'
+				+   '<span class="dbx-cu-plain-dirty" style="display:none;"><span class="badge text-bg-warning"><i class="fa fa-pencil"></i> Unsaved changes</span></span>'
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-cu-plain-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
+				+   '<button type="button" class="btn btn-sm btn-primary dbx-cu-plain-save"><i class="fa fa-save"></i> Save (keeps a .bak)</button>'
+				+ '</div>'
+				+ '<div class="dbx-cu-ws-banners"></div>'
+				+ '<div class="dbx-cu-ws-body"><div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Loading file...</div></div>'
+			).show();
+		}
+
+		function loadPlain(scrollIntoView)
+		{
+			destroyCodeMirror();
+			$.ajax({
+				url:      API_URL,
+				data:     { op: 'plainRead', file: state.plainFile },
+				dataType: 'json',
+				cache:    false,
+				success: function(res)
+				{
+					state.plainData  = res;
+					state.plainDirty = false;
+					renderPlainBody();
+					if (scrollIntoView)
+					{
+						var el = $el('dbx-cu-ws')[0];
+						if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}
+				},
+				error: function(xhr)
+				{
+					var msg = (xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status);
+					$el('dbx-cu-ws-body').html('<div class="alert alert-danger small mb-0">' + esc(msg) + '</div>');
+				}
+			});
+		}
+
+		function getPlainEditorText()
+		{
+			if (state.cmInstance && state.mode === 'plain')
+				return state.cmInstance.getValue();
+			return state.plainData ? state.plainData.text : '';
+		}
+
+		function renderPlainBanners()
+		{
+			var d = state.plainData;
+			var banners = '';
+			if (d && d.secretsMasked)
+				banners += '<div class="alert alert-info py-1 px-2 small mb-2"><i class="fa fa-lock"></i> <b>Secrets are masked</b> (<code>DbxTuneCentral.conf.showSecretsToAdmin = false</code>): the file is read only here.</div>';
+
+			var pr = state.plainProblems;
+			if (pr && pr.problems && pr.problems.length > 0)
+			{
+				var hasErr = pr.problems.some(function(p) { return p.error; });
+				banners += '<div class="alert ' + (hasErr ? 'alert-danger' : 'alert-warning') + ' py-1 px-2 small mb-2"><b>'
+					+ (hasErr ? '<i class="fa fa-times-circle"></i> Not saved: ' : '<i class="fa fa-exclamation-triangle"></i> Saved, but check: ')
+					+ '</b><ul class="mb-0 ps-3">';
+				pr.problems.slice().sort(function(a, b) { return (b.error ? 1 : 0) - (a.error ? 1 : 0) || a.lineNo - b.lineNo; }).forEach(function(p)
+				{
+					banners += '<li>' + (p.error ? '<span class="badge text-bg-danger">error</span> ' : '<span class="badge text-bg-warning">warning</span> ')
+						+ (p.lineNo ? '<a href="#" class="dbx-cu-plain-gotoline" data-line="' + p.lineNo + '">line ' + p.lineNo + '</a>: ' : '')
+						+ esc(p.message) + '</li>';
+				});
+				banners += '</ul></div>';
+			}
+			$el('dbx-cu-ws-banners').html(banners);
+		}
+
+		function renderPlainCompareOptions()
+		{
+			var d = state.plainData;
+			var opts = '<option value="saved">The saved file (on disk)</option>';
+			if (d.templateName)
+				opts += '<option value="template">Shipped template: ' + esc(d.templateName) + '</option>';
+			(d.backups || []).forEach(function(b)
+			{
+				var val = 'bak:' + (b.location || 'backup') + ':' + b.name;
+				opts += '<option value="' + esc(val) + '">Backup: ' + esc(b.name) + ' (' + esc(b.lastModified) + ')</option>';
+			});
+			var $sel = $el('dbx-cu-plain-cmp');
+			$sel.html(opts);
+			if ($sel.find('option[value="' + state.plainCompare.replace(/"/g, '') + '"]').length === 0)
+				state.plainCompare = 'saved';
+			$sel.val(state.plainCompare);
+			$el('dbx-cu-plain-usebak').toggle(state.plainCompare.indexOf('bak:') === 0 && !d.readOnly);
+		}
+
+		function renderPlainBody()
+		{
+			var d = state.plainData;
+			if (!d)
+				return;
+
+			$el('dbx-cu-ws-status').html('<code>' + esc(d.path) + '</code> &middot; ' + esc(d.lastModified));
+			$el('dbx-cu-plain-save').prop('disabled', !!d.readOnly);
+			$el('dbx-cu-plain-dirty').toggle(state.plainDirty);
+			renderPlainCompareOptions();
+			renderPlainBanners();
+
+			$el('dbx-cu-ws-body').html(
+				  '<ul class="nav nav-tabs nav-tabs-sm mb-2 dbx-cu-plain-tabs">'
+				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.plainTab === 'edit' ? 'active' : '') + '" href="#" data-tab="edit"><i class="fa fa-pencil"></i> Edit</a></li>'
+				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.plainTab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
+				+ '</ul>'
+				+ '<div class="dbx-cu-plain-pane-edit" style="' + (state.plainTab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-plain-ta"></textarea></div></div>'
+				+ '<div class="dbx-cu-plain-pane-diff" style="' + (state.plainTab === 'diff' ? '' : 'display:none;') + '"></div>'
+			);
+
+			var ta = $el('dbx-cu-plain-ta')[0];
+			ta.value = d.text || '';
+			loadCodeMirrorLibs().then(function()
+			{
+				if (state.mode !== 'plain' || !document.body.contains(ta))
+					return;
+				state.cmInstance = window.CodeMirror.fromTextArea(ta, {
+					mode:            d.kind === 'serverlist' ? 'dbx-serverlist' : 'dbx-script',
+					theme:           isDarkTheme() ? 'material-darker' : 'default',
+					lineNumbers:     true,
+					styleActiveLine: true,
+					indentUnit:      4,
+					lineWrapping:    false,
+					readOnly:        !!d.readOnly
+				});
+				state.cmInstance.on('change', function()
+				{
+					state.plainDirty = state.cmInstance.getValue() !== (state.plainData ? state.plainData.text : '');
+					$el('dbx-cu-plain-dirty').toggle(state.plainDirty);
+				});
+				if (state.plainTab === 'diff')
+					renderPlainDiff();
+			});
+			if (state.plainTab === 'diff')
+				renderPlainDiff();
+		}
+
+		function renderPlainDiff()
+		{
+			var d = state.plainData;
+			if (!d)
+				return;
+			var $pane = $el('dbx-cu-plain-pane-diff');
+			$pane.html(
+				  '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
+				+   '<span class="fw-semibold">Context:</span>'
+				+   '<div class="btn-group btn-group-sm" role="group">'
+				+     '<button type="button" class="btn ' + (state.diffContext === '3'   ? 'btn-secondary' : 'btn-outline-secondary') + ' dbx-cu-plainctx" data-ctx="3">3 lines</button>'
+				+     '<button type="button" class="btn ' + (state.diffContext === '10'  ? 'btn-secondary' : 'btn-outline-secondary') + ' dbx-cu-plainctx" data-ctx="10">10 lines</button>'
+				+     '<button type="button" class="btn ' + (state.diffContext === 'all' ? 'btn-secondary' : 'btn-outline-secondary') + ' dbx-cu-plainctx" data-ctx="all">Full file</button>'
+				+   '</div>'
+				+   '<div class="btn-group btn-group-sm ms-auto" role="group">'
+				+     '<button type="button" class="btn ' + (state.diffFormat === 'split'   ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-plainfmt" data-fmt="split">Side by side</button>'
+				+     '<button type="button" class="btn ' + (state.diffFormat === 'unified' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-plainfmt" data-fmt="unified">Unified</button>'
+				+   '</div>'
+				+ '</div>'
+				+ '<div class="small text-muted mb-1 dbx-cu-plain-diff-caption"></div>'
+				+ '<div class="dbx-confupd-diff dbx-cu-plain-diff-box"><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering visual diff...</div></div>');
+
+			withPlainCompareText(function(leftName, leftText)
+			{
+				$el('dbx-cu-plain-diff-caption').html('Left: <code>' + esc(leftName) + '</code> &middot; Right: the editor' + (state.plainDirty ? ' (with your unsaved changes)' : ''));
+				drawVisualDiff($el('dbx-cu-plain-diff-box')[0], leftName, d.name + ' (editor)', leftText, getPlainEditorText(), state.diffFormat, state.diffContext, null);
+			});
+		}
+
+		/** callback(name, text) of what the editor is compared with */
+		function withPlainCompareText(callback)
+		{
+			var d = state.plainData;
+			var cmp = state.plainCompare;
+			if (cmp === 'template')
+				return callback(d.templateName, d.templateText || '');
+			if (cmp.indexOf('bak:') !== 0)
+				return callback(d.name + ' (saved)', d.text || '');
+
+			var rest     = cmp.substring(4);
+			var location = rest.substring(0, rest.indexOf(':'));
+			var bakName  = rest.substring(rest.indexOf(':') + 1);
+			if (state.plainBakTexts[bakName] !== undefined)
+				return callback(bakName, state.plainBakTexts[bakName]);
+
+			$.ajax({
+				url:      API_URL,
+				data:     { op: 'plainBackup', file: state.plainFile, backup: bakName, location: location },
+				dataType: 'json',
+				cache:    false,
+				success: function(res)
+				{
+					state.plainBakTexts[bakName] = res.backupText || '';
+					callback(bakName, state.plainBakTexts[bakName]);
+				},
+				error: function(xhr)
+				{
+					var msg = (xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status);
+					$el('dbx-cu-plain-diff-box').html('<div class="p-3 text-danger small">' + esc(msg) + '</div>');
+				}
+			});
+		}
+
+		function savePlain()
+		{
+			var d = state.plainData;
+			if (!d || d.readOnly)
+				return;
+			if (!state.plainDirty && !confirm("No changes in '" + d.name + "'. Save it anyway?"))
+				return;
+
+			$el('dbx-cu-plain-save').prop('disabled', true);
+			$.ajax({
+				url:         API_URL + '?op=plainWrite',
+				method:      'POST',
+				contentType: 'application/json',
+				data:        JSON.stringify({ file: state.plainFile, content: getPlainEditorText(), expectedLastModifiedMs: d.lastModifiedMs }),
+				dataType:    'json',
+				success: function(res)
+				{
+					showTopMsg('<b>' + esc(res.message || 'Saved.') + '</b>', false);
+					state.plainProblems = (res.problems && res.problems.length > 0) ? res : null;
+					var savedId = state.plainFile;
+					loadList(true, function()
+					{
+						if (state.mode === 'plain' && state.plainFile === savedId)
+							loadPlain(false);
+					});
+					// The DBMS Servers card (dbxServerAdmin.js) shows SERVER_LIST: tell it
+					$(document).trigger('dbxConfFileSaved', [savedId]);
+				},
+				error: function(xhr)
+				{
+					$el('dbx-cu-plain-save').prop('disabled', false);
+					var r = xhr.responseJSON || {};
+					state.plainProblems = (r.problems && r.problems.length > 0) ? r : null;
+					renderPlainBanners();
+					showTopMsg('Save failed: ' + esc(r.message || ('HTTP ' + xhr.status)), true);
+				}
+			});
+		}
+
+		// Called by openFile() (from another card): wait for the list if it is not loaded yet
+		_openPlainFn = function(id, compare)
+		{
+			function doOpen()
+			{
+				if (!findPlainMeta(id))
+				{
+					showTopMsg('File not found: ' + esc(id), true);
+					return;
+				}
+				var $card = $('#dbx-conf-files');
+				if ($card.length > 0)
+				{
+					if (typeof window.dbxFoldCard === 'function')
+						window.dbxFoldCard($card, false);
+					else
+						$card.removeClass('dbx-folded');
+				}
+				openPlainWorkspace(id, compare);
+			}
+			if (state.plainFiles.length === 0)
+				loadList(true, doOpen);
+			else
+				doOpen();
+		};
+
+		// -----------------------------------------------------------------
 		// Event Delegation
 		// -----------------------------------------------------------------
+		$root.on('click', '.dbx-cu-plain-open', function()
+		{
+			openPlainWorkspace($(this).attr('data-file'), $(this).attr('data-compare') || null);
+		});
+		$root.on('change', '.dbx-cu-plain-sel', function()
+		{
+			var id = $(this).val();
+			if (!guardUnsavedManualEdits()) { $(this).val(state.plainFile); return; }
+			state.plainDirty = false;
+			openPlainWorkspace(id, null);
+		});
+		$root.on('change', '.dbx-cu-plain-cmp', function()
+		{
+			state.plainCompare = $(this).val() || 'saved';
+			$el('dbx-cu-plain-usebak').toggle(state.plainCompare.indexOf('bak:') === 0 && !(state.plainData && state.plainData.readOnly));
+			state.plainTab = 'diff';
+			$el('dbx-cu-plain-tabs').find('.nav-link').removeClass('active');
+			$el('dbx-cu-plain-tabs').find('[data-tab="diff"]').addClass('active');
+			$el('dbx-cu-plain-pane-edit').hide();
+			$el('dbx-cu-plain-pane-diff').show();
+			renderPlainDiff();
+		});
+		$root.on('click', '.dbx-cu-plain-tabs .nav-link', function(e)
+		{
+			e.preventDefault();
+			state.plainTab = $(this).attr('data-tab');
+			$el('dbx-cu-plain-tabs').find('.nav-link').removeClass('active');
+			$(this).addClass('active');
+			$el('dbx-cu-plain-pane-edit').toggle(state.plainTab === 'edit');
+			$el('dbx-cu-plain-pane-diff').toggle(state.plainTab === 'diff');
+			if (state.plainTab === 'diff')
+				renderPlainDiff();
+			else if (state.cmInstance)
+				state.cmInstance.refresh();
+		});
+		$root.on('click', '.dbx-cu-plainctx', function()
+		{
+			state.diffContext = $(this).attr('data-ctx');
+			setSavedPref(STORAGE_DIFF_CONTEXT, state.diffContext);
+			renderPlainDiff();
+		});
+		$root.on('click', '.dbx-cu-plainfmt', function()
+		{
+			state.diffFormat = $(this).attr('data-fmt');
+			setSavedPref(STORAGE_DIFF_FORMAT, state.diffFormat);
+			renderPlainDiff();
+		});
+		$root.on('click', '.dbx-cu-plain-usebak', function()
+		{
+			withPlainCompareText(function(name, text)
+			{
+				if (!state.cmInstance)
+					return;
+				if (state.plainDirty && !confirm('Replace your unsaved changes with the text of ' + name + '?'))
+					return;
+				state.cmInstance.setValue(text);
+				showTopMsg('The text of <code>' + esc(name) + '</code> is in the editor: press <b>Save</b> to restore it.', false);
+			});
+		});
+		$root.on('click', '.dbx-cu-plain-reload', function()
+		{
+			if (!guardUnsavedManualEdits()) return;
+			state.plainProblems = null;
+			loadPlain(false);
+		});
+		$root.on('click', '.dbx-cu-plain-save', function() { savePlain(); });
+		$root.on('click', '.dbx-cu-plain-gotoline', function(e)
+		{
+			e.preventDefault();
+			var line = parseInt($(this).attr('data-line'), 10) - 1;
+			if (!state.cmInstance || isNaN(line)) return;
+			$el('dbx-cu-plain-tabs').find('[data-tab="edit"]').trigger('click');
+			state.cmInstance.focus();
+			state.cmInstance.setCursor({ line: line, ch: 0 });
+			state.cmInstance.scrollIntoView({ line: line, ch: 0 }, 120);
+		});
+
 		$root.on('click', '.dbx-cu-refresh', function() { loadList(true); });
 		$root.on('click', '.dbx-cu-new', function() { openCreateWorkspace(''); });
 		$root.on('click', '.dbx-cu-upgrade-all', function() { executeUpgradeAll(); });
@@ -1438,8 +1982,10 @@ var dbxConfUpdateAdmin = (function()
 		$root.on('click', '.dbx-cu-ws-close', function()
 		{
 			if (!guardUnsavedManualEdits()) return;
-			state.wsOpen = false;
+			state.wsOpen     = false;
+			state.plainDirty = false;
 			renderFileTable();
+			renderPlainTable();
 			renderWorkspaceShell();
 		});
 
@@ -1651,10 +2197,30 @@ var dbxConfUpdateAdmin = (function()
 				}
 				openUpgradeWorkspace(deepConf);
 			}
+			if (_pendingOpen)
+			{
+				var po = _pendingOpen;
+				_pendingOpen = null;
+				_openPlainFn(po.id, po.compare);
+			}
 		});
 	}
 
+	/**
+	 * Open conf/SERVER_LIST or a bin/start_*.sh|bat in the editor of the "Config Files" card
+	 * (used by the "DBMS Servers" card, dbxServerAdmin.js). compare: null | 'saved' | 'template'.
+	 * After a save the event 'dbxConfFileSaved' (id) is triggered on document.
+	 */
+	function openFile(id, compare)
+	{
+		if (_openPlainFn)
+			_openPlainFn(id, compare || null);
+		else
+			_pendingOpen = { id: id, compare: compare || null };
+	}
+
 	return {
-		init: init
+		init:     init,
+		openFile: openFile
 	};
 })();
