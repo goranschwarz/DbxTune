@@ -31,6 +31,7 @@
 
   <!-- JS: DbxCentral -->
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxSideToc.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
 
@@ -44,6 +45,7 @@
 
   <!-- CSS: DbxCentral -->
   <link rel="stylesheet" href="/scripts/dbxtune/css/dbxcentral.css">
+  <link rel="stylesheet" href="/scripts/dbxtune/css/dbxSideToc.css">
   <!-- CSS: DbxCentral navbar (Tools menu / submenu) -->
   <link rel="stylesheet" href="/scripts/dbxtune/css/dbxNavbar.css">
 
@@ -209,6 +211,19 @@
 
   <!-- Basic info + "QUICK ACCESS" buttons to server graphs... -->
   <main role="main" class="container-fluid">
+  <!-- Side menu on the left (wide screens), it can be hidden and resized (dbxSideToc.js/css), the links are created from the "cards" (see: "Table Of Contents" in the script) -->
+  <div class="dbx-side-layout pt-3">
+    <button type="button" class="dbx-side-open" title="Show the section menu">&#9776;</button>
+    <nav class="dbx-side nav flex-column" id="dbx-admin-side" aria-label="Page sections">
+      <div class="dbx-side-head"><h6>Sections</h6><button type="button" class="dbx-side-hide" title="Hide the section menu">&laquo;</button></div>
+      <div id="dbx-admin-side-links" class="nav flex-column"></div>
+      <h6>Page</h6>
+      <a class="nav-link" href="#" onclick='$(".jumbotron > .card").not("#dbx-toc").each(function() { dbxFoldCard($(this), false); }); return false;'><span><i class="fa fa-angles-down fa-fw"></i> Expand all sections</span></a>
+      <a class="nav-link" href="#" onclick='$(".jumbotron > .card").not("#dbx-toc").each(function() { dbxFoldCard($(this), true);  }); return false;'><span><i class="fa fa-angles-up fa-fw"></i> Collapse all sections</span></a>
+    </nav>
+    <div class="dbx-side-grip" title="Drag to change the width (double click: default width)"></div>
+    <script>dbxSideToc.init(document.currentScript.parentNode, 'dbxAdmin');</script>
+    <div class="dbx-side-main">
     <div class="jumbotron px-4 py-5 mb-4 bg-body-secondary rounded-2">
       <h1>DbxTune - Administration</h1>
 <!--
@@ -219,7 +234,8 @@
       <!-- Table Of Contents: the links are created from the "cards" below (see: "Table Of Contents" in the script) -->
       <!--                    a card's short name in the list is it's attribute: data-toc='short name', the long name is the card header -->
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-toc' class='card border-dark mb-3'>
+      <!-- Only on small screens: wide screens have the side menu on the left -->
+      <div id='dbx-toc' class='card border-dark mb-3 d-lg-none'>
         <h5 class='card-header'>
           Table Of Contents
           <!-- fold/unfold all the sections below (a click on a section header folds/unfolds that section) -->
@@ -533,7 +549,9 @@
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
 
-    </div>
+    </div>  <!-- end: jumbotron -->
+    </div>  <!-- end: dbx-side-main -->
+  </div>  <!-- end: dbx-side-layout -->
   </main>
 
   <!-- Error message: browser support -->
@@ -880,6 +898,9 @@
     $('#dbx-toc-list').append( $('<li>').append( $('<div>').addClass('d-flex')
         .append(link)
         .append( $('<span>').addClass('text-muted').text(header) ) ) );
+
+    // ... and the same short name in the side menu (the card header as tooltip)
+    $('#dbx-admin-side-links').append( $('<a>').addClass('nav-link').attr('href', '#' + this.id).attr('title', header).text( $(this).attr('data-toc') || header ) );
   });
 
   // Foldable sections: a click on a card header folds/unfolds the card (a folded card only shows it's header, see the CSS: .dbx-folded)
@@ -899,8 +920,8 @@
     try { card.toggleClass('dbx-folded', localStorage.getItem('dbx-admin-folded-' + card.attr('id')) === '1'); } catch(e) {}
   });
 
-  // A link in the Table Of Contents unfolds the card it goes to
-  $('#dbx-toc-list').on('click', 'a', function() { dbxFoldCard( $(this.getAttribute('href')), false ); });
+  // A link in the Table Of Contents (or the side menu) unfolds the card it goes to
+  $('#dbx-toc-list, #dbx-admin-side-links').on('click', 'a', function() { dbxFoldCard( $(this.getAttribute('href')), false ); });
 
   // ... and so does a #card-id in the URL: when the page is opened, and when only the #card-id is changed
   function dbxUnfoldCardInUrl()

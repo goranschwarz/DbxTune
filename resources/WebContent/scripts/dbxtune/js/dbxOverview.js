@@ -1,6 +1,6 @@
 /*
  * DbxCentral - Server Overview page (/overview, OverviewServlet)
- *  - sticky section menu: counts copied from each section header, highlights the section in view
+ *  - sticky section menu: counts copied from each section header (hide/resize + highlight of the section in view: dbxSideToc.js)
  *  - a section header folds the section; "Expand/Collapse all sections" in the menu
  *  - per section toolbar: Expand all / Collapse all server blocks + filter on server name
  *  - deep links (#dsr-srv-X, #offline-srv-X, any id inside a folded block/section) open what they point at
@@ -150,7 +150,7 @@
 		hdr.hidden      = false;
 	});
 
-	// ---- section menu: counts + scroll spy
+	// ---- section menu: counts (the scroll spy is in dbxSideToc.js)
 	var links = Array.prototype.slice.call(document.querySelectorAll('#dbx-ov-side a.nav-link[href^="#"]')).filter(function (a) { return a.getAttribute('href').length > 1; });
 	links.forEach(function (a)
 	{
@@ -167,19 +167,6 @@
 		}
 		a.addEventListener('click', function () { if (sec) { sec.classList.remove('folded'); saveState(); } });
 	});
-	function spy()
-	{
-		var cur = null;
-		var limit = window.innerHeight * 0.3;
-		links.forEach(function (a)
-		{
-			var s = document.querySelector(a.getAttribute('href'));
-			if (s && s.getBoundingClientRect().top < limit)
-				cur = a;
-		});
-		links.forEach(function (a) { a.classList.toggle('active', a === (cur || links[0])); });
-	}
-	window.addEventListener('scroll', spy, { passive: true });
 
 	// ---- "Page loaded N seconds ago"
 	var t0 = Date.now();
@@ -197,5 +184,4 @@
 	restoreState();
 	blocks.forEach(function (d) { d.addEventListener('toggle', saveState); });
 	openHash(true);
-	spy();
 })();

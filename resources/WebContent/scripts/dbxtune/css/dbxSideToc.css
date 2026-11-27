@@ -1,0 +1,44 @@
+/*
+ * DbxCentral - left side menu (table of contents) that can be hidden and resized (same as in the Daily Summary Report)
+ * Used by: /overview (OverviewServlet) and /admin/admin.html. Behaviour: dbxSideToc.js
+ *
+ *   <div class='dbx-side-layout'>
+ *     <button class='dbx-side-open'>          shown on the left edge when the menu is hidden
+ *     <nav class='dbx-side'>                  the menu (sticky, scrolls by itself), has a 'dbx-side-hide' button
+ *     <div class='dbx-side-grip'>             drag = width, double click = default width
+ *     <div class='dbx-side-main'>             the page content
+ *   </div>
+ *
+ * --dbx-navbar-h is the height of the sticky navbar (set by dbxSideToc.js)
+ */
+.dbx-side-layout { display: flex; align-items: flex-start; }
+.dbx-side-main   { flex: 1 1 auto; min-width: 0; }
+
+.dbx-side { position: sticky; top: calc(var(--dbx-navbar-h, 0px) + 1rem); flex: 0 0 var(--dbx-side-w, 240px);
+            max-height: calc(100vh - var(--dbx-navbar-h, 0px) - 2rem); overflow-y: auto; overflow-x: hidden; }
+.dbx-side .nav-link { padding: .25rem .6rem; border-radius: .3rem; color: var(--bs-body-color); font-size: .92rem; transition: none;
+                      display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.dbx-side .nav-link:hover  { background: var(--bs-tertiary-bg); }
+.dbx-side .nav-link.active { background: rgba(var(--bs-primary-rgb), .12); color: var(--bs-primary); font-weight: 600; }
+.dbx-side h6 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--bs-secondary-color); margin: .75rem .6rem .25rem; }
+.dbx-side .dbx-side-head { display: flex; justify-content: space-between; align-items: center; }
+.dbx-side .dbx-side-head h6 { margin-top: 0; }
+
+/* the hide button (in the menu) and the show button (left edge) */
+.dbx-side-hide, .dbx-side-open { border: 0; background: transparent; color: var(--bs-secondary-color); font-size: 14px; line-height: 1; padding: 2px 6px; border-radius: 4px; cursor: pointer; }
+.dbx-side-hide:hover, .dbx-side-open:hover { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
+.dbx-side-open { display: none; position: fixed; left: 0; top: calc(var(--dbx-navbar-h, 0px) + 1rem); z-index: 1000; padding: 8px 6px;
+                 background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-left: 0; border-radius: 0 6px 6px 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+/* the grip between the menu and the content */
+.dbx-side-grip { flex: 0 0 18px; align-self: stretch; cursor: col-resize; position: relative; }
+.dbx-side-grip::after { content: ''; position: absolute; top: 8px; bottom: 0; left: 8px; width: 2px; border-radius: 1px; background: transparent; }
+.dbx-side-grip:hover::after, .dbx-side-grip.dbx-dragging::after { background: var(--bs-border-color); }
+
+/* hidden: only the show button */
+.dbx-side-collapsed .dbx-side, .dbx-side-collapsed .dbx-side-grip { display: none; }
+@media (min-width: 992px) { .dbx-side-collapsed .dbx-side-open { display: block; } }
+
+/* small screens: no menu at all (the pages have a line/card with the links instead) */
+/* (.dbx-side-layout first: Bootstrap's '.nav { display: flex }' may be loaded after this file) */
+@media (max-width: 991.98px) { .dbx-side-layout .dbx-side, .dbx-side-layout .dbx-side-grip { display: none; } }

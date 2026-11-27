@@ -735,7 +735,9 @@ public class OverviewServlet extends HttpServlet
 		out.println("</style>");
 
 		out.println("<link href='/scripts/prism/prism-1.30.0.css' rel='stylesheet' />");
+		out.println("<link href='/scripts/dbxtune/css/dbxSideToc.css' rel='stylesheet' />");
 		out.println("<link href='/scripts/dbxtune/css/dbxOverview.css' rel='stylesheet' />");
+		out.println("<script src='/scripts/dbxtune/js/dbxSideToc.js'></script>");
 
 		out.println("</head>");
 
@@ -745,7 +747,7 @@ public class OverviewServlet extends HttpServlet
 		out.println(HtmlStatic.getOverviewNavbar());
 
 		out.println("<div class='container-fluid py-3'>");
-		out.println("<div class='row'>");
+		out.println("<div class='dbx-side-layout'>"); // the menu can be hidden and resized (dbxSideToc.js/css)
 
 		//----------------------------------------------------
 		// Section menu (left, sticky). The counts are set by dbxOverview.js (from each section)
@@ -770,9 +772,9 @@ public class OverviewServlet extends HttpServlet
 			? "<a class='nav-link' href='/overview'><span><i class='fa fa-rotate fa-fw'></i> Auto-refresh " + refresh + "s is <b>on</b></span><span class='small'>turn off</span></a>"
 			: "<a class='nav-link' href='/overview?refresh=60'><span><i class='fa fa-rotate fa-fw'></i> Auto-refresh every 60s</span></a>";
 
-		out.println("<nav class='col-lg-2 d-none d-lg-block'>");
-		out.println("<div class='dbx-ov-side nav flex-column' id='dbx-ov-side'>");
-		out.println("  <h6>Sections</h6>");
+		out.println("<button type='button' class='dbx-side-open' title='Show the section menu'>&#9776;</button>");
+		out.println("<nav class='dbx-side dbx-ov-side nav flex-column' id='dbx-ov-side' aria-label='Page sections'>");
+		out.println("  <div class='dbx-side-head'><h6>Sections</h6><button type='button' class='dbx-side-hide' title='Hide the section menu'>&laquo;</button></div>");
 		for (String[] ms : menuSections)
 			out.println("  <a class='nav-link' href='#" + ms[0] + "'>" + ms[1] + " <span class='badge' hidden></span></a>");
 		out.println("  <h6>Page</h6>");
@@ -781,10 +783,11 @@ public class OverviewServlet extends HttpServlet
 		out.println("  " + autoRefreshLink);
 		out.println("  <a class='nav-link' href='graph.html?subscribe=false&startTime=4h&sessionName=DbxCentral' target='_blank'><span><i class='fa fa-chart-line fa-fw'></i> DbxCentral OS metrics</span></a>");
 		out.println("  <a class='nav-link' href='graph.html?subscribe=false&startTime=4h&sessionName=DbxcLocalMetrics&graphList=all' target='_blank'><span><i class='fa fa-chart-line fa-fw'></i> DbxCentral OS metrics, all graphs</span></a>");
-		out.println("</div>");
 		out.println("</nav>");
+		out.println("<div class='dbx-side-grip' title='Drag to change the width (double click: default width)'></div>");
+		out.println("<script>dbxSideToc.init(document.currentScript.parentNode, 'dbxOverview');</script>"); // here: saved width/hidden state before it is drawn
 
-		out.println("<main class='col-lg-10'>");
+		out.println("<main class='dbx-side-main'>");
 
 		String ver = "Version: " + Version.getVersionStr() + ", Build: " + Version.getBuildStr();
 
@@ -2742,7 +2745,7 @@ public class OverviewServlet extends HttpServlet
 
 
 		out.println("</main>");
-		out.println("</div>"); // end: row
+		out.println("</div>"); // end: dbx-side-layout
 		out.println("</div>"); // end: container-fluid
 
 		// Write Daily Summary HTML & JavaScript
