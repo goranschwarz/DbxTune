@@ -41,6 +41,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.CounterController;
+import com.dbxtune.Version;
 import com.dbxtune.central.controllers.Helper;
 import com.dbxtune.mgt.NoGuiManagementServer;
 import com.dbxtune.sql.AdHocSqlExecutor;
@@ -119,28 +120,35 @@ extends HttpServlet
 		DbxConnection conn = null;
 		try
 		{
-			// Postgres and Db2: the database is part of the connection (there is no 'use dbname'), so it's set in the URL
-			DbxConnection mainConn = CounterController.getInstance().getMonConnection();
-			boolean dbInUrl = mainConn.isDatabaseProduct(DbUtils.DB_PROD_NAME_POSTGRES, DbUtils.DB_PROD_NAME_DB2_LUW);
+			// A copy of the Collector's connection properties (same as cloneMonConnection(), but we change a bit more)
+			DbxConnection  mainConn = CounterController.getInstance().getMonConnection();
+			ConnectionProp connProp = new ConnectionProp(mainConn.getConnPropOrDefault());
+			String         url      = connProp.getUrl();
 
+			// Application name, so the DBA can see these sessions (for example: PostgresTune-SqlQueryTool)
+			// DbxConnection.connect() only passes the app name for ASE and SQL Server, and the Collector's options carry its OWN name for
+			// Postgres (ApplicationName=PostgresTune), which the Postgres CMs use to hide the Collector's sessions: so set it here, only for this tool
+			String appName = Version.getAppName() + "-SqlQueryTool";
+			connProp.setAppName(appName); // ASE, SQL Server
+			if      (url.startsWith("jdbc:postgresql:" )) connProp.setUrlOption("ApplicationName"     , appName);
+			else if (url.startsWith("jdbc:mysql:"      )) connProp.setUrlOption("connectionAttributes", "program_name:" + appName);
+			else if (url.startsWith("jdbc:mariadb:"    )) connProp.setUrlOption("connectionAttributes", "program_name:" + appName);
+			else if (url.startsWith("jdbc:oracle:"     )) connProp.setUrlOption("v$session.program"   , appName);
+			else if (url.startsWith("jdbc:db2:"        )) connProp.setUrlOption("clientProgramName"   , appName);
+
+			// Postgres and Db2: the database is part of the connection (there is no 'use dbname'), so it's set in the URL
+			boolean dbInUrl = mainConn.isDatabaseProduct(DbUtils.DB_PROD_NAME_POSTGRES, DbUtils.DB_PROD_NAME_DB2_LUW);
 			if (dbInUrl && StringUtil.hasValue(dbname))
 			{
-				// Same as CounterSampleCatalogIteratorPostgres.getConnection(): a copy of the Collector's ConnectionProp, with another database in the URL
-				ConnectionProp connProp = new ConnectionProp(mainConn.getConnPropOrDefault());
-				connProp.setAppName("DbxTune-SqlQueryTool");
-
-				JdbcUrlParser p = JdbcUrlParser.parse(connProp.getUrl());
+				// Same as CounterSampleCatalogIteratorPostgres.getConnection(): another database in the URL
+				JdbcUrlParser p = JdbcUrlParser.parse(url);
 				String oldPath = StringUtil.nullToValue(p.getPath(), "");
 				int    colon   = oldPath.indexOf(':'); // Db2: jdbc:db2://host:port/DBNAME:prop=val; -- keep the properties
 				p.setPath("/" + dbname + (colon >= 0 ? oldPath.substring(colon) : ""));
 				connProp.setUrl(p.toUrl());
+			}
 
-				conn = DbxConnection.connect(null, connProp);
-			}
-			else
-			{
-				conn = CounterController.getInstance().cloneMonConnection("DbxTune-SqlQueryTool");
-			}
+			conn = DbxConnection.connect(null, connProp);
 
 			// Do NOT run SQL as an admin (sysadmin, superuser, DBA...), unless it's allowed for this Collector (test environments)
 			// Checked on every connection: the login's rights may have changed

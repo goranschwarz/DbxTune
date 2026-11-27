@@ -229,7 +229,9 @@
           <h6>Who you are in the DBMS</h6>
           <p>
             The SQL runs as the <b>Collector's login</b> (see <i>Login</i> in the status bar), with that login's permissions. Not as you!
-            Monitoring logins often have a lot of rights, so be careful. The DBMS sees the program/application name <code>DbxTune-SqlQueryTool</code>.
+            Monitoring logins often have a lot of rights, so be careful. The DBMS sees the program/application name <code>&lt;Collector&gt;-SqlQueryTool</code>, like <code>PostgresTune-SqlQueryTool</code> or <code>SqlServerTune-SqlQueryTool</code>
+            (Postgres: <code>pg_stat_activity.application_name</code>, SQL Server/ASE: <code>program_name</code>, Oracle: <code>v$session.program</code>, MySQL: the connection attribute <code>program_name</code>, Db2: the client program name).
+            So, unlike the Collector's own sessions, these are visible in the Collector's session/statement views.
           </p>
 
           <h6>Restrictions: admin logins and disabled servers</h6>
