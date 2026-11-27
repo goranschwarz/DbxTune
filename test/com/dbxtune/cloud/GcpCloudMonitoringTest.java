@@ -632,6 +632,8 @@ public class GcpCloudMonitoringTest
 		System.out.println("PASS: testGcpSkipMetricsWithoutData");
 		test.testGcpListCloudSqlMetrics();
 		System.out.println("PASS: testGcpListCloudSqlMetrics");
+		test.testGcpListCloudSqlTraces();
+		System.out.println("PASS: testGcpListCloudSqlTraces");
 		test.testGcpIamPostgresAuthHelpers();
 		System.out.println("PASS: testGcpIamPostgresAuthHelpers");
 		System.out.println("ALL CLOUD MONITORING TESTS PASSED!");
@@ -1205,5 +1207,101 @@ public class GcpCloudMonitoringTest
 		assertTrue(out.contains("database/cpu/usage_time"));
 		assertTrue(out.contains("LIVE: 42.5000"));
 		assertTrue(out.contains("database/disk/read_ops_count"));
+	}
+
+	/** Verify --listTraces inspects insightsConfig, per-query hashes, Cloud Trace v1 span trees, and HTTP 403 diagnostics */
+	public void testGcpListCloudSqlTraces() throws Exception
+	{
+		String sqlAdminJson = "{"
+			+ "\"databaseVersion\": \"POSTGRES_16\","
+			+ "\"settings\": {"
+			+ "  \"edition\": \"ENTERPRISE_PLUS\","
+			+ "  \"tier\": \"db-perf-optimized-N-4\","
+			+ "  \"insightsConfig\": {"
+			+ "    \"queryInsightsEnabled\": true,"
+			+ "    \"queryPlansPerMinute\": 20,"
+			+ "    \"queryStringLength\": 4096,"
+			+ "    \"recordApplicationTags\": true,"
+			+ "    \"recordClientAddress\": true"
+			+ "  }"
+			+ "}"
+			+ "}";
+
+		String perQueryJson = "{ \"timeSeries\": [ {"
+			+ "\"resource\": { \"type\": \"cloudsql_instance_database\", \"labels\": { \"database_id\": \"proj-1:pg-inst-1\", \"database\": \"appdb\" } },"
+			+ "\"metric\":   { \"labels\": { \"query_hash\": \"d096a9f08a7c1c00\", \"user\": \"appuser\", \"querystring\": \"SELECT * FROM orders WHERE customer_id = ?\" } },"
+			+ "\"points\":   [ { \"interval\": { \"startTime\": \"2026-11-26T09:00:00Z\", \"endTime\": \"2026-11-26T09:01:00Z\" }, \"value\": { \"int64Value\": \"12500\" } } ]"
+			+ "} ] }";
+
+		String tracesJson = "{ \"traces\": [ {"
+			+ "\"projectId\": \"proj-1\","
+			+ "\"traceId\": \"abcdef0123456789abcdef0123456789\","
+			+ "\"spans\": ["
+			+ "  {"
+			+ "    \"spanId\": \"1001\","
+			+ "    \"name\": \"SELECT orders\","
+			+ "    \"kind\": \"RPC_SERVER\","
+			+ "    \"startTime\": \"2026-11-26T09:00:10.000Z\","
+			+ "    \"endTime\":   \"2026-11-26T09:00:10.042500Z\","
+			+ "    \"labels\": { \"db.name\": \"appdb\", \"query_hash\": \"d096a9f08a7c1c00\", \"database_id\": \"proj-1:pg-inst-1\" }"
+			+ "  },"
+			+ "  {"
+			+ "    \"spanId\": \"1002\","
+			+ "    \"parentSpanId\": \"1001\","
+			+ "    \"name\": \"Index Scan on orders_cust_idx\","
+			+ "    \"startTime\": \"2026-11-26T09:00:10.001Z\","
+			+ "    \"endTime\":   \"2026-11-26T09:00:10.041000Z\","
+			+ "    \"labels\": { \"rows\": \"15\", \"shared_hit_blocks\": \"12\" }"
+			+ "  }"
+			+ "]"
+			+ "} ] }";
+
+		final int[] traceHttpStatus = { 200 };
+		final String[] traceHttpBody = { tracesJson };
+		java.util.List<String> requestedUrls = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+		GcpHttpClient mockHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			requestedUrls.add(url);
+			if (url.contains("sqladmin.googleapis.com"))
+				return new GcpHttpClient.Response(200, sqlAdminJson);
+			if (url.contains("monitoring.googleapis.com") && url.contains("perquery"))
+				return new GcpHttpClient.Response(200, perQueryJson);
+			if (url.contains("cloudtrace.googleapis.com"))
+				return new GcpHttpClient.Response(traceHttpStatus[0], traceHttpBody[0]);
+			return new GcpHttpClient.Response(200, "{}");
+		});
+		GcpCredentialsHelper stubCreds = new GcpCredentialsHelper("")
+		{
+			@Override public synchronized String getAccessToken() { return "fake-token"; }
+		};
+
+		CloudConfig cfg = new CloudConfig(CloudProvider.GCP, "proj-1", "europe-north1", "pg-inst-1", "");
+		GcpTraceClient client = new GcpTraceClient(cfg, stubCreds, mockHttp);
+
+		// 1. Happy path: 200 OK with view=COMPLETE, parent->child span tree, query_hash, and raw JSON dump
+		java.io.ByteArrayOutputStream baos1 = new java.io.ByteArrayOutputStream();
+		assertTrue(client.listCloudSqlTraces(5, "label:query_hash", new java.io.PrintStream(baos1)));
+		String out1 = baos1.toString();
+		assertTrue(requestedUrls.stream().anyMatch(u -> u.contains("cloudtrace.googleapis.com/v1/projects/proj-1/traces?view=COMPLETE") && u.contains("filter=label%3Aquery_hash")));
+		assertTrue(out1.contains("queryInsightsEnabled:   true"));
+		assertTrue(out1.contains("queryPlansPerMinute:    20"));
+		assertTrue(out1.contains("query_hash=d096a9f08a7c1c00"));
+		assertTrue(out1.contains("Trace #1: traceId=abcdef0123456789abcdef0123456789  spans=2"));
+		assertTrue(out1.contains("[spanId=1001, kind=RPC_SERVER, 42.50 ms] \"SELECT orders\""));
+		assertTrue(out1.contains("[spanId=1002, parent=1001, 40.00 ms] \"Index Scan on orders_cust_idx\""));
+		assertTrue(out1.contains("Raw JSON Sample (1 complete trace verbatim)"));
+
+		// 2. HTTP 403 SERVICE_DISABLED -> returns false and prints gcloud services enable hint
+		traceHttpStatus[0] = 403;
+		traceHttpBody[0]   = "{\"error\":{\"code\":403,\"message\":\"Cloud Trace API has not been used in project proj-1 before or it is disabled.\",\"details\":[{\"reason\":\"SERVICE_DISABLED\"}]}}";
+		java.io.ByteArrayOutputStream baos2 = new java.io.ByteArrayOutputStream();
+		assertFalse(client.listCloudSqlTraces(5, null, new java.io.PrintStream(baos2)));
+		assertTrue(baos2.toString().contains("gcloud services enable cloudtrace.googleapis.com --project=proj-1"));
+
+		// 3. HTTP 403 PERMISSION_DENIED -> returns false and prints roles/cloudtrace.user hint
+		traceHttpBody[0] = "{\"error\":{\"code\":403,\"status\":\"PERMISSION_DENIED\",\"message\":\"Permission 'cloudtrace.traces.list' denied\"}}";
+		java.io.ByteArrayOutputStream baos3 = new java.io.ByteArrayOutputStream();
+		assertFalse(client.listCloudSqlTraces(5, null, new java.io.PrintStream(baos3)));
+		assertTrue(baos3.toString().contains("roles/cloudtrace.user"));
 	}
 }

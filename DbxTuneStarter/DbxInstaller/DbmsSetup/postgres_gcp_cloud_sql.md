@@ -372,6 +372,14 @@ dbxtune.sh gcpconntest \
   -s my-db-project:pg-orders-01 \
   --listMetrics
 
+# 2c. Optional: inspect Cloud SQL Query Insights config, per-query hashes, and Cloud Trace spans:
+dbxtune.sh gcpconntest \
+  -S pg-orders-01.internal:5432 \
+  -U dbxtune-monitor@my-sa-project.iam \
+  -u gcp \
+  -s my-db-project:pg-orders-01 \
+  --listTraces
+
 # 3. Test on an On-Premises VM (passing the Service Account JSON key file via -k):
 dbxtune.sh gcpconntest \
   -S 10.20.30.40:5432 \
@@ -392,6 +400,9 @@ test.sql                 = select current_user, pg_has_role('pg_monitor', 'membe
 test.errorlog.emitMarker = true
 # Number of recent Postgres errorlog entries to fetch and print (default: 10):
 test.errorlog.records    = 10
+# Inspect Cloud SQL Query Insights settings, per-query hashes, and Cloud Trace v1 spans (default: false):
+#test.trace.listTraces   = true
+#test.trace.records      = 10
 ```
 
 ---

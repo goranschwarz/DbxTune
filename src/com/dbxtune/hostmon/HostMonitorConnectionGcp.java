@@ -32,6 +32,7 @@ import com.dbxtune.cloud.CloudMetricsSnapshot;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.cloud.GcpLoggingClient;
 import com.dbxtune.cloud.GcpMonitoringClient;
+import com.dbxtune.cloud.GcpTraceClient;
 import com.dbxtune.utils.StringUtil;
 
 /**
@@ -48,6 +49,7 @@ extends HostMonitorConnectionCloud
 	private final GcpCredentialsHelper _credentialsHelper;
 	private final GcpMonitoringClient  _monitoringClient;
 	private final GcpLoggingClient     _loggingClient;
+	private final GcpTraceClient       _traceClient;
 
 	public HostMonitorConnectionGcp(CloudConfig config)
 	{
@@ -74,6 +76,7 @@ extends HostMonitorConnectionCloud
 		_credentialsHelper = new GcpCredentialsHelper(_config.getCredentialsFile());
 		_monitoringClient  = new GcpMonitoringClient(_config, _credentialsHelper);
 		_loggingClient     = new GcpLoggingClient(_config, _credentialsHelper);
+		_traceClient       = new GcpTraceClient(_config, _credentialsHelper);
 	}
 
 	@Override
@@ -147,4 +150,5 @@ extends HostMonitorConnectionCloud
 
 	public GcpMonitoringClient getMonitoringClient() { return _monitoringClient; }
 	public GcpLoggingClient    getLoggingClient()    { return _loggingClient; }
+	public GcpTraceClient      getTraceClient()      { return _traceClient; }
 }
