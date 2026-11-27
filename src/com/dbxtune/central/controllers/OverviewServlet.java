@@ -764,8 +764,8 @@ public class OverviewServlet extends HttpServlet
 
 		out.println("<div class='dbx-ov-head mb-2'>");
 		out.println("  <h1>DbxTune Central - " + username + "@" + hostname + "</h1>");
-		out.println("  <span class='text-body-secondary small'>" + ver + "</span>");
 		out.println("  <span class='text-body-secondary small'>Page loaded <b id='last-update-ts'>0 seconds ago</b></span>");
+		out.println("  <span class='text-body-secondary small ms-auto'>" + ver + "</span>"); // right end of the line
 		out.println("</div>");
 
 		// Small screens have no section menu: a line with the links instead
