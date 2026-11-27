@@ -22,6 +22,7 @@ package com.dbxtune.mgt.controllers;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -88,7 +89,7 @@ extends HttpServlet
 			return;
 		}
 
-		JsonNode body = Helper.createObjectMapper().readTree(IOUtils.toString(req.getReader()));
+		JsonNode body = Helper.createObjectMapper().readTree(IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8));
 		String sql      = body.path("sql"     ).asText("");
 		int    maxRows  = body.path("maxRows" ).asInt(AdHocSqlExecutor.DEFAULT_MAX_ROWS);
 		int    timeout  = body.path("timeout" ).asInt(AdHocSqlExecutor.DEFAULT_QUERY_TIMEOUT);

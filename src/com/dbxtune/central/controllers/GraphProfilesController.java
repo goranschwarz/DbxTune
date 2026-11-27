@@ -22,7 +22,9 @@ package com.dbxtune.central.controllers;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.List;
 
@@ -140,7 +142,7 @@ extends HttpServlet
 		StringBuilder sb = new StringBuilder();
 		String line = null;
 		try {
-			BufferedReader reader = req.getReader();
+			BufferedReader reader = new BufferedReader(new InputStreamReader(req.getInputStream(), StandardCharsets.UTF_8));
 			while ((line = reader.readLine()) != null)
 				sb.append(line);
 		} catch (Exception e) { /*report an error*/ }

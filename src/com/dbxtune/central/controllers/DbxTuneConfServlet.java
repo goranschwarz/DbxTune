@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -373,7 +374,7 @@ public class DbxTuneConfServlet extends HttpServlet
 	{
 		List<String> lines = new ArrayList<>();
 		try ( FileInputStream in = new FileInputStream(f);
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 			String line;
 			while ((line = br.readLine()) != null)

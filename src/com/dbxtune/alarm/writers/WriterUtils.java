@@ -608,6 +608,7 @@ public class WriterUtils
 			context.put("reRaiseExtendedDescription" , StringUtil.toStr( pcsAlarmEntry.getReRaiseExtendedDescription() ,trMap ));
 			context.put("reRaiseData"                , StringUtil.toStr( pcsAlarmEntry.getReRaiseData()                ,trMap ));
 			context.put("cancelDescription"          , StringUtil.toStr( pcsAlarmEntry.getCancelDescription()          ,trMap ));
+			context.put("extendedDescriptionAtCancel", false);
 			context.put("cancelTimeStr"              , StringUtil.toStr( pcsAlarmEntry.getCancelTime()                 ,trMap ));
 			context.put("crAgeInMs"                  , StringUtil.toStr( pcsAlarmEntry.getCreationAgeInMs()            ,trMap ));
 			context.put("isActive"                   , StringUtil.toStr( pcsAlarmEntry.isActive()                      ,trMap ));

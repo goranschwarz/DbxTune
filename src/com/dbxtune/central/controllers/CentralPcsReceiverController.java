@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import javax.servlet.ServletException;
@@ -70,7 +71,7 @@ extends HttpServlet
 			InputStream inputStream = request.getInputStream();
 			if ( inputStream != null )
 			{
-				br = new BufferedReader(new InputStreamReader(inputStream));
+				br = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
 				char[] charBuffer = new char[128];
 				int bytesRead = -1;
 				while ((bytesRead = br.read(charBuffer)) > 0)

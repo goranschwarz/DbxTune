@@ -25,6 +25,7 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -96,7 +97,7 @@ extends AlarmWriterAbstract
 		// Check that we can write to the ACTIVE file
 		try
 		{
-			PrintStream writeToFile = new PrintStream( new FileOutputStream(_activeAlarms_writeToFileName) ); // LEAVE THIS TO OVERWRITE
+			PrintStream writeToFile = new PrintStream( new FileOutputStream(_activeAlarms_writeToFileName), false, StandardCharsets.UTF_8 ); // LEAVE THIS TO OVERWRITE
 			writeToFile.close();
 		}
 		catch (FileNotFoundException e) // If the directory isn't found
@@ -119,7 +120,7 @@ extends AlarmWriterAbstract
 			try
 			{
 				// TEST to write to file...
-				PrintStream writeToFile = new PrintStream( new FileOutputStream(_alarmLog_writeToFileName, true) ); // THIS SHOULD BE APPEND
+				PrintStream writeToFile = new PrintStream( new FileOutputStream(_alarmLog_writeToFileName, true), false, StandardCharsets.UTF_8 ); // THIS SHOULD BE APPEND
 				writeToFile.close();
 			}
 			catch (FileNotFoundException e) // If the directory isn't found
@@ -372,7 +373,7 @@ extends AlarmWriterAbstract
 		PrintStream writeToFile = null;
 		try
 		{
-			writeToFile = new PrintStream( new FileOutputStream(_alarmLog_writeToFileName, true) ); // APPEND MODE
+			writeToFile = new PrintStream( new FileOutputStream(_alarmLog_writeToFileName, true), false, StandardCharsets.UTF_8 ); // APPEND MODE
 		}
 		catch (FileNotFoundException e)
 		{
@@ -409,7 +410,7 @@ extends AlarmWriterAbstract
 		try
 		{
 			// TEST to write to file...
-			writeToFile = new PrintStream( new FileOutputStream(_activeAlarms_writeToFileName) ); // OVERWRITE MODE
+			writeToFile = new PrintStream( new FileOutputStream(_activeAlarms_writeToFileName), false, StandardCharsets.UTF_8 ); // OVERWRITE MODE
 		}
 		catch (FileNotFoundException e)
 		{

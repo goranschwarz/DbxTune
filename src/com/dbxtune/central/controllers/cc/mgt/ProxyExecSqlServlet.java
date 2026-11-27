@@ -184,7 +184,7 @@ extends ProxyHelper
 
 		// Add who is asking (for the Collector's log)
 		ObjectMapper om = Helper.createObjectMapper();
-		ObjectNode body = (ObjectNode) om.readTree(IOUtils.toString(req.getReader()));
+		ObjectNode body = (ObjectNode) om.readTree(IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8));
 		body.put("dbxcUser", req.getRemoteUser());
 		int timeout = body.path("timeout").asInt(AdHocSqlExecutor.DEFAULT_QUERY_TIMEOUT);
 

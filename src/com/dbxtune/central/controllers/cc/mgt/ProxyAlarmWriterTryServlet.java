@@ -64,7 +64,7 @@ extends ProxyHelper
 
 	private void handleRequest(HttpServletRequest req, HttpServletResponse resp) throws IOException
 	{
-		String requestBody = IOUtils.toString(req.getReader());
+		String requestBody = IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8);
 		ObjectNode body;
 		try { body = (ObjectNode) new ObjectMapper().readTree(requestBody); }
 		catch (Exception ex) { sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "bad-request", "The body must be a JSON object."); return; }

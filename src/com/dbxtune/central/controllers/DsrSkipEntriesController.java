@@ -128,7 +128,7 @@ extends HttpServlet
 		try
 		{
 			ObjectMapper mapper = new ObjectMapper();
-			DsrSkipEntry entry = mapper.readValue(request.getReader(), DsrSkipEntry.class);
+			DsrSkipEntry entry = mapper.readValue(request.getInputStream(), DsrSkipEntry.class);
 			
 			if (entry.validateMandatoryFields() != null)
 			{

@@ -109,7 +109,7 @@ extends HttpServlet
 			return;
 		}
 
-		String requestBody = IOUtils.toString(req.getReader());
+		String requestBody = IOUtils.toString(req.getInputStream(), java.nio.charset.StandardCharsets.UTF_8);
 		String requestedBy = "user '" + req.getRemoteUser() + "' from host '" + req.getRemoteHost() + "'";
 
 		_logger.info("Log level change requested by " + requestedBy + ", for servers '" + srvNames + "'. requestBody=|" + requestBody + "|");
