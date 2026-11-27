@@ -32,6 +32,7 @@
   <!-- JS: DbxCentral -->
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
 
   <!--
     =======================================================================
@@ -490,6 +491,18 @@
             <br>
             <div id='dsr-skip-table'>
             </div>
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- Config Files - Check / Visual Diff / Upgrade / Create -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-conf-files' class='card border-dark mb-3' data-toc='Config Files'>
+        <h5 class='card-header'>Config Files - Check, Visual Diff, Upgrade &amp; Create (<code>~/.dbxtune/dbxc/conf</code>)</h5>
+        <div class='card-body'>
+
+          <div id="dbx-conf-update-root"></div>  <!-- dbxConfUpdateAdmin.js -->
 
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
@@ -2615,6 +2628,11 @@
 	// LLM Optimization Advice - Saved Requests: everyone's (dbxLlmAdviceLog.js, the same list as the LLM/AI Advice page)
 	//-----------------------------------------------------------
 	dbxLlmAdviceLog.init('dbx-llm-log-list', { admin: true });
+
+	//-----------------------------------------------------------
+	// Config Files - Check / Visual Diff / Upgrade / Create (/admin/conf-update, see ConfUpdateAdminServlet.java)
+	//-----------------------------------------------------------
+	dbxConfUpdateAdmin.init('dbx-conf-update-root');
 
 	//-----------------------------------------------------------
 	// Log Levels (Log4j) - DbxCentral and Collectors (/admin/log-level, see LogLevelAdminServlet.java)

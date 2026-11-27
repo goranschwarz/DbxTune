@@ -1,0 +1,352 @@
+/*******************************************************************************
+ * Copyright (C) 2010-2027 Goran Schwarz
+ *
+ * This file is part of DbxTune
+ * DbxTune is a family of sub-products *Tune, hence the Dbx
+ * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune,
+ *          SqlServerTune, PostgresTune, MySqlTune, MariaDbTune, Db2Tune, ...
+ *
+ * DbxTune is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * DbxTune is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
+ ******************************************************************************/
+package com.dbxtune.central.controllers;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import javax.servlet.ReadListener;
+import javax.servlet.ServletInputStream;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+
+import com.dbxtune.central.pcs.DbxCentralRealm;
+import com.dbxtune.utils.Configuration;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * End-to-end servlet tests for {@link ConfUpdateAdminServlet}.
+ * Can be executed directly via {@code java com.dbxtune.central.controllers.ConfUpdateAdminServletTest}.
+ */
+public class ConfUpdateAdminServletTest
+{
+	private static final ObjectMapper OM = new ObjectMapper();
+
+	private static void assertEquals(Object expected, Object actual)
+	{
+		if (!Objects.equals(expected, actual))
+			throw new AssertionError("Expected <" + expected + "> but was <" + actual + ">");
+	}
+
+	private static void assertTrue(boolean cond, String msg)
+	{
+		if (!cond)
+			throw new AssertionError("Assertion failed: " + msg);
+	}
+
+	private static void assertFalse(boolean cond, String msg)
+	{
+		if (cond)
+			throw new AssertionError("Assertion failed (expected false): " + msg);
+	}
+
+	private static class MockExchange
+	{
+		int      status = 200;
+		String   body   = "";
+		JsonNode json   = null;
+	}
+
+	private static MockExchange callServlet(
+			ConfUpdateAdminServlet servlet,
+			String method,
+			boolean isAdmin,
+			Map<String, String> params,
+			String jsonBody)
+	throws Exception
+	{
+		final Map<String, String> qp = params != null ? params : new LinkedHashMap<>();
+		final byte[] bodyBytes = (jsonBody != null ? jsonBody : "").getBytes(StandardCharsets.UTF_8);
+
+		HttpServletRequest req = (HttpServletRequest) Proxy.newProxyInstance(
+				ConfUpdateAdminServletTest.class.getClassLoader(),
+				new Class<?>[] { HttpServletRequest.class },
+				(proxy, m, args) -> {
+					String name = m.getName();
+					if ("getParameter".equals(name))
+						return qp.get((String) args[0]);
+					if ("getParameterMap".equals(name))
+					{
+						Map<String, String[]> pm = new LinkedHashMap<>();
+						for (Map.Entry<String, String> e : qp.entrySet())
+							pm.put(e.getKey(), new String[] { e.getValue() });
+						return pm;
+					}
+					if ("isUserInRole".equals(name))
+						return isAdmin && DbxCentralRealm.ROLE_ADMIN.equals(args[0]);
+					if ("getRemoteUser".equals(name))
+						return isAdmin ? "admin" : "viewer";
+					if ("getRemoteAddr".equals(name) || "getRemoteHost".equals(name))
+						return "127.0.0.1";
+					if ("getInputStream".equals(name))
+					{
+						final ByteArrayInputStream bais = new ByteArrayInputStream(bodyBytes);
+						return new ServletInputStream()
+						{
+							@Override public int read() throws IOException { return bais.read(); }
+							@Override public boolean isFinished() { return bais.available() == 0; }
+							@Override public boolean isReady() { return true; }
+							@Override public void setReadListener(ReadListener l) {}
+						};
+					}
+					return null;
+				});
+
+		final int[] statusHolder = { 200 };
+		final StringWriter sw    = new StringWriter();
+		final PrintWriter  pw    = new PrintWriter(sw);
+
+		HttpServletResponse resp = (HttpServletResponse) Proxy.newProxyInstance(
+				ConfUpdateAdminServletTest.class.getClassLoader(),
+				new Class<?>[] { HttpServletResponse.class },
+				(proxy, m, args) -> {
+					String name = m.getName();
+					if ("setStatus".equals(name))
+					{
+						statusHolder[0] = (Integer) args[0];
+						return null;
+					}
+					if ("sendError".equals(name))
+					{
+						statusHolder[0] = (Integer) args[0];
+						return null;
+					}
+					if ("getWriter".equals(name))
+						return pw;
+					if ("setContentType".equals(name) || "setCharacterEncoding".equals(name))
+						return null;
+					return null;
+				});
+
+		if ("GET".equalsIgnoreCase(method))
+			servlet.doGet(req, resp);
+		else
+			servlet.doPost(req, resp);
+
+		pw.flush();
+		MockExchange ex = new MockExchange();
+		ex.status = statusHolder[0];
+		ex.body   = sw.toString();
+		if (!ex.body.isEmpty())
+			ex.json = OM.readTree(ex.body);
+		return ex;
+	}
+
+	public void testAdminRoleEnforcement() throws Exception
+	{
+		Path tmpConf = Files.createTempDirectory("confupd_auth_test");
+		try
+		{
+			File tplDir = new File("resources/dbxcentral/scripts/conf").getAbsoluteFile();
+			ConfUpdateAdminServlet servlet = new ConfUpdateAdminServlet(tmpConf.toFile(), tplDir);
+
+			Map<String, String> p = new LinkedHashMap<>();
+			p.put("op", "list");
+			MockExchange getDenied = callServlet(servlet, "GET", false, p, null);
+			assertEquals(403, getDenied.status);
+
+			MockExchange postDenied = callServlet(servlet, "POST", false, p, "{}");
+			assertEquals(403, postDenied.status);
+		}
+		finally
+		{
+			deleteRecursively(tmpConf);
+		}
+	}
+
+	public void testListPreviewSecretMaskingAndApply() throws Exception
+	{
+		ConfUpdateAdminServlet.clearCache();
+		Configuration sysConf = new Configuration();
+		Configuration.setInstance(Configuration.SYSTEM_CONF, sysConf);
+		Configuration.setSearchOrder(Configuration.SYSTEM_CONF);
+
+		File tplDir = new File("resources/dbxcentral/scripts/conf").getAbsoluteFile();
+		Path tmpConf = Files.createTempDirectory("confupd_servlet_test");
+		try
+		{
+			// 1. Outdated DBX_CENTRAL.conf with a real secret API key
+			String centralTpl = new String(Files.readAllBytes(new File(tplDir, "DBX_CENTRAL.conf").toPath()), StandardCharsets.UTF_8);
+			int mcpIdx = centralTpl.indexOf("## BEGIN: MCP - Model Context Protocol Server");
+			int mcpBanner = centralTpl.lastIndexOf("##===", mcpIdx);
+			String realSecretKey = "sk-ant-api03-very-secret-key-9876";
+			String oldCentral = centralTpl.substring(0, mcpBanner)
+					.replace("#DbxCentral.llm.enabled=false", "DbxCentral.llm.enabled=true")
+					.replace("#DbxCentral.llm.claude.apiKey=<Anthropic API key>", "DbxCentral.llm.claude.apiKey=" + realSecretKey);
+			Files.write(tmpConf.resolve("DBX_CENTRAL.conf"), oldCentral.getBytes(StandardCharsets.UTF_8));
+
+			// 2. Up-to-date ase.GENERIC.conf with custom sampleTime and mail.to
+			String aseTpl = new String(Files.readAllBytes(new File(tplDir, "ase.GENERIC.conf").toPath()), StandardCharsets.UTF_8);
+			String customAse = aseTpl
+					.replace("offline.sampleTime = 30", "offline.sampleTime = 45")
+					.replace("mail.to                        = fixme@fixme.com", "mail.to                        = dba@acme-real-bank.org");
+			Files.write(tmpConf.resolve("ase.GENERIC.conf"), customAse.getBytes(StandardCharsets.UTF_8));
+
+			// 3. Unmatched custom file
+			Files.write(tmpConf.resolve("unrelated.conf"), "hello.world = 1\n".getBytes(StandardCharsets.UTF_8));
+
+			ConfUpdateAdminServlet servlet = new ConfUpdateAdminServlet(tmpConf.toFile(), tplDir);
+
+			// --- Test op=list ---
+			Map<String, String> listParams = new LinkedHashMap<>();
+			listParams.put("op", "list");
+			MockExchange listEx = callServlet(servlet, "GET", true, listParams, null);
+			assertEquals(200, listEx.status);
+			assertEquals(3, listEx.json.get("files").size());
+			assertTrue(listEx.json.get("templates").size() >= 36, "Should list all 36 shipped templates");
+
+			JsonNode centralSummary = listEx.json.get("files").get(0);
+			assertEquals("DBX_CENTRAL.conf", centralSummary.get("name").asText());
+			assertEquals("NEEDS_UPDATE", centralSummary.get("status").asText());
+
+			// --- Test op=preview with showSecretsToAdmin = true (default) ---
+			sysConf.setProperty(DbxTuneConfServlet.PROPKEY_showSecretsToAdmin, "true");
+			MockExchange prevUnmasked = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"preview\",\"current\":\"DBX_CENTRAL.conf\"}");
+			assertEquals(200, prevUnmasked.status);
+			assertFalse(prevUnmasked.json.get("secretsMasked").asBoolean(), "Secrets should not be masked when showSecretsToAdmin=true");
+			assertTrue(prevUnmasked.json.get("allowInlineEdit").asBoolean(), "Inline edit should be allowed when showSecretsToAdmin=true");
+			assertTrue(prevUnmasked.json.get("mergedText").asText().contains(realSecretKey), "Admin should see real secret when showSecretsToAdmin=true");
+
+			// --- Test op=preview with showSecretsToAdmin = false ---
+			sysConf.setProperty(DbxTuneConfServlet.PROPKEY_showSecretsToAdmin, "false");
+			MockExchange prevMasked = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"preview\",\"current\":\"DBX_CENTRAL.conf\"}");
+			assertEquals(200, prevMasked.status);
+			assertTrue(prevMasked.json.get("secretsMasked").asBoolean(), "Secrets must be masked when showSecretsToAdmin=false");
+			assertFalse(prevMasked.json.get("allowInlineEdit").asBoolean(), "Inline edit must be disabled when secrets are masked");
+			assertFalse(prevMasked.json.get("mergedText").asText().contains("very-secret-key"), "Real secret body must NOT appear in masked preview");
+			assertTrue(prevMasked.json.get("mergedText").asText().contains("********9876"), "Long API key should be masked keeping last 4 chars");
+
+			// Attempting to save manual editedContent while showSecretsToAdmin=false MUST be rejected!
+			MockExchange editBlocked = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"apply\",\"mode\":\"upgrade\",\"current\":\"DBX_CENTRAL.conf\",\"editedContent\":\"DbxCentral.llm.claude.apiKey=********9876\\n\"}");
+			assertEquals(400, editBlocked.status);
+
+			// Normal server-side template merge upgrade MUST still succeed even when showSecretsToAdmin=false,
+			// and MUST preserve the real unmasked secret on disk!
+			MockExchange applyMaskedOk = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"apply\",\"mode\":\"upgrade\",\"current\":\"DBX_CENTRAL.conf\",\"backup\":true}");
+			assertEquals(200, applyMaskedOk.status);
+			String diskCentral = new String(Files.readAllBytes(tmpConf.resolve("DBX_CENTRAL.conf")), StandardCharsets.UTF_8);
+			assertTrue(diskCentral.contains(realSecretKey), "Real secret key MUST be preserved unmasked on disk!");
+			assertTrue(diskCentral.contains("DbxTuneCentral.mcp.enabled = false"), "New MCP section must be present on disk!");
+
+			// Restore showSecretsToAdmin = true
+			sysConf.setProperty(DbxTuneConfServlet.PROPKEY_showSecretsToAdmin, "true");
+
+			// --- Test op=apply (mode=create, tier switch LARGE -> SMALL) ---
+			MockExchange createEx = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"apply\",\"mode\":\"create\",\"current\":\"ase.GENERIC.conf\",\"template\":\"ase.GENERIC.SMALL.conf\",\"output\":\"ase.DEV_SMALL.conf\"}");
+			assertEquals(200, createEx.status);
+			String createdSmall = new String(Files.readAllBytes(tmpConf.resolve("ase.DEV_SMALL.conf")), StandardCharsets.UTF_8);
+			assertTrue(createdSmall.contains("CounterSet.template.default = SMALL"), "New file must have SMALL tier");
+			assertTrue(createdSmall.contains("CmProcessActivity.persistCounters = false"), "New file must have SMALL persistCounters");
+			assertTrue(createdSmall.contains("offline.sampleTime = 45"), "New file must inherit offline.sampleTime = 45");
+			assertTrue(createdSmall.contains("dba@acme-real-bank.org"), "New file must inherit mail.to");
+
+			// Overwrite protection without force=true -> HTTP 409 Conflict
+			MockExchange dupCreate = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"apply\",\"mode\":\"create\",\"current\":\"ase.GENERIC.conf\",\"template\":\"ase.GENERIC.SMALL.conf\",\"output\":\"ase.DEV_SMALL.conf\",\"force\":false}");
+			assertEquals(409, dupCreate.status);
+
+			// --- Test manual editedContent save when showSecretsToAdmin=true ---
+			String customEdit = createdSmall.replace("offline.sampleTime = 45", "offline.sampleTime = 90");
+			String editPayload = OM.writeValueAsString(Map.of(
+					"op", "apply",
+					"mode", "upgrade",
+					"current", "ase.DEV_SMALL.conf",
+					"template", "ase.GENERIC.SMALL.conf",
+					"backup", true,
+					"force", true,
+					"editedContent", customEdit));
+			MockExchange manualSave = callServlet(servlet, "POST", true, null, editPayload);
+			assertEquals(200, manualSave.status);
+			String afterManual = new String(Files.readAllBytes(tmpConf.resolve("ase.DEV_SMALL.conf")), StandardCharsets.UTF_8);
+			assertTrue(afterManual.contains("offline.sampleTime = 90"), "Manual CodeMirror edits must be written to disk");
+
+			// --- Test backupContent & restoreBackup ---
+			String bakName = manualSave.json.get("backupFile").asText();
+			Map<String, String> bakParams = new LinkedHashMap<>();
+			bakParams.put("op",       "backupContent");
+			bakParams.put("file",     "ase.DEV_SMALL.conf");
+			bakParams.put("backup",   bakName);
+			bakParams.put("location", "backup");
+			MockExchange bakDiff = callServlet(servlet, "GET", true, bakParams, null);
+			assertEquals(200, bakDiff.status);
+			assertTrue(bakDiff.json.get("backupText").asText().contains("offline.sampleTime = 45"), "Backup should hold pre-edit sampleTime=45");
+			assertTrue(bakDiff.json.get("currentText").asText().contains("offline.sampleTime = 90"), "Current should hold edited sampleTime=90");
+
+			MockExchange restoreEx = callServlet(servlet, "POST", true, null,
+					OM.writeValueAsString(Map.of("op", "restoreBackup", "file", "ase.DEV_SMALL.conf", "backup", bakName, "location", "backup")));
+			assertEquals(200, restoreEx.status);
+			String restoredDisk = new String(Files.readAllBytes(tmpConf.resolve("ase.DEV_SMALL.conf")), StandardCharsets.UTF_8);
+			assertTrue(restoredDisk.contains("offline.sampleTime = 45"), "Restored file must revert to sampleTime=45");
+
+			// --- Test path traversal rejection ---
+			MockExchange trav1 = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"preview\",\"current\":\"../build.xml\"}");
+			assertEquals(400, trav1.status);
+
+			MockExchange trav2 = callServlet(servlet, "POST", true, null,
+					"{\"op\":\"apply\",\"mode\":\"create\",\"template\":\"ase.GENERIC.conf\",\"output\":\"../evil.conf\"}");
+			assertEquals(400, trav2.status);
+		}
+		finally
+		{
+			sysConf.setProperty(DbxTuneConfServlet.PROPKEY_showSecretsToAdmin, "true");
+			deleteRecursively(tmpConf);
+		}
+	}
+
+	private static void deleteRecursively(Path root) throws Exception
+	{
+		if (root == null || !Files.exists(root))
+			return;
+		List<Path> paths = Files.walk(root).sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+		for (Path p : paths)
+			Files.deleteIfExists(p);
+	}
+
+	public static void main(String[] args) throws Exception
+	{
+		ConfUpdateAdminServletTest t = new ConfUpdateAdminServletTest();
+		System.out.println("Running testAdminRoleEnforcement...");
+		t.testAdminRoleEnforcement();
+		System.out.println("Running testListPreviewSecretMaskingAndApply...");
+		t.testListPreviewSecretMaskingAndApply();
+		System.out.println("ALL ConfUpdateAdminServletTest TESTS PASSED!");
+	}
+}
