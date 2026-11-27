@@ -414,6 +414,10 @@ public class ServerListFile
 					list.add(new Problem(l.lineNo, true, "Server '" + l.name + "' has no start command (field 4)."));
 				else if ( ! l.command.contains("<SRVNAME>") && ! l.command.matches(".*(\\s-S|\\s--server[\\s=]).*") )
 					list.add(new Problem(l.lineNo, false, "Server '" + l.name + "': the start command has no <SRVNAME> (and no -S), so the collector does not get the server name."));
+				else if ( ! l.command.contains("<SRVNAME>") && StringUtil.isNullOrBlank(l.aliasName) )
+					list.add(new Problem(l.lineNo, false, "Server '" + l.name + "': the start command has its own -S and no -A, so field 1 is not used by the collector."
+							+ " DbxCentral stores its data under the name the DBMS reports, and can't match it to this row (description, group, 'no data' alarm, Remove)."
+							+ " Add '-A " + l.name + "' (or another unique alias) to the command."));
 
 				if (scriptResolver != null && StringUtil.hasValue(l.command))
 				{

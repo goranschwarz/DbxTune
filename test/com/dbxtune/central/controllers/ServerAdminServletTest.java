@@ -360,6 +360,54 @@ public class ServerAdminServletTest
 		}
 	}
 
+	/** field 1 = DUMMY_NAME, field 4 = the collector called directly with its own -S (no wrapper) */
+	public void testOwnCommandWithOwnServerName() throws Exception
+	{
+		// the SERVER_LIST check: no <SRVNAME> + own -S + no -A -> warning; with -A -> none of that kind
+		String noAlias   = "DUMMY_NAME ; 1 ; d ; /opt/dbxtune/0/bin/postgrestune.sh -n x.conf -Upgmon -Sreal-pg:5432 -L /log\n";
+		String withAlias = "DUMMY_NAME ; 1 ; d ; /opt/dbxtune/0/bin/postgrestune.sh -n x.conf -Upgmon -Sreal-pg:5432 -L /log -A real-pg\n";
+		List<Problem> p1 = ServerListFile.parse(noAlias).validate(null);
+		assertEquals(1, p1.size());
+		assertTrue( ! p1.get(0).error && p1.get(0).message.contains("Add '-A DUMMY_NAME'"), p1.get(0).message);
+		assertEquals(0, ServerListFile.parse(withAlias).validate(null).size());
+
+		// the name the collector uses for its info file (running state, Stop)
+		assertEquals("real-pg:5432", ServerAdminServlet.collectorName(ServerListFile.parse(noAlias  ).findServer("DUMMY_NAME")));
+		assertEquals("real-pg",      ServerAdminServlet.collectorName(ServerListFile.parse(withAlias).findServer("DUMMY_NAME")));
+		assertEquals("SRV_A",        ServerAdminServlet.collectorName(ServerListFile.parse("SRV_A ; 1 ; a ; cmd <SRVNAME>\n").findServer("SRV_A")));
+		assertEquals("SRV_A",        ServerAdminServlet.collectorName(ServerListFile.parse("SRV_A ; 1 ; a ; cmd -S<SRVNAME>\n").findServer("SRV_A")));
+
+		// switch values in all forms
+		assertEquals("h:1", ServerAdminServlet.switchValue("x -Sh:1 -A a", "S", "server"));
+		assertEquals("h:1", ServerAdminServlet.switchValue("x -S h:1",     "S", "server"));
+		assertEquals("h:1", ServerAdminServlet.switchValue("x --server h:1", "S", "server"));
+		assertEquals("h:1", ServerAdminServlet.switchValue("x --server=h:1", "S", "server"));
+		assertEquals(null,  ServerAdminServlet.switchValue("x -s sshhost",  "S", "server")); // -s is another switch
+
+		// the dialog with a "command of my own": password key, test connection server and user from the command
+		Env e = newEnv();
+		try
+		{
+			JsonNode r = json(e.servlet.opBuildRow(spec("{'name':'DUMMY_NAME','scriptChoice':'custom','dbmsType':'postgres','customCommand':'/opt/dbxtune/0/bin/postgrestune.sh -n x.conf -Upgmon -Sreal-pg:5432'}")));
+			assertEquals("real-pg", r.get("passwordKey").asText());   // the host of -S, as the collector does
+			assertEquals("pgmon",   r.get("dbmsUser").asText());      // -U of the command
+			assertTrue(r.get("problems").toString().contains("Add '-A DUMMY_NAME'"), "warning in the dialog: " + r.get("problems"));
+
+			r = json(e.servlet.opBuildRow(spec("{'name':'DUMMY_NAME','scriptChoice':'custom','dbmsType':'postgres','customCommand':'/opt/dbxtune/0/bin/postgrestune.sh -Upgmon -Sreal-pg:5432 -A real-pg'}")));
+			assertEquals("real-pg", r.get("passwordKey").asText());   // the alias
+			assertEquals(false, r.get("problems").toString().contains("Add '-A"));
+
+			ServerAdminServlet.ServerSpec s = ServerAdminServlet.specFromJson(spec("{'name':'DUMMY_NAME','scriptChoice':'custom','customCommand':'x --server <SRVNAME>.acme.com:5432'}"));
+			assertEquals("DUMMY_NAME.acme.com:5432", ServerAdminServlet.connectServer(s));
+			s = ServerAdminServlet.specFromJson(spec("{'name':'SRV_X','scriptChoice':'existing','script':'start_postgrestune.sh','customCommand':'x -Sother'}"));
+			assertEquals("SRV_X", ServerAdminServlet.connectServer(s)); // only for the "command of my own"
+		}
+		finally
+		{
+			deleteRecursively(e.base);
+		}
+	}
+
 	public void testWrapperVariableAndHelpers() throws Exception
 	{
 		String sh  = "#cfgFile=old\ncfgFile=${dbxCentralBase}/conf/sqlserver.GENERIC.conf\ncfgFile=second\n";
@@ -400,6 +448,7 @@ public class ServerAdminServletTest
 		System.out.println("Running testListScriptsSwitches...");                 t.testListScriptsSwitches();
 		System.out.println("Running testBuildRowAndSave...");                     t.testBuildRowAndSave();
 		System.out.println("Running testSavePassword...");                        t.testSavePassword();
+		System.out.println("Running testOwnCommandWithOwnServerName...");         t.testOwnCommandWithOwnServerName();
 		System.out.println("Running testWrapperVariableAndHelpers...");           t.testWrapperVariableAndHelpers();
 		System.out.println("ALL ServerAdminServletTest TESTS PASSED!");
 	}

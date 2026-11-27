@@ -423,7 +423,7 @@ extends HttpServlet
 		DbmsType type   = typeFromCommand(l.command);
 		File     script = resolveScript(l.command);
 		String   key    = l.getNameOrAlias();
-		long     pid    = getRunningPid(key);
+		long     pid    = getRunningPid(collectorName(l));
 
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("type",         "server");
@@ -538,6 +538,20 @@ extends HttpServlet
 	}
 
 	/** pid of the running collector (from its info file), or -1 */
+	/**
+	 * The name the collector itself uses for its info file (DbxTune: the -A alias, else the raw -S value):
+	 * the alias, else the -S of the start command (when it is not &lt;SRVNAME&gt;, so field 1 can be any name), else field 1
+	 */
+	static String collectorName(Line l)
+	{
+		if (StringUtil.hasValue(l.aliasName))
+			return l.aliasName;
+		String s = switchValue(l.command, "S", "server");
+		if (StringUtil.hasValue(s) && ! s.contains("<SRVNAME>"))
+			return s;
+		return l.name;
+	}
+
 	long getRunningPid(String nameOrAlias)
 	{
 		File f = new File(_infoDir, nameOrAlias + ".dbxtune");
@@ -882,18 +896,59 @@ extends HttpServlet
 		throw new UserException("Unknown start script choice '" + choice + "'.");
 	}
 
-	/** The alias in the spec's switches (-A or --serverAlias), or null */
+	/** The value of a switch in a command line: -Sval, -S val, --server val, --server=val (null if it is not there) */
+	static String switchValue(String command, String shortOpt, String longOpt)
+	{
+		if (StringUtil.isNullOrBlank(command))
+			return null;
+		String[] t = StringUtil.translateCommandline(command, false);
+		for (int i = 0; i < t.length; i++)
+		{
+			String tok = t[i];
+			if (tok.equals("-" + shortOpt) || tok.equals("--" + longOpt))
+				return i + 1 < t.length ? t[i + 1] : null;
+			if (tok.startsWith("--" + longOpt + "="))
+				return tok.substring(longOpt.length() + 3);
+			if (tok.startsWith("-" + shortOpt) && ! tok.startsWith("--") && tok.length() > 2)
+				return tok.substring(2);
+		}
+		return null;
+	}
+
+	/** A switch of the "command of my own", with &lt;SRVNAME&gt; replaced (null if it is not there, or for the other choices) */
+	private static String customSwitch(ServerSpec s, String shortOpt, String longOpt)
+	{
+		if ( ! "custom".equals(s.scriptChoice) )
+			return null;
+		String v = switchValue(s.customCommand, shortOpt, longOpt);
+		return StringUtil.hasValue(v) ? v.replace("<SRVNAME>", StringUtil.nullToValue(s.name, "")) : null;
+	}
+
+	/** The alias: -A / --serverAlias in the spec's switches, or in the "command of my own" */
 	static String aliasOf(ServerSpec s)
 	{
 		for (String[] sw : s.switches)
 			if (("-A".equals(sw[0]) || "--serverAlias".equals(sw[0])) && StringUtil.hasValue(sw[1]))
 				return sw[1];
-		return null;
+		return customSwitch(s, "A", "serverAlias");
 	}
 
-	/** The DBMS user the collector will use: from the dialog (template/direct) or the existing wrapper's dbmsUser */
+	/**
+	 * The server the collector connects to: field 1 (&lt;SRVNAME&gt;), or the -S of a "command of my own"
+	 * (then field 1 can be any name, for example DUMMY_NAME, and is NOT what the collector uses)
+	 */
+	static String connectServer(ServerSpec s)
+	{
+		String v = customSwitch(s, "S", "server");
+		return v != null ? v : s.name;
+	}
+
+	/** The DBMS user the collector will use: from the dialog (template/direct), the existing wrapper's dbmsUser, or the -U of a command of my own */
 	String effectiveDbmsUser(ServerSpec s)
 	{
+		String cu = customSwitch(s, "U", "user");
+		if (cu != null && ! cu.contains("$") && ! cu.contains("%"))
+			return cu;
 		if ( ! "existing".equals(s.scriptChoice) )
 			return s.dbmsUser;
 		try
@@ -990,7 +1045,7 @@ extends HttpServlet
 		String user = effectiveDbmsUser(s);
 		out.put("row",         row);
 		out.put("dbmsUser",    user);
-		out.put("passwordKey", StringUtil.hasValue(s.name) ? passwordKey(s.name, aliasOf(s)) : null);
+		out.put("passwordKey", StringUtil.hasValue(s.name) ? passwordKey(connectServer(s), aliasOf(s)) : null);
 		out.put("problems",    problemsToJson(problems));
 		out.put("hasErrors",   ServerListFile.hasErrors(problems));
 		return out;
@@ -1072,7 +1127,7 @@ extends HttpServlet
 		{
 			if (StringUtil.isNullOrBlank(user) || "integratedSecurity".equalsIgnoreCase(user))
 				throw new UserException("Saved SERVER_LIST, but not the password: the DBMS user is not known (or is integratedSecurity, which needs no password).");
-			String key = passwordKey(s.name, aliasOf(s));
+			String key = passwordKey(connectServer(s), aliasOf(s));
 			OpenSslAesUtil.writePasswdToFile(s.dbmsPassword, user, key);
 			done.add("Saved the password for user '" + user + "', server '" + key + "' in " + OpenSslAesUtil.getPasswordFilename() + ".");
 			_logger.info("ServerAdminServlet: saved the password for user '" + user + "', server '" + key + "' by " + actor + ".");
@@ -1144,14 +1199,14 @@ extends HttpServlet
 		String  pwdFrom    = "the dialog";
 		if (StringUtil.isNullOrBlank(passwd) && ! integrated)
 		{
-			String key = passwordKey(s.name, aliasOf(s));
+			String key = passwordKey(connectServer(s), aliasOf(s));
 			passwd  = OpenSslAesUtil.readPasswdFromFile(user, key);
 			pwdFrom = "the password file (user '" + user + "', server '" + key + "')";
 			if (passwd == null)
 				throw new UserException("No password: enter one, or save it first. There is none in the password file for user '" + user + "', server '" + key + "'.");
 		}
 
-		String     name  = s.name;
+		String     name  = connectServer(s);
 		Properties props = new Properties();
 		String     url;
 		switch (t.key)
@@ -1275,7 +1330,7 @@ extends HttpServlet
 
 		if ( ! l.enabled )
 			throw new UserException("Server '" + l.name + "' is disabled in SERVER_LIST (field 2 = 0): enable it first.");
-		long pid = getRunningPid(key);
+		long pid = getRunningPid(collectorName(l));
 		if (pid > 0)
 			throw new UserException("The collector for '" + l.name + "' is already running (pid " + pid + ").");
 
@@ -1352,9 +1407,9 @@ extends HttpServlet
 			return out;
 		}
 
-		if (getRunningPid(l.getNameOrAlias()) <= 0)
+		if (getRunningPid(collectorName(l)) <= 0)
 			throw new UserException("The collector for '" + l.name + "' is not running.");
-		int pid = AdminServlet.stopCollector(l.getNameOrAlias());
+		int pid = AdminServlet.stopCollector(collectorName(l));
 		_logger.info("ServerAdminServlet: STOP '" + l.name + "' (kill " + pid + ") by " + actor + ".");
 		out.put("message", "Asked the collector for '" + l.name + "' to stop (pid " + pid + ").");
 		return out;
@@ -1365,12 +1420,12 @@ extends HttpServlet
 	{
 		Line l = findServerOrFail(name);
 		List<String> msgs = new ArrayList<>();
-		if (getRunningPid(l.getNameOrAlias()) > 0)
+		if (getRunningPid(collectorName(l)) > 0)
 		{
 			msgs.add((String) opStop(name, actor).get("message"));
 			long timeout = Configuration.getCombinedConfiguration().getLongProperty("collector.stop.timeout", 65 * 1000);
 			long t0 = System.currentTimeMillis();
-			while (getRunningPid(l.getNameOrAlias()) > 0)
+			while (getRunningPid(collectorName(l)) > 0)
 			{
 				if (System.currentTimeMillis() - t0 > timeout)
 					throw new UserException("The collector for '" + l.name + "' did not stop within " + (timeout / 1000) + " seconds.");
