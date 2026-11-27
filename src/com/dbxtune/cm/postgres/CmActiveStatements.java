@@ -734,9 +734,10 @@ extends CountersModel
 			{
 				for (int rowId=0; rowId < newSample.getRowCount(); rowId++) 
 				{
-					// NOTE: in 16.2 (and probably prior report 'query_id' as NULL/0 when it's a JDBC Connection 
-					//       This MUST be a bug, but I only find this: https://postgrespro.com/list/thread-id/2649141
-					//       but no resolution is found...
+					// NOTE: 16.2 (and probably earlier) reports 'query_id' as NULL/0 for JDBC connections (the extended query protocol),
+					//       see: https://postgrespro.com/list/thread-id/2649141
+					//       Fixed in a later 16.x minor release: tested 2026-11-27, a JDBC session HAS a query_id in 16.16, 17.12 and 19.0
+					//       (with compute_query_id=auto and pg_stat_statements loaded). So on old releases, JDBC sessions get no plan here.
 					String query_id   = newSample.getValueAsString(rowId, pos_query_id);
 					if (StringUtil.hasValue(query_id))
 					{
