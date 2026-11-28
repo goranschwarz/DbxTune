@@ -475,6 +475,7 @@ var dbxConfUpdateAdmin = (function()
 	 * Edit / visual diff of one plain file, rendered into $host.
 	 * opts: files       - [{id}] for the "File" select (null: read with op=list)
 	 *       onEditorReady() - the text editor (CodeMirror) was created (again)
+	 *       onState(canSave) - there are unsaved changes that can be saved (or not any more): for a Save button outside the editor
 	 * After a save the event 'dbxConfFileSaved' (id) is triggered on document.
 	 */
 	function PlainFileEditor($host, opts)
@@ -631,6 +632,7 @@ var dbxConfUpdateAdmin = (function()
 			$e('dbx-pfe-status').html('<code>' + esc(d.path) + '</code> &middot; ' + esc(d.lastModified));
 			$e('dbx-pfe-save').prop('disabled', !!d.readOnly);
 			$e('dbx-pfe-dirty').toggle(st.dirty);
+			notifyState();
 			renderCompareOptions();
 			renderBanners();
 
@@ -666,6 +668,7 @@ var dbxConfUpdateAdmin = (function()
 				{
 					st.dirty = st.cm.getValue() !== (st.data ? st.data.text : '');
 					$e('dbx-pfe-dirty').toggle(st.dirty);
+					notifyState();
 				});
 				if (st.tab === 'diff')
 					renderDiff();
@@ -738,6 +741,12 @@ var dbxConfUpdateAdmin = (function()
 			});
 		}
 
+		function notifyState()
+		{
+			if (opts.onState)
+				opts.onState(!!(st.data && !st.data.readOnly && st.dirty && !st.saving));
+		}
+
 		function save()
 		{
 			var d = st.data;
@@ -747,6 +756,8 @@ var dbxConfUpdateAdmin = (function()
 				return;
 
 			$e('dbx-pfe-save').prop('disabled', true);
+			st.saving = true;
+			notifyState();
 			var savedId = st.file;
 			$.ajax({
 				url:         API_URL + '?op=plainWrite',
@@ -756,6 +767,7 @@ var dbxConfUpdateAdmin = (function()
 				dataType:    'json',
 				success: function(res)
 				{
+					st.saving = false;
 					self.savedCount++;
 					showMsg('<b>' + esc(res.message || 'Saved.') + '</b>', false);
 					st.problems = (res.problems && res.problems.length > 0) ? res : null;
@@ -767,6 +779,8 @@ var dbxConfUpdateAdmin = (function()
 				error: function(xhr)
 				{
 					$e('dbx-pfe-save').prop('disabled', false);
+					st.saving = false;
+					notifyState();
 					var r = xhr.responseJSON || {};
 					st.problems = (r.problems && r.problems.length > 0) ? r : null;
 					renderBanners();
@@ -865,8 +879,10 @@ var dbxConfUpdateAdmin = (function()
 			destroyCm();
 			renderShell();
 			load();
+			notifyState();
 			return true;
 		};
+		this.save         = function() { save(); };
 		this.isDirty      = function() { return st.dirty; };
 		this.confirmDiscard = function()
 		{
@@ -1025,11 +1041,19 @@ var dbxConfUpdateAdmin = (function()
 			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-pfe-dialog"><div class="modal-content">'
 			+   modalFrameHeader('<i class="fa fa-pencil"></i> Edit file')
 			+   '<div class="modal-body py-2 dbx-pfe-host"></div>'
-			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+			+   '<div class="modal-footer py-1">'
+			+     '<button type="button" class="btn btn-sm btn-primary dbx-pfe-footer-save" disabled title="Enabled when you have unsaved changes"><i class="fa fa-save"></i> Save (keeps a .bak)</button>'
+			+     '<button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>'
+			+   '</div>'
 			+ '</div></div></div>').appendTo(document.body);
 
 		var frame = null;
-		var ed    = new PlainFileEditor($m.find('.dbx-pfe-host'), { files: null, onEditorReady: function() { if (frame) frame.fit(); } });
+		var ed    = new PlainFileEditor($m.find('.dbx-pfe-host'), {
+			files:         null,
+			onEditorReady: function() { if (frame) frame.fit(); },
+			onState:       function(canSave) { $m.find('.dbx-pfe-footer-save').prop('disabled', ! canSave); }   // the Save button next to Close
+		});
+		$m.on('click', '.dbx-pfe-footer-save', function() { ed.save(); });
 		ed.open(id, opts.compare || null);
 
 		// a resized dialog: the text editor fills it
