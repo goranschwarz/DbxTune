@@ -38,11 +38,13 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -68,6 +70,7 @@ import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler.NotificationType;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.DbxCentralRealm;
+import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.central.pcs.objects.ServerListFile;
 import com.dbxtune.central.pcs.objects.ServerListFile.Line;
 import com.dbxtune.central.pcs.objects.ServerListFile.LineType;
@@ -323,6 +326,7 @@ extends HttpServlet
 				case "stop":           out = opStop   (body.path("name").asText(), actor); break;
 				case "restart":        out = opRestart(body.path("name").asText(), actor); break;
 				case "removeStep":     out = opRemoveStep(body.path("name").asText(), body.path("step").asText(), actor); break;
+				case "setHidden":      out = opSetHidden(body.path("name").asText(), body.path("hidden").asBoolean(true), actor); break;
 				case "setEnabled":     out = opSetEnabled(body.path("name").asText(), body.path("enabled").asBoolean(true), actor); break;
 				default:
 					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
@@ -389,6 +393,24 @@ extends HttpServlet
 	{
 		ServerListFile slf = readServerList();
 
+		// The servers DbxCentral has recorded data for (a "session" per server): matched to the rows, the rest is "recorded only"
+		List<DbxCentralSessions> sessions = null;
+		String sessionsError = null;
+		try
+		{
+			sessions = readSessions();
+		}
+		catch (Exception ex)
+		{
+			sessionsError = "Could not read the recorded servers: " + ex;
+			_logger.warn("ServerAdminServlet: " + sessionsError);
+		}
+		Map<String, DbxCentralSessions> sessionByName = new LinkedHashMap<>();
+		if (sessions != null)
+			for (DbxCentralSessions s : sessions)
+				sessionByName.put(s.getServerName(), s);
+		Set<String> matched = new HashSet<>();
+
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (Line l : slf.getLines())
 		{
@@ -402,9 +424,19 @@ extends HttpServlet
 			}
 			else if (l.type == LineType.SERVER)
 			{
-				rows.add(serverToJson(l));
+				Map<String, Object> m = serverToJson(l);
+				DbxCentralSessions s = findSession(sessionByName, l);
+				if (s != null)
+					matched.add(s.getServerName());
+				m.put("recorded", s != null ? sessionToJson(s) : null);
+				rows.add(m);
 			}
 		}
+
+		List<Map<String, Object>> recordedOnly = new ArrayList<>();
+		for (DbxCentralSessions s : sessionByName.values())
+			if ( ! matched.contains(s.getServerName()) )
+				recordedOnly.add(sessionToJson(s));
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status",         "success");
@@ -415,6 +447,8 @@ extends HttpServlet
 		out.put("dbxHome",        getDbxHome());
 		out.put("groups",         slf.getGroupNames());
 		out.put("rows",           rows);
+		out.put("recordedOnly",   recordedOnly);
+		out.put("sessionsError",  sessionsError);
 		out.put("problems",       problemsToJson(slf.validate(this::resolveScript)));
 		if (_isWindows)
 		{
@@ -423,6 +457,72 @@ extends HttpServlet
 			st.put("reachable", isStarterReachable());
 			out.put("starter", st);
 		}
+		return out;
+	}
+
+	/** The servers DbxCentral has recorded data for, the last session of each (null when there is no DbxCentral database, as in tests) */
+	List<DbxCentralSessions> readSessions()
+	throws Exception
+	{
+		return CentralPersistReader.hasInstance() ? CentralPersistReader.getInstance().getSessions(true, -1) : null;
+	}
+
+	/** The SERVER_LIST row of a recorded server name: by field 1 or the -A alias, else by the collector's own -S (a row without -A) */
+	static Line findRowOfRecorded(ServerListFile slf, String name)
+	{
+		Line l = slf.findServer(name);
+		if (l != null)
+			return l;
+		for (Line x : slf.getServers())
+			if (name.equals(collectorName(x)))
+				return x;
+		return null;
+	}
+
+	/** The recorded data of a SERVER_LIST row: it is saved under the -A alias, else the collector's -S, else field 1 */
+	static DbxCentralSessions findSession(Map<String, DbxCentralSessions> sessionByName, Line l)
+	{
+		for (String n : new String[] { l.aliasName, collectorName(l), l.name })
+			if (n != null && sessionByName.containsKey(n))
+				return sessionByName.get(n);
+		return null;
+	}
+
+	private static Map<String, Object> sessionToJson(DbxCentralSessions s)
+	{
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("name",           s.getServerName());
+		m.put("displayName",    s.getServerDisplayName());
+		m.put("product",        s.getProductString());
+		m.put("numOfSamples",   s.getNumOfSamples());
+		m.put("lastSampleTime", s.getLastSampleTime() != null ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(s.getLastSampleTime()) : null);
+		m.put("ageSec",         s.getLastSampleTime() != null ? (System.currentTimeMillis() - s.getLastSampleTime().getTime()) / 1000 : null);
+		m.put("hidden",         s.hasStatus(DbxCentralSessions.ST_DISABLED));
+		return m;
+	}
+
+	/**
+	 * Hide / show a server in DbxCentral (the session status DISABLED): not on the overview and graph pages,
+	 * and no "no data received" alarm. Not the same as field 2 in SERVER_LIST (start the collector or not).
+	 */
+	Map<String, Object> opSetHidden(String name, boolean hidden, String actor)
+	throws Exception
+	{
+		if (StringUtil.isNullOrBlank(name))
+			throw new UserException("No server name.");
+		if ( ! CentralPersistReader.hasInstance() )
+			throw new UserException("There is no DbxCentral database to change.");
+		CentralPersistReader reader = CentralPersistReader.getInstance();
+		int rows = hidden ? reader.sessionStatusSet(name, DbxCentralSessions.ST_DISABLED) : reader.sessionStatusUnSet(name, DbxCentralSessions.ST_DISABLED);
+		if (rows == 0)
+			throw new UserException("DbxCentral has no recorded data for '" + name + "'.");
+		_logger.info("ServerAdminServlet: " + (hidden ? "HIDE" : "SHOW") + " '" + name + "' in DbxCentral (session status DISABLED " + (hidden ? "set" : "unset") + ", " + rows + " row(s)) by " + actor + ".");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  "success");
+		out.put("message", hidden
+				? "'" + name + "' is now hidden in DbxCentral: not on the overview and graph pages, and no \"no data received\" alarm. The collector is not stopped by this."
+				: "'" + name + "' is shown in DbxCentral again.");
 		return out;
 	}
 
@@ -1474,7 +1574,7 @@ extends HttpServlet
 			throw new UserException("No server name.");
 
 		// The row in SERVER_LIST (if any) gives the name the collector uses for its info file
-		Line   l     = getServerListFile().exists() ? readServerList().findServer(name) : null;
+		Line   l     = getServerListFile().exists() ? findRowOfRecorded(readServerList(), name) : null;
 		String cname = l != null ? collectorName(l) : name;
 
 		switch (step)
@@ -1516,7 +1616,8 @@ extends HttpServlet
 				if ( ! slFile.exists() )
 					return stepResult(RS_WARNING, "There is no '" + slFile + "'.", null);
 				ServerListFile slf = ServerListFile.read(slFile);
-				String before = slf.commentOut(name);
+				Line row = findRowOfRecorded(slf, name);
+				String before = row != null ? slf.commentOut(row.getNameOrAlias()) : null;
 				if (before == null)
 					return stepResult(RS_WARNING, "'" + name + "' is not in SERVER_LIST (no row with that name or -A alias): nothing to comment out.", null);
 				File bak = ConfUpdateAdminServlet.createTimestampedBackup(slFile, "bak");

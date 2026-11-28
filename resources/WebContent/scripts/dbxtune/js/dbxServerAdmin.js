@@ -25,6 +25,19 @@ var dbxServerAdmin = (function()
 		return (xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status + ' ' + (xhr.statusText || ''));
 	}
 
+	/** '45 s', '12 min', '3 h', '5 days' */
+	function age(sec)
+	{
+		if (sec === null || sec === undefined) return '';
+		if (sec < 90)        return Math.max(0, Math.round(sec)) + ' s';
+		if (sec < 90 * 60)   return Math.round(sec / 60) + ' min';
+		if (sec < 36 * 3600) return Math.round(sec / 3600) + ' h';
+		return Math.round(sec / 86400) + ' days';
+	}
+
+	var HIDE_HELP = 'Hidden in DbxCentral: not on the overview and graph pages, and no "no data received" alarm (the session status DISABLED). '
+		+ 'Not the same as field 2 in SERVER_LIST, which says if the collector is started.';
+
 	function post(op, data)
 	{
 		return $.ajax({ url: API_URL + '?op=' + op, method: 'POST', contentType: 'application/json', data: JSON.stringify(data || {}), dataType: 'json' });
@@ -59,10 +72,11 @@ var dbxServerAdmin = (function()
 			+ '<div class="dbx-sa-problems"></div>'
 			+ '<div style="width:100%; overflow-x:auto;">'
 			+   '<table class="table table-sm table-hover align-middle mb-1" style="width:100%;">'
-			+     '<thead class="table-light"><tr><th>Server</th><th>Type</th><th>Description</th><th>Start script</th><th>Collector</th><th class="text-end">Actions</th></tr></thead>'
-			+     '<tbody class="dbx-sa-tbody"><tr><td colspan="6" class="text-muted small"><i class="fa fa-spinner fa-spin"></i> Loading SERVER_LIST...</td></tr></tbody>'
+			+     '<thead class="table-light"><tr><th>Server</th><th>Type</th><th>Description</th><th>Start script</th><th>Collector</th><th title="When DbxCentral got the last sample from it">Recorded</th><th class="text-end">Actions</th></tr></thead>'
+			+     '<tbody class="dbx-sa-tbody"><tr><td colspan="7" class="text-muted small"><i class="fa fa-spinner fa-spin"></i> Loading SERVER_LIST...</td></tr></tbody>'
 			+   '</table>'
 			+ '</div>'
+			+ '<div class="dbx-sa-reconly mt-3"></div>'
 		);
 
 		function $el(cls) { return $root.find('.' + cls); }
@@ -88,7 +102,7 @@ var dbxServerAdmin = (function()
 				})
 				.fail(function(xhr)
 				{
-					$el('dbx-sa-tbody').html('<tr><td colspan="6"><div class="alert alert-danger small mb-0">Could not read SERVER_LIST: ' + esc(errMsg(xhr)) + '</div></td></tr>');
+					$el('dbx-sa-tbody').html('<tr><td colspan="7"><div class="alert alert-danger small mb-0">Could not read SERVER_LIST: ' + esc(errMsg(xhr)) + '</div></td></tr>');
 				});
 		}
 
@@ -157,13 +171,13 @@ var dbxServerAdmin = (function()
 				if (r.type === 'group')
 				{
 					if (!filter)
-						html += '<tr class="table-secondary"><td colspan="6" class="small fw-semibold"><i class="fa fa-folder-open-o"></i> ' + esc(r.text) + '</td></tr>';
+						html += '<tr class="table-secondary"><td colspan="7" class="small fw-semibold"><i class="fa fa-folder-open-o"></i> ' + esc(r.text) + '</td></tr>';
 					return;
 				}
 				if (r.type === 'label')
 				{
 					if (!filter)
-						html += '<tr><td colspan="6" class="small text-muted fst-italic ps-3">' + esc(r.text) + '</td></tr>';
+						html += '<tr><td colspan="7" class="small text-muted fst-italic ps-3">' + esc(r.text) + '</td></tr>';
 					return;
 				}
 
@@ -197,8 +211,9 @@ var dbxServerAdmin = (function()
 					+     '<li><a class="dropdown-item" href="/log?name=' + encodeURIComponent(r.consoleFile) + '" target="_blank"><i class="fa fa-file-text-o fa-fw"></i> View console output (' + esc(r.consoleFile) + ')</a></li>'
 					+     '<li><a class="dropdown-item dbx-sa-act" href="#" data-act="showcmd"><i class="fa fa-terminal fa-fw"></i> Show the start command</a></li>'
 					+     '<li><a class="dropdown-item dbx-sa-act" href="#" data-act="clearalarms"><i class="fa fa-bell-slash-o fa-fw"></i> Clear active alarms in DbxCentral</a></li>'
+					+     hideItem(r.recorded)
 					+     '<li><hr class="dropdown-divider"></li>'
-					+     '<li><a class="dropdown-item text-danger" href="#" data-record-id="' + esc(r.nameOrAlias) + '" data-record-title="' + esc(r.nameOrAlias) + '" data-bs-toggle="modal" data-bs-target="#dbx-confirm-delete-dialog"><i class="fa fa-trash fa-fw"></i> Remove (stop, comment out the row, delete its data)...</a></li>'
+					+     '<li><a class="dropdown-item text-danger" href="#" data-record-id="' + esc(r.recorded ? r.recorded.name : r.nameOrAlias) + '" data-record-title="' + esc(r.recorded ? r.recorded.name : r.nameOrAlias) + '" data-bs-toggle="modal" data-bs-target="#dbx-confirm-delete-dialog"><i class="fa fa-trash fa-fw"></i> Remove (stop, comment out the row, delete its data)...</a></li>'
 					+   '</ul>'
 					+ '</div>';
 
@@ -208,6 +223,7 @@ var dbxServerAdmin = (function()
 					+ '<td class="small">' + esc(r.description) + '</td>'
 					+ '<td class="small">' + scriptHtml + '</td>'
 					+ '<td class="dbx-sa-state">' + stateBadge(r) + '</td>'
+					+ '<td>' + recordedHtml(r.recorded) + '</td>'
 					+ '<td class="text-end" style="white-space:nowrap;">'
 					+   '<div class="btn-group btn-group-sm me-1">'
 					+     '<button type="button" class="btn btn-outline-primary dbx-sa-act" data-act="edit" title="Edit this server"><i class="fa fa-pencil"></i> Edit</button>'
@@ -219,8 +235,68 @@ var dbxServerAdmin = (function()
 					+ '</tr>';
 			});
 			if (count === 0)
-				html += '<tr><td colspan="6" class="text-muted small">' + (filter ? 'No server matches the filter.' : 'No servers in SERVER_LIST yet: press "Add server...".') + '</td></tr>';
+				html += '<tr><td colspan="7" class="text-muted small">' + (filter ? 'No server matches the filter.' : 'No servers in SERVER_LIST yet: press "Add server...".') + '</td></tr>';
 			$el('dbx-sa-tbody').html(html);
+			renderRecordedOnly();
+		}
+
+		function recordedHtml(rec)
+		{
+			if (!rec)
+				return '<span class="text-muted small" title="DbxCentral has no recorded data for it">-</span>';
+			return '<span class="small" title="Last sample ' + esc(rec.lastSampleTime) + ' (' + esc(rec.numOfSamples) + ' samples in the last session), recorded as: ' + esc(rec.name) + '">' + esc(age(rec.ageSec)) + ' ago</span>'
+				+ (rec.hidden ? ' <span class="badge text-bg-secondary" title="' + esc(HIDE_HELP) + '">hidden</span>' : '');
+		}
+
+		function hideItem(rec)
+		{
+			if (!rec)
+				return '';
+			return rec.hidden
+				? '<li><a class="dropdown-item dbx-sa-hide" href="#" data-rec="' + esc(rec.name) + '" data-hidden="false" title="' + esc(HIDE_HELP) + '"><i class="fa fa-eye fa-fw"></i> Show in DbxCentral again</a></li>'
+				: '<li><a class="dropdown-item dbx-sa-hide" href="#" data-rec="' + esc(rec.name) + '" data-hidden="true" title="' + esc(HIDE_HELP) + '"><i class="fa fa-eye-slash fa-fw"></i> Hide in DbxCentral (overview, graphs, no-data alarm)</a></li>';
+		}
+
+		// Recorded data that belongs to no SERVER_LIST row (collectors started elsewhere, or the row was deleted)
+		function renderRecordedOnly()
+		{
+			var l = state.list;
+			var list = l.recordedOnly || [];
+			var filter = ($el('dbx-sa-filter').val() || '').trim().toLowerCase();
+			if (filter)
+				list = list.filter(function(r) { return (r.name + ' ' + (r.displayName || '') + ' ' + (r.product || '')).toLowerCase().indexOf(filter) >= 0; });
+
+			if (list.length === 0)
+			{
+				$el('dbx-sa-reconly').html(l.sessionsError ? '<div class="small text-danger">' + esc(l.sessionsError) + '</div>' : '');
+				return;
+			}
+			var rows = list.map(function(r)
+			{
+				return '<tr data-rec="' + esc(r.name) + '"' + (r.hidden ? ' class="text-muted"' : '') + '>'
+					+ '<td class="fw-semibold">' + esc(r.name) + (r.displayName && r.displayName !== r.name ? '<br><span class="small text-muted fw-normal">shown as: ' + esc(r.displayName) + '</span>' : '') + '</td>'
+					+ '<td>' + (r.product ? '<span class="badge text-bg-light border text-dark">' + esc(r.product) + '</span>' : '') + '</td>'
+					+ '<td>' + recordedHtml(r) + '</td>'
+					+ '<td class="text-end" style="white-space:nowrap;">'
+					+   '<div class="btn-group btn-group-sm">'
+					+     (r.hidden
+						? '<button type="button" class="btn btn-outline-secondary dbx-sa-hide" data-rec="' + esc(r.name) + '" data-hidden="false" title="' + esc(HIDE_HELP) + '"><i class="fa fa-eye"></i> Show</button>'
+						: '<button type="button" class="btn btn-outline-secondary dbx-sa-hide" data-rec="' + esc(r.name) + '" data-hidden="true" title="' + esc(HIDE_HELP) + '"><i class="fa fa-eye-slash"></i> Hide</button>')
+					+     '<button type="button" class="btn btn-outline-danger" data-record-id="' + esc(r.name) + '" data-record-title="' + esc(r.name) + '" data-bs-toggle="modal" data-bs-target="#dbx-confirm-delete-dialog" title="Stop it (when it runs here), delete its recorded data and files"><i class="fa fa-trash"></i> Remove...</button>'
+					+   '</div>'
+					+ '</td>'
+					+ '</tr>';
+			}).join('');
+
+			$el('dbx-sa-reconly').html(
+				  '<div class="small fw-semibold mb-1">Recorded data without a SERVER_LIST row '
+				+   '<span class="fw-normal text-muted">&mdash; DbxCentral has data for these, but no row in SERVER_LIST has that name or <code>-A</code> alias '
+				+   '(a collector started elsewhere, a deleted row, or a row without <code>-A</code>: its data is saved under the name the DBMS reports).</span></div>'
+				+ '<div style="width:100%; overflow-x:auto;">'
+				+ '<table class="table table-sm table-hover align-middle mb-0" style="width:100%;">'
+				+   '<thead class="table-light"><tr><th>Recorded as</th><th>Type</th><th>Recorded</th><th class="text-end">Actions</th></tr></thead>'
+				+   '<tbody>' + rows + '</tbody>'
+				+ '</table></div>');
 		}
 
 		function findServer(name)
@@ -788,6 +864,15 @@ var dbxServerAdmin = (function()
 		$root.on('click', '.dbx-sa-add',     function() { openDialog('add', null); });
 		$root.on('click', '.dbx-sa-refresh', function() { showMsg(null); loadList(); loadScripts(); });
 		$root.on('input', '.dbx-sa-filter',  function() { renderTable(); });
+		$root.on('click', '.dbx-sa-hide', function(e)
+		{
+			e.preventDefault();
+			var name   = $(this).attr('data-rec');
+			var hidden = $(this).attr('data-hidden') === 'true';
+			post('setHidden', { name: name, hidden: hidden })
+				.done(function(res) { showMsg(esc(res.message), 'success'); loadList(); })
+				.fail(function(xhr) { showMsg(esc(errMsg(xhr)), 'danger'); });
+		});
 		$root.on('click', '.dbx-sa-openfile', function(e) { e.preventDefault(); openFile($(this).attr('data-file')); });
 		$root.on('click', '.dbx-sa-act', function(e)
 		{

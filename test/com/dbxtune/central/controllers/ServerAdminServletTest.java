@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.central.pcs.objects.ServerListFile;
 import com.dbxtune.central.pcs.objects.ServerListFile.Problem;
 import com.dbxtune.utils.Configuration;
@@ -495,6 +496,65 @@ public class ServerAdminServletTest
 		}
 	}
 
+	//-------------------------------------------------------------------------
+	// op=list with recorded data (sessions): matched to the rows by -A alias / own -S / field 1, the rest is "recorded only"
+	//-------------------------------------------------------------------------
+	private static DbxCentralSessions session(String name, int status)
+	{
+		java.sql.Timestamp now = new java.sql.Timestamp(System.currentTimeMillis() - 120_000);
+		return new DbxCentralSessions(now, status, name, null, "host", "PostgresTune", "1.0", "x", "host", 60, null, null, 10, now, "d", null, null);
+	}
+
+	public void testListWithRecordedData() throws Exception
+	{
+		Env e = newEnv();
+		try
+		{
+			// a row with its own -S and no -A: recorded under the -S name
+			Files.write(e.conf.resolve("SERVER_LIST"), (SERVER_LIST + "OWN_S ; 1 ; own ; /opt/x/postgrestune.sh -Sreal-pg:5432\r\n").getBytes(StandardCharsets.UTF_8));
+			final List<DbxCentralSessions> sessions = java.util.Arrays.asList(
+					session("dev-pg",        DbxCentralSessions.ST_DISABLED),  // the -A alias of dev-pg:5432, hidden
+					session("prod-1a-mssql", 0),                               // field 1
+					session("real-pg:5432",  0),                               // the -S of OWN_S
+					session("elsewhere",     0));                              // no row
+			ServerAdminServlet sv = new ServerAdminServlet(e.conf.toFile(), e.info.toFile(), e.log.toFile(), new File("resources/dbxcentral/scripts").getAbsoluteFile(), false)
+			{
+				@Override List<DbxCentralSessions> readSessions() { return sessions; }
+			};
+			JsonNode list = json(sv.opList());
+			java.util.Map<String, JsonNode> byName = new java.util.HashMap<>();
+			for (JsonNode r : list.get("rows"))
+				if ("server".equals(r.get("type").asText()))
+					byName.put(r.get("name").asText(), r);
+
+			assertEquals("dev-pg",        byName.get("dev-pg:5432").get("recorded").get("name").asText());
+			assertEquals(true,            byName.get("dev-pg:5432").get("recorded").get("hidden").asBoolean());
+			assertEquals("prod-1a-mssql", byName.get("prod-1a-mssql").get("recorded").get("name").asText());
+			assertEquals(false,           byName.get("prod-1a-mssql").get("recorded").get("hidden").asBoolean());
+			assertEquals("real-pg:5432",  byName.get("OWN_S").get("recorded").get("name").asText());
+			assertTrue(byName.get("UNGROUPED_ASE").get("recorded").isNull(), "no recorded data");
+			assertTrue(byName.get("prod-1a-mssql").get("recorded").get("ageSec").asLong() >= 119, "age in seconds");
+
+			assertEquals(1, list.get("recordedOnly").size());
+			assertEquals("elsewhere", list.get("recordedOnly").get(0).get("name").asText());
+
+			// no DbxCentral database (tests): no recorded data, no error
+			JsonNode plain = json(e.servlet.opList());
+			assertEquals(0, plain.get("recordedOnly").size());
+			assertTrue(plain.get("sessionsError").isNull(), "no error without a database");
+
+			// Remove of the data recorded under the -S name finds the row by it
+			ServerListFile slf = ServerListFile.read(e.conf.resolve("SERVER_LIST").toFile());
+			assertEquals("OWN_S", ServerAdminServlet.findRowOfRecorded(slf, "real-pg:5432").name);
+			assertEquals("dev-pg:5432", ServerAdminServlet.findRowOfRecorded(slf, "dev-pg").name);
+			assertEquals(null, ServerAdminServlet.findRowOfRecorded(slf, "elsewhere"));
+		}
+		finally
+		{
+			deleteRecursively(e.base);
+		}
+	}
+
 	private static void deleteRecursively(Path root) throws Exception
 	{
 		if (root == null || ! Files.exists(root))
@@ -520,6 +580,7 @@ public class ServerAdminServletTest
 		System.out.println("Running testOwnCommandWithOwnServerName...");         t.testOwnCommandWithOwnServerName();
 		System.out.println("Running testWrapperVariableAndHelpers...");           t.testWrapperVariableAndHelpers();
 		System.out.println("Running testRemoveSteps...");                         t.testRemoveSteps();
+		System.out.println("Running testListWithRecordedData...");                t.testListWithRecordedData();
 		System.out.println("ALL ServerAdminServletTest TESTS PASSED!");
 	}
 }

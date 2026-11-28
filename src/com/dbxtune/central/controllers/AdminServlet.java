@@ -41,7 +41,6 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.pcs.CentralPersistReader;
-import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
@@ -77,7 +76,6 @@ public class AdminServlet extends HttpServlet
 		
 		out.println("<table border=1 cellpadding=1>");
 		out.println("  <tr> <th> Operation Name            </th> <th> Description </th> </tr>");
-		out.println("  <tr> <td> disableServer             </td> <td> Disable a DBMS Server from the system.    </td> </tr>");
 		out.println("  <tr> <td> refreshCc                 </td> <td> Send a 'refresh' message to name=srvName  </td> </tr>");
 		out.println("  <tr> <td> restartCc                 </td> <td> Send a 'restart' message to name=srvName  </td> </tr>");
 		out.println("  <tr> <td> ddc|DataDirectoryCleaner  </td> <td> Execute a 'Data Directory Cleanup'.       </td> </tr>");
@@ -177,46 +175,6 @@ public class AdminServlet extends HttpServlet
 	}
 
 
-	/**
-	 * Enable or Disable a Server<br>
-	 * @param name
-	 * 
-	 * @return A ActionObject that can be converted to a JSON object with what we have done
-	 */
-	private ActionObject enableOrDisableManagedServer(String name, boolean disable)
-	{
-		ActionObject ao = new ActionObject();
-
-		CentralPersistReader reader = CentralPersistReader.getInstance();
-
-		// DISABLE
-		if (disable)
-		{
-			try
-			{
-				reader.sessionStatusSet(name, DbxCentralSessions.ST_DISABLED);
-				ao.add("DISABLE", new ActionType(ActionStatus.SUCCESS, "Disabled server '" + name + "'."));
-			} 
-			catch (SQLException e) 
-			{
-				ao.add("DISABLE", new ActionType(ActionStatus.FAIL, "Problems Disabling server '" + name + "'. Caught: " + e));
-			}
-		}
-		else
-		{
-			try
-			{
-				reader.sessionStatusUnSet(name, DbxCentralSessions.ST_DISABLED);
-				ao.add("ENABLE", new ActionType(ActionStatus.SUCCESS, "Enable server '" + name + "'."));
-			} 
-			catch (SQLException e) 
-			{
-				ao.add("ENABLE", new ActionType(ActionStatus.FAIL, "Problems Enabling server '" + name + "'. Caught: " + e));
-			}
-		}
-
-		return ao;
-	}
 	
 	
 	
