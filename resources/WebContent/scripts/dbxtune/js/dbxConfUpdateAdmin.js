@@ -428,7 +428,7 @@ var dbxConfUpdateAdmin = (function()
 
 	// =====================================================================
 	// Plain file editor: conf/SERVER_LIST and bin/start_*.sh|bat (edit + visual diff, no template merge)
-	// Used inline by the "Config Files" card, and in a modal by editFile() (the "DBMS Servers" card)
+	// Shown in a modal by editFile() (the "Config Files" and "DBMS Servers" cards)
 	// =====================================================================
 	var _liveEditors = [];   // for the dark/light theme switch
 	if (window.MutationObserver)
@@ -442,9 +442,7 @@ var dbxConfUpdateAdmin = (function()
 	/**
 	 * Edit / visual diff of one plain file, rendered into $host.
 	 * opts: files       - [{id}] for the "File" select (null: read with op=list)
-	 *       header      - true: a header row "Edit file <path>" (with a close button when onClose is set)
-	 *       onClose()   - the close button was pressed
-	 *       onOpen(id)  - a file was opened
+	 *       onEditorReady() - the text editor (CodeMirror) was created (again)
 	 * After a save the event 'dbxConfFileSaved' (id) is triggered on document.
 	 */
 	function PlainFileEditor($host, opts)
@@ -462,6 +460,7 @@ var dbxConfUpdateAdmin = (function()
 			bakTexts:    {},          // backup name -> text
 			problems:    null,        // validation answer of the last save
 			cm:          null,
+			cmHeight:    null,        // px when the modal was resized, null = the CSS height
 			diffFormat:  getPref(STORAGE_DIFF_FORMAT, 'split'),
 			diffContext: getPref(STORAGE_DIFF_CONTEXT, '3'),
 			destroyed:   false
@@ -503,13 +502,7 @@ var dbxConfUpdateAdmin = (function()
 		function renderShell()
 		{
 			$host.html(
-				  (opts.header
-					? '<div class="d-flex align-items-center border-bottom pb-2 mb-2">'
-					+   '<span class="fw-semibold me-2"><i class="fa fa-pencil"></i> Edit file</span>'
-					+   '<span class="small text-muted dbx-pfe-status"></span>'
-					+   (opts.onClose ? '<button type="button" class="btn-close ms-auto dbx-pfe-close" title="Close editor" aria-label="Close"></button>' : '')
-					+ '</div>'
-					: '<div class="small text-muted mb-2 dbx-pfe-status" style="word-break:break-all;"></div>')
+				  '<div class="small text-muted mb-2 dbx-pfe-status" style="word-break:break-all;"></div>'
 				+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
 				+   '<label class="small fw-semibold">File:</label>'
 				+   '<select class="form-select form-select-sm dbx-pfe-sel" style="width:auto; max-width:100%;">' + fileOptions() + '</select>'
@@ -633,6 +626,10 @@ var dbxConfUpdateAdmin = (function()
 					lineWrapping:    false,
 					readOnly:        !!d.readOnly
 				});
+				if (st.cmHeight)
+					st.cm.setSize(null, st.cmHeight);
+				if (opts.onEditorReady)
+					opts.onEditorReady();
 				st.cm.on('change', function()
 				{
 					st.dirty = st.cm.getValue() !== (st.data ? st.data.text : '');
@@ -805,7 +802,6 @@ var dbxConfUpdateAdmin = (function()
 			load();
 		});
 		$host.on('click.pfe', '.dbx-pfe-save', function() { save(); });
-		$host.on('click.pfe', '.dbx-pfe-close', function() { if (opts.onClose) opts.onClose(); });
 		$host.on('click.pfe', '.dbx-pfe-gotoline', function(e)
 		{
 			e.preventDefault();
@@ -835,11 +831,8 @@ var dbxConfUpdateAdmin = (function()
 			destroyCm();
 			renderShell();
 			load();
-			if (opts.onOpen)
-				opts.onOpen(id);
 			return true;
 		};
-		this.currentFile  = function() { return st.file; };
 		this.isDirty      = function() { return st.dirty; };
 		this.confirmDiscard = function()
 		{
@@ -851,6 +844,20 @@ var dbxConfUpdateAdmin = (function()
 			$e('dbx-pfe-sel').html(fileOptions());
 		};
 		this.refresh    = function() { if (st.cm) st.cm.refresh(); };
+		/** Height of the text editor in px (the modal was resized), null = back to the CSS height */
+		this.setEditorHeight = function(px)
+		{
+			st.cmHeight = px;
+			if ( ! st.cm )
+				return;
+			if (px)
+				st.cm.setSize(null, px);
+			else
+			{
+				st.cm.getWrapperElement().style.height = '';
+				st.cm.refresh();
+			}
+		};
 		this.applyTheme = function() { if (st.cm) st.cm.setOption('theme', isDarkTheme() ? 'material-darker' : 'default'); };
 		this.destroy = function()
 		{
@@ -870,10 +877,11 @@ var dbxConfUpdateAdmin = (function()
 	}
 
 	var STORAGE_EDITOR_FULLSCREEN = 'dbxConfUpdate.editorFullscreen';
+	var STORAGE_EDITOR_SIZE       = 'dbxConfUpdate.editorSize';   // 'width,height' of the resized modal
 
 	/**
 	 * Edit conf/SERVER_LIST or a bin/start_*.sh|bat in a modal (Edit + Visual Diff, Save keeps a .bak).
-	 * Used by the "DBMS Servers" card (dbxServerAdmin.js), so you stay where you are.
+	 * Used by the "DBMS Servers" card (dbxServerAdmin.js) and the "Config Files" card, so you stay where you are.
 	 * opts: compare   - null | 'saved' | 'template' (open the Visual Diff against it)
 	 *       onClose(savedCount) - called when the modal is gone
 	 * After a save the event 'dbxConfFileSaved' (id) is triggered on document.
@@ -885,7 +893,7 @@ var dbxConfUpdateAdmin = (function()
 		var $m = $(
 			  '<div class="modal fade" tabindex="-1" data-bs-backdrop="static" aria-label="Edit file">'
 			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable' + (full ? ' modal-fullscreen' : '') + ' dbx-pfe-dialog"><div class="modal-content">'
-			+   '<div class="modal-header py-2">'
+			+   '<div class="modal-header py-2" style="cursor:move;" title="Drag to move, drag an edge or a corner of the dialog to resize">'
 			+     '<h6 class="modal-title"><i class="fa fa-pencil"></i> Edit file</h6>'
 			+     '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2 dbx-pfe-max" title="' + (full ? 'Normal size' : 'Full screen') + '"><i class="fa ' + (full ? 'fa-compress' : 'fa-expand') + '"></i></button>'
 			+     '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
@@ -894,23 +902,88 @@ var dbxConfUpdateAdmin = (function()
 			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 			+ '</div></div></div>').appendTo(document.body);
 
-		var ed = new PlainFileEditor($m.find('.dbx-pfe-host'), { files: null, header: false });
+		var ed       = new PlainFileEditor($m.find('.dbx-pfe-host'), { files: null, onEditorReady: function() { fitEditor(); } });
+		var $dlg     = $m.find('.modal-dialog');
+		var $content = $m.find('.modal-content');
 		ed.open(id, opts.compare || null);
+
+		// Movable (drag the header) and resizable (drag an edge/corner), like the dialogs on graph.html; not in full screen
+		function fitEditor()
+		{
+			var $cm   = $m.find('.CodeMirror');
+			var $body = $m.find('.modal-body');
+			if ($cm.length === 0 || ! $cm.is(':visible') || ! $content[0].style.height)   // only in a resized dialog
+				return;
+			var above = $cm.offset().top - $body.offset().top + $body.scrollTop();
+			ed.setEditorHeight(Math.max(150, Math.floor($body.innerHeight() - above - 12)));
+		}
+		function setMovable(on)
+		{
+			if ( ! $.fn.draggable || ! $.fn.resizable )
+				return;
+			if ( ! $dlg.hasClass('ui-draggable') )
+			{
+				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+				$content.resizable({
+					handles:     'n, e, s, w, ne, nw, se, sw',
+					alsoResize:  $dlg,
+					minWidth:    500,
+					minHeight:   350,
+					start:       function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); },
+					resize:      fitEditor,
+					stop:        function() { fitEditor(); setPref(STORAGE_EDITOR_SIZE, Math.round($content.outerWidth()) + ',' + Math.round($content.outerHeight())); }
+				});
+			}
+			$dlg.draggable(on ? 'enable' : 'disable');
+			$content.resizable(on ? 'enable' : 'disable');
+			$m.find('.modal-header').css('cursor', on ? 'move' : '');
+		}
+		function resetGeometry()
+		{
+			$dlg.css({ left: '', top: '', width: '', height: '', maxWidth: '', marginLeft: '', marginRight: '' });
+			$content.css({ left: '', top: '', width: '', height: '' });
+			ed.setEditorHeight(null);
+		}
+		function applySavedSize()
+		{
+			var sz = getPref(STORAGE_EDITOR_SIZE, '').split(',');
+			var w = parseInt(sz[0], 10), h = parseInt(sz[1], 10);
+			if ( ! (w > 0 && h > 0) )
+				return;
+			w = Math.min(w, window.innerWidth  - 20);
+			h = Math.min(h, window.innerHeight - 40);
+			$dlg.css({ maxWidth: 'none', width: w });
+			$content.css({ width: w, height: h });
+			fitEditor();
+		}
 
 		$m.on('click', '.dbx-pfe-max', function()
 		{
-			var $dlg = $m.find('.modal-dialog').toggleClass('modal-fullscreen');
+			$dlg.toggleClass('modal-fullscreen');
 			var isFull = $dlg.hasClass('modal-fullscreen');
 			setPref(STORAGE_EDITOR_FULLSCREEN, isFull ? 'true' : 'false');
 			$(this).attr('title', isFull ? 'Normal size' : 'Full screen').find('i').attr('class', 'fa ' + (isFull ? 'fa-compress' : 'fa-expand'));
+			resetGeometry();
+			setMovable( ! isFull );
+			if ( ! isFull )
+				applySavedSize();
 			ed.refresh();
 		});
+		// CodeMirror is created again after a load/save/file switch, and on the Edit tab: fit it to a resized dialog
+		$m.on('click', '.dbx-pfe-tabs .nav-link', function() { setTimeout(fitEditor, 0); });
 		$m.on('hide.bs.modal', function(e)
 		{
 			if (e.target === $m[0] && !ed.confirmDiscard())
 				e.preventDefault();
 		});
-		$m.on('shown.bs.modal', function(e) { if (e.target === $m[0]) ed.refresh(); });
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			setMovable( ! $dlg.hasClass('modal-fullscreen') );
+			if ( ! $dlg.hasClass('modal-fullscreen') )
+				applySavedSize();
+			ed.refresh();
+		});
 		$m.on('hidden.bs.modal', function(e)
 		{
 			if (e.target !== $m[0]) return;
@@ -962,9 +1035,8 @@ var dbxConfUpdateAdmin = (function()
 			editEnabled:    false,
 			manualEdited:   false,
 			cmInstance:     null,
-			// Plain files (conf/SERVER_LIST, bin/start_*.sh|bat): mode 'plain'
-			plainFiles:     [],
-			plainEditor:    null         // PlainFileEditor of mode 'plain'
+			// Plain files (conf/SERVER_LIST, bin/start_*.sh|bat): edited in the editFile() modal
+			plainFiles:     []
 		};
 
 		function getSavedPref(key, defVal)
@@ -1056,7 +1128,6 @@ var dbxConfUpdateAdmin = (function()
 					state.files       = data.files || [];
 					state.templates   = data.templates || [];
 					state.plainFiles  = data.plainFiles || [];
-					if (state.plainEditor) state.plainEditor.setFiles(state.plainFiles);
 
 					$el('dbx-cu-dirs').html(
 						'Live conf dir: <code>' + esc(state.confDir) + '</code> &middot; '
@@ -1183,8 +1254,6 @@ var dbxConfUpdateAdmin = (function()
 			{
 				return confirm('Discard your manual text edits in the editor?');
 			}
-			if (state.wsOpen && state.mode === 'plain' && state.plainEditor)
-				return state.plainEditor.confirmDiscard();
 			return true;
 		}
 
@@ -1327,17 +1396,10 @@ var dbxConfUpdateAdmin = (function()
 		function renderWorkspaceShell()
 		{
 			var $ws = $el('dbx-cu-ws');
-			if (!state.wsOpen || state.mode !== 'plain')
-				destroyPlainEditor();
 			if (!state.wsOpen)
 			{
 				destroyCodeMirror();
 				$ws.hide().empty();
-				return;
-			}
-			if (state.mode === 'plain')
-			{
-				renderPlainWorkspaceShell();
 				return;
 			}
 
@@ -2038,7 +2100,7 @@ var dbxConfUpdateAdmin = (function()
 		}
 
 		// -----------------------------------------------------------------
-		// Plain files: conf/SERVER_LIST and bin/start_*.sh|bat (the editor is PlainFileEditor, also used by editFile())
+		// Plain files: conf/SERVER_LIST and bin/start_*.sh|bat (edited in the editFile() modal, as from the "DBMS Servers" card)
 		// -----------------------------------------------------------------
 		function renderPlainTable()
 		{
@@ -2049,12 +2111,11 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			}
 
-			var openId = (state.wsOpen && state.mode === 'plain' && state.plainEditor) ? state.plainEditor.currentFile() : null;
 			var rows = '';
 			state.plainFiles.forEach(function(f)
 			{
 				var baks = f.backups || [];
-				rows += '<tr' + (f.id === openId ? ' class="table-active"' : '') + '>'
+				rows += '<tr>'
 					+ '<td><code>' + esc(f.id) + '</code></td>'
 					+ '<td>' + (f.template ? '<code>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
@@ -2078,64 +2139,15 @@ var dbxConfUpdateAdmin = (function()
 				+ '</table></div>');
 		}
 
-		function openPlainWorkspace(id, compare)
-		{
-			if (state.wsOpen && state.mode === 'plain' && state.plainEditor)
-			{
-				state.plainEditor.open(id, compare);   // asks about unsaved changes itself
-				return;
-			}
-			if (!guardUnsavedManualEdits())
-				return;
-
-			state.wsOpen       = true;
-			state.mode         = 'plain';
-			state.currentFile  = '';
-			state.editEnabled  = false;
-			state.manualEdited = false;
-
-			renderFileTable();
-			renderWorkspaceShell();
-			state.plainEditor.open(id, compare);
-
-			var el = $el('dbx-cu-ws')[0];
-			if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-		}
-
-		function renderPlainWorkspaceShell()
-		{
-			destroyCodeMirror();
-			var $ws = $el('dbx-cu-ws').show();
-			if (!state.plainEditor)
-			{
-				state.plainEditor = new PlainFileEditor($ws, {
-					files:   state.plainFiles,
-					header:  true,
-					onClose: closeWorkspace,
-					onOpen:  renderPlainTable
-				});
-			}
-		}
-
-		function destroyPlainEditor()
-		{
-			if (state.plainEditor)
-			{
-				state.plainEditor.destroy();
-				state.plainEditor = null;
-			}
-		}
-
 		function closeWorkspace()
 		{
 			if (!guardUnsavedManualEdits()) return;
 			state.wsOpen = false;
 			renderFileTable();
 			renderWorkspaceShell();
-			renderPlainTable();
 		}
 
-		// A plain file was saved (here, or in the editFile() modal of the "DBMS Servers" card): new size, date, backups
+		// A plain file was saved in the editFile() modal (from here or the "DBMS Servers" card): new size, date, backups
 		$(document).on('dbxConfFileSaved', function() { loadList(true); });
 
 		// -----------------------------------------------------------------
@@ -2143,7 +2155,7 @@ var dbxConfUpdateAdmin = (function()
 		// -----------------------------------------------------------------
 		$root.on('click', '.dbx-cu-plain-open', function()
 		{
-			openPlainWorkspace($(this).attr('data-file'), $(this).attr('data-compare') || null);
+			editFile($(this).attr('data-file'), { compare: $(this).attr('data-compare') || null });
 		});
 		$root.on('click', '.dbx-cu-refresh', function() { loadList(true); });
 		$root.on('click', '.dbx-cu-new', function() { openCreateWorkspace(''); });

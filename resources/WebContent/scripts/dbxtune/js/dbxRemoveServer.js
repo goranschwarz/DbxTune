@@ -169,9 +169,29 @@ var dbxRemoveServer = (function()
 			  '<button type="button" class="btn btn-secondary dbx-rs-close" data-bs-dismiss="modal">Cancel</button>'
 			+ '<button type="button" class="btn btn-danger dbx-rs-go"><i class="fa fa-trash"></i> Remove Server</button>');
 
+		// Movable (drag the header) and resizable (drag an edge/corner), like the dialogs on graph.html
+		$m.find('.modal-header').css('cursor', 'move').attr('title', 'Drag to move, drag an edge or a corner of the dialog to resize');
+		$m.on('shown.bs.modal', function(e)
+		{
+			var $dlg = $m.find('.modal-dialog');
+			if (e.target !== $m[0] || ! $.fn.draggable || ! $.fn.resizable || $dlg.hasClass('ui-draggable'))
+				return;
+			$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+			$m.find('.modal-content').resizable({
+				handles:    'n, e, s, w, ne, nw, se, sw',
+				alsoResize: $dlg,
+				minWidth:   450,
+				minHeight:  250,
+				start:      function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); }
+			});
+		});
+
 		$m.on('show.bs.modal', function(e)
 		{
 			if (e.target !== $m[0]) return;
+			// a new server: back to the normal place and size
+			$m.find('.modal-dialog').css({ left: '', top: '', width: '', height: '', maxWidth: '', marginLeft: '', marginRight: '' });
+			$m.find('.modal-content').css({ left: '', top: '', width: '', height: '' });
 			var name = String($(e.relatedTarget).attr('data-record-id') || '');
 			run = { name: name, started: false, done: false, results: {} };
 			$m.find('.title').text(name);

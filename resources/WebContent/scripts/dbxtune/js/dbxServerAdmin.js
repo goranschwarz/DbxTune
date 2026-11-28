@@ -340,7 +340,7 @@ var dbxServerAdmin = (function()
 			var html = ''
 				+ '<div class="modal fade" tabindex="-1" aria-hidden="true">'
 				+ '<div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">'
-				+ '<div class="modal-header py-2"><h5 class="modal-title">' + (mode === 'add' ? 'Add server' : 'Edit server <code>' + esc(server.name) + '</code>') + '</h5>'
+				+ '<div class="modal-header py-2" style="cursor:move;" title="Drag to move, drag an edge or a corner of the dialog to resize"><h5 class="modal-title">' + (mode === 'add' ? 'Add server' : 'Edit server <code>' + esc(server.name) + '</code>') + '</h5>'
 				+   '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
 				+ '<div class="modal-body small">'
 
@@ -478,6 +478,22 @@ var dbxServerAdmin = (function()
 			$m.on('click', '.dbx-sd-test', testConnection);
 			$m.on('click', '.dbx-sd-save', save);
 			$m.on('hidden.bs.modal', function() { if (dlg && dlg.suspended) return; $m.remove(); dlg = null; });
+
+			// Movable (drag the header) and resizable (drag an edge/corner), like the dialogs on graph.html
+			$m.on('shown.bs.modal', function(e)
+			{
+				var $dlg = $m.find('.modal-dialog');
+				if (e.target !== $m[0] || ! $.fn.draggable || ! $.fn.resizable || $dlg.hasClass('ui-draggable'))
+					return;
+				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+				$m.find('.modal-content').resizable({
+					handles:    'n, e, s, w, ne, nw, se, sw',
+					alsoResize: $dlg,
+					minWidth:   500,
+					minHeight:  300,
+					start:      function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); }
+				});
+			});
 
 			dlg.modal = new bootstrap.Modal($m[0]);
 			dlg.modal.show();
