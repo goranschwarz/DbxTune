@@ -1147,7 +1147,10 @@ var dbxConfUpdateAdmin = (function()
 			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-cu-dialog"><div class="modal-content">'
 			+   modalFrameHeader('<i class="fa fa-cog"></i> Config file')
 			+   '<div class="modal-body py-2"><div class="dbx-cu-ws"></div></div>'
-			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+			+   '<div class="modal-footer py-1">'
+			+     '<button type="button" class="btn btn-sm btn-primary dbx-cu-btn-apply dbx-cu-footer-apply" disabled><i class="fa fa-save"></i> <span class="dbx-cu-btn-apply-lbl">Apply Upgrade</span></button>'
+			+     '<button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>'
+			+   '</div>'
 			+ '</div></div></div>').appendTo(document.body);
 		var wsModal = new bootstrap.Modal($wsModal[0]);
 		var $ev     = $root.add($wsModal);
@@ -1601,6 +1604,8 @@ var dbxConfUpdateAdmin = (function()
 				+ '<div class="dbx-cu-ws-banners"></div>'
 				+ '<div class="dbx-cu-ws-body"><div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Computing preview...</div></div>'
 			);
+			// the Save/Apply button in the footer: not for Backups (that has "Restore Selected Backup"); disabled until the preview is there
+			$wsModal.find('.dbx-cu-footer-apply').toggle(state.mode !== 'backup').prop('disabled', true);
 			wsModal.show();   // (no-op when it is already open)
 		}
 
@@ -1762,7 +1767,7 @@ var dbxConfUpdateAdmin = (function()
 			else if (p.upToDate && !state.manualEdited)
 				html = '<b>Nothing to do:</b> <code>' + esc(p.currentFile) + '</code> already has everything from the template ' + tpl + '.';
 			else
-				html = '<b>Apply</b> keeps your ' + kept + ' setting(s) that differ from the template, and adds ' + added + ' new setting(s) plus the new comments and documentation of ' + tpl + '.' + yours;
+				html = '<b>Apply</b> (or Save/Apply) keeps your ' + kept + ' setting(s) that differ from the template, and adds ' + added + ' new setting(s) plus the new comments and documentation of ' + tpl + '.' + yours;
 			$o.html('<div class="alert alert-light border py-1 px-2 small mb-2"><i class="fa fa-info-circle text-primary"></i> ' + html
 				+ ' <span class="text-muted">Nothing to choose for that: the tabs below are to check the result, or to take a template default back.</span></div>');
 		}
@@ -1779,7 +1784,7 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var canWrite = !p.upToDate || state.forceOverwrite || state.manualEdited;
 				$btn.prop('disabled', !canWrite);
-				$lbl.text(state.manualEdited ? 'Apply (with your changes)' : (p.upToDate && !state.forceOverwrite ? 'Already Up to Date' : 'Apply Upgrade'));
+				$lbl.text(state.manualEdited ? 'Save/Apply (with your changes)' : (p.upToDate && !state.forceOverwrite ? 'Already Up to Date' : 'Apply Upgrade'));
 				$el('dbx-cu-ws-status').html(p.upToDate
 					? '<span class="badge text-bg-success">UP TO DATE</span> with <code>' + esc(p.templateFile) + '</code>'
 					: '<span class="badge text-bg-warning">CHANGES READY</span> vs <code>' + esc(p.templateFile) + '</code>');
@@ -1822,7 +1827,7 @@ var dbxConfUpdateAdmin = (function()
 			renderOutcome();
 			if (opts.from === 'editor')
 				return;
-			if (state.activeTab === 'diff')   renderDiffPane();
+			if (state.activeTab === 'diff')   renderDiffPane(null, true);
 			if (state.activeTab === 'props')  renderPropsPane();
 			if (state.activeTab === 'merged') renderMergedPane();
 		}
@@ -1878,7 +1883,8 @@ var dbxConfUpdateAdmin = (function()
 			return [la, rb];
 		}
 
-		function renderSideBySide(boxEl, leftTxt, rightTxt, ctxOpt, jumpToKey, canCopy)
+		/** keepPos: { box, body } scroll positions to restore (the diff is rendered again after a copy arrow / undo) */
+		function renderSideBySide(boxEl, leftTxt, rightTxt, ctxOpt, jumpToKey, canCopy, keepPos)
 		{
 			loadDiffLibs().then(function()
 			{
@@ -1958,6 +1964,12 @@ var dbxConfUpdateAdmin = (function()
 				});
 				flushSkip();
 				boxEl.innerHTML = h + '</tbody></table>';
+				if (keepPos)
+				{
+					boxEl.style.minHeight = '';
+					boxEl.scrollTop = keepPos.box;
+					$wsModal.find('.modal-body').scrollTop(keepPos.body);
+				}
 
 				$el('dbx-cu-chg-count').text(blocks.length + ' change' + (blocks.length > 1 ? 's' : ''));
 				state.curBlock = -1;
@@ -2157,11 +2169,15 @@ var dbxConfUpdateAdmin = (function()
 		}
 
 
-		function renderDiffPane(jumpToKey)
+		function renderDiffPane(jumpToKey, keepScroll)
 		{
 			var p = state.preview;
 			if (!p)
 				return;
+
+			var keep = null;
+			if (keepScroll && $el('dbx-cu-diff-box').length > 0)
+				keep = { box: $el('dbx-cu-diff-box').scrollTop(), body: $wsModal.find('.modal-body').scrollTop(), height: $el('dbx-cu-diff-box').outerHeight() };
 
 			var $pane      = $el('dbx-cu-pane-diff');
 			var hasCurrent = !!p.currentFile;
@@ -2213,11 +2229,13 @@ var dbxConfUpdateAdmin = (function()
 				+   ' in the layout of the template <code>' + esc(p.templateFile) + '</code>. Red = not in the result, green = new in the result.'
 				+   (split ? (can ? ' Use <i class="fa fa-arrow-right"></i> to copy a change from the left into the result.' : ' <i class="fa fa-lock"></i> ' + esc(NO_EDIT_REASON) + '.') : '')
 				+ '</div>'
-				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering the diff...</div></div>');
+				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"' + (keep ? ' style="min-height:' + Math.round(keep.height) + 'px;"' : '') + '><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering the diff...</div></div>');
 
 			var box = $el('dbx-cu-diff-box')[0];
+			if (keep)
+				$wsModal.find('.modal-body').scrollTop(keep.body);   // the same place while it renders (the box keeps its height)
 			if (split)
-				renderSideBySide(box, leftTxt, resultText(), state.diffContext, jumpToKey, can);
+				renderSideBySide(box, leftTxt, resultText(), state.diffContext, jumpToKey, can, keep);
 			else
 				drawVisualDiff(box, leftRole + ': ' + (useTpl ? p.templateFile : p.currentFile), 'Result', stripVolatileHeaderMeta(leftTxt), stripVolatileHeaderMeta(resultText()), 'unified', state.diffContext, jumpToKey);
 		}
