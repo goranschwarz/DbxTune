@@ -5,7 +5,7 @@
  *  - the "Add server" / "Edit server" dialog: DBMS type, name, description, group, start script (an existing wrapper,
  *    a new wrapper from a template, no wrapper, or a custom command), collector switches (short and long form),
  *    DBMS user + password (saved in the password file), Test connection, a preview of the SERVER_LIST row
- *  - "Edit SERVER_LIST" / start scripts open in the editor of the "Config Files" card (dbxConfUpdateAdmin.openFile)
+ *  - "Edit SERVER_LIST" / start scripts open in a modal editor (dbxConfUpdateAdmin.editFile): you stay where you are
  *
  * Backed by ServerAdminServlet (/admin/server-admin).
  */
@@ -46,7 +46,7 @@ var dbxServerAdmin = (function()
 		$root.html(
 			  '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
 			+   '<button type="button" class="btn btn-sm btn-primary dbx-sa-add"><i class="fa fa-plus"></i> Add server...</button>'
-			+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-sa-openfile" data-file="conf/SERVER_LIST" title="Edit the file in the Config Files section (diff, backups)"><i class="fa fa-file-text-o"></i> Edit SERVER_LIST</button>'
+			+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-sa-openfile" data-file="conf/SERVER_LIST" title="Edit the file (visual diff, backups)"><i class="fa fa-file-text-o"></i> Edit SERVER_LIST</button>'
 			+   '<div class="dropdown">'
 			+     '<button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-flip="false" aria-expanded="false"><i class="fa fa-terminal"></i> Start scripts</button>'
 			+     '<ul class="dropdown-menu dbx-sa-scripts-menu" style="max-height:50vh; overflow-y:auto;"></ul>'
@@ -459,11 +459,25 @@ var dbxServerAdmin = (function()
 			{
 				ev.preventDefault();
 				var s = $d('dbx-sd-script').val();
-				if (s) { dlg.modal.hide(); openFile('bin/' + s); }
+				if (!s) return;
+				// Hide this dialog (keeps what you typed), edit the script, then come back with what the script now sets
+				dlg.suspended = true;
+				$m.one('hidden.bs.modal', function()
+				{
+					openFile('bin/' + s, function(savedCount)
+					{
+						function back() { dlg.suspended = false; dlg.modal.show(); }
+						if (savedCount > 0)
+							loadScripts(function() { renderScriptInfo(); scheduleBuild(); back(); });
+						else
+							back();
+					});
+				});
+				dlg.modal.hide();
 			});
 			$m.on('click', '.dbx-sd-test', testConnection);
 			$m.on('click', '.dbx-sd-save', save);
-			$m.on('hidden.bs.modal', function() { $m.remove(); dlg = null; });
+			$m.on('hidden.bs.modal', function() { if (dlg && dlg.suspended) return; $m.remove(); dlg = null; });
 
 			dlg.modal = new bootstrap.Modal($m[0]);
 			dlg.modal.show();
@@ -743,10 +757,13 @@ var dbxServerAdmin = (function()
 			}
 		}
 
-		function openFile(id)
+		/** Edit SERVER_LIST or a start script in a modal (dbxConfUpdateAdmin.editFile); onClose(savedCount) when it is gone */
+		function openFile(id, onClose)
 		{
-			if (window.dbxConfUpdateAdmin && typeof window.dbxConfUpdateAdmin.openFile === 'function')
-				window.dbxConfUpdateAdmin.openFile(id);
+			if (window.dbxConfUpdateAdmin && typeof window.dbxConfUpdateAdmin.editFile === 'function')
+				window.dbxConfUpdateAdmin.editFile(id, { onClose: onClose });
+			else if (onClose)
+				onClose(0);
 		}
 
 		// -----------------------------------------------------------------
@@ -783,7 +800,7 @@ var dbxServerAdmin = (function()
 			}
 		});
 
-		// The SERVER_LIST was saved in the Config Files editor, or a server was removed: read it again
+		// SERVER_LIST or a start script was saved (in the modal editor or the Config Files card), or a server was removed: read it again
 		$(document).on('dbxConfFileSaved', function(e, id) { if (id === 'conf/SERVER_LIST') loadList(); else loadScripts(); });
 		$('#dbx-confirm-delete-dialog').on('hidden.bs.modal', function() { loadList(); });
 
