@@ -321,7 +321,23 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-cu-modal.dbx-cu-resized .dbx-confupd-cm-wrap .CodeMirror { height: var(--dbx-cu-fill); }'
 			+ '.dbx-confupd-highlight-line { outline: 2px solid #fd7e14 !important; background-color: rgba(253, 126, 20, 0.18) !important; }'
 			+ '.dbx-confupd-key-link { cursor: pointer; text-decoration: none; font-family: var(--bs-font-monospace); }'
-			+ '.dbx-confupd-key-link:hover { text-decoration: underline; }';
+			+ '.dbx-confupd-key-link:hover { text-decoration: underline; }'
+			+ '.dbx-cu-path { font-family: var(--bs-font-monospace); font-size: 0.78rem; color: var(--bs-secondary-color); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; min-width: 0; flex: 1; }'
+			+ '.dbx-cu-sides { display: grid; grid-template-columns: minmax(0,1fr) 2.4em minmax(0,1fr); gap: 0; margin-bottom: 4px; }'
+			+ '.dbx-cu-val { white-space: pre-wrap; word-break: break-all; }'
+			+ 'table.dbx-sbs { width: 100%; table-layout: fixed; border-collapse: collapse; font-family: "Courier New", Consolas, monospace; font-size: 0.8rem; }'
+			+ 'table.dbx-sbs td { padding: 0 4px; vertical-align: top; border-bottom: 1px solid rgba(128,128,128,0.08); }'
+			+ 'table.dbx-sbs td.dbx-sbs-c { white-space: pre-wrap; word-break: break-all; }'
+			+ 'table.dbx-sbs td.dbx-sbs-n { color: var(--bs-secondary-color); text-align: right; user-select: none; font-size: 0.72rem; }'
+			+ 'table.dbx-sbs td.dbx-sbs-g { text-align: center; border-left: 1px solid var(--bs-border-color); border-right: 1px solid var(--bs-border-color); padding: 0; }'
+			+ 'table.dbx-sbs .dbx-sbs-copy { padding: 0 4px; line-height: 1.1; font-size: 0.75rem; }'
+			+ 'table.dbx-sbs td.dbx-sbs-del { background: rgba(220, 53, 69, 0.12); }'
+			+ 'table.dbx-sbs td.dbx-sbs-add { background: rgba(25, 135, 84, 0.14); }'
+			+ 'table.dbx-sbs td.dbx-sbs-fill { background: repeating-linear-gradient(45deg, rgba(128,128,128,0.06), rgba(128,128,128,0.06) 4px, transparent 4px, transparent 8px); }'
+			+ 'table.dbx-sbs mark.dbx-sbs-w-del { background: rgba(220, 53, 69, 0.35); padding: 0; color: inherit; }'
+			+ 'table.dbx-sbs mark.dbx-sbs-w-add { background: rgba(25, 135, 84, 0.38); padding: 0; color: inherit; }'
+			+ 'table.dbx-sbs tr.dbx-sbs-skip td { text-align: center; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); font-family: var(--bs-body-font-family); font-size: 0.75rem; }'
+			+ 'table.dbx-sbs tr.dbx-sbs-cur td { outline: 2px solid #0d6efd; outline-offset: -2px; }';
 
 		var style = document.createElement('style');
 		style.type = 'text/css';
@@ -1066,13 +1082,19 @@ var dbxConfUpdateAdmin = (function()
 			backupLocation: 'backup',
 			backupData:     null,
 			// Active UI view inside workspace
-			activeTab:      'diff',      // 'diff' | 'summary' | 'merged'
+			activeTab:      'props',     // 'props' | 'diff' | 'merged' | 'summary'
 			diffSource:     'cur-mrg',   // 'cur-mrg' | 'tpl-mrg' | 'bak-cur'
 			diffFormat:     getSavedPref(STORAGE_DIFF_FORMAT, 'split'),
 			diffContext:    getSavedPref(STORAGE_DIFF_CONTEXT, '3'),
 			// Optional inline CodeMirror editing
-			editEnabled:    false,
-			manualEdited:   false,
+			editEnabled:    false,       // the CodeMirror editor is shown in the "Result text" tab
+			manualEdited:   false,       // the result differs from the server's merge (resultText !== null)
+			resultText:     null,        // the result (null = the server's merge as it is)
+			undo:           [],          // earlier result texts (copy arrows, property choices)
+			diffBlocks:     null,        // the changes of the side-by-side diff (for the copy arrows)
+			curBlock:       -1,
+			propAll:        false,       // Properties: all keys, not only the differing ones
+			propFilter:     '',
 			cmInstance:     null,
 			// Plain files (conf/SERVER_LIST, bin/start_*.sh|bat): edited in the editFile() modal
 			plainFiles:     []
@@ -1163,6 +1185,8 @@ var dbxConfUpdateAdmin = (function()
 			state.wsOpen       = false;
 			state.editEnabled  = false;
 			state.manualEdited = false;
+			state.resultText   = null;
+			state.undo         = [];
 			destroyCodeMirror();
 			$el('dbx-cu-ws').empty();
 			renderFileTable();
@@ -1336,10 +1360,8 @@ var dbxConfUpdateAdmin = (function()
 		// -----------------------------------------------------------------
 		function guardUnsavedManualEdits()
 		{
-			if (state.editEnabled && state.manualEdited)
-			{
-				return confirm('Discard your manual text edits in the editor?');
-			}
+			if (state.manualEdited)
+				return confirm('Discard your changes to the result?');
 			return true;
 		}
 
@@ -1367,8 +1389,8 @@ var dbxConfUpdateAdmin = (function()
 			state.forceOverwrite = false;
 			state.editEnabled    = false;
 			state.manualEdited   = false;
-			state.activeTab      = 'diff';
-			state.diffSource     = (meta && meta.status === 'UP_TO_DATE') ? 'tpl-mrg' : 'cur-mrg';
+			state.activeTab      = 'props';
+			state.diffSource     = 'cur-mrg';
 
 			renderFileTable();
 			renderWorkspaceShell();
@@ -1396,7 +1418,7 @@ var dbxConfUpdateAdmin = (function()
 			state.forceOverwrite = false;
 			state.editEnabled    = false;
 			state.manualEdited   = false;
-			state.activeTab      = 'diff';
+			state.activeTab      = seedFileName ? 'props' : 'diff';
 			state.diffSource     = seedFileName ? 'cur-mrg' : 'tpl-mrg';
 
 			renderFileTable();
@@ -1590,6 +1612,8 @@ var dbxConfUpdateAdmin = (function()
 			destroyCodeMirror();
 			state.editEnabled  = false;
 			state.manualEdited = false;
+			state.resultText   = null;
+			state.undo         = [];
 			$el('dbx-cu-manual-badge').hide();
 			$el('dbx-cu-ws-body').html('<div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Running template merge preview...</div>');
 
@@ -1691,22 +1715,56 @@ var dbxConfUpdateAdmin = (function()
 			var customTotal = (c.keptCustom || 0) + (c.uncommentedCustom || 0) + (c.commentedByUser || 0) + (c.insertedCustom || 0);
 			var summaryCountBadge = customTotal + (c.tierPresetApplied || 0) + (c.addedSections || 0) + (c.addedActiveKeys || 0) + (c.deprecatedCm || 0);
 
+			var propDiffs = propRows().filter(function(r) { return r.differs; }).length;
+			function tabLink(tab, html) { return '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.activeTab === tab ? 'active' : '') + '" href="#" data-tab="' + tab + '">' + html + '</a></li>'; }
+			function tabPane(tab)       { return '<div class="dbx-cu-tab-pane dbx-cu-pane-' + tab + '" style="' + (state.activeTab === tab ? '' : 'display:none;') + '"></div>'; }
 			var navHtml = ''
+				+ '<div class="dbx-cu-outcome"></div>'
 				+ '<ul class="nav nav-tabs nav-tabs-sm mb-2 dbx-cu-subtabs">'
-				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.activeTab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
-				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.activeTab === 'summary' ? 'active' : '') + '" href="#" data-tab="summary"><i class="fa fa-list-ul"></i> Structured Summary <span class="badge text-bg-secondary ms-1">' + summaryCountBadge + '</span></a></li>'
-				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (state.activeTab === 'merged' ? 'active' : '') + '" href="#" data-tab="merged"><i class="fa fa-file-code-o"></i> Merged Output / Edit'
-				+     (state.manualEdited ? ' <span class="badge text-bg-warning">Edited</span>' : '') + '</a></li>'
+				+   tabLink('props',   '<i class="fa fa-sliders"></i> Properties <span class="badge text-bg-secondary ms-1" title="Properties with another value in the template">' + propDiffs + '</span>')
+				+   tabLink('diff',    '<i class="fa fa-columns"></i> Visual Diff')
+				+   tabLink('merged',  '<i class="fa fa-file-code-o"></i> Result text <span class="badge text-bg-warning dbx-cu-edited"' + (state.manualEdited ? '' : ' style="display:none;"') + '>changed by you</span>')
+				+   tabLink('summary', '<i class="fa fa-list-ul"></i> Merge report <span class="badge text-bg-secondary ms-1">' + summaryCountBadge + '</span>')
 				+ '</ul>'
-				+ '<div class="dbx-cu-tab-pane dbx-cu-pane-diff" style="' + (state.activeTab === 'diff' ? '' : 'display:none;') + '"></div>'
-				+ '<div class="dbx-cu-tab-pane dbx-cu-pane-summary" style="' + (state.activeTab === 'summary' ? '' : 'display:none;') + '"></div>'
-				+ '<div class="dbx-cu-tab-pane dbx-cu-pane-merged" style="' + (state.activeTab === 'merged' ? '' : 'display:none;') + '"></div>';
+				+ tabPane('props') + tabPane('diff') + tabPane('merged') + tabPane('summary');
 
 			$el('dbx-cu-ws-body').html(navHtml);
 
+			renderOutcome();
+			renderPropsPane();
 			renderDiffPane();
 			renderSummaryPane();
 			renderMergedPane();
+		}
+
+		/**
+		 * The common case in one line: keep my settings + get what's new in the template = just press Apply / Create.
+		 * The tabs below are for checking, or for taking a template default back.
+		 */
+		function renderOutcome()
+		{
+			var p = state.preview;
+			var $o = $el('dbx-cu-outcome');
+			if (!p || $o.length === 0)
+				return;
+			var rows   = propRows();
+			var kept   = rows.filter(function(r) { return r.mine !== undefined && r.differs && r.res === r.mine; }).length;
+			var added  = rows.filter(function(r) { return r.mine === undefined && r.tpl !== undefined && r.res === r.tpl; }).length;
+			var tpl    = '<code>' + esc(p.templateFile) + '</code>';
+			var yours  = state.manualEdited ? ' <span class="badge text-bg-info">+ your changes</span>' : '';
+			var html;
+			if (state.mode === 'create')
+			{
+				var out = (($el('dbx-cu-inp-out').val() || state.outputFile || '') + '').trim();
+				html = '<b>Create Config File</b> makes <code>' + esc(out || '(new file)') + '</code> from the template ' + tpl
+					+ (p.currentFile ? ', with the ' + kept + ' setting(s) of <code>' + esc(p.currentFile) + '</code> that differ from the template' : '') + '.' + yours;
+			}
+			else if (p.upToDate && !state.manualEdited)
+				html = '<b>Nothing to do:</b> <code>' + esc(p.currentFile) + '</code> already has everything from the template ' + tpl + '.';
+			else
+				html = '<b>Apply</b> keeps your ' + kept + ' setting(s) that differ from the template, and adds ' + added + ' new setting(s) plus the new comments and documentation of ' + tpl + '.' + yours;
+			$o.html('<div class="alert alert-light border py-1 px-2 small mb-2"><i class="fa fa-info-circle text-primary"></i> ' + html
+				+ ' <span class="text-muted">Nothing to choose for that: the tabs below are to check the result, or to take a template default back.</span></div>');
 		}
 
 		function updateApplyButtonState()
@@ -1721,7 +1779,7 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var canWrite = !p.upToDate || state.forceOverwrite || state.manualEdited;
 				$btn.prop('disabled', !canWrite);
-				$lbl.text(state.manualEdited ? 'Save Manual Edits' : (p.upToDate && !state.forceOverwrite ? 'Already Up to Date' : 'Apply Upgrade'));
+				$lbl.text(state.manualEdited ? 'Apply (with your changes)' : (p.upToDate && !state.forceOverwrite ? 'Already Up to Date' : 'Apply Upgrade'));
 				$el('dbx-cu-ws-status').html(p.upToDate
 					? '<span class="badge text-bg-success">UP TO DATE</span> with <code>' + esc(p.templateFile) + '</code>'
 					: '<span class="badge text-bg-warning">CHANGES READY</span> vs <code>' + esc(p.templateFile) + '</code>');
@@ -1729,7 +1787,7 @@ var dbxConfUpdateAdmin = (function()
 			else if (state.mode === 'create')
 			{
 				$btn.prop('disabled', false);
-				$lbl.text(state.manualEdited ? 'Create File (with Manual Edits)' : 'Create Config File');
+				$lbl.text(state.manualEdited ? 'Create Config File (with your changes)' : 'Create Config File');
 				$el('dbx-cu-ws-status').html('Creating new config from <code>' + esc(p.templateFile) + '</code>'
 					+ (p.currentFile ? ' seeded from <code>' + esc(p.currentFile) + '</code>' : ''));
 			}
@@ -1737,10 +1795,367 @@ var dbxConfUpdateAdmin = (function()
 
 		function getEffectiveMergedText()
 		{
-			if (state.cmInstance && state.editEnabled)
-				return state.cmInstance.getValue();
-			return (state.preview && state.preview.mergedText) ? state.preview.mergedText : '';
+			return resultText();
 		}
+
+		// -----------------------------------------------------------------
+		// The RESULT text: starts as the server's merge; the copy arrows (Visual Diff), the choices (Properties)
+		// and the text editor (Result text) all change it; Apply / Create writes it (op=apply editedContent)
+		// -----------------------------------------------------------------
+		function normNl(txt) { return (txt || '').replace(/\r\n/g, '\n'); }
+		function baseMergedText() { return normNl(state.preview ? state.preview.mergedText : ''); }
+		function resultText() { return state.resultText !== null ? state.resultText : baseMergedText(); }
+		function canEditResult() { return !!(state.preview && state.preview.allowInlineEdit); }
+		var NO_EDIT_REASON = 'Disabled while secrets are masked (DbxTuneCentral.conf.showSecretsToAdmin = false)';
+
+		/** Change the result. opts.undo: push the old text on the undo stack; opts.from: 'editor' (do not rebuild the editor) */
+		function setResult(txt, opts)
+		{
+			opts = opts || {};
+			if (opts.undo)
+				state.undo.push(resultText());
+			state.resultText   = (txt === baseMergedText()) ? null : txt;
+			state.manualEdited = state.resultText !== null;
+			$el('dbx-cu-manual-badge').toggle(state.manualEdited);
+			$el('dbx-cu-subtabs').find('[data-tab="merged"] .dbx-cu-edited').toggle(state.manualEdited);
+			updateApplyButtonState();
+			renderOutcome();
+			if (opts.from === 'editor')
+				return;
+			if (state.activeTab === 'diff')   renderDiffPane();
+			if (state.activeTab === 'props')  renderPropsPane();
+			if (state.activeTab === 'merged') renderMergedPane();
+		}
+
+		function undoResult()
+		{
+			if (state.undo.length === 0)
+				return;
+			setResult(state.undo.pop(), {});
+		}
+
+		/** text <-> lines, keeping a trailing newline */
+		function toLines(txt)
+		{
+			var lines = txt.split('\n');
+			var nl = lines.length > 0 && lines[lines.length - 1] === '';
+			if (nl) lines.pop();
+			return { lines: lines, nl: nl };
+		}
+		function fromLines(tl) { return tl.lines.join('\n') + (tl.nl ? '\n' : ''); }
+
+		/** The full path of a file in the conf dir / template dir (as the server shows its dirs) */
+		function pathIn(dir, name)
+		{
+			if (!name) return '';
+			if (!dir)  return name;
+			var sep = dir.indexOf('\\') >= 0 ? '\\' : '/';
+			return dir.replace(/[\\/]+$/, '') + sep + name;
+		}
+
+		/** A column header: a role badge + the full path (ellipsis at the start, the whole path in the tooltip) */
+		function sideHeader(role, roleCls, path, extraHtml)
+		{
+			return '<div class="d-flex align-items-center gap-2" style="min-width:0;">'
+				+ '<span class="badge ' + roleCls + '">' + esc(role) + '</span>'
+				+ '<span class="dbx-cu-path" title="' + esc(path) + '"><bdi>' + esc(path) + '</bdi></span>'
+				+ (extraHtml || '')
+				+ '</div>';
+		}
+
+		// -----------------------------------------------------------------
+		// Visual Diff, side by side, with a copy arrow per change (left block -> the result)
+		// -----------------------------------------------------------------
+		function wordMarks(a, b)
+		{
+			var la = '', rb = '';
+			window.Diff.diffWordsWithSpace(a, b).forEach(function(part)
+			{
+				if (part.added)        rb += '<mark class="dbx-sbs-w-add">' + esc(part.value) + '</mark>';
+				else if (part.removed) la += '<mark class="dbx-sbs-w-del">' + esc(part.value) + '</mark>';
+				else { la += esc(part.value); rb += esc(part.value); }
+			});
+			return [la, rb];
+		}
+
+		function renderSideBySide(boxEl, leftTxt, rightTxt, ctxOpt, jumpToKey, canCopy)
+		{
+			loadDiffLibs().then(function()
+			{
+				var parts = window.Diff.diffLines(leftTxt, rightTxt);
+				var rows = [];          // {t:'same'|'chg', l, r, ln, rn, blk, first}
+				var blocks = [];        // {lStart, lLines, rStart, rCount}
+				var li = 0, ri = 0;
+				for (var i = 0; i < parts.length; i++)
+				{
+					var p = parts[i];
+					var lines = toLines(p.value).lines;
+					if (!p.added && !p.removed)
+					{
+						lines.forEach(function(s) { rows.push({ t: 'same', l: s, r: s, ln: ++li, rn: ++ri }); });
+						continue;
+					}
+					var del = [], add = [];
+					if (p.removed) { del = lines; if (i + 1 < parts.length && parts[i + 1].added) { add = toLines(parts[i + 1].value).lines; i++; } }
+					else           { add = lines; }
+					var blk = { lStart: li, lLines: del, rStart: ri, rCount: add.length };
+					blocks.push(blk);
+					var n = Math.max(del.length, add.length);
+					for (var k = 0; k < n; k++)
+					{
+						rows.push({ t: 'chg', blk: blocks.length - 1, first: k === 0,
+							l: k < del.length ? del[k] : null, ln: k < del.length ? li + k + 1 : '',
+							r: k < add.length ? add[k] : null, rn: k < add.length ? ri + k + 1 : '' });
+					}
+					li += del.length;
+					ri += add.length;
+				}
+				state.diffBlocks = blocks;
+
+				// context: only N unchanged lines around a change ('all' = everything)
+				var ctx = ctxOpt === 'all' ? Infinity : (parseInt(ctxOpt, 10) || 3);
+				var keep = rows.map(function(r) { return r.t !== 'same'; });
+				if (ctx === Infinity)
+					keep = rows.map(function() { return true; });
+				else
+					rows.forEach(function(r, idx) { if (r.t !== 'same') for (var d = -ctx; d <= ctx; d++) if (rows[idx + d]) keep[idx + d] = true; });
+
+				if (blocks.length === 0)
+				{
+					boxEl.innerHTML = '<div class="p-3 text-success small"><i class="fa fa-check-circle"></i> <b>No differences.</b></div>';
+					return;
+				}
+
+				var h = '<table class="dbx-sbs"><colgroup><col style="width:3.2em"><col><col style="width:2.4em"><col style="width:3.2em"><col></colgroup><tbody>';
+				var skipped = 0;
+				function flushSkip() { if (skipped > 0) h += '<tr class="dbx-sbs-skip"><td colspan="5">&#8942; ' + skipped + ' unchanged line' + (skipped > 1 ? 's' : '') + '</td></tr>'; skipped = 0; }
+				rows.forEach(function(r, idx)
+				{
+					if (!keep[idx]) { skipped++; return; }
+					flushSkip();
+					if (r.t === 'same')
+					{
+						h += '<tr><td class="dbx-sbs-n">' + r.ln + '</td><td class="dbx-sbs-c">' + esc(r.l) + '</td><td class="dbx-sbs-g"></td><td class="dbx-sbs-n">' + r.rn + '</td><td class="dbx-sbs-c">' + esc(r.r) + '</td></tr>';
+						return;
+					}
+					var lh = r.l === null ? '' : esc(r.l), rh = r.r === null ? '' : esc(r.r);
+					if (r.l !== null && r.r !== null) { var w = wordMarks(r.l, r.r); lh = w[0]; rh = w[1]; }
+					var b = blocks[r.blk];
+					var arrow = '';
+					if (r.first)
+					{
+						var tip = b.lLines.length > 0
+							? (b.rCount > 0 ? 'Copy these ' + b.lLines.length + ' line(s) into the result (replaces the ' + b.rCount + ' line(s) on the right)' : 'Copy these ' + b.lLines.length + ' line(s) into the result')
+							: 'Remove these ' + b.rCount + ' line(s) from the result (they are not on the left)';
+						arrow = canCopy
+							? '<button type="button" class="btn btn-sm btn-outline-primary dbx-sbs-copy" data-blk="' + r.blk + '" title="' + esc(tip) + '" aria-label="' + esc(tip) + '"><i class="fa fa-arrow-right"></i></button>'
+							: '<span class="text-muted" title="' + esc(NO_EDIT_REASON) + '"><i class="fa fa-lock"></i></span>';
+					}
+					h += '<tr class="' + (r.first ? 'dbx-sbs-first' : '') + '" data-blk="' + r.blk + '">'
+						+ '<td class="dbx-sbs-n">' + r.ln + '</td><td class="dbx-sbs-c ' + (r.l === null ? 'dbx-sbs-fill' : 'dbx-sbs-del') + '">' + lh + '</td>'
+						+ '<td class="dbx-sbs-g">' + arrow + '</td>'
+						+ '<td class="dbx-sbs-n">' + r.rn + '</td><td class="dbx-sbs-c ' + (r.r === null ? 'dbx-sbs-fill' : 'dbx-sbs-add') + '">' + rh + '</td></tr>';
+				});
+				flushSkip();
+				boxEl.innerHTML = h + '</tbody></table>';
+
+				$el('dbx-cu-chg-count').text(blocks.length + ' change' + (blocks.length > 1 ? 's' : ''));
+				state.curBlock = -1;
+
+				if (jumpToKey)
+				{
+					var cells = boxEl.querySelectorAll('.dbx-sbs-c');
+					for (var c = 0; c < cells.length; c++)
+					{
+						if ((cells[c].textContent || '').indexOf(jumpToKey) >= 0)
+						{
+							var tr = cells[c].closest('tr');
+							tr.classList.add('dbx-confupd-highlight-line');
+							tr.scrollIntoView({ block: 'center' });
+							break;
+						}
+					}
+				}
+			}).catch(function(err)
+			{
+				boxEl.innerHTML = '<div class="p-3 text-danger small">Could not render the diff: ' + esc(err.message || String(err)) + '</div>';
+			});
+		}
+
+		/** The arrow: the left lines of a change replace its right lines in the result */
+		function copyBlock(idx)
+		{
+			var b = state.diffBlocks && state.diffBlocks[idx];
+			if (!b || !canEditResult())
+				return;
+			var tl = toLines(resultText());
+			Array.prototype.splice.apply(tl.lines, [b.rStart, b.rCount].concat(b.lLines));
+			setResult(fromLines(tl), { undo: true });
+		}
+
+		function gotoBlock(step)
+		{
+			var firsts = $el('dbx-cu-diff-box').find('tr.dbx-sbs-first');
+			if (firsts.length === 0)
+				return;
+			state.curBlock = Math.max(0, Math.min(firsts.length - 1, state.curBlock + step));
+			firsts.removeClass('dbx-sbs-cur');
+			var tr = firsts.eq(state.curBlock).addClass('dbx-sbs-cur')[0];
+			tr.scrollIntoView({ block: 'center' });
+			$el('dbx-cu-chg-count').text('change ' + (state.curBlock + 1) + ' of ' + firsts.length);
+		}
+
+		// -----------------------------------------------------------------
+		// Properties: one row per key whose value differs between your file and the template; you pick which goes into the result
+		// -----------------------------------------------------------------
+		var RE_ACTIVE    = /^\s*([^#!\s=:][^\s=:]*)\s*[=:]\s?(.*)$/;
+		var RE_COMMENTED = /^\s*#([A-Za-z_][\w.\-\[\]$@\/]*)\s*[=:]\s?(.*)$/;
+
+		/** key -> { active: value (last one), activeIdx, commented: value (first one), commentedIdx, multi: has '\' continuation lines } */
+		function parseProps(txt)
+		{
+			var map = {};
+			var lines = toLines(txt).lines;
+			var cont = false;
+			for (var i = 0; i < lines.length; i++)
+			{
+				var s = lines[i];
+				var wasCont = cont;
+				cont = /(^|[^\\])(\\\\)*\\$/.test(s);
+				if (wasCont)
+					continue;
+				var m = RE_ACTIVE.exec(s);
+				if (m)
+				{
+					var e = map[m[1]] || (map[m[1]] = {});
+					e.active = m[2].replace(/\s+$/, '');
+					e.activeIdx = i;
+					if (cont) e.multi = true;
+					continue;
+				}
+				m = RE_COMMENTED.exec(s);
+				if (m)
+				{
+					var c = map[m[1]] || (map[m[1]] = {});
+					if (c.commented === undefined) { c.commented = m[2].replace(/\s+$/, ''); c.commentedIdx = i; }
+					if (cont) c.multi = true;
+				}
+			}
+			return map;
+		}
+
+		/** Set a key in a text: value undefined = comment out the active line */
+		function setKeyInText(txt, key, val)
+		{
+			var tl = toLines(txt);
+			var e = parseProps(txt)[key] || {};
+			var keyRe = new RegExp('^(\\s*#?' + key.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&') + '\\s*[=:]\\s?)(.*)$');
+			if (e.activeIdx !== undefined)
+			{
+				if (val === undefined)
+					tl.lines[e.activeIdx] = '#' + tl.lines[e.activeIdx];
+				else
+					tl.lines[e.activeIdx] = tl.lines[e.activeIdx].replace(keyRe, function(all, pre) { return pre + val; });
+			}
+			else if (val !== undefined)
+			{
+				if (e.commentedIdx !== undefined)
+					tl.lines[e.commentedIdx] = tl.lines[e.commentedIdx].replace(/^(\s*)#/, '$1').replace(keyRe, function(all, pre) { return pre + val; });
+				else
+					tl.lines.push(key + ' = ' + val);
+			}
+			return fromLines(tl);
+		}
+
+		function propRows()
+		{
+			var p = state.preview;
+			var cur = parseProps(normNl(p.currentText || ''));
+			var tpl = parseProps(normNl(p.templateText || ''));
+			var res = parseProps(resultText());
+			var keys = {};
+			Object.keys(cur).forEach(function(k) { if (cur[k].active !== undefined) keys[k] = true; });
+			Object.keys(tpl).forEach(function(k) { if (tpl[k].active !== undefined) keys[k] = true; });
+			return Object.keys(keys).sort(function(a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : (a.toLowerCase() > b.toLowerCase() ? 1 : 0); }).map(function(k)
+			{
+				var c = cur[k] || {}, t = tpl[k] || {}, r = res[k] || {};
+				return { key: k, mine: c.active, tpl: t.active, tplCommented: t.commented, res: r.active,
+					differs: c.active !== t.active, multi: !!(c.multi || t.multi || r.multi),
+					inTemplate: t.active !== undefined || t.commented !== undefined };
+			});
+		}
+
+		function renderPropsPane()
+		{
+			var p = state.preview;
+			var $pane = $el('dbx-cu-pane-props');
+			if (!p || $pane.length === 0)
+				return;
+			var hasMine = !!p.currentFile;
+			var all = propRows();
+			var diffCnt = all.filter(function(r) { return r.differs; }).length;
+			var filter = (state.propFilter || '').toLowerCase();
+			var rows = all.filter(function(r) { return (state.propAll || r.differs) && (!filter || r.key.toLowerCase().indexOf(filter) >= 0); });
+			var can = canEditResult();
+			var dis = can ? '' : ' disabled title="' + esc(NO_EDIT_REASON) + '"';
+			var mineLbl = state.mode === 'create' ? 'Seed file' : 'Your file';
+
+			function val(v, extra) { return v === undefined ? '<span class="text-muted">not set' + (extra || '') + '</span>' : '<code class="dbx-cu-val">' + esc(v) + '</code>'; }
+
+			var body = rows.map(function(r)
+			{
+				var pickMine = r.res === r.mine, pickTpl = r.res === r.tpl;
+				var name = 'dbx-cu-pick-' + r.key.replace(/[^\w]/g, '_');
+				var lock = r.multi ? ' disabled title="A value on several lines (\\): edit it in the Result text tab"' : dis;
+				var badges = (!r.inTemplate ? ' <span class="badge text-bg-info" title="Not in the template">custom key</span>' : '')
+					+ (r.mine === undefined && hasMine && r.tpl !== undefined ? ' <span class="badge text-bg-primary" title="Not set in ' + esc(mineLbl.toLowerCase()) + '">new in template</span>' : '');
+				var resCell = r.res === undefined ? '<span class="text-muted">not set</span>' : '<code class="dbx-cu-val">' + esc(r.res) + '</code>';
+				if (!pickMine && !pickTpl) resCell += ' <span class="badge text-bg-warning" title="Changed in the Result text">edited</span>';
+				return '<tr data-key="' + esc(r.key) + '"' + (r.differs ? '' : ' class="text-muted"') + '>'
+					+ '<td class="font-monospace" style="word-break:break-all;"><a href="#" class="dbx-confupd-key-link dbx-cu-jump-key" data-key="' + esc(r.key) + '" title="Show it in the Visual Diff">' + esc(r.key) + '</a>' + badges + '</td>'
+					+ (hasMine ? '<td><label class="d-flex gap-1 align-items-start mb-0"><input type="radio" class="form-check-input mt-1 dbx-cu-pick" name="' + name + '" data-pick="mine"' + (pickMine ? ' checked' : '') + lock + '> ' + val(r.mine) + '</label></td>' : '')
+					+ '<td><label class="d-flex gap-1 align-items-start mb-0"><input type="radio" class="form-check-input mt-1 dbx-cu-pick" name="' + name + '" data-pick="tpl"' + (pickTpl ? ' checked' : '') + lock + '> ' + val(r.tpl, r.tplCommented !== undefined ? ' (commented: ' + esc(r.tplCommented) + ')' : '') + '</label></td>'
+					+ '<td>' + resCell + '</td>'
+					+ '</tr>';
+			}).join('');
+
+			$pane.html(
+				  '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
+				+   '<div class="btn-group btn-group-sm" role="group">'
+				+     '<button type="button" class="btn ' + (!state.propAll ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-propall" data-all="false">Only differences (' + diffCnt + ')</button>'
+				+     '<button type="button" class="btn ' + (state.propAll ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-propall" data-all="true">All properties (' + all.length + ')</button>'
+				+   '</div>'
+				+   '<input type="text" class="form-control form-control-sm dbx-cu-propfilter" style="width:200px;" placeholder="Filter keys" value="' + esc(state.propFilter || '') + '">'
+				+   '<span class="ms-auto"></span>'
+				+   (hasMine ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="mine"' + dis + '>Take all of ' + (state.mode === 'create' ? 'the seed' : 'yours') + '</button>' : '')
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="tpl"' + dis + '>Take all template values</button>'
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-undo"' + (state.undo.length ? '' : ' disabled') + '><i class="fa fa-undo"></i> Undo</button>'
+				+ '</div>'
+				+ '<div class="small text-muted mb-1">Which value goes into the result. ' + (hasMine ? '' : 'There is no source file: only the template values. ') + 'The template merge keeps your values; pick the template value to get its default back. "Not set" comments the line out.</div>'
+				+ (rows.length === 0
+					? '<div class="text-muted small py-2">' + (diffCnt === 0 && !state.propAll ? 'No property has a different value in ' + esc(mineLbl.toLowerCase()) + ' and the template.' : 'No property matches the filter.') + '</div>'
+					: '<div class="dbx-confupd-diff" style="background:var(--bs-body-bg);"><table class="table table-sm table-hover mb-0 small" style="table-layout:fixed;">'
+					+ '<colgroup><col style="width:34%">' + (hasMine ? '<col>' : '') + '<col><col></colgroup>'
+					+ '<thead class="table-light" style="position:sticky; top:0; z-index:1;"><tr><th>Property</th>' + (hasMine ? '<th>' + esc(mineLbl) + '</th>' : '') + '<th>Template</th><th>In the result</th></tr></thead>'
+					+ '<tbody>' + body + '</tbody></table></div>'));
+		}
+
+		/** Pick a value for one key (or for all differing keys: keys = null) */
+		function pickProps(keys, pick)
+		{
+			var rows = propRows().filter(function(r) { return keys ? keys.indexOf(r.key) >= 0 : r.differs; });
+			var txt = resultText();
+			rows.forEach(function(r)
+			{
+				if (r.multi) return;
+				var v = pick === 'mine' ? r.mine : r.tpl;
+				if (v === r.res) return;
+				txt = setKeyInText(txt, r.key, v);
+			});
+			if (txt !== resultText())
+				setResult(txt, { undo: true });
+		}
+
 
 		function renderDiffPane(jumpToKey)
 		{
@@ -1748,17 +2163,26 @@ var dbxConfUpdateAdmin = (function()
 			if (!p)
 				return;
 
-			var $pane = $el('dbx-cu-pane-diff');
+			var $pane      = $el('dbx-cu-pane-diff');
 			var hasCurrent = !!p.currentFile;
+			if (!hasCurrent)
+				state.diffSource = 'tpl-mrg';
+			var useTpl  = state.diffSource === 'tpl-mrg';
+			var mineLbl = state.mode === 'create' ? 'Seed file' : 'Your file';
+			var split   = state.diffFormat !== 'unified';
+			var can     = canEditResult();
+			var outName = state.mode === 'create' ? (($el('dbx-cu-inp-out').val() || state.outputFile || '') + '').trim() : state.currentFile;
 
-			var toolbar = ''
-				+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
-				+   '<span class="fw-semibold">Compare:</span>'
+			var leftRole = useTpl ? 'Template' : mineLbl;
+			var leftPath = useTpl ? pathIn(state.templateDir, p.templateFile) : pathIn(state.confDir, p.currentFile);
+			var leftTxt  = normNl(useTpl ? p.templateText : p.currentText);
+
+			$pane.html(
+				  '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
+				+   '<span class="fw-semibold">Compare the result with:</span>'
 				+   '<div class="btn-group btn-group-sm" role="group">'
-				+     '<button type="button" class="btn ' + (state.diffSource === 'cur-mrg' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-diffsrc" data-src="cur-mrg"'
-				+       (!hasCurrent ? ' disabled' : '') + ' title="What changes between your current file and the merged result">Current &rarr; Merged (Upgrade Changes)</button>'
-				+     '<button type="button" class="btn ' + (state.diffSource === 'tpl-mrg' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-diffsrc" data-src="tpl-mrg"'
-				+       ' title="How the merged file differs from the clean stock release template (highlights all your customizations)">Stock Template &rarr; Merged (My Customizations)</button>'
+				+     '<button type="button" class="btn ' + (!useTpl ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-diffsrc" data-src="cur-mrg"' + (!hasCurrent ? ' disabled' : '') + ' title="What the result changes in ' + esc(mineLbl.toLowerCase()) + '">' + esc(mineLbl) + '</button>'
+				+     '<button type="button" class="btn ' + (useTpl ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-diffsrc" data-src="tpl-mrg" title="How the result differs from the stock template: your customizations">Template</button>'
 				+   '</div>'
 				+   '<span class="fw-semibold ms-2">Context:</span>'
 				+   '<div class="btn-group btn-group-sm" role="group">'
@@ -1767,35 +2191,35 @@ var dbxConfUpdateAdmin = (function()
 				+     '<button type="button" class="btn ' + (state.diffContext === 'all' ? 'btn-secondary' : 'btn-outline-secondary') + ' dbx-cu-diffctx" data-ctx="all">Full file</button>'
 				+   '</div>'
 				+   '<div class="btn-group btn-group-sm ms-auto" role="group">'
-				+     '<button type="button" class="btn ' + (state.diffFormat === 'split' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-difffmt" data-fmt="split">Side by side</button>'
-				+     '<button type="button" class="btn ' + (state.diffFormat === 'unified' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-difffmt" data-fmt="unified">Unified</button>'
+				+     '<button type="button" class="btn ' + (split ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-difffmt" data-fmt="split">Side by side</button>'
+				+     '<button type="button" class="btn ' + (!split ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-difffmt" data-fmt="unified" title="Read only: the copy arrows are in Side by side">Unified</button>'
 				+   '</div>'
 				+ '</div>'
-				+ '<div class="small text-muted mb-1 dbx-cu-diff-caption"></div>'
-				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering visual diff...</div></div>';
+				+ (split
+					? '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-prevchg"><i class="fa fa-arrow-up"></i> Previous change</button>'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-nextchg"><i class="fa fa-arrow-down"></i> Next change</button>'
+					+   '<span class="text-muted dbx-cu-chg-count"></span>'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-cu-undo"' + (state.undo.length ? '' : ' disabled') + '><i class="fa fa-undo"></i> Undo' + (state.undo.length ? ' (' + state.undo.length + ')' : '') + '</button>'
+					+ '</div>'
+					: '')
+				+ '<div class="dbx-cu-sides small">'
+				+   sideHeader(leftRole, 'text-bg-secondary', leftPath)
+				+   '<div></div>'
+				+   sideHeader('Result', 'text-bg-success', pathIn(state.confDir, outName),
+						'<span class="badge text-bg-warning">not saved yet</span>' + (state.manualEdited ? ' <span class="badge text-bg-info">with your changes</span>' : ''))
+				+ '</div>'
+				+ '<div class="small text-muted mb-1">Result = ' + (state.mode === 'create' ? 'a new file: ' + (hasCurrent ? 'the settings of the seed file' : 'the template') : 'your file after the upgrade: your settings')
+				+   ' in the layout of the template <code>' + esc(p.templateFile) + '</code>. Red = not in the result, green = new in the result.'
+				+   (split ? (can ? ' Use <i class="fa fa-arrow-right"></i> to copy a change from the left into the result.' : ' <i class="fa fa-lock"></i> ' + esc(NO_EDIT_REASON) + '.') : '')
+				+ '</div>'
+				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering the diff...</div></div>');
 
-			$pane.html(toolbar);
-
-			var mergedTxt = getEffectiveMergedText();
-			var leftLabel, rightLabel, leftTxt, rightTxt;
-			if (state.diffSource === 'tpl-mrg' || !hasCurrent)
-			{
-				leftLabel  = 'Template: ' + p.templateFile;
-				rightLabel = 'Merged Result';
-				leftTxt    = stripVolatileHeaderMeta(p.templateText || '');
-				rightTxt   = stripVolatileHeaderMeta(mergedTxt);
-				$el('dbx-cu-diff-caption').html('Comparing stock release template <code>' + esc(p.templateFile) + '</code> (left) against merged output (right) &mdash; highlights all customer customizations.');
-			}
+			var box = $el('dbx-cu-diff-box')[0];
+			if (split)
+				renderSideBySide(box, leftTxt, resultText(), state.diffContext, jumpToKey, can);
 			else
-			{
-				leftLabel  = 'Current: ' + p.currentFile;
-				rightLabel = 'Merged Result';
-				leftTxt    = stripVolatileHeaderMeta(p.currentText || '');
-				rightTxt   = stripVolatileHeaderMeta(mergedTxt);
-				$el('dbx-cu-diff-caption').html('Comparing current <code>' + esc(p.currentFile) + '</code> (left) against merged output (right) &mdash; highlights what this upgrade adds or changes.');
-			}
-
-			drawVisualDiff($el('dbx-cu-diff-box')[0], leftLabel, rightLabel, leftTxt, rightTxt, state.diffFormat, state.diffContext, jumpToKey);
+				drawVisualDiff(box, leftRole + ': ' + (useTpl ? p.templateFile : p.currentFile), 'Result', stripVolatileHeaderMeta(leftTxt), stripVolatileHeaderMeta(resultText()), 'unified', state.diffContext, jumpToKey);
 		}
 
 		function renderBackupDiffContent()
@@ -1965,56 +2389,42 @@ var dbxConfUpdateAdmin = (function()
 
 			destroyCodeMirror();
 			var $pane = $el('dbx-cu-pane-merged');
+			var txt   = resultText();
+			var head = '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
+				+ '<span class="small text-muted">' + (state.editEnabled
+					? '<i class="fa fa-pencil text-warning"></i> You are editing the result: it is written when you press <b>' + (state.mode === 'create' ? 'Create Config File' : 'Apply') + '</b>.'
+					: 'The complete result (' + toLines(txt).lines.length + ' lines)' + (state.manualEdited ? ', with your changes.' : ', as the template merge made it.')) + '</span>'
+				+ '<div class="ms-auto d-flex gap-2">'
+				+   (state.manualEdited ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-discard-edit"><i class="fa fa-undo"></i> Discard all your changes</button>' : '')
+				+   (state.editEnabled ? '' : (canEditResult()
+						? '<button type="button" class="btn btn-sm btn-outline-primary dbx-cu-enable-edit"><i class="fa fa-pencil"></i> Edit the result</button>'
+						: '<button type="button" class="btn btn-sm btn-outline-secondary" disabled title="' + esc(NO_EDIT_REASON) + '"><i class="fa fa-lock"></i> Editing disabled (secrets masked)</button>'))
+				+ '</div>'
+				+ '</div>';
 
 			if (!state.editEnabled)
 			{
-				var editBtnHtml = p.allowInlineEdit
-					? '<button type="button" class="btn btn-sm btn-outline-primary dbx-cu-enable-edit"><i class="fa fa-pencil"></i> Edit Merged Result before Saving</button>'
-					: '<button type="button" class="btn btn-sm btn-outline-secondary" disabled title="Disabled while secrets are masked (DbxTuneCentral.conf.showSecretsToAdmin = false)"><i class="fa fa-lock"></i> Inline Edit Disabled (Secrets Masked)</button>';
-
-				$pane.html(
-					  '<div class="d-flex align-items-center gap-2 mb-2">'
-					+   '<span class="small text-muted">Preview of the complete merged configuration file (' + (p.mergedText ? p.mergedText.split('\n').length : 0) + ' lines).</span>'
-					+   '<div class="ms-auto">' + editBtnHtml + '</div>'
-					+ '</div>'
-					+ '<pre class="dbx-confupd-raw-pre">' + esc(p.mergedText || '') + '</pre>'
-				);
+				$pane.html(head + '<pre class="dbx-confupd-raw-pre">' + esc(txt) + '</pre>');
+				return;
 			}
-			else
+
+			$pane.html(head + '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>');
+			var ta = $pane.find('.dbx-cu-cm-textarea')[0];
+			ta.value = txt;
+			loadCodeMirrorLibs().then(function()
 			{
-				$pane.html(
-					  '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
-					+   '<span class="small"><i class="fa fa-pencil text-warning"></i> <b>Manual Editor Active:</b> Any edits you make below will be written when you press <b>'
-					+     (state.mode === 'create' ? 'Create Config File' : 'Save Manual Edits') + '</b>, and reflected in the Visual Diff tab.</span>'
-					+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-cu-discard-edit"><i class="fa fa-undo"></i> Discard Manual Edits &amp; Revert to Clean Merge</button>'
-					+ '</div>'
-					+ '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>'
-				);
-
-				var ta = $pane.find('.dbx-cu-cm-textarea')[0];
-				ta.value = p.mergedText || '';
-
-				loadCodeMirrorLibs().then(function()
-				{
-					if (!state.editEnabled || !document.body.contains(ta))
-						return;
-					state.cmInstance = window.CodeMirror.fromTextArea(ta, {
-						mode:           'dbx-properties',
-						theme:          isDarkTheme() ? 'material-darker' : 'default',
-						lineNumbers:    true,
-						styleActiveLine: true,
-						indentUnit:     4,
-						lineWrapping:   false
-					});
-					state.cmInstance.on('change', function()
-					{
-						var changed = state.cmInstance.getValue() !== (state.preview ? state.preview.mergedText : '');
-						state.manualEdited = changed;
-						$el('dbx-cu-manual-badge').toggle(changed);
-						updateApplyButtonState();
-					});
+				if (!state.editEnabled || !document.body.contains(ta))
+					return;
+				state.cmInstance = window.CodeMirror.fromTextArea(ta, {
+					mode:            'dbx-properties',
+					theme:           isDarkTheme() ? 'material-darker' : 'default',
+					lineNumbers:     true,
+					styleActiveLine: true,
+					indentUnit:      4,
+					lineWrapping:    false
 				});
-			}
+				state.cmInstance.on('change', function() { setResult(normNl(state.cmInstance.getValue()), { from: 'editor' }); });
+			});
 		}
 
 		// -----------------------------------------------------------------
@@ -2051,7 +2461,7 @@ var dbxConfUpdateAdmin = (function()
 			else
 			{
 				var confirmMsg = "Upgrade '" + state.currentFile + "' using template '" + state.templateFile + "'"
-					+ (state.manualEdited ? " (including your manual editor changes)" : "")
+					+ (state.manualEdited ? " (with your changes)" : "")
 					+ "?\n\n"
 					+ (state.createBackup ? "A timestamped .bak backup will be saved in conf/backup/ first." : "WARNING: Backup creation is unchecked!");
 				if (!confirm(confirmMsg))
@@ -2067,7 +2477,7 @@ var dbxConfUpdateAdmin = (function()
 				resetCmPersist: state.resetCmPersist,
 				backup:         state.createBackup,
 				force:          state.forceOverwrite || state.manualEdited,
-				editedContent:  (state.editEnabled && state.manualEdited && state.cmInstance) ? state.cmInstance.getValue() : null
+				editedContent:  state.manualEdited ? resultText() : null
 			};
 
 			$el('dbx-cu-btn-apply').prop('disabled', true);
@@ -2084,6 +2494,8 @@ var dbxConfUpdateAdmin = (function()
 					showTopMsg(note, false);
 					state.editEnabled  = false;
 					state.manualEdited = false;
+					state.resultText   = null;
+					state.undo         = [];
 
 					var savedFile = res.outputFile || targetName;
 					loadList(true, function()
@@ -2307,6 +2719,10 @@ var dbxConfUpdateAdmin = (function()
 		$ev.on('input', '.dbx-cu-inp-out', function()
 		{
 			state.outputFile = ($(this).val() || '').trim();
+			// the new name in the outcome line and in the "Result" column header
+			renderOutcome();
+			var rp = $el('dbx-cu-sides').find('.dbx-cu-path').last();
+			rp.attr('title', pathIn(state.confDir, state.outputFile)).find('bdi').text(pathIn(state.confDir, state.outputFile));
 		});
 
 		$ev.on('change', '.dbx-cu-chk-keepcm', function()
@@ -2357,8 +2773,32 @@ var dbxConfUpdateAdmin = (function()
 
 			if (tab === 'diff')
 				renderDiffPane();
-			else if (tab === 'merged' && state.cmInstance)
-				state.cmInstance.refresh();
+			else if (tab === 'props')
+				renderPropsPane();
+			else if (tab === 'merged')
+				renderMergedPane();
+		});
+
+		// Visual Diff: the copy arrows, navigation, undo
+		$ev.on('click', '.dbx-sbs-copy', function() { copyBlock(parseInt($(this).attr('data-blk'), 10)); });
+		$ev.on('click', '.dbx-cu-prevchg', function() { gotoBlock(-1); });
+		$ev.on('click', '.dbx-cu-nextchg', function() { gotoBlock(+1); });
+		$ev.on('click', '.dbx-cu-undo',    function() { undoResult(); });
+
+		// Properties: pick a value, take all, filter
+		$ev.on('change', '.dbx-cu-pick', function()
+		{
+			pickProps([$(this).closest('tr').attr('data-key')], $(this).attr('data-pick'));
+		});
+		$ev.on('click', '.dbx-cu-takeall', function() { pickProps(null, $(this).attr('data-pick')); });
+		$ev.on('click', '.dbx-cu-propall', function() { state.propAll = $(this).attr('data-all') === 'true'; renderPropsPane(); });
+		$ev.on('input', '.dbx-cu-propfilter', function()
+		{
+			state.propFilter = $(this).val();
+			var pos = this.selectionStart;
+			renderPropsPane();
+			var inp = $el('dbx-cu-propfilter')[0];
+			if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
 		});
 
 		$ev.on('click', '.dbx-cu-diffsrc', function()
@@ -2415,13 +2855,11 @@ var dbxConfUpdateAdmin = (function()
 
 		$ev.on('click', '.dbx-cu-discard-edit', function()
 		{
-			if (state.manualEdited && !confirm('Discard manual edits and revert to the clean template merge result?'))
+			if (state.manualEdited && !confirm('Discard all your changes and go back to the result of the template merge?'))
 				return;
-			state.editEnabled  = false;
-			state.manualEdited = false;
-			$el('dbx-cu-manual-badge').hide();
-			updateApplyButtonState();
-			renderMergedPane();
+			state.editEnabled = false;
+			state.undo        = [];
+			setResult(baseMergedText(), {});
 		});
 
 		$ev.on('click', '.dbx-cu-btn-apply',   function() { executeApply(); });
