@@ -369,7 +369,7 @@ public class ConfUpdateAdminServletTest
 			long mtime = read.json.get("lastModifiedMs").asLong();
 
 			// other paths are refused
-			for (String bad : new String[] { "conf/DBX_CENTRAL.conf", "bin/../conf/SERVER_LIST", "bin/start_ALL.sh", "SERVER_LIST", "/etc/passwd" })
+			for (String bad : new String[] { "conf/DBX_CENTRAL.conf" /* not there */, "conf/../x.conf", "conf/x.properties", "bin/../conf/SERVER_LIST", "bin/start_ALL.sh", "SERVER_LIST", "/etc/passwd" })
 			{
 				p.put("file", bad);
 				assertEquals(400, callServlet(servlet, "GET", true, p, null).status);
@@ -405,6 +405,19 @@ public class ConfUpdateAdminServletTest
 			MockExchange bak = callServlet(servlet, "GET", true, p, null);
 			assertEquals(200, bak.status);
 			assertFalse(bak.json.get("backupText").asText().contains("# changed"), "backup has the old text");
+
+			// a .conf edited as it is: its matched release template to compare with, saved with a .bak
+			Files.copy(new File(tplDir, "postgres.GENERIC.conf").toPath(), conf.resolve("my_pg.conf"));
+			p.clear(); p.put("op", "plainRead"); p.put("file", "conf/my_pg.conf");
+			read = callServlet(servlet, "GET", true, p, null);
+			assertEquals(200, read.status);
+			assertEquals("conf", read.json.get("kind").asText());
+			assertEquals("postgres.GENERIC.conf", read.json.get("templateName").asText());
+			body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "conf/my_pg.conf", "content", read.json.get("text").asText() + "offline.sampleTime = 30\n", "expectedLastModifiedMs", read.json.get("lastModifiedMs").asLong()));
+			ok = callServlet(servlet, "POST", true, null, body);
+			assertEquals(200, ok.status);
+			assertTrue(new String(Files.readAllBytes(conf.resolve("my_pg.conf")), StandardCharsets.UTF_8).contains("offline.sampleTime = 30"), "saved");
+			assertTrue(new File(conf.toFile(), "backup/" + ok.json.get("backupFile").asText()).isFile(), "backup made");
 
 			// not admin
 			p.clear(); p.put("op", "plainRead"); p.put("file", "conf/SERVER_LIST");

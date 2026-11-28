@@ -79,7 +79,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code GET  ?op=backupContent} - read a {@code .bak} file alongside current file for visual diffing</li>
  *   <li>{@code POST ?op=restoreBackup} - restore a {@code .bak} file (saving a {@code .pre-restore.bak} safety backup first)</li>
  * </ul>
- * Plain text files (no template merge): {@code conf/SERVER_LIST} and the start wrappers {@code bin/start_*.sh|bat}
+ * Plain text files (no template merge): {@code conf/SERVER_LIST}, the start wrappers {@code bin/start_*.sh|bat}
+ * and a {@code conf/<name>.conf} edited as it is ("Edit" in the Config Files card)
  * (listed as {@code plainFiles} by {@code op=list}, opened from the "DBMS Servers" card):
  * <ul>
  *   <li>{@code GET  ?op=plainRead&file=conf/SERVER_LIST}  - the text + its shipped template (start scripts) + backups</li>
@@ -896,7 +897,7 @@ extends HttpServlet
 		return new File(resolveConfDir().getParentFile(), "bin");
 	}
 
-	/** Only 'conf/SERVER_LIST' and 'bin/start_*.sh|bat' (no other paths) */
+	/** Only 'conf/SERVER_LIST', 'conf/<name>.conf' and 'bin/start_*.sh|bat' (no other paths) */
 	private File resolvePlainFile(String id)
 	{
 		if (StringUtil.isNullOrBlank(id))
@@ -904,6 +905,11 @@ extends HttpServlet
 		String clean = id.trim();
 		if ("conf/SERVER_LIST".equals(clean))
 			return new File(resolveConfDir(), "SERVER_LIST");
+		if (clean.startsWith("conf/"))
+		{
+			String name = clean.substring("conf/".length());
+			return SAFE_CONF_FILENAME.matcher(name).matches() ? resolveDirectFileInDir(resolveConfDir(), name) : null;
+		}
 		if (clean.startsWith("bin/"))
 		{
 			String name = clean.substring("bin/".length());
@@ -914,10 +920,18 @@ extends HttpServlet
 		return null;
 	}
 
-	/** The shipped template of a start script: same name, else start_<type>tune.<ext> (a copy like start_sqlservertune_prod.sh) */
+	/**
+	 * The shipped template of a start script: same name, else start_<type>tune.<ext> (a copy like start_sqlservertune_prod.sh).
+	 * A .conf: the release template it matches (as the Config Files table shows it).
+	 */
 	private File resolvePlainTemplate(File f)
 	{
 		File tplConfDir = resolveTemplateDir();
+		if (f.getName().endsWith(".conf"))
+		{
+			try { return tplConfDir != null && tplConfDir.isDirectory() ? DbxConfUpdater.autoDetectTemplate(f, tplConfDir) : null; }
+			catch (Exception ex) { return null; }
+		}
 		File scriptsDir = tplConfDir != null ? tplConfDir.getParentFile() : null;
 		if (scriptsDir == null || ! f.getName().startsWith("start_"))
 			return null;
@@ -987,7 +1001,7 @@ extends HttpServlet
 		out.put("file",             id.trim());
 		out.put("name",             f.getName());
 		out.put("path",             f.getAbsolutePath());
-		out.put("kind",             "SERVER_LIST".equals(f.getName()) ? "serverlist" : (f.getName().endsWith(".bat") ? "bat" : "sh"));
+		out.put("kind",             "SERVER_LIST".equals(f.getName()) ? "serverlist" : f.getName().endsWith(".conf") ? "conf" : (f.getName().endsWith(".bat") ? "bat" : "sh"));
 		out.put("text",             cur.text);
 		out.put("lastModifiedMs",   f.lastModified());
 		out.put("lastModified",     formatTs(f.lastModified()));

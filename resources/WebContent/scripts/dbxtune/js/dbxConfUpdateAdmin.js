@@ -652,7 +652,7 @@ var dbxConfUpdateAdmin = (function()
 				if (st.destroyed || !document.body.contains(ta))
 					return;
 				st.cm = window.CodeMirror.fromTextArea(ta, {
-					mode:            d.kind === 'serverlist' ? 'dbx-serverlist' : 'dbx-script',
+					mode:            d.kind === 'serverlist' ? 'dbx-serverlist' : (d.kind === 'conf' ? 'dbx-properties' : 'dbx-script'),
 					theme:           isDarkTheme() ? 'material-darker' : 'default',
 					lineNumbers:     true,
 					styleActiveLine: true,
@@ -1027,19 +1027,46 @@ var dbxConfUpdateAdmin = (function()
 	}
 
 	/**
+	 * A modal opened over another one (e.g. from the Config file dialog): Bootstrap gives every modal and backdrop
+	 * the same z-index, so put this one and its backdrop above the open ones; the one below keeps its scroll lock after.
+	 */
+	function stackOnTop($m)
+	{
+		var level = 0;
+		$m.on('show.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			level = $('.modal.show').not($m).length;
+			if (level > 0)
+				$m.css('z-index', 1055 + 10 * level);
+		});
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target === $m[0] && level > 0)
+				$('.modal-backdrop').last().css('z-index', 1050 + 10 * level);
+		});
+		$m.on('hidden.bs.modal', function(e)
+		{
+			if (e.target === $m[0] && $('.modal.show').not($m).length > 0)
+				$(document.body).addClass('modal-open');
+		});
+	}
+
+	/**
 	 * Show a file read only in its own modal (over the Config file dialog): the full path in the title, line numbers.
 	 * text: the file's text as the server sent it (secrets masked when they are hidden)
 	 */
 	function viewFile(path, name, text)
 	{
 		var $m = $(
-			  '<div class="modal fade dbx-view-modal" tabindex="-1" aria-label="View file" style="z-index:1065;">'
+			  '<div class="modal fade dbx-view-modal" tabindex="-1" aria-label="View file">'
 			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-pfe-dialog"><div class="modal-content">'
 			+   modalFrameHeader('<i class="fa fa-eye"></i> <code' + titleAttr(path) + '>' + esc(path || name) + '</code> <span class="small text-muted">(read only)</span>')
 			+   '<div class="modal-body py-2"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-view-ta"></textarea></div></div>'
 			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 			+ '</div></div></div>').appendTo(document.body);
 
+		stackOnTop($m);
 		var cm = null;
 		var ta = $m.find('.dbx-view-ta')[0];
 		ta.value = text || '';
@@ -1060,8 +1087,6 @@ var dbxConfUpdateAdmin = (function()
 		$m.on('shown.bs.modal', function(e)
 		{
 			if (e.target !== $m[0]) return;
-			// above the Config file dialog (Bootstrap gives every modal the same z-index)
-			$('.modal-backdrop').last().css('z-index', 1060);
 			loadCodeMirrorLibs().then(function()
 			{
 				if ( ! document.body.contains(ta) )
@@ -1080,15 +1105,12 @@ var dbxConfUpdateAdmin = (function()
 			if (e.target !== $m[0]) return;
 			if (cm) { try { cm.toTextArea(); } catch (ex) {} }
 			$m.remove();
-			// the Config file dialog below still has the focus/scroll lock
-			if ($('.modal.show').length > 0)
-				$(document.body).addClass('modal-open');
 		});
 		new bootstrap.Modal($m[0]).show();
 	}
 
 	/**
-	 * Edit conf/SERVER_LIST or a bin/start_*.sh|bat in a modal (Edit + Visual Diff, Save keeps a .bak).
+	 * Edit conf/SERVER_LIST, a bin/start_*.sh|bat or a conf/<name>.conf (as it is) in a modal (Edit + Visual Diff, Save keeps a .bak).
 	 * Used by the "DBMS Servers" card (dbxServerAdmin.js) and the "Config Files" card, so you stay where you are.
 	 * opts: compare   - null | 'saved' | 'template' (open the Visual Diff against it)
 	 *       onClose(savedCount) - called when the modal is gone
@@ -1108,6 +1130,7 @@ var dbxConfUpdateAdmin = (function()
 			+   '</div>'
 			+ '</div></div></div>').appendTo(document.body);
 
+		stackOnTop($m);
 		var frame = null;
 		var ed    = new PlainFileEditor($m.find('.dbx-pfe-host'), {
 			files:         null,
@@ -1224,6 +1247,7 @@ var dbxConfUpdateAdmin = (function()
 			+ '<div style="width:100%; overflow-x:auto;">'
 			+   '<table class="table table-sm table-bordered table-hover align-middle mb-0 dbx-cu-table" style="width:100%; white-space:nowrap; display:none;">'
 			+     '<thead class="table-light"><tr>'
+			+       '<th>Actions</th>'
 			+       '<th>Config File</th>'
 			+       '<th>Matched Release Template</th>'
 			+       '<th>Tier</th>'
@@ -1231,7 +1255,6 @@ var dbxConfUpdateAdmin = (function()
 			+       '<th>Summary</th>'
 			+       '<th class="text-end">Size</th>'
 			+       '<th>Last Modified</th>'
-			+       '<th>Actions</th>'
 			+     '</tr></thead>'
 			+     '<tbody class="dbx-cu-tbody"></tbody>'
 			+   '</table>'
@@ -1429,15 +1452,9 @@ var dbxConfUpdateAdmin = (function()
 				var primaryBtnCls = (f.status === 'NEEDS_UPDATE') ? 'btn-primary' : 'btn-outline-primary';
 
 				rowsHtml += '<tr' + trClass + ' data-file="' + esc(f.name) + '">'
-					+ '<td><a href="/conf?name=' + encodeURIComponent(f.name) + '" target="_blank" title="' + esc((f.path ? f.path + '\n' : '') + 'Open formatted viewer in a new tab') + '"><code>' + esc(f.name) + '</code></a></td>'
-					+ '<td>' + (f.matchedTemplate ? '<code' + titleAttr(f.matchedTemplatePath) + '>' + esc(f.matchedTemplate) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
-					+ '<td>' + (f.currentTier ? '<span class="badge text-bg-light border text-dark">' + esc(f.currentTier) + '</span>' : '<span class="text-muted">-</span>') + '</td>'
-					+ '<td>' + statusBadge + '</td>'
-					+ '<td class="small">' + summaryHtml + '</td>'
-					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
-					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
 					+ '<td>'
 					+   '<div class="btn-group btn-group-sm">'
+					+     '<button type="button" class="btn btn-outline-secondary dbx-cu-act-edit" data-file="' + esc(f.name) + '" title="Edit ' + esc(f.name) + ' as it is (no template merge, Save keeps a .bak)"><i class="fa fa-pencil"></i> Edit</button>'
 					+     '<button type="button" class="btn ' + primaryBtnCls + ' dbx-cu-act-inspect" data-file="' + esc(f.name) + '">' + primaryBtnLbl + '</button>'
 					+     '<button type="button" class="btn btn-outline-secondary dbx-cu-act-derive" data-file="' + esc(f.name) + '" title="Create a new config file seeded with settings from ' + esc(f.name) + '"><i class="fa fa-clone"></i> Use as Base</button>'
 					+     (baks.length > 0
@@ -1445,6 +1462,13 @@ var dbxConfUpdateAdmin = (function()
 						: '')
 					+   '</div>'
 					+ '</td>'
+					+ '<td><a href="/conf?name=' + encodeURIComponent(f.name) + '" target="_blank" title="' + esc((f.path ? f.path + '\n' : '') + 'Open formatted viewer in a new tab') + '"><code>' + esc(f.name) + '</code></a></td>'
+					+ '<td>' + (f.matchedTemplate ? '<code' + titleAttr(f.matchedTemplatePath) + '>' + esc(f.matchedTemplate) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td>' + (f.currentTier ? '<span class="badge text-bg-light border text-dark">' + esc(f.currentTier) + '</span>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td>' + statusBadge + '</td>'
+					+ '<td class="small">' + summaryHtml + '</td>'
+					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
+					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
 					+ '</tr>';
 			});
 
@@ -1670,6 +1694,7 @@ var dbxConfUpdateAdmin = (function()
 					+     buildCurrentFileSelectOptions(state.currentFile, state.mode === 'create')
 					+   '</select>'
 					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-view dbx-cu-view-cur" data-which="cur" title="View the selected file (read only)"' + (state.currentFile ? '' : ' disabled') + '><i class="fa fa-eye"></i></button>'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-edit-cur" title="Edit the selected file as it is (no template merge, Save keeps a .bak)"' + (state.currentFile ? '' : ' disabled') + '><i class="fa fa-pencil"></i></button>'
 					+   '<label class="small fw-semibold ms-1">Release Template:</label>'
 					+   '<select class="form-select form-select-sm dbx-cu-sel-tpl dbx-path-sel" style="width:auto;">'
 					+     buildTemplateSelectOptions(state.templateFile)
@@ -2734,16 +2759,16 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var baks = f.backups || [];
 				rows += '<tr>'
-					+ '<td><code' + titleAttr(f.path) + '>' + esc(f.id) + '</code></td>'
-					+ '<td>' + (f.template ? '<code' + titleAttr(f.templatePath) + '>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
-					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
-					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
 					+ '<td><div class="btn-group btn-group-sm">'
 					+   '<button type="button" class="btn btn-outline-primary dbx-cu-plain-open" data-file="' + esc(f.id) + '"><i class="fa fa-pencil"></i> Edit / Diff</button>'
 					+   (baks.length > 0
 						? '<button type="button" class="btn btn-outline-secondary dbx-cu-plain-open" data-file="' + esc(f.id) + '" data-compare="bak:' + esc((baks[0].location || 'backup') + ':' + baks[0].name) + '" title="Compare with the .bak backups"><i class="fa fa-history"></i> Backups (' + baks.length + ')</button>'
 						: '')
 					+ '</div></td>'
+					+ '<td><code' + titleAttr(f.path) + '>' + esc(f.id) + '</code></td>'
+					+ '<td>' + (f.template ? '<code' + titleAttr(f.templatePath) + '>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
+					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
 					+ '</tr>';
 			});
 
@@ -2752,7 +2777,7 @@ var dbxConfUpdateAdmin = (function()
 				+   '<span class="fw-normal text-muted">&mdash; DbxCentral starts the collectors from these (see the "DBMS Servers" section). A save keeps a timestamped <code>.bak</code>.</span></div>'
 				+ '<div style="width:100%; overflow-x:auto;">'
 				+ '<table class="table table-sm table-bordered table-hover align-middle mb-0" style="width:100%; white-space:nowrap;">'
-				+   '<thead class="table-light"><tr><th>File</th><th>Shipped Template</th><th class="text-end">Size</th><th>Last Modified</th><th>Actions</th></tr></thead>'
+				+   '<thead class="table-light"><tr><th>Actions</th><th>File</th><th>Shipped Template</th><th class="text-end">Size</th><th>Last Modified</th></tr></thead>'
 				+   '<tbody>' + rows + '</tbody>'
 				+ '</table></div>');
 		}
@@ -2775,6 +2800,7 @@ var dbxConfUpdateAdmin = (function()
 
 		$ev.on('click', '.dbx-cu-act-inspect', function() { openUpgradeWorkspace($(this).attr('data-file')); });
 		$ev.on('click', '.dbx-cu-act-derive',  function() { openCreateWorkspace($(this).attr('data-file')); });
+		$ev.on('click', '.dbx-cu-act-edit',    function() { editFile('conf/' + $(this).attr('data-file'), {}); });   // the list is reloaded on 'dbxConfFileSaved'
 		$ev.on('click', '.dbx-cu-act-backups', function() { openBackupWorkspace($(this).attr('data-file')); });
 
 
@@ -2811,6 +2837,7 @@ var dbxConfUpdateAdmin = (function()
 				$el('dbx-cu-sel-tpl').val(state.templateFile);
 			}
 			$el('dbx-cu-view-cur').prop('disabled', !val);
+			$el('dbx-cu-edit-cur').prop('disabled', !val);
 			renderFileTable();
 			loadPreview();
 		});
@@ -2832,6 +2859,22 @@ var dbxConfUpdateAdmin = (function()
 				? ((findFileMeta(name) || {}).path || pathIn(state.confDir, name))
 				: (((state.templates || []).filter(function(t) { return t.name === name; })[0] || {}).path || pathIn(state.templateDir, name));
 			viewFile(path, name, normNl(cur ? p.currentText : p.templateText));
+		});
+
+		// edit the current file as it is: afterwards the preview is made again from what is on disk
+		$ev.on('click', '.dbx-cu-edit-cur', function()
+		{
+			var name = state.currentFile;
+			if (!name || !guardUnsavedManualEdits())
+				return;
+			editFile('conf/' + name, {
+				onClose: function(savedCount)
+				{
+					// the new backup(s) in "Backups (n)", and a new preview
+					if (savedCount > 0 && state.currentFile === name && $wsModal.hasClass('show'))
+						loadList(true, function() { renderWorkspaceShell(); loadPreview(); });
+				}
+			});
 		});
 
 		$ev.on('change', '.dbx-cu-sel-tpl', function()
