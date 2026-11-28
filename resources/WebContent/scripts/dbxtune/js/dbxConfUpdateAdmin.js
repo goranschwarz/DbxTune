@@ -315,6 +315,10 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-confupd-raw-pre { max-height: 65vh; overflow: auto; font-family: "Courier New", Consolas, monospace; font-size: 0.82rem; padding: 0.65rem; border: 1px solid var(--bs-border-color); border-radius: 4px; background: var(--bs-tertiary-bg); white-space: pre; margin-bottom: 0; }'
 			+ '.dbx-confupd-cm-wrap .CodeMirror { height: 62vh; min-height: 240px; border: 1px solid var(--bs-border-color); border-radius: 4px; font-family: "Courier New", Consolas, monospace; font-size: 0.84rem; resize: vertical; }'
 			+ '.dbx-pfe-dialog.modal-fullscreen .dbx-confupd-cm-wrap .CodeMirror { height: calc(100vh - 250px); }'
+			+ '.dbx-cu-dialog.modal-fullscreen .dbx-confupd-diff, .dbx-cu-dialog.modal-fullscreen .dbx-confupd-raw-pre { max-height: calc(100vh - 300px); }'
+			+ '.dbx-cu-dialog.modal-fullscreen .dbx-confupd-cm-wrap .CodeMirror { height: calc(100vh - 300px); }'
+			+ '.dbx-cu-modal.dbx-cu-resized .dbx-confupd-diff, .dbx-cu-modal.dbx-cu-resized .dbx-confupd-raw-pre { max-height: var(--dbx-cu-fill); }'
+			+ '.dbx-cu-modal.dbx-cu-resized .dbx-confupd-cm-wrap .CodeMirror { height: var(--dbx-cu-fill); }'
 			+ '.dbx-confupd-highlight-line { outline: 2px solid #fd7e14 !important; background-color: rgba(253, 126, 20, 0.18) !important; }'
 			+ '.dbx-confupd-key-link { cursor: pointer; text-decoration: none; font-family: var(--bs-font-monospace); }'
 			+ '.dbx-confupd-key-link:hover { text-decoration: underline; }';
@@ -876,8 +880,105 @@ var dbxConfUpdateAdmin = (function()
 		}
 	}
 
-	var STORAGE_EDITOR_FULLSCREEN = 'dbxConfUpdate.editorFullscreen';
-	var STORAGE_EDITOR_SIZE       = 'dbxConfUpdate.editorSize';   // 'width,height' of the resized modal
+	/**
+	 * The frame of a big modal, like the dialogs on graph.html: a full screen toggle (a '.dbx-modal-max' button in the header),
+	 * movable (drag the header) and resizable (drag an edge or a corner); full screen and the size are remembered
+	 * in the prefs prefKey + 'Fullscreen' / prefKey + 'Size' ('width,height').
+	 * fit(resized): the size changed - fit the content to the dialog (resized = false: back to the normal CSS sizes)
+	 */
+	function modalFrame($m, prefKey, fit)
+	{
+		var $dlg     = $m.find('.modal-dialog');
+		var $content = $m.find('.modal-content');
+		var $max     = $m.find('.dbx-modal-max');
+
+		function isFull() { return $dlg.hasClass('modal-fullscreen'); }
+		function doFit()  { fit( ! isFull() && !! $content[0].style.height ); }
+
+		function showMaxState()
+		{
+			$max.attr('title', isFull() ? 'Normal size' : 'Full screen').find('i').attr('class', 'fa ' + (isFull() ? 'fa-compress' : 'fa-expand'));
+		}
+		function setMovable(on)
+		{
+			if ( ! $.fn.draggable || ! $.fn.resizable )
+				return;
+			if ( ! $dlg.hasClass('ui-draggable') )
+			{
+				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+				$content.resizable({
+					handles:    'n, e, s, w, ne, nw, se, sw',
+					alsoResize: $dlg,
+					minWidth:   500,
+					minHeight:  350,
+					// keep the left edge where it is (the dialog is centered by margin:auto)
+					start:      function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); },
+					resize:     doFit,
+					stop:       function() { doFit(); setPref(prefKey + 'Size', Math.round($content.outerWidth()) + ',' + Math.round($content.outerHeight())); }
+				});
+			}
+			$dlg.draggable(on ? 'enable' : 'disable');
+			$content.resizable(on ? 'enable' : 'disable');
+			$m.find('.modal-header').css('cursor', on ? 'move' : '');
+		}
+		function resetGeometry()
+		{
+			$dlg.css({ left: '', top: '', width: '', height: '', maxWidth: '', marginLeft: '', marginRight: '' });
+			$content.css({ left: '', top: '', width: '', height: '' });
+		}
+		function applySavedSize()
+		{
+			var sz = getPref(prefKey + 'Size', '').split(',');
+			var w = parseInt(sz[0], 10), h = parseInt(sz[1], 10);
+			if ( ! (w > 0 && h > 0) )
+				return;
+			w = Math.min(w, window.innerWidth  - 20);
+			h = Math.min(h, window.innerHeight - 40);
+			$dlg.css({ maxWidth: 'none', width: w });
+			$content.css({ width: w, height: h });
+		}
+
+		$dlg.toggleClass('modal-fullscreen', getPref(prefKey + 'Fullscreen', 'false') === 'true');
+		showMaxState();
+		$m.find('.modal-header').attr('title', 'Drag to move, drag an edge or a corner of the dialog to resize');
+
+		$max.on('click', function()
+		{
+			$dlg.toggleClass('modal-fullscreen');
+			setPref(prefKey + 'Fullscreen', isFull() ? 'true' : 'false');
+			showMaxState();
+			resetGeometry();
+			setMovable( ! isFull() );
+			if ( ! isFull() )
+				applySavedSize();
+			doFit();
+		});
+		// each time it is opened: at its normal place, with the remembered size
+		$m.on('show.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			resetGeometry();
+			if ( ! isFull() )
+				applySavedSize();
+		});
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			setMovable( ! isFull() );
+			doFit();
+		});
+		return { fit: doFit };
+	}
+
+	/** The header of a modalFrame(): title, full screen button, close button */
+	function modalFrameHeader(titleHtml)
+	{
+		return '<div class="modal-header py-2">'
+			+     '<h6 class="modal-title">' + titleHtml + '</h6>'
+			+     '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2 dbx-modal-max"><i class="fa fa-expand"></i></button>'
+			+     '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
+			+   '</div>';
+	}
 
 	/**
 	 * Edit conf/SERVER_LIST or a bin/start_*.sh|bat in a modal (Edit + Visual Diff, Save keeps a .bak).
@@ -889,100 +990,38 @@ var dbxConfUpdateAdmin = (function()
 	function editFile(id, opts)
 	{
 		opts = opts || {};
-		var full = getPref(STORAGE_EDITOR_FULLSCREEN, 'false') === 'true';
 		var $m = $(
 			  '<div class="modal fade" tabindex="-1" data-bs-backdrop="static" aria-label="Edit file">'
-			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable' + (full ? ' modal-fullscreen' : '') + ' dbx-pfe-dialog"><div class="modal-content">'
-			+   '<div class="modal-header py-2" style="cursor:move;" title="Drag to move, drag an edge or a corner of the dialog to resize">'
-			+     '<h6 class="modal-title"><i class="fa fa-pencil"></i> Edit file</h6>'
-			+     '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2 dbx-pfe-max" title="' + (full ? 'Normal size' : 'Full screen') + '"><i class="fa ' + (full ? 'fa-compress' : 'fa-expand') + '"></i></button>'
-			+     '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
-			+   '</div>'
+			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-pfe-dialog"><div class="modal-content">'
+			+   modalFrameHeader('<i class="fa fa-pencil"></i> Edit file')
 			+   '<div class="modal-body py-2 dbx-pfe-host"></div>'
 			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 			+ '</div></div></div>').appendTo(document.body);
 
-		var ed       = new PlainFileEditor($m.find('.dbx-pfe-host'), { files: null, onEditorReady: function() { fitEditor(); } });
-		var $dlg     = $m.find('.modal-dialog');
-		var $content = $m.find('.modal-content');
+		var frame = null;
+		var ed    = new PlainFileEditor($m.find('.dbx-pfe-host'), { files: null, onEditorReady: function() { if (frame) frame.fit(); } });
 		ed.open(id, opts.compare || null);
 
-		// Movable (drag the header) and resizable (drag an edge/corner), like the dialogs on graph.html; not in full screen
-		function fitEditor()
+		// a resized dialog: the text editor fills it
+		frame = modalFrame($m, 'dbxConfUpdate.editor', function(resized)
 		{
 			var $cm   = $m.find('.CodeMirror');
 			var $body = $m.find('.modal-body');
-			if ($cm.length === 0 || ! $cm.is(':visible') || ! $content[0].style.height)   // only in a resized dialog
-				return;
-			var above = $cm.offset().top - $body.offset().top + $body.scrollTop();
-			ed.setEditorHeight(Math.max(150, Math.floor($body.innerHeight() - above - 12)));
-		}
-		function setMovable(on)
-		{
-			if ( ! $.fn.draggable || ! $.fn.resizable )
-				return;
-			if ( ! $dlg.hasClass('ui-draggable') )
+			if ( ! resized )
+				ed.setEditorHeight(null);
+			else if ($cm.length > 0 && $cm.is(':visible'))
 			{
-				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
-				$content.resizable({
-					handles:     'n, e, s, w, ne, nw, se, sw',
-					alsoResize:  $dlg,
-					minWidth:    500,
-					minHeight:   350,
-					start:       function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); },
-					resize:      fitEditor,
-					stop:        function() { fitEditor(); setPref(STORAGE_EDITOR_SIZE, Math.round($content.outerWidth()) + ',' + Math.round($content.outerHeight())); }
-				});
+				var above = $cm.offset().top - $body.offset().top + $body.scrollTop();
+				ed.setEditorHeight(Math.max(150, Math.floor($body.innerHeight() - above - 12)));
 			}
-			$dlg.draggable(on ? 'enable' : 'disable');
-			$content.resizable(on ? 'enable' : 'disable');
-			$m.find('.modal-header').css('cursor', on ? 'move' : '');
-		}
-		function resetGeometry()
-		{
-			$dlg.css({ left: '', top: '', width: '', height: '', maxWidth: '', marginLeft: '', marginRight: '' });
-			$content.css({ left: '', top: '', width: '', height: '' });
-			ed.setEditorHeight(null);
-		}
-		function applySavedSize()
-		{
-			var sz = getPref(STORAGE_EDITOR_SIZE, '').split(',');
-			var w = parseInt(sz[0], 10), h = parseInt(sz[1], 10);
-			if ( ! (w > 0 && h > 0) )
-				return;
-			w = Math.min(w, window.innerWidth  - 20);
-			h = Math.min(h, window.innerHeight - 40);
-			$dlg.css({ maxWidth: 'none', width: w });
-			$content.css({ width: w, height: h });
-			fitEditor();
-		}
-
-		$m.on('click', '.dbx-pfe-max', function()
-		{
-			$dlg.toggleClass('modal-fullscreen');
-			var isFull = $dlg.hasClass('modal-fullscreen');
-			setPref(STORAGE_EDITOR_FULLSCREEN, isFull ? 'true' : 'false');
-			$(this).attr('title', isFull ? 'Normal size' : 'Full screen').find('i').attr('class', 'fa ' + (isFull ? 'fa-compress' : 'fa-expand'));
-			resetGeometry();
-			setMovable( ! isFull );
-			if ( ! isFull )
-				applySavedSize();
 			ed.refresh();
 		});
-		// CodeMirror is created again after a load/save/file switch, and on the Edit tab: fit it to a resized dialog
-		$m.on('click', '.dbx-pfe-tabs .nav-link', function() { setTimeout(fitEditor, 0); });
+		$m.on('click', '.dbx-pfe-tabs .nav-link', function() { setTimeout(frame.fit, 0); });
+
 		$m.on('hide.bs.modal', function(e)
 		{
 			if (e.target === $m[0] && !ed.confirmDiscard())
 				e.preventDefault();
-		});
-		$m.on('shown.bs.modal', function(e)
-		{
-			if (e.target !== $m[0]) return;
-			setMovable( ! $dlg.hasClass('modal-fullscreen') );
-			if ( ! $dlg.hasClass('modal-fullscreen') )
-				applySavedSize();
-			ed.refresh();
 		});
 		$m.on('hidden.bs.modal', function(e)
 		{
@@ -1077,10 +1116,57 @@ var dbxConfUpdateAdmin = (function()
 			+   '</table>'
 			+ '</div>'
 			+ '<div class="dbx-cu-plain mt-3"></div>'
-			+ '<div class="dbx-confupd-workspace dbx-cu-ws" style="display:none;"></div>'
 		);
 
-		function $el(cls) { return $root.find('.' + cls); }
+		// The workspace (Upgrade / Create / Backups) opens in a modal: on <body> (a folded card can not hide it),
+		// the click handlers and lookups below work on the card AND the modal ($ev)
+		var $wsModal = $(
+			  '<div class="modal fade dbx-cu-modal" tabindex="-1" data-bs-backdrop="static" aria-label="Config file">'
+			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-cu-dialog"><div class="modal-content">'
+			+   modalFrameHeader('<i class="fa fa-cog"></i> Config file')
+			+   '<div class="modal-body py-2"><div class="dbx-cu-ws"></div></div>'
+			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+			+ '</div></div></div>').appendTo(document.body);
+		var wsModal = new bootstrap.Modal($wsModal[0]);
+		var $ev     = $root.add($wsModal);
+
+		function $el(cls) { return $ev.find('.' + cls); }
+
+		// a resized dialog: the diff / text / editor fill it (a CSS variable, the panes are rendered again and again)
+		var wsFrame = modalFrame($wsModal, 'dbxConfUpdate.confWs', function(resized)
+		{
+			if ( ! resized )
+				$wsModal.removeClass('dbx-cu-resized');
+			else
+			{
+				var $body = $wsModal.find('.modal-body');
+				var $pane = $wsModal.find('.dbx-confupd-diff, .dbx-confupd-raw-pre, .dbx-confupd-cm-wrap .CodeMirror').filter(':visible').first();
+				if ($pane.length > 0)
+				{
+					var above = $pane.offset().top - $body.offset().top + $body.scrollTop();
+					$wsModal[0].style.setProperty('--dbx-cu-fill', Math.max(150, Math.floor($body.innerHeight() - above - 14)) + 'px');
+					$wsModal.addClass('dbx-cu-resized');
+				}
+			}
+			if (state.cmInstance)
+				state.cmInstance.refresh();
+		});
+		$wsModal.on('click', '.nav-link, .dbx-cu-mode-btn', function() { setTimeout(wsFrame.fit, 50); });
+		$wsModal.on('hide.bs.modal', function(e)
+		{
+			if (e.target === $wsModal[0] && state.wsOpen && ! guardUnsavedManualEdits())
+				e.preventDefault();
+		});
+		$wsModal.on('hidden.bs.modal', function(e)
+		{
+			if (e.target !== $wsModal[0]) return;
+			state.wsOpen       = false;
+			state.editEnabled  = false;
+			state.manualEdited = false;
+			destroyCodeMirror();
+			$el('dbx-cu-ws').empty();
+			renderFileTable();
+		});
 
 		function showTopMsg(html, isError)
 		{
@@ -1286,7 +1372,7 @@ var dbxConfUpdateAdmin = (function()
 
 			renderFileTable();
 			renderWorkspaceShell();
-			loadPreview(true);
+			loadPreview();
 		}
 
 		function openCreateWorkspace(seedFileName)
@@ -1315,7 +1401,7 @@ var dbxConfUpdateAdmin = (function()
 
 			renderFileTable();
 			renderWorkspaceShell();
-			loadPreview(true);
+			loadPreview();
 		}
 
 		function openBackupWorkspace(fileName)
@@ -1340,7 +1426,7 @@ var dbxConfUpdateAdmin = (function()
 
 			renderFileTable();
 			renderWorkspaceShell();
-			loadBackupDiff(true);
+			loadBackupDiff();
 		}
 
 		function suggestNewConfFilename(seedName, tplName)
@@ -1399,7 +1485,7 @@ var dbxConfUpdateAdmin = (function()
 			if (!state.wsOpen)
 			{
 				destroyCodeMirror();
-				$ws.hide().empty();
+				$ws.empty();
 				return;
 			}
 
@@ -1488,18 +1574,18 @@ var dbxConfUpdateAdmin = (function()
 				  '<div class="d-flex align-items-center border-bottom pb-2 mb-2">'
 				+   modePills
 				+   '<span class="small text-muted dbx-cu-ws-status"></span>'
-				+   '<button type="button" class="btn-close ms-auto dbx-cu-ws-close" title="Close inspector" aria-label="Close"></button>'
 				+ '</div>'
 				+ controlsHtml
 				+ '<div class="dbx-cu-ws-banners"></div>'
 				+ '<div class="dbx-cu-ws-body"><div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Computing preview...</div></div>'
-			).show();
+			);
+			wsModal.show();   // (no-op when it is already open)
 		}
 
 		// -----------------------------------------------------------------
 		// Fetch Dry-Run Merge Preview
 		// -----------------------------------------------------------------
-		function loadPreview(scrollIntoView)
+		function loadPreview()
 		{
 			destroyCodeMirror();
 			state.editEnabled  = false;
@@ -1531,11 +1617,6 @@ var dbxConfUpdateAdmin = (function()
 						state.diffSource = 'tpl-mrg';
 
 					renderPreviewContent();
-					if (scrollIntoView)
-					{
-						var el = $el('dbx-cu-ws')[0];
-						if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-					}
 				},
 				error: function(xhr)
 				{
@@ -1545,7 +1626,7 @@ var dbxConfUpdateAdmin = (function()
 			});
 		}
 
-		function loadBackupDiff(scrollIntoView)
+		function loadBackupDiff()
 		{
 			destroyCodeMirror();
 			$el('dbx-cu-ws-body').html('<div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Loading backup diff...</div>');
@@ -1559,11 +1640,6 @@ var dbxConfUpdateAdmin = (function()
 				{
 					state.backupData = res;
 					renderBackupDiffContent();
-					if (scrollIntoView)
-					{
-						var el = $el('dbx-cu-ws')[0];
-						if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-					}
 				},
 				error: function(xhr)
 				{
@@ -2051,7 +2127,7 @@ var dbxConfUpdateAdmin = (function()
 					loadList(true, function()
 					{
 						if (state.wsOpen && state.mode === 'upgrade' && state.currentFile)
-							loadPreview(false);
+							loadPreview();
 					});
 				},
 				error: function(xhr)
@@ -2139,13 +2215,6 @@ var dbxConfUpdateAdmin = (function()
 				+ '</table></div>');
 		}
 
-		function closeWorkspace()
-		{
-			if (!guardUnsavedManualEdits()) return;
-			state.wsOpen = false;
-			renderFileTable();
-			renderWorkspaceShell();
-		}
 
 		// A plain file was saved in the editFile() modal (from here or the "DBMS Servers" card): new size, date, backups
 		$(document).on('dbxConfFileSaved', function() { loadList(true); });
@@ -2153,22 +2222,21 @@ var dbxConfUpdateAdmin = (function()
 		// -----------------------------------------------------------------
 		// Event Delegation
 		// -----------------------------------------------------------------
-		$root.on('click', '.dbx-cu-plain-open', function()
+		$ev.on('click', '.dbx-cu-plain-open', function()
 		{
 			editFile($(this).attr('data-file'), { compare: $(this).attr('data-compare') || null });
 		});
-		$root.on('click', '.dbx-cu-refresh', function() { loadList(true); });
-		$root.on('click', '.dbx-cu-new', function() { openCreateWorkspace(''); });
-		$root.on('click', '.dbx-cu-upgrade-all', function() { executeUpgradeAll(); });
-		$root.on('input', '.dbx-cu-filter', function() { renderFileTable(); });
+		$ev.on('click', '.dbx-cu-refresh', function() { loadList(true); });
+		$ev.on('click', '.dbx-cu-new', function() { openCreateWorkspace(''); });
+		$ev.on('click', '.dbx-cu-upgrade-all', function() { executeUpgradeAll(); });
+		$ev.on('input', '.dbx-cu-filter', function() { renderFileTable(); });
 
-		$root.on('click', '.dbx-cu-act-inspect', function() { openUpgradeWorkspace($(this).attr('data-file')); });
-		$root.on('click', '.dbx-cu-act-derive',  function() { openCreateWorkspace($(this).attr('data-file')); });
-		$root.on('click', '.dbx-cu-act-backups', function() { openBackupWorkspace($(this).attr('data-file')); });
+		$ev.on('click', '.dbx-cu-act-inspect', function() { openUpgradeWorkspace($(this).attr('data-file')); });
+		$ev.on('click', '.dbx-cu-act-derive',  function() { openCreateWorkspace($(this).attr('data-file')); });
+		$ev.on('click', '.dbx-cu-act-backups', function() { openBackupWorkspace($(this).attr('data-file')); });
 
-		$root.on('click', '.dbx-cu-ws-close', function() { closeWorkspace(); });
 
-		$root.on('click', '.dbx-cu-mode-btn', function()
+		$ev.on('click', '.dbx-cu-mode-btn', function()
 		{
 			var newMode = $(this).attr('data-mode');
 			if (newMode === state.mode) return;
@@ -2180,7 +2248,7 @@ var dbxConfUpdateAdmin = (function()
 				openBackupWorkspace(state.currentFile);
 		});
 
-		$root.on('change', '.dbx-cu-sel-cur', function()
+		$ev.on('change', '.dbx-cu-sel-cur', function()
 		{
 			if (!guardUnsavedManualEdits())
 			{
@@ -2201,10 +2269,10 @@ var dbxConfUpdateAdmin = (function()
 				$el('dbx-cu-sel-tpl').val(state.templateFile);
 			}
 			renderFileTable();
-			loadPreview(false);
+			loadPreview();
 		});
 
-		$root.on('change', '.dbx-cu-sel-tpl', function()
+		$ev.on('change', '.dbx-cu-sel-tpl', function()
 		{
 			if (!guardUnsavedManualEdits())
 			{
@@ -2221,10 +2289,10 @@ var dbxConfUpdateAdmin = (function()
 					$el('dbx-cu-inp-out').val(state.outputFile);
 				}
 			}
-			loadPreview(false);
+			loadPreview();
 		});
 
-		$root.on('change', '.dbx-cu-sel-bak', function()
+		$ev.on('change', '.dbx-cu-sel-bak', function()
 		{
 			var raw = $(this).val() || '';
 			var colon = raw.indexOf(':');
@@ -2232,16 +2300,16 @@ var dbxConfUpdateAdmin = (function()
 			{
 				state.backupLocation = raw.substring(0, colon);
 				state.backupFile     = raw.substring(colon + 1);
-				loadBackupDiff(false);
+				loadBackupDiff();
 			}
 		});
 
-		$root.on('input', '.dbx-cu-inp-out', function()
+		$ev.on('input', '.dbx-cu-inp-out', function()
 		{
 			state.outputFile = ($(this).val() || '').trim();
 		});
 
-		$root.on('change', '.dbx-cu-chk-keepcm', function()
+		$ev.on('change', '.dbx-cu-chk-keepcm', function()
 		{
 			if (!guardUnsavedManualEdits()) { $(this).prop('checked', state.keepCmPersist); return; }
 			state.keepCmPersist = $(this).is(':checked');
@@ -2250,10 +2318,10 @@ var dbxConfUpdateAdmin = (function()
 				state.resetCmPersist = false;
 				$el('dbx-cu-chk-resetcm').prop('checked', false);
 			}
-			loadPreview(false);
+			loadPreview();
 		});
 
-		$root.on('change', '.dbx-cu-chk-resetcm', function()
+		$ev.on('change', '.dbx-cu-chk-resetcm', function()
 		{
 			if (!guardUnsavedManualEdits()) { $(this).prop('checked', state.resetCmPersist); return; }
 			state.resetCmPersist = $(this).is(':checked');
@@ -2262,21 +2330,21 @@ var dbxConfUpdateAdmin = (function()
 				state.keepCmPersist = false;
 				$el('dbx-cu-chk-keepcm').prop('checked', false);
 			}
-			loadPreview(false);
+			loadPreview();
 		});
 
-		$root.on('change', '.dbx-cu-chk-bak', function()
+		$ev.on('change', '.dbx-cu-chk-bak', function()
 		{
 			state.createBackup = $(this).is(':checked');
 		});
 
-		$root.on('change', '.dbx-cu-chk-force', function()
+		$ev.on('change', '.dbx-cu-chk-force', function()
 		{
 			state.forceOverwrite = $(this).is(':checked');
 			updateApplyButtonState();
 		});
 
-		$root.on('click', '.dbx-cu-subtabs .nav-link', function(e)
+		$ev.on('click', '.dbx-cu-subtabs .nav-link', function(e)
 		{
 			e.preventDefault();
 			var tab = $(this).attr('data-tab');
@@ -2284,7 +2352,7 @@ var dbxConfUpdateAdmin = (function()
 			state.activeTab = tab;
 			$el('dbx-cu-subtabs').find('.nav-link').removeClass('active');
 			$(this).addClass('active');
-			$root.find('.dbx-cu-tab-pane').hide();
+			$ev.find('.dbx-cu-tab-pane').hide();
 			$el('dbx-cu-pane-' + tab).show();
 
 			if (tab === 'diff')
@@ -2293,38 +2361,38 @@ var dbxConfUpdateAdmin = (function()
 				state.cmInstance.refresh();
 		});
 
-		$root.on('click', '.dbx-cu-diffsrc', function()
+		$ev.on('click', '.dbx-cu-diffsrc', function()
 		{
 			state.diffSource = $(this).attr('data-src');
 			renderDiffPane();
 		});
-		$root.on('click', '.dbx-cu-diffctx', function()
+		$ev.on('click', '.dbx-cu-diffctx', function()
 		{
 			state.diffContext = $(this).attr('data-ctx');
 			setSavedPref(STORAGE_DIFF_CONTEXT, state.diffContext);
 			renderDiffPane();
 		});
-		$root.on('click', '.dbx-cu-difffmt', function()
+		$ev.on('click', '.dbx-cu-difffmt', function()
 		{
 			state.diffFormat = $(this).attr('data-fmt');
 			setSavedPref(STORAGE_DIFF_FORMAT, state.diffFormat);
 			renderDiffPane();
 		});
 
-		$root.on('click', '.dbx-cu-bakctx', function()
+		$ev.on('click', '.dbx-cu-bakctx', function()
 		{
 			state.diffContext = $(this).attr('data-ctx');
 			setSavedPref(STORAGE_DIFF_CONTEXT, state.diffContext);
 			renderBackupDiffContent();
 		});
-		$root.on('click', '.dbx-cu-bakfmt', function()
+		$ev.on('click', '.dbx-cu-bakfmt', function()
 		{
 			state.diffFormat = $(this).attr('data-fmt');
 			setSavedPref(STORAGE_DIFF_FORMAT, state.diffFormat);
 			renderBackupDiffContent();
 		});
 
-		$root.on('click', '.dbx-cu-jump-key', function(e)
+		$ev.on('click', '.dbx-cu-jump-key', function(e)
 		{
 			e.preventDefault();
 			var key = $(this).attr('data-key');
@@ -2334,18 +2402,18 @@ var dbxConfUpdateAdmin = (function()
 			state.activeTab = 'diff';
 			$el('dbx-cu-subtabs').find('.nav-link').removeClass('active');
 			$el('dbx-cu-subtabs').find('[data-tab="diff"]').addClass('active');
-			$root.find('.dbx-cu-tab-pane').hide();
+			$ev.find('.dbx-cu-tab-pane').hide();
 			$el('dbx-cu-pane-diff').show();
 			renderDiffPane(key);
 		});
 
-		$root.on('click', '.dbx-cu-enable-edit', function()
+		$ev.on('click', '.dbx-cu-enable-edit', function()
 		{
 			state.editEnabled = true;
 			renderMergedPane();
 		});
 
-		$root.on('click', '.dbx-cu-discard-edit', function()
+		$ev.on('click', '.dbx-cu-discard-edit', function()
 		{
 			if (state.manualEdited && !confirm('Discard manual edits and revert to the clean template merge result?'))
 				return;
@@ -2356,8 +2424,8 @@ var dbxConfUpdateAdmin = (function()
 			renderMergedPane();
 		});
 
-		$root.on('click', '.dbx-cu-btn-apply',   function() { executeApply(); });
-		$root.on('click', '.dbx-cu-btn-restore', function() { executeRestoreBackup(); });
+		$ev.on('click', '.dbx-cu-btn-apply',   function() { executeApply(); });
+		$ev.on('click', '.dbx-cu-btn-restore', function() { executeRestoreBackup(); });
 
 		// Initial load + support deep-link '/admin/admin.html?confFile=<name>#dbx-conf-files'
 		loadList(false, function()

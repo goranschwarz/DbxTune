@@ -1642,9 +1642,13 @@
 		return newLine;
 	}
 
-  //-----------------------------------------------------------
-  // get SERVERS
-  //-----------------------------------------------------------
+	//-----------------------------------------------------------
+	// get SERVERS: the per-server buttons in the sections below (Counter Collector, Alarms, Log Levels, System Profiles)
+	// A function, run again after a server was removed (the dbxServerRemoved event)
+	//-----------------------------------------------------------
+	dbxLoadServerLists();
+	function dbxLoadServerLists()
+	{
 	$.ajax(
 	{
     url: "/api/sessions",
@@ -1665,7 +1669,8 @@
 			var htmlLogLevel    = "";
 			var htmlLogLevelChk = "";
 
-			// The Log Level lists already has "DbxCentral" (which is not in any layout group), so the first group starts on a new line
+			// A rerun starts from scratch. The Log Level lists already has "DbxCentral" (which is not in any layout group), so the first group starts on a new line
+			_srvLayoutLastGroup = {};
 			_srvLayoutLastGroup['logLevel']    = '';
 			_srvLayoutLastGroup['logLevelChk'] = '';
 
@@ -1709,13 +1714,22 @@
 			}
 
 
+			// A rerun: drop the tooltips of the old buttons, keep the checked servers in the "Set Log Level" dialog
+			var $lists = $('#dbx-cc-refresh-server-list, #dbx-cc-restart-server-list, #dbx-alarm-clear-server-list, #dbx-loglevel-server-list');
+			$lists.find('[data-bs-toggle="tooltip"]').each(function() { var t = bootstrap.Tooltip.getInstance(this); if (t) t.dispose(); });
+			var checkedSrv = $('.dbx-loglevel-srv-chk:checked').map(function() { return this.value; }).get();
+
 			$('#dbx-cc-refresh-server-list').html(htmlRefreshCc);
 			$('#dbx-cc-restart-server-list').html(htmlRestartCc);
 
 			$('#dbx-alarm-clear-server-list').html(htmlClearAlarm);
 
-			$('#dbx-loglevel-server-list').append(htmlLogLevel);
-			$('#dbx-loglevel-dlg-servers').append(htmlLogLevelChk);
+			// after the fixed "DbxCentral" entry (in a span of their own, so a rerun can replace them)
+			$('#dbx-loglevel-server-list  .dbx-srv-items').remove();
+			$('#dbx-loglevel-dlg-servers .dbx-srv-items').remove();
+			$('#dbx-loglevel-server-list').append('<span class="dbx-srv-items">' + htmlLogLevel + '</span>');
+			$('#dbx-loglevel-dlg-servers').append('<span class="dbx-srv-items">' + htmlLogLevelChk + '</span>');
+			$('.dbx-loglevel-srv-chk').each(function() { if (checkedSrv.indexOf(this.value) >= 0) this.checked = true; });
 
 			// Enable bootstrap tooltip...
 			$('[data-bs-toggle="tooltip"]').tooltip();
@@ -1742,6 +1756,7 @@
 			console.log("Details: " + desc + "\nError: " + err);
 		}
   }); // end: ajax call
+	}
 
 	//-----------------------------------------------------------
 	// get PROFILES
@@ -2487,24 +2502,8 @@
 	//-----------------------------------------------------------
 	dbxRemoveServer.init('dbx-confirm-delete-dialog');
 
-	// Its recorded data is gone: drop the server's buttons in the lists built from /api/sessions (no page reload)
-	$(document).on('dbxServerRemoved', function(e, name, results)
-	{
-		if (!results.dbmsData || results.dbmsData.status !== 'OK')
-			return;
-		var quoted = '"' + name + '"';
-		$('.jumbotron button').filter(function()
-		{
-			return $(this).text() === name && ($(this).attr('onclick') || '').indexOf(quoted) >= 0;
-		}).each(function()
-		{
-			var $wrap = $(this).closest('span[data-bs-toggle="tooltip"]');
-			var tt = bootstrap.Tooltip.getInstance($wrap[0]);
-			if (tt) tt.dispose();
-			($wrap.length ? $wrap : $(this)).remove();
-		});
-		$('.dbx-loglevel-srv-chk').filter(function() { return this.value === name; }).closest('.form-check').remove();
-	});
+	// A server was removed: build the per-server lists of the other sections again (no page reload)
+	$(document).on('dbxServerRemoved', function() { dbxLoadServerLists(); });
 
 	//-----------------------------------------------------------
 	// Log Levels (Log4j) - DbxCentral and Collectors (/admin/log-level, see LogLevelAdminServlet.java)
