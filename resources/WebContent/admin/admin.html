@@ -35,6 +35,7 @@
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxServerAdmin.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxRemoveServer.js"></script>
 
   <!--
     =======================================================================
@@ -562,7 +563,7 @@
 
 
   <!-- Modal: Confirm dialog -->
-  <div class="modal fade" id="dbx-confirm-delete-dialog" tabindex="-1" role="dialog" aria-labelledby="dbx-confirm-delete-dialog" aria-hidden="true">
+  <div class="modal fade" id="dbx-confirm-delete-dialog" data-bs-backdrop="static" tabindex="-1" role="dialog" aria-labelledby="dbx-confirm-delete-dialog" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
       <div class="modal-content">
         <div class="modal-header">
@@ -570,25 +571,8 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close">
           </button>
         </div>
-        <div class="modal-body">
-          When removing the server, the following will be done.
-          <ul>
-<!--        <li>NOTE: you need to <b>MANUALLY STOP</b> the DbxTune Collector.</li> -->
-            <li>Stopping the DbxTune collector (if possible).</li>
-            <li>Remove Server from DbxCentral Meta Data tables.</li>
-            <li>Remove Server Data from DbxCentral database (db schema '<b class="title"></b>').</li>
-            <li>Remove all DBMS recording(s), <i>H2 database files</i></li>
-            <li>Remove Server from <code>conf/SERVER_LIST</code></li>
-            <li>Remove Log files for the Server</li>
-            <li>Remove DSR (Daily Summary Report) files for the Server</li>
-            <li>Waiting for 'Stop Server' to complete (max WaitTime is 1 minute).</li>
-          </ul>
-          A report will show, what was possible to remove (if you press: Remove)
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-          <button type="button" class="btn btn-danger btn-ok">Remove Server</button>
-        </div>
+        <div class="modal-body"></div>    <!-- the steps: dbxRemoveServer.js -->
+        <div class="modal-footer"></div>
       </div>
     </div>
   </div>
@@ -934,26 +918,6 @@
   }
   dbxUnfoldCardInUrl();
   $(window).on('hashchange', dbxUnfoldCardInUrl);
-
-  $('#dbx-confirm-delete-dialog').on('click', '.btn-ok', function(e) {
-      var modalDiv = $(e.delegateTarget);
-      var serverName = $(this).data('recordId');
-      console.log("#dbx-confirm-delete-dialog: serverName: "+serverName);
-      modalDiv.addClass('working');
-      removeServer(serverName, modalDiv);
-      // $.ajax({url: '/api/record/' + id, type: 'DELETE'})
-      // $.post('/api/record/' + id).then()
-      // setTimeout(function() {
-      //     modalDiv.modal('hide').removeClass('working');
-      // }, 1000)
-  });
-  $('#dbx-confirm-delete-dialog').on('show.bs.modal', function(e) {
-      var data = $(e.relatedTarget).data();
-      console.log("#dbx-confirm-delete-dialog: data.recordId: "+data.recordId);
-      $('.title', this).text(data.recordTitle);
-      $('.btn-ok', this).data('recordId', data.recordId);
-  });
-
 
   /**
    * ---------------------------------------------------------------------------
@@ -1484,11 +1448,6 @@
   }
 
 
-  // function removeServerConfirmDialog(serverName)
-  // {
-  //   $("#dbx-confirm-delete-dialog").modal("show");
-  // }
-
   function setServerStatus(action, serverName)
   {
     console.log("setServerStatus: action='"+action+"', serverName='"+serverName+"'.");
@@ -1538,59 +1497,6 @@
       }
     }); // end: ajax call
 
-  }
-
-  /**
-   * remove Server
-   */
-  function removeServer(serverName, modalDiv)
-  {
-    console.log("Removing Server: "+serverName);
-    $.ajax(
-    {
-      url: "/admin?op=removeServer&name="+serverName,
-      type: 'get',
-      //async: false,   // to call it one by one (async: true = spawn away a bunch of them in the background)
-
-      success: function(data, status)
-      {
-        modalDiv.modal('hide').removeClass('working');
-
-        var jsonResp = JSON.parse(data);
-        var actions = jsonResp.actions;
-        console.log("actions: "+actions, actions);
-
-        // var tab = jsonToTable(jsonResp.actions);
-        var tab = "<table class='table table-hover'>";
-        tab += "<thead class='table-light'><tr>";
-        tab += "  <th scope='col'>Action</th>";
-        tab += "  <th scope='col'>Status</th>";
-        tab += "  <th scope='col'>Message</th>";
-        tab += "</tr></thead>";
-        tab += "<tbody>";
-        for (var key in actions) {
-          if (actions.hasOwnProperty(key)) {
-            // console.log(key + " -> " + actions[key]);
-            tab += "<tr>";
-            tab += "  <td nowrap scope='row'>"+key+"</td>";
-            tab += "  <td nowrap>"+actions[key].status+"</td>";
-            tab += "  <td nowrap>"+actions[key].message+"</td>";
-            tab += "</tr>";
-          }
-        }
-        tab += "</tbody>";
-        tab += "</table>";
-
-        var refreshBut = '<a class="btn btn-sm btn-primary mb-2" href="/admin/admin.html" role="button">Refresh Page...</a>';
-        var deleteResultDiv = document.getElementById("delete-result");
-        deleteResultDiv.innerHTML = "<br><hr><p>Results when removing: <b>"+serverName+"</b></p>"+tab+"<br>"+refreshBut;
-      },
-      error: function(xhr, desc, err)
-      {
-        console.log(xhr);
-        console.log("Details: " + desc + "\nError: " + err);
-      }
-    }); // end: ajax call
   }
 
   /**
@@ -2661,6 +2567,30 @@
 	// DBMS Servers: the servers in SERVER_LIST, Add/Edit server, start/stop collectors (/admin/server-admin, see ServerAdminServlet.java)
 	//-----------------------------------------------------------
 	dbxServerAdmin.init('dbx-server-admin-root');
+
+	//-----------------------------------------------------------
+	// Remove server: a dialog with a tick per step (dbxRemoveServer.js, POST /admin/server-admin?op=removeStep)
+	//-----------------------------------------------------------
+	dbxRemoveServer.init('dbx-confirm-delete-dialog');
+
+	// Its recorded data is gone: drop the server's buttons in the lists built from /api/sessions (no page reload)
+	$(document).on('dbxServerRemoved', function(e, name, results)
+	{
+		if (!results.dbmsData || results.dbmsData.status !== 'OK')
+			return;
+		var quoted = '"' + name + '"';
+		$('.jumbotron button').filter(function()
+		{
+			return $(this).text() === name && ($(this).attr('data-record-id') === name || ($(this).attr('onclick') || '').indexOf(quoted) >= 0);
+		}).each(function()
+		{
+			var $wrap = $(this).closest('span[data-bs-toggle="tooltip"]');
+			var tt = bootstrap.Tooltip.getInstance($wrap[0]);
+			if (tt) tt.dispose();
+			($wrap.length ? $wrap : $(this)).remove();
+		});
+		$('.dbx-loglevel-srv-chk').filter(function() { return this.value === name; }).closest('.form-check').remove();
+	});
 
 	//-----------------------------------------------------------
 	// Log Levels (Log4j) - DbxCentral and Collectors (/admin/log-level, see LogLevelAdminServlet.java)

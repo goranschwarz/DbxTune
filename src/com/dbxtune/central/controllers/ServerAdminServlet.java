@@ -64,6 +64,9 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.DbxTune;
 import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.central.pcs.CentralPcsWriterHandler;
+import com.dbxtune.central.pcs.CentralPcsWriterHandler.NotificationType;
+import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.central.pcs.objects.ServerListFile;
 import com.dbxtune.central.pcs.objects.ServerListFile.Line;
@@ -155,6 +158,8 @@ extends HttpServlet
 	private final File _baseDir;
 	private final File _infoDir;
 	private final File _logDir;
+	private final File _dataDir;      // H2 recordings (DBXTUNE_CENTRAL_SAVE_DIR)
+	private final File _reportsDir;   // DSR files
 	private final File _scriptTemplateDir;
 	private final boolean _isWindows;
 
@@ -170,6 +175,8 @@ extends HttpServlet
 		_baseDir           = _confDir.getParentFile();
 		_infoDir           = (infoDir != null ? infoDir : new File(DbxTuneCentral.getAppInfoDir())).getAbsoluteFile();
 		_logDir            = (logDir  != null ? logDir  : new File(DbxTuneCentral.getAppLogDir() )).getAbsoluteFile();
+		_dataDir           = new File(DbxTuneCentral.getAppDataDir()).getAbsoluteFile();
+		_reportsDir        = new File(DbxTuneCentral.getAppReportsDir()).getAbsoluteFile();
 		File tplConf       = DbxConfUpdater.resolveDefaultTemplateDir();
 		_scriptTemplateDir = scriptTemplateDir != null ? scriptTemplateDir.getAbsoluteFile() : (tplConf != null ? tplConf.getAbsoluteFile().getParentFile() : null);
 		_isWindows         = isWindows;
@@ -315,6 +322,7 @@ extends HttpServlet
 				case "start":          out = opStart  (body.path("name").asText(), actor); break;
 				case "stop":           out = opStop   (body.path("name").asText(), actor); break;
 				case "restart":        out = opRestart(body.path("name").asText(), actor); break;
+				case "removeStep":     out = opRemoveStep(body.path("name").asText(), body.path("step").asText(), actor); break;
 				case "setEnabled":     out = opSetEnabled(body.path("name").asText(), body.path("enabled").asBoolean(true), actor); break;
 				default:
 					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
@@ -1437,6 +1445,185 @@ extends HttpServlet
 		msgs.add((String) out.get("message"));
 		out.put("message", String.join(" ", msgs));
 		return out;
+	}
+
+	//-------------------------------------------------------------------------
+	// op = removeStep: one step of "Remove server" (the browser runs them one at a time and shows a tick per step)
+	//-------------------------------------------------------------------------
+	static final String RS_OK      = "OK";
+	static final String RS_WARNING = "WARNING";
+	static final String RS_FAILED  = "FAILED";
+
+	private static Map<String, Object> stepResult(String status, String message, List<String> details)
+	{
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  status);
+		out.put("message", message);
+		out.put("details", details != null ? details : new ArrayList<>());
+		return out;
+	}
+
+	/**
+	 * @param name  the server name as DbxCentral knows it (the session/schema name: the -A alias, or the name the DBMS reported)
+	 * @param step  stop | waitStop | serverList | dbmsData | h2Files | logFiles | dsrFiles
+	 */
+	Map<String, Object> opRemoveStep(String name, String step, String actor)
+	throws Exception
+	{
+		if (StringUtil.isNullOrBlank(name))
+			throw new UserException("No server name.");
+
+		// The row in SERVER_LIST (if any) gives the name the collector uses for its info file
+		Line   l     = getServerListFile().exists() ? readServerList().findServer(name) : null;
+		String cname = l != null ? collectorName(l) : name;
+
+		switch (step)
+		{
+			case "stop":
+			{
+				if (_isWindows && l != null && isStarterReachable())
+				{
+					String res = starterPost("/api/servers/" + URLEncoder.encode(l.name, StandardCharsets.UTF_8).replace("+", "%20") + "/stop");
+					_logger.info("ServerAdminServlet: REMOVE '" + name + "', STOP through DbxStarter by " + actor + ": " + res);
+					return stepResult(RS_OK, "Asked the DbxStarter service to stop '" + l.name + "'.", Arrays.asList(res));
+				}
+				long pid = getRunningPid(cname);
+				if (pid <= 0)
+					return stepResult(RS_OK, "The collector was not running (no live pid in '" + cname + ".dbxtune').", null);
+				int killed = AdminServlet.stopCollector(cname);
+				_logger.info("ServerAdminServlet: REMOVE '" + name + "', STOP (kill " + killed + ") by " + actor + ".");
+				return stepResult(RS_OK, "Asked the collector to stop (pid " + killed + ").", Arrays.asList((_isWindows ? "taskkill /F /PID " : "kill ") + killed));
+			}
+
+			case "waitStop":
+			{
+				long timeout = Configuration.getCombinedConfiguration().getLongProperty("collector.stop.timeout", 65 * 1000);
+				long t0 = System.currentTimeMillis();
+				long pid;
+				while ((pid = getRunningPid(cname)) > 0)
+				{
+					if (System.currentTimeMillis() - t0 > timeout)
+						return stepResult(RS_WARNING, "Still running (pid " + pid + ") after " + (timeout / 1000) + " seconds. The files of a running collector may not be removable.", null);
+					Thread.sleep(500);
+				}
+				long secs = (System.currentTimeMillis() - t0) / 1000;
+				return stepResult(RS_OK, secs == 0 ? "Not running (any more)." : "Stopped after " + secs + " seconds.", null);
+			}
+
+			case "serverList":
+			{
+				File slFile = getServerListFile();
+				if ( ! slFile.exists() )
+					return stepResult(RS_WARNING, "There is no '" + slFile + "'.", null);
+				ServerListFile slf = ServerListFile.read(slFile);
+				String before = slf.commentOut(name);
+				if (before == null)
+					return stepResult(RS_WARNING, "'" + name + "' is not in SERVER_LIST (no row with that name or -A alias): nothing to comment out.", null);
+				File bak = ConfUpdateAdminServlet.createTimestampedBackup(slFile, "bak");
+				slf.write(slFile);
+				_logger.info("ServerAdminServlet: REMOVE '" + name + "', commented out in '" + slFile + "' (backup '" + bak.getName() + "') by " + actor + ".");
+				if (_isWindows)
+					notifyStarterReload();
+				return stepResult(RS_OK, "Commented out the row in " + slFile.getName() + " (backup " + bak.getName() + ").", Arrays.asList("before: " + before, "after:  #" + before));
+			}
+
+			case "dbmsData":
+			{
+				List<String> details = new ArrayList<>();
+				String status = RS_OK;
+				CentralPersistReader reader = CentralPersistReader.getInstance();
+				try
+				{
+					reader.removeServerSchema(name);
+					details.add("Dropped the schema '" + name + "'.");
+					if (CentralPcsWriterHandler.hasInstance())
+						CentralPcsWriterHandler.getInstance().fireNotification(NotificationType.DROP_SERVER, name);  // the writer caches it
+				}
+				catch (Exception ex)
+				{
+					status = RS_FAILED;
+					details.add("Problems dropping the schema '" + name + "': " + ex);
+				}
+				try
+				{
+					int rows = reader.removeServerMetaData(name);
+					details.add("Removed " + rows + " meta data row(s).");
+				}
+				catch (Exception ex)
+				{
+					status = RS_FAILED;
+					details.add("Problems removing the meta data: " + ex);
+				}
+				_logger.info("ServerAdminServlet: REMOVE '" + name + "', DbxCentral data by " + actor + ": " + details);
+				return stepResult(status, RS_OK.equals(status) ? "Removed the recorded data in DbxCentral." : "Not everything could be removed.", details);
+			}
+
+			case "h2Files":
+				// <name>_YYYY-MM-DD.mv.db / .trace.db
+				return removeFiles(name, _dataDir, "H2 recording", f ->
+				{
+					String fn = f.getName();
+					String rest = fn.startsWith(name) ? fn.substring(name.length()) : "";
+					return rest.matches("_[0-9]{4}-[0-9]{2}-[0-9]{2}\\.(mv|trace)\\.db");
+				}, actor);
+
+			case "logFiles":
+			{
+				// <name>.log[.N], <name>.console, ALARM.ACTIVE.<name>.txt, ALARM.LOG.<name>.log (also by the collector's own name)
+				List<String> names = new ArrayList<>(Arrays.asList(name));
+				if ( ! cname.equals(name) )
+					names.add(cname);
+				return removeFiles(name, _logDir, "log", f ->
+				{
+					String fn = f.getName();
+					for (String n : names)
+						if (fn.startsWith(n + ".log") || fn.equals(n + ".console") || fn.equals("ALARM.ACTIVE." + n + ".txt") || fn.equals("ALARM.LOG." + n + ".log"))
+							return true;
+					return false;
+				}, actor);
+			}
+
+			case "dsrFiles":
+				// <name>.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-|.-WARN-].html
+				return removeFiles(name, _reportsDir, "DSR", f ->
+				{
+					String fn = f.getName();
+					return fn.startsWith(name + ".")
+						&& fn.substring(name.length() + 1).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(\\.-NTR-|\\.-FYI-|\\.-WARN-)?\\.html");
+				}, actor);
+
+			default:
+				throw new UserException("Unknown remove step '" + step + "'.");
+		}
+	}
+
+	/** Delete the files in dir that match: OK (also when none are found), WARNING when one could not be deleted */
+	private Map<String, Object> removeFiles(String name, File dir, String what, java.util.function.Predicate<File> match, String actor)
+	{
+		File[] files = dir.listFiles(f -> f.isFile() && match.test(f));
+		if (files == null || files.length == 0)
+			return stepResult(RS_OK, "No " + what + " files found in " + dir + ".", null);
+
+		Arrays.sort(files);
+		List<String> details = new ArrayList<>();
+		int removed = 0;
+		int failed  = 0;
+		for (File f : files)
+		{
+			if (f.delete())
+			{
+				removed++;
+				details.add(f.getName());
+			}
+			else
+			{
+				failed++;
+				details.add("NOT removed (in use?): " + f.getName());
+			}
+		}
+		_logger.info("ServerAdminServlet: REMOVE '" + name + "', " + what + " files in '" + dir + "' by " + actor + ": " + details);
+		return stepResult(failed > 0 ? RS_WARNING : RS_OK,
+				"Removed " + removed + " " + what + " file(s) from " + dir + (failed > 0 ? ", " + failed + " could not be removed." : "."), details);
 	}
 
 	static String tail(File f, int lines)

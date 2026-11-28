@@ -248,6 +248,20 @@ public class ServerListFile
 		return true;
 	}
 
+	/**
+	 * Comment out a server row (a '#' in front of it, the rest of the file is kept)
+	 * @return the row before it was commented out, or null if not found
+	 */
+	public String commentOut(String nameOrAlias)
+	{
+		Line l = findServer(nameOrAlias);
+		if (l == null)
+			return null;
+		_lines.set(_lines.indexOf(l), parseLine("#" + l.raw));
+		renumber();
+		return l.raw;
+	}
+
 	/** A SERVER_LIST row: <code>name ; 1 ; description ; command</code> (a ';' in the description is escaped as '\;') */
 	public static String formatRow(String name, boolean enabled, String description, String command)
 	{

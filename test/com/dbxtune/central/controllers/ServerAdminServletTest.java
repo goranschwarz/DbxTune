@@ -426,6 +426,75 @@ public class ServerAdminServletTest
 		assertEquals(null,     ServerAdminServlet.typeFromCommand("service DbxTune__x"));
 	}
 
+	//-------------------------------------------------------------------------
+	// op=removeStep (the "Remove server" dialog): stop/wait of a collector that does not run, SERVER_LIST, files
+	//-------------------------------------------------------------------------
+	public void testRemoveSteps() throws Exception
+	{
+		Path tmp = Files.createTempDirectory("srvadm_rm");
+		Path data = Files.createDirectories(tmp.resolve("data"));
+		Path reports = Files.createDirectories(tmp.resolve("reports"));
+		String oldSave = System.getProperty("DBXTUNE_CENTRAL_SAVE_DIR");
+		String oldRep  = System.getProperty("DBXTUNE_CENTRAL_REPORTS_DIR");
+		System.setProperty("DBXTUNE_CENTRAL_SAVE_DIR",    data.toString());
+		System.setProperty("DBXTUNE_CENTRAL_REPORTS_DIR", reports.toString());
+		Env e = newEnv();
+		try
+		{
+			for (String f : new String[] { "dev-pg_2026-11-01.mv.db", "dev-pg_2026-11-01.trace.db", "dev-pg-other_2026-11-01.mv.db", "dev-pg_x.mv.db" })
+				Files.write(data.resolve(f), new byte[0]);
+			for (String f : new String[] { "dev-pg.log", "dev-pg.log.1", "dev-pg.console", "ALARM.ACTIVE.dev-pg.txt", "ALARM.LOG.dev-pg.log", "dev-pgX.log", "other.log" })
+				Files.write(e.log.resolve(f), new byte[0]);
+			for (String f : new String[] { "dev-pg.2026-11-01_0300.-NTR-.html", "dev-pg.2026-11-02_0300.html", "dev-pg.notes.html", "dev-pg-other.2026-11-01_0300.html" })
+				Files.write(reports.resolve(f), new byte[0]);
+
+			// not running: nothing to stop, nothing to wait for
+			JsonNode r = json(e.servlet.opRemoveStep("dev-pg", "stop", "test"));
+			assertEquals("OK", r.get("status").asText());
+			assertTrue(r.get("message").asText().contains("not running"), r.toString());
+			assertEquals("OK", json(e.servlet.opRemoveStep("dev-pg", "waitStop", "test")).get("status").asText());
+
+			// SERVER_LIST: found by the -A alias, commented out, CRLF kept, a .bak; the 2nd time it is not there
+			r = json(e.servlet.opRemoveStep("dev-pg", "serverList", "test"));
+			assertEquals("OK", r.get("status").asText());
+			String sl = new String(Files.readAllBytes(e.conf.resolve("SERVER_LIST")), StandardCharsets.UTF_8);
+			assertTrue(sl.contains("\r\n#dev-pg:5432      ; 0 ; Test server"), sl);
+			assertTrue(sl.contains("\r\nprod-1a-mssql    ; 1 ;"), "the other rows are kept: " + sl);
+			assertEquals(null, ServerListFile.parse(sl).findServer("dev-pg"));
+			assertTrue(Files.list(e.conf.resolve("backup")).anyMatch(p -> p.getFileName().toString().startsWith("SERVER_LIST.")), "a .bak in conf/backup");
+			assertEquals("WARNING", json(e.servlet.opRemoveStep("dev-pg", "serverList", "test")).get("status").asText());
+
+			// files: only the ones of this server
+			r = json(e.servlet.opRemoveStep("dev-pg", "h2Files", "test"));
+			assertEquals("OK", r.get("status").asText());
+			assertEquals("[\"dev-pg_2026-11-01.mv.db\",\"dev-pg_2026-11-01.trace.db\"]", r.get("details").toString());
+			assertTrue(Files.exists(data.resolve("dev-pg-other_2026-11-01.mv.db")) && Files.exists(data.resolve("dev-pg_x.mv.db")), "other H2 files kept");
+
+			r = json(e.servlet.opRemoveStep("dev-pg", "logFiles", "test"));
+			assertEquals(5, r.get("details").size());
+			assertTrue(Files.exists(e.log.resolve("dev-pgX.log")) && Files.exists(e.log.resolve("other.log")), "other log files kept");
+
+			r = json(e.servlet.opRemoveStep("dev-pg", "dsrFiles", "test"));
+			assertEquals(2, r.get("details").size());
+			assertTrue(Files.exists(reports.resolve("dev-pg.notes.html")) && Files.exists(reports.resolve("dev-pg-other.2026-11-01_0300.html")), "other DSR files kept");
+
+			// nothing left: still OK
+			r = json(e.servlet.opRemoveStep("dev-pg", "dsrFiles", "test"));
+			assertEquals("OK", r.get("status").asText());
+			assertTrue(r.get("message").asText().startsWith("No DSR files"), r.toString());
+
+			try { e.servlet.opRemoveStep("dev-pg", "bogus", "test"); throw new AssertionError("expected a UserException"); }
+			catch (ServerAdminServlet.UserException expected) {}
+		}
+		finally
+		{
+			if (oldSave == null) System.clearProperty("DBXTUNE_CENTRAL_SAVE_DIR");    else System.setProperty("DBXTUNE_CENTRAL_SAVE_DIR", oldSave);
+			if (oldRep  == null) System.clearProperty("DBXTUNE_CENTRAL_REPORTS_DIR"); else System.setProperty("DBXTUNE_CENTRAL_REPORTS_DIR", oldRep);
+			deleteRecursively(e.base);
+			deleteRecursively(tmp);
+		}
+	}
+
 	private static void deleteRecursively(Path root) throws Exception
 	{
 		if (root == null || ! Files.exists(root))
@@ -450,6 +519,7 @@ public class ServerAdminServletTest
 		System.out.println("Running testSavePassword...");                        t.testSavePassword();
 		System.out.println("Running testOwnCommandWithOwnServerName...");         t.testOwnCommandWithOwnServerName();
 		System.out.println("Running testWrapperVariableAndHelpers...");           t.testWrapperVariableAndHelpers();
+		System.out.println("Running testRemoveSteps...");                         t.testRemoveSteps();
 		System.out.println("ALL ServerAdminServletTest TESTS PASSED!");
 	}
 }
