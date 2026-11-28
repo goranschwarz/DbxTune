@@ -32,6 +32,18 @@ var dbxConfUpdateAdmin = (function()
 		return $('<span>').text(v === null || v === undefined ? '' : String(v)).html();
 	}
 
+	/** ' title="<full path>"' (file names show their full path as a tooltip) */
+	function titleAttr(path)
+	{
+		return path ? ' title="' + esc(path) + '"' : '';
+	}
+
+	// a <select class="dbx-path-sel"> of files: its tooltip is the full path of the selected option
+	$(document).on('mouseenter change', 'select.dbx-path-sel', function()
+	{
+		$(this).attr('title', $(this).find('option:selected').attr('title') || '');
+	});
+
 	function humanBytes(bytes)
 	{
 		if (bytes === null || bytes === undefined || isNaN(bytes))
@@ -515,7 +527,7 @@ var dbxConfUpdateAdmin = (function()
 			var files = st.files || [{ id: st.file }];
 			return files.map(function(f)
 			{
-				return '<option value="' + esc(f.id) + '"' + (f.id === st.file ? ' selected' : '') + '>' + esc(f.id) + '</option>';
+				return '<option value="' + esc(f.id) + '"' + titleAttr(f.path) + (f.id === st.file ? ' selected' : '') + '>' + esc(f.id) + '</option>';
 			}).join('');
 		}
 
@@ -525,9 +537,9 @@ var dbxConfUpdateAdmin = (function()
 				  '<div class="small text-muted mb-2 dbx-pfe-status" style="word-break:break-all;"></div>'
 				+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
 				+   '<label class="small fw-semibold">File:</label>'
-				+   '<select class="form-select form-select-sm dbx-pfe-sel" style="width:auto; max-width:100%;">' + fileOptions() + '</select>'
+				+   '<select class="form-select form-select-sm dbx-pfe-sel dbx-path-sel" style="width:auto; max-width:100%;">' + fileOptions() + '</select>'
 				+   '<label class="small fw-semibold ms-1">Compare with:</label>'
-				+   '<select class="form-select form-select-sm dbx-pfe-cmp" style="width:auto; max-width:100%;"></select>'
+				+   '<select class="form-select form-select-sm dbx-pfe-cmp dbx-path-sel" style="width:auto; max-width:100%;"></select>'
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-pfe-usebak" style="display:none;" title="Put the text of this backup in the editor (then Save to restore it)"><i class="fa fa-undo"></i> Use this backup in the editor</button>'
 				+   '<span class="dbx-pfe-dirty" style="display:none;"><span class="badge text-bg-warning"><i class="fa fa-pencil"></i> Unsaved changes</span></span>'
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-pfe-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
@@ -594,13 +606,13 @@ var dbxConfUpdateAdmin = (function()
 		function renderCompareOptions()
 		{
 			var d = st.data;
-			var opts2 = '<option value="saved">The saved file (on disk)</option>';
+			var opts2 = '<option value="saved"' + titleAttr(d.path) + '>The saved file (on disk)</option>';
 			if (d.templateName)
-				opts2 += '<option value="template">Shipped template: ' + esc(d.templateName) + '</option>';
+				opts2 += '<option value="template"' + titleAttr(d.templatePath) + '>Shipped template: ' + esc(d.templateName) + '</option>';
 			(d.backups || []).forEach(function(b)
 			{
 				var val = 'bak:' + (b.location || 'backup') + ':' + b.name;
-				opts2 += '<option value="' + esc(val) + '">Backup: ' + esc(b.name) + ' (' + esc(b.lastModified) + ')</option>';
+				opts2 += '<option value="' + esc(val) + '"' + titleAttr(b.path) + '>Backup: ' + esc(b.name) + ' (' + esc(b.lastModified) + ')</option>';
 			});
 			var $sel = $e('dbx-pfe-cmp');
 			$sel.html(opts2);
@@ -685,7 +697,9 @@ var dbxConfUpdateAdmin = (function()
 
 			withCompareText(function(leftName, leftText)
 			{
-				$e('dbx-pfe-diff-caption').html('Left: <code>' + esc(leftName) + '</code> &middot; Right: the editor' + (st.dirty ? ' (with your unsaved changes)' : ''));
+				var leftPath = st.compare === 'template' ? d.templatePath
+					: (st.compare.indexOf('bak:') === 0 ? ((d.backups || []).filter(function(b) { return st.compare === 'bak:' + (b.location || 'backup') + ':' + b.name; })[0] || {}).path : d.path);
+				$e('dbx-pfe-diff-caption').html('Left: <code' + titleAttr(leftPath) + '>' + esc(leftName) + '</code> &middot; Right: the editor <code' + titleAttr(d.path) + '>' + esc(d.name) + '</code>' + (st.dirty ? ' (with your unsaved changes)' : ''));
 				drawVisualDiff($e('dbx-pfe-diff-box')[0], leftName, d.name + ' (editor)', leftText, editorText(), st.diffFormat, st.diffContext, null);
 			});
 		}
@@ -1330,8 +1344,8 @@ var dbxConfUpdateAdmin = (function()
 				var primaryBtnCls = (f.status === 'NEEDS_UPDATE') ? 'btn-primary' : 'btn-outline-primary';
 
 				rowsHtml += '<tr' + trClass + ' data-file="' + esc(f.name) + '">'
-					+ '<td><a href="/conf?name=' + encodeURIComponent(f.name) + '" target="_blank" title="Open formatted viewer in a new tab"><code>' + esc(f.name) + '</code></a></td>'
-					+ '<td>' + (f.matchedTemplate ? '<code>' + esc(f.matchedTemplate) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td><a href="/conf?name=' + encodeURIComponent(f.name) + '" target="_blank" title="' + esc((f.path ? f.path + '\n' : '') + 'Open formatted viewer in a new tab') + '"><code>' + esc(f.name) + '</code></a></td>'
+					+ '<td>' + (f.matchedTemplate ? '<code' + titleAttr(f.matchedTemplatePath) + '>' + esc(f.matchedTemplate) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td>' + (f.currentTier ? '<span class="badge text-bg-light border text-dark">' + esc(f.currentTier) + '</span>' : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td>' + statusBadge + '</td>'
 					+ '<td class="small">' + summaryHtml + '</td>'
@@ -1366,6 +1380,17 @@ var dbxConfUpdateAdmin = (function()
 			if (state.manualEdited)
 				return confirm('Discard your changes to the result?');
 			return true;
+		}
+
+		/** <code> of a file name with its full path as the tooltip: kind 'conf' (conf dir) | 'tpl' (template dir) */
+		function codeFile(name, kind)
+		{
+			var path;
+			if (kind === 'tpl')
+				path = ((state.templates || []).filter(function(t) { return t.name === name; })[0] || {}).path || pathIn(state.templateDir, name);
+			else
+				path = (findFileMeta(name) || {}).path || pathIn(state.confDir, name);
+			return '<code' + titleAttr(path) + '>' + esc(name) + '</code>';
 		}
 
 		function findFileMeta(fileName)
@@ -1486,7 +1511,7 @@ var dbxConfUpdateAdmin = (function()
 				{
 					var sel = (t.name === selectedTpl) ? ' selected' : '';
 					var tierSuffix = t.tier ? ' [' + t.tier + ']' : '';
-					html += '<option value="' + esc(t.name) + '"' + sel + '>' + esc(t.name + tierSuffix) + '</option>';
+					html += '<option value="' + esc(t.name) + '"' + titleAttr(t.path) + sel + '>' + esc(t.name + tierSuffix) + '</option>';
 				});
 				html += '</optgroup>';
 			});
@@ -1499,7 +1524,7 @@ var dbxConfUpdateAdmin = (function()
 			state.files.forEach(function(f)
 			{
 				var sel = (f.name === selectedCur) ? ' selected' : '';
-				html += '<option value="' + esc(f.name) + '"' + sel + '>' + esc(f.name) + (f.currentTier ? ' [' + esc(f.currentTier) + ']' : '') + '</option>';
+				html += '<option value="' + esc(f.name) + '"' + titleAttr(f.path) + sel + '>' + esc(f.name) + (f.currentTier ? ' [' + esc(f.currentTier) + ']' : '') + '</option>';
 			});
 			return html;
 		}
@@ -1534,16 +1559,16 @@ var dbxConfUpdateAdmin = (function()
 				{
 					var val = (b.location || 'backup') + ':' + b.name;
 					var cur = (state.backupLocation || 'backup') + ':' + state.backupFile;
-					return '<option value="' + esc(val) + '"' + (val === cur ? ' selected' : '') + '>'
+					return '<option value="' + esc(val) + '"' + titleAttr(b.path) + (val === cur ? ' selected' : '') + '>'
 						+ esc(b.name) + ' (' + esc(b.lastModified) + ', ' + esc(humanBytes(b.size)) + ')</option>';
 				}).join('');
 
 				controlsHtml = ''
 					+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
 					+   '<label class="small fw-semibold">Config File:</label>'
-					+   '<select class="form-select form-select-sm dbx-cu-sel-cur" style="width:auto;">' + buildCurrentFileSelectOptions(state.currentFile, false) + '</select>'
+					+   '<select class="form-select form-select-sm dbx-cu-sel-cur dbx-path-sel" style="width:auto;">' + buildCurrentFileSelectOptions(state.currentFile, false) + '</select>'
 					+   '<label class="small fw-semibold ms-2">Backup (.bak):</label>'
-					+   '<select class="form-select form-select-sm dbx-cu-sel-bak" style="width:auto;">' + bakOpts + '</select>'
+					+   '<select class="form-select form-select-sm dbx-cu-sel-bak dbx-path-sel" style="width:auto;">' + bakOpts + '</select>'
 					+   '<button type="button" class="btn btn-sm btn-warning ms-auto dbx-cu-btn-restore"><i class="fa fa-undo"></i> Restore Selected Backup</button>'
 					+ '</div>';
 			}
@@ -1556,16 +1581,16 @@ var dbxConfUpdateAdmin = (function()
 				controlsHtml = ''
 					+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">'
 					+   '<label class="small fw-semibold">' + (state.mode === 'create' ? 'Seed Settings From:' : 'Current File:') + '</label>'
-					+   '<select class="form-select form-select-sm dbx-cu-sel-cur" style="width:auto;">'
+					+   '<select class="form-select form-select-sm dbx-cu-sel-cur dbx-path-sel" style="width:auto;">'
 					+     buildCurrentFileSelectOptions(state.currentFile, state.mode === 'create')
 					+   '</select>'
 					+   '<label class="small fw-semibold ms-1">Release Template:</label>'
-					+   '<select class="form-select form-select-sm dbx-cu-sel-tpl" style="width:auto;">'
+					+   '<select class="form-select form-select-sm dbx-cu-sel-tpl dbx-path-sel" style="width:auto;">'
 					+     buildTemplateSelectOptions(state.templateFile)
 					+   '</select>'
 					+   (state.mode === 'create'
 						? '<label class="small fw-semibold ms-1">New Filename:</label>'
-						  + '<input type="text" class="form-control form-control-sm dbx-cu-inp-out" style="width:230px;" value="' + esc(state.outputFile) + '" placeholder="e.g. ase.DEV_SMALL.conf">'
+						  + '<input type="text" class="form-control form-control-sm dbx-cu-inp-out" style="width:230px;"' + titleAttr(pathIn(state.confDir, state.outputFile)) + ' value="' + esc(state.outputFile) + '" placeholder="e.g. ase.DEV_SMALL.conf">'
 						: '')
 					+   '<button type="button" class="btn btn-sm ' + applyBtnCls + ' ms-auto dbx-cu-btn-apply"><i class="fa ' + applyBtnIcon + '"></i> <span class="dbx-cu-btn-apply-lbl">' + applyBtnText + '</span></button>'
 					+ '</div>'
@@ -1755,17 +1780,17 @@ var dbxConfUpdateAdmin = (function()
 			var rows   = propRows();
 			var kept   = rows.filter(function(r) { return r.mine !== undefined && r.differs && r.res === r.mine; }).length;
 			var added  = rows.filter(function(r) { return r.mine === undefined && r.tpl !== undefined && r.res === r.tpl; }).length;
-			var tpl    = '<code>' + esc(p.templateFile) + '</code>';
+			var tpl    = codeFile(p.templateFile, 'tpl');
 			var yours  = state.manualEdited ? ' <span class="badge text-bg-info">+ your changes</span>' : '';
 			var html;
 			if (state.mode === 'create')
 			{
 				var out = (($el('dbx-cu-inp-out').val() || state.outputFile || '') + '').trim();
-				html = '<b>Create Config File</b> makes <code>' + esc(out || '(new file)') + '</code> from the template ' + tpl
-					+ (p.currentFile ? ', with the ' + kept + ' setting(s) of <code>' + esc(p.currentFile) + '</code> that differ from the template' : '') + '.' + yours;
+				html = '<b>Create Config File</b> makes ' + (out ? codeFile(out, 'conf') : '<code>(new file)</code>') + ' from the template ' + tpl
+					+ (p.currentFile ? ', with the ' + kept + ' setting(s) of ' + codeFile(p.currentFile, 'conf') + ' that differ from the template' : '') + '.' + yours;
 			}
 			else if (p.upToDate && !state.manualEdited)
-				html = '<b>Nothing to do:</b> <code>' + esc(p.currentFile) + '</code> already has everything from the template ' + tpl + '.';
+				html = '<b>Nothing to do:</b> ' + codeFile(p.currentFile, 'conf') + ' already has everything from the template ' + tpl + '.';
 			else
 				html = '<b>Apply</b> (or Save/Apply) keeps your ' + kept + ' setting(s) that differ from the template, and adds ' + added + ' new setting(s) plus the new comments and documentation of ' + tpl + '.' + yours;
 			$o.html('<div class="alert alert-light border py-1 px-2 small mb-2"><i class="fa fa-info-circle text-primary"></i> ' + html
@@ -1786,15 +1811,15 @@ var dbxConfUpdateAdmin = (function()
 				$btn.prop('disabled', !canWrite);
 				$lbl.text(state.manualEdited ? 'Save/Apply (with your changes)' : (p.upToDate && !state.forceOverwrite ? 'Already Up to Date' : 'Apply Upgrade'));
 				$el('dbx-cu-ws-status').html(p.upToDate
-					? '<span class="badge text-bg-success">UP TO DATE</span> with <code>' + esc(p.templateFile) + '</code>'
-					: '<span class="badge text-bg-warning">CHANGES READY</span> vs <code>' + esc(p.templateFile) + '</code>');
+					? '<span class="badge text-bg-success">UP TO DATE</span> with ' + codeFile(p.templateFile, 'tpl')
+					: '<span class="badge text-bg-warning">CHANGES READY</span> vs ' + codeFile(p.templateFile, 'tpl'));
 			}
 			else if (state.mode === 'create')
 			{
 				$btn.prop('disabled', false);
 				$lbl.text(state.manualEdited ? 'Create Config File (with your changes)' : 'Create Config File');
-				$el('dbx-cu-ws-status').html('Creating new config from <code>' + esc(p.templateFile) + '</code>'
-					+ (p.currentFile ? ' seeded from <code>' + esc(p.currentFile) + '</code>' : ''));
+				$el('dbx-cu-ws-status').html('Creating new config from ' + codeFile(p.templateFile, 'tpl')
+					+ (p.currentFile ? ' seeded from ' + codeFile(p.currentFile, 'conf') : ''));
 			}
 		}
 
@@ -2226,7 +2251,7 @@ var dbxConfUpdateAdmin = (function()
 						'<span class="badge text-bg-warning">not saved yet</span>' + (state.manualEdited ? ' <span class="badge text-bg-info">with your changes</span>' : ''))
 				+ '</div>'
 				+ '<div class="small text-muted mb-1">Result = ' + (state.mode === 'create' ? 'a new file: ' + (hasCurrent ? 'the settings of the seed file' : 'the template') : 'your file after the upgrade: your settings')
-				+   ' in the layout of the template <code>' + esc(p.templateFile) + '</code>. Red = not in the result, green = new in the result.'
+				+   ' in the layout of the template ' + codeFile(p.templateFile, 'tpl') + '. Red = not in the result, green = new in the result.'
 				+   (split ? (can ? ' Use <i class="fa fa-arrow-right"></i> to copy a change from the left into the result.' : ' <i class="fa fa-lock"></i> ' + esc(NO_EDIT_REASON) + '.') : '')
 				+ '</div>'
 				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"' + (keep ? ' style="min-height:' + Math.round(keep.height) + 'px;"' : '') + '><div class="p-3 text-muted small"><i class="fa fa-spinner fa-spin"></i> Rendering the diff...</div></div>');
@@ -2254,7 +2279,7 @@ var dbxConfUpdateAdmin = (function()
 					+ '</div>';
 			}
 			$el('dbx-cu-ws-banners').html(banners);
-			$el('dbx-cu-ws-status').html('Comparing backup <code>' + esc(b.backup) + '</code> &rarr; current <code>' + esc(b.file) + '</code>');
+			$el('dbx-cu-ws-status').html('Comparing backup <code' + titleAttr(b.backupPath) + '>' + esc(b.backup) + '</code> &rarr; current <code' + titleAttr(b.filePath) + '>' + esc(b.file) + '</code>');
 
 			var html = ''
 				+ '<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">'
@@ -2269,7 +2294,7 @@ var dbxConfUpdateAdmin = (function()
 				+     '<button type="button" class="btn ' + (state.diffFormat === 'unified' ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-bakfmt" data-fmt="unified">Unified</button>'
 				+   '</div>'
 				+ '</div>'
-				+ '<div class="small text-muted mb-1">Left: Backup <code>' + esc(b.backup) + '</code> &middot; Right: Current <code>' + esc(b.file) + '</code></div>'
+				+ '<div class="small text-muted mb-1">Left: Backup <code' + titleAttr(b.backupPath) + '>' + esc(b.backup) + '</code> &middot; Right: Current <code' + titleAttr(b.filePath) + '>' + esc(b.file) + '</code></div>'
 				+ '<div class="dbx-confupd-diff dbx-cu-diff-box"></div>';
 
 			$el('dbx-cu-ws-body').html(html);
@@ -2622,8 +2647,8 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var baks = f.backups || [];
 				rows += '<tr>'
-					+ '<td><code>' + esc(f.id) + '</code></td>'
-					+ '<td>' + (f.template ? '<code>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
+					+ '<td><code' + titleAttr(f.path) + '>' + esc(f.id) + '</code></td>'
+					+ '<td>' + (f.template ? '<code' + titleAttr(f.templatePath) + '>' + esc(f.template) + '</code>' : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td class="text-end small">' + esc(humanBytes(f.size)) + '</td>'
 					+ '<td class="small">' + esc(f.lastModified || '') + '</td>'
 					+ '<td><div class="btn-group btn-group-sm">'
@@ -2737,6 +2762,7 @@ var dbxConfUpdateAdmin = (function()
 		$ev.on('input', '.dbx-cu-inp-out', function()
 		{
 			state.outputFile = ($(this).val() || '').trim();
+			$(this).attr('title', pathIn(state.confDir, state.outputFile));
 			// the new name in the outcome line and in the "Result" column header
 			renderOutcome();
 			var rp = $el('dbx-cu-sides').find('.dbx-cu-path').last();

@@ -316,9 +316,11 @@ extends HttpServlet
 
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("name",            cf.getName());
+			m.put("path",            cf.getAbsolutePath());   // the web page shows it as a tooltip
 			m.put("size",            cf.length());
 			m.put("lastModified",    formatTs(cf.lastModified()));
 			m.put("matchedTemplate", tpl != null ? tpl.getName() : null);
+			m.put("matchedTemplatePath", tpl != null ? tpl.getAbsolutePath() : null);
 
 			if (tpl == null)
 			{
@@ -363,6 +365,7 @@ extends HttpServlet
 		{
 			Map<String, Object> err = new LinkedHashMap<>();
 			err.put("name",            cf.getName());
+			err.put("path",            cf.getAbsolutePath());
 			err.put("size",            cf.length());
 			err.put("lastModified",    formatTs(cf.lastModified()));
 			err.put("matchedTemplate", null);
@@ -407,6 +410,7 @@ extends HttpServlet
 		{
 			Map<String, Object> bm = new LinkedHashMap<>();
 			bm.put("name",         fl.file.getName());
+			bm.put("path",         fl.file.getAbsolutePath());
 			bm.put("location",     fl.location);
 			bm.put("size",         fl.file.length());
 			bm.put("lastModified", formatTs(fl.file.lastModified()));
@@ -446,6 +450,7 @@ extends HttpServlet
 
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("name",  name);
+			m.put("path",  f.getAbsolutePath());
 			m.put("group", group);
 			m.put("tier",  tier);
 			m.put("size",  f.length());
@@ -835,7 +840,9 @@ extends HttpServlet
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status",        "success");
 		out.put("file",          confFile.getName());
+		out.put("filePath",      confFile.getAbsolutePath());
 		out.put("backup",        bakFile.getName());
+		out.put("backupPath",    bakFile.getAbsolutePath());
 		out.put("location",      location);
 		out.put("secretsMasked", !showSecrets && (curText.secretLineCount + bakText.secretLineCount > 0));
 		out.put("currentText",   curText.text);
@@ -946,10 +953,12 @@ extends HttpServlet
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("id",           (isServerList ? "conf/" : "bin/") + f.getName());
 			m.put("name",         f.getName());
+			m.put("path",         f.getAbsolutePath());
 			m.put("kind",         isServerList ? "serverlist" : (f.getName().endsWith(".bat") ? "bat" : "sh"));
 			m.put("size",         f.length());
 			m.put("lastModified", formatTs(f.lastModified()));
 			m.put("template",     tpl != null ? tpl.getName() : null);
+			m.put("templatePath", tpl != null ? tpl.getAbsolutePath() : null);
 			m.put("backups",      listBackupsFor(f.getParentFile(), f.getName()));
 			list.add(m);
 		}
@@ -983,6 +992,7 @@ extends HttpServlet
 		out.put("lastModifiedMs",   f.lastModified());
 		out.put("lastModified",     formatTs(f.lastModified()));
 		out.put("templateName",     tpl != null ? tpl.getName() : null);
+		out.put("templatePath",     tpl != null ? tpl.getAbsolutePath() : null);
 		out.put("templateText",     tplText != null ? tplText.text : null);
 		out.put("backups",          listBackupsFor(f.getParentFile(), f.getName()));
 		out.put("secretsMasked",    masked);
