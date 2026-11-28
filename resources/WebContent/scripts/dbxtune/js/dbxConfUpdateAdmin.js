@@ -1027,6 +1027,67 @@ var dbxConfUpdateAdmin = (function()
 	}
 
 	/**
+	 * Show a file read only in its own modal (over the Config file dialog): the full path in the title, line numbers.
+	 * text: the file's text as the server sent it (secrets masked when they are hidden)
+	 */
+	function viewFile(path, name, text)
+	{
+		var $m = $(
+			  '<div class="modal fade dbx-view-modal" tabindex="-1" aria-label="View file" style="z-index:1065;">'
+			+ '<div class="modal-dialog modal-xl modal-dialog-scrollable dbx-pfe-dialog"><div class="modal-content">'
+			+   modalFrameHeader('<i class="fa fa-eye"></i> <code' + titleAttr(path) + '>' + esc(path || name) + '</code> <span class="small text-muted">(read only)</span>')
+			+   '<div class="modal-body py-2"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-view-ta"></textarea></div></div>'
+			+   '<div class="modal-footer py-1"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+			+ '</div></div></div>').appendTo(document.body);
+
+		var cm = null;
+		var ta = $m.find('.dbx-view-ta')[0];
+		ta.value = text || '';
+
+		var frame = modalFrame($m, 'dbxConfUpdate.viewer', function(resized)
+		{
+			if ( ! cm )
+				return;
+			var $body = $m.find('.modal-body');
+			var $cmEl = $m.find('.CodeMirror');
+			if (resized)
+				cm.setSize(null, Math.max(150, Math.floor($body.innerHeight() - ($cmEl.offset().top - $body.offset().top) - 12)));
+			else
+				cm.setSize(null, '');
+			cm.refresh();
+		});
+
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			// above the Config file dialog (Bootstrap gives every modal the same z-index)
+			$('.modal-backdrop').last().css('z-index', 1060);
+			loadCodeMirrorLibs().then(function()
+			{
+				if ( ! document.body.contains(ta) )
+					return;
+				cm = window.CodeMirror.fromTextArea(ta, {
+					mode:        'dbx-properties',
+					theme:       isDarkTheme() ? 'material-darker' : 'default',
+					lineNumbers: true,
+					readOnly:    true
+				});
+				frame.fit();
+			});
+		});
+		$m.on('hidden.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			if (cm) { try { cm.toTextArea(); } catch (ex) {} }
+			$m.remove();
+			// the Config file dialog below still has the focus/scroll lock
+			if ($('.modal.show').length > 0)
+				$(document.body).addClass('modal-open');
+		});
+		new bootstrap.Modal($m[0]).show();
+	}
+
+	/**
 	 * Edit conf/SERVER_LIST or a bin/start_*.sh|bat in a modal (Edit + Visual Diff, Save keeps a .bak).
 	 * Used by the "DBMS Servers" card (dbxServerAdmin.js) and the "Config Files" card, so you stay where you are.
 	 * opts: compare   - null | 'saved' | 'template' (open the Visual Diff against it)
@@ -1608,10 +1669,12 @@ var dbxConfUpdateAdmin = (function()
 					+   '<select class="form-select form-select-sm dbx-cu-sel-cur dbx-path-sel" style="width:auto;">'
 					+     buildCurrentFileSelectOptions(state.currentFile, state.mode === 'create')
 					+   '</select>'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-view dbx-cu-view-cur" data-which="cur" title="View the selected file (read only)"' + (state.currentFile ? '' : ' disabled') + '><i class="fa fa-eye"></i></button>'
 					+   '<label class="small fw-semibold ms-1">Release Template:</label>'
 					+   '<select class="form-select form-select-sm dbx-cu-sel-tpl dbx-path-sel" style="width:auto;">'
 					+     buildTemplateSelectOptions(state.templateFile)
 					+   '</select>'
+					+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-view" data-which="tpl" title="View the selected template (read only)"><i class="fa fa-eye"></i></button>'
 					+   (state.mode === 'create'
 						? '<label class="small fw-semibold ms-1">New Filename:</label>'
 						  + '<input type="text" class="form-control form-control-sm dbx-cu-inp-out" style="width:230px;"' + titleAttr(pathIn(state.confDir, state.outputFile)) + ' value="' + esc(state.outputFile) + '" placeholder="e.g. ase.DEV_SMALL.conf">'
@@ -2747,8 +2810,28 @@ var dbxConfUpdateAdmin = (function()
 				state.templateFile = meta.matchedTemplate;
 				$el('dbx-cu-sel-tpl').val(state.templateFile);
 			}
+			$el('dbx-cu-view-cur').prop('disabled', !val);
 			renderFileTable();
 			loadPreview();
+		});
+
+		// the eye buttons: view the selected file / template as the preview has it
+		$ev.on('click', '.dbx-cu-view', function()
+		{
+			var p   = state.preview;
+			var cur = $(this).data('which') === 'cur';
+			var name = cur ? state.currentFile : state.templateFile;
+			if (!name)
+				return;
+			if (!p || (cur ? p.currentFile : p.templateFile) !== name)
+			{
+				alert('The file is still loading, try again in a moment.');
+				return;
+			}
+			var path = cur
+				? ((findFileMeta(name) || {}).path || pathIn(state.confDir, name))
+				: (((state.templates || []).filter(function(t) { return t.name === name; })[0] || {}).path || pathIn(state.templateDir, name));
+			viewFile(path, name, normNl(cur ? p.currentText : p.templateText));
 		});
 
 		$ev.on('change', '.dbx-cu-sel-tpl', function()
