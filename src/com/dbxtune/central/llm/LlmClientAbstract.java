@@ -55,6 +55,7 @@ import com.dbxtune.cm.db2.Db2ExplainUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -94,6 +95,53 @@ implements LlmClient
 
 	/** Config-property prefix: every setting of a provider is {@code DbxCentral.llm.<providerId>.<setting>} */
 	public static final String PROPKEY_PREFIX = "DbxCentral.llm.";
+	// The settings of a provider: DbxCentral.llm.<providerId>.<part>, and of one model: DbxCentral.llm.<providerId>.<modelName>.<part>
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", sensitive = true, desc = "LLM Optimization Advice: the provider's API key (Claude: console.anthropic.com, OpenAI: platform.openai.com, Gemini: aistudio.google.com; Bedrock and Foundry: an API key instead of cloud credentials).")
+	public static final String PROPKEY_PART_apiKey = "apiKey";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: replaces the provider's endpoint, for a company gateway or proxy, or a private endpoint (AWS VPC endpoint, GCP Private Service Connect, Azure Private Link). Ollama: the server, for example `http://localhost:11434`.")
+	public static final String PROPKEY_PART_url = "url";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the provider's name in the model dropdown.")
+	public static final String PROPKEY_PART_displayName = "displayName";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: for an extra provider (`DbxCentral.llm.extraProviders`): which built-in type it is (claude, openai, gemini, vertex, bedrock, foundry, ollama).")
+	public static final String PROPKEY_PART_type = "type";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the cloud region. Amazon Bedrock: an AWS region, for example `us-east-1`. Google Vertex AI: `global` (recommended), `us`, `eu` or a region like `us-east5`.")
+	public static final String PROPKEY_PART_region = "region";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the models offered in the dropdown, comma separated (the first is the provider's default). A name is the model id, unless `<name>.model` is set: then it is a short name of your own, with its own settings.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: the model id behind a short name of your own (so the same model can be offered several times with different settings).")
+	public static final String PROPKEY_PART_model = "model";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: the model's text in the dropdown (default: its name).")
+	public static final String PROPKEY_PART_label = "label";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", unit = "tokens", desc = "LLM Optimization Advice: the most tokens an answer may use (thinking included), for all models of the provider. Default 16000. The answer is cut where it is hit.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", unit = "tokens", desc = "LLM Optimization Advice: the most tokens an answer from this model may use (thinking included). Raise it for high/max effort.")
+	public static final String PROPKEY_PART_maxTokens = "maxTokens";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", unit = "seconds", desc = "LLM Optimization Advice: a streamed answer is stopped after this long WITHOUT new content (default 300); an answer that is not streamed after this long in total (default 600). For all models of the provider.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", unit = "seconds", desc = "LLM Optimization Advice: the timeout for this model (see the provider's `timeout`).")
+	public static final String PROPKEY_PART_timeout = "timeout";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: stream the answer, so the user sees what the model is doing while waiting (default true). false for a gateway/proxy without streaming.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: stream the answers of this model (see the provider's `stream`).")
+	public static final String PROPKEY_PART_stream = "stream";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: Google Cloud and Bedrock only, for model ids that do not follow today's naming. vertex: `anthropic` or `gemini`; bedrock: `messages` or `converse`.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: the API format of this model (see the provider's `format`).")
+	public static final String PROPKEY_PART_format = "format";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: JSON that is merged into every request body just before it is sent (objects are merged, other values replace, null removes). For new parameters of new models, for example 'effort'.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: JSON merged into the request body for this model (after the provider's `extraBody`), for example `{\"output_config\":{\"effort\":\"high\"}}`.")
+	public static final String PROPKEY_PART_extraBody = "extraBody";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", sensitive = true, desc = "LLM Optimization Advice: a JSON object with extra (or replacing) HTTP headers for every request. Never logged. `${ENV_VAR}` can be used for secrets.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", sensitive = true, desc = "LLM Optimization Advice: extra HTTP headers (a JSON object) for this model.")
+	public static final String PROPKEY_PART_extraHeaders = "extraHeaders";
 
 	/**
 	 * The request body without the prompt ('messages', 'contents', 'prompt', 'system'): the settings as sent to the LLM -
@@ -166,13 +214,13 @@ implements LlmClient
 
 	protected String getApiKey()
 	{
-		return cfg(key("apiKey"));
+		return cfg(key(PROPKEY_PART_apiKey));
 	}
 
 	/** The 'url' setting (an endpoint override: gateway, proxy, private endpoint), or the default - without a trailing '/'. */
 	protected String getUrl(String defaultUrl)
 	{
-		String url = cfg(key("url"));
+		String url = cfg(key(PROPKEY_PART_url));
 		if (StringUtil.isNullOrBlank(url))
 			url = defaultUrl;
 		while (url.endsWith("/"))
@@ -191,7 +239,7 @@ implements LlmClient
 	{
 		// An extra provider (see LlmClientRegistry) is shown by its own name unless 'displayName' is set
 		String defaultName = _providerId.equals(getType()) ? getDefaultDisplayName() : _providerId;
-		return cfg(key("displayName"), defaultName);
+		return cfg(key(PROPKEY_PART_displayName), defaultName);
 	}
 
 	/** Default: enabled when the API key is set. Providers without an API key, or with other ways to log in, override this. */
@@ -233,7 +281,7 @@ implements LlmClient
 	@Override
 	public List<LlmModelEntry> getModels()
 	{
-		List<String> names = StringUtil.parseCommaStrToList(cfg(key("model"), getDefaultModel()), true);
+		List<String> names = StringUtil.parseCommaStrToList(cfg(key(PROPKEY_PART_model), getDefaultModel()), true);
 		if (names.isEmpty())
 			names = Collections.singletonList(getDefaultModel());
 
@@ -260,25 +308,25 @@ implements LlmClient
 
 	private LlmModelEntry createModelEntry(String name)
 	{
-		String modelId   = cfg(key(name + ".model"), name);
-		String label     = cfg(key(name + ".label"), name);
-		int    maxTokens = cfgInt(key(name + ".maxTokens"), cfgInt(key("maxTokens"), DEFAULT_MAX_TOKENS));
-		int    timeout   = cfgInt(key(name + ".timeout"),   cfgInt(key("timeout"),   -1)); // not set: a default per meaning, below
-		boolean stream   = cfgBool(key(name + ".stream"),  cfgBool(key("stream"),  true));
-		String format    = cfg(key(name + ".format"), cfg(key("format"), "")).trim();
+		String modelId   = cfg(key(name + "." + PROPKEY_PART_model), name);
+		String label     = cfg(key(name + "." + PROPKEY_PART_label), name);
+		int    maxTokens = cfgInt(key(name + "." + PROPKEY_PART_maxTokens), cfgInt(key(PROPKEY_PART_maxTokens), DEFAULT_MAX_TOKENS));
+		int    timeout   = cfgInt(key(name + "." + PROPKEY_PART_timeout),   cfgInt(key(PROPKEY_PART_timeout),   -1)); // not set: a default per meaning, below
+		boolean stream   = cfgBool(key(name + "." + PROPKEY_PART_stream),  cfgBool(key(PROPKEY_PART_stream),  true));
+		String format    = cfg(key(name + "." + PROPKEY_PART_format), cfg(key(PROPKEY_PART_format), "")).trim();
 
 		List<ObjectNode>    extraBodies  = new ArrayList<>();
 		Map<String, String> extraHeaders = new LinkedHashMap<>();
 		String configProblem = null;
 		try
 		{
-			for (String propName : new String[] { key("extraBody"), key(name + ".extraBody") })
+			for (String propName : new String[] { key(PROPKEY_PART_extraBody), key(name + "." + PROPKEY_PART_extraBody) })
 			{
 				ObjectNode node = readJsonObjectSetting(propName);
 				if (node != null)
 					extraBodies.add(node);
 			}
-			for (String propName : new String[] { key("extraHeaders"), key(name + ".extraHeaders") })
+			for (String propName : new String[] { key(PROPKEY_PART_extraHeaders), key(name + "." + PROPKEY_PART_extraHeaders) })
 			{
 				ObjectNode node = readJsonObjectSetting(propName);
 				if (node != null)

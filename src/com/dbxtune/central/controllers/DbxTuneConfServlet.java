@@ -48,6 +48,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class DbxTuneConfServlet extends HttpServlet
 {
@@ -57,6 +58,7 @@ public class DbxTuneConfServlet extends HttpServlet
 	private final String CONF_DIR  = DbxTuneCentral.getAppConfDir();
 
 	/** Show the real secret values to a logged in admin (everybody else always sees them masked) */
+	@PropDoc(tools = "central", desc = "The config file pages mask secrets (passwords, API keys, tokens, secrets in URLs). true = a logged in admin sees the real values; false = masked for admins too (the real values are then only in the files).")
 	public static final String  PROPKEY_showSecretsToAdmin = "DbxTuneCentral.conf.showSecretsToAdmin";
 	public static final boolean DEFAULT_showSecretsToAdmin = true;
 

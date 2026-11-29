@@ -86,6 +86,7 @@ import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OverviewServlet extends HttpServlet
 {
@@ -103,6 +104,7 @@ public class OverviewServlet extends HttpServlet
 	public static final String DEFAULT_LogfilesShortcuts = "*.console";
 
 	/** Hostname or IP that H2 clients use to reach this machine, for JDBC URLs in the Overview page. Not set: the hostname reported by the collector. */
+	@PropDoc(tools = "central", desc = "Host name or IP that H2 clients use to reach this machine, in the JDBC URLs on the Overview page (the H2 port, default 9092, must be reachable). Use it when the machine's own name can't be reached, for example a cloud VM's internal name. Empty = the host name the collector reports.")
 	public static final String PROPKEY_h2Hostname = "DbxCentral.h2.hostname";
 	public static final String DEFAULT_h2Hostname = null;
 

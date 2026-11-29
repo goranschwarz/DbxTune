@@ -125,6 +125,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.sybase.jdbcx.SybConnection;
 import com.sybase.jdbcx.SybMessageHandler;
@@ -7034,18 +7036,23 @@ implements Cloneable, ITableTooltip
 	//----------------------------------------------------------------------------------------------------------
 	// ALARM HANDLING
 	//----------------------------------------------------------------------------------------------------------
+	@PropDoc(level = Level.ADVANCED, desc = "Check alarms for this Counter Model at all (both the system defined and the user defined alarms).")
 	public static final String  PROPKEY_ALARM_isAlarmsEnabled = "<CMNAME>.alarm.enabled";
 	public static final boolean DEFAULT_ALARM_isAlarmsEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Check the system defined alarms of this Counter Model (the `<CM_NAME>.alarm.system.if.*` settings).")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsEnabled = "<CMNAME>.alarm.system.enabled";
 	public static final boolean DEFAULT_ALARM_isSystemAlarmsEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Enable or disable one system defined alarm of this Counter Model (the name after `enabled.` is the alarm / column it checks).")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsForColumnEnabled = "<CMNAME>.alarm.system.enabled.<COLNAME>";
 	public static final boolean DEFAULT_ALARM_isSystemAlarmsForColumnEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When this alarm is checked: a cron expression (minute hour day-of-month month day-of-week). `* * * * *` = always. A leading `!` means NOT within, example: `!* 22-23 * * *` = not between 22:00 and 23:59.")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsForColumnInTimeRange = "<CMNAME>.alarm.system.enabled.<COLNAME>.timeRange.cron";
 	public static final String  DEFAULT_ALARM_isSystemAlarmsForColumnInTimeRange = "* * * * *";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Check the user defined alarms of this Counter Model (alarms written as Java source in `resources/alarm-handler-src`).")
 	public static final String  PROPKEY_ALARM_isUserdefinedAlarmsEnabled = "<CMNAME>.alarm.userdefined.enabled";
 	public static final boolean DEFAULT_ALARM_isUserdefinedAlarmsEnabled = true;
 
@@ -9704,19 +9711,34 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	}
 
 //	public static final String PROPKEY_isEnabled                      = "isEnabled";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: which values the tab shows (absolute, difference or rate).")
 	public static final String PROPKEY_currentDataSource              = "currentDataSource";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: hide rows where all difference counters are zero.")
 	public static final String PROPKEY_filterAllZeroDiffCounters      = "filterAllZeroDiffCounters";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Pause the data collection of this Counter Model (it is not sampled until it is set back to false).")
 	public static final String PROPKEY_sampleDataIsPaused             = "sampleDataIsPaused";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: sample this Counter Model also when its tab is not visible.")
 	public static final String PROPKEY_sampleDataInBackground         = "sampleDataInBackground";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "A counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead.")
 	public static final String PROPKEY_negativeDiffCountersToZero     = "negativeDiffCountersToZero";
+	@PropDoc(prefix = "<CM_NAME>.", desc = "Save (record) the counters of this Counter Model in the recording database (PCS), so they can be viewed later and sent to DbxCentral. Which values are saved: see `persistCounters.abs`, `.diff` and `.rate`.",
+			related = { "<CM_NAME>.persistCounters.abs", "<CM_NAME>.persistCounters.diff", "<CM_NAME>.persistCounters.rate" })
 	public static final String PROPKEY_persistCounters                = "persistCounters";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the absolute values (the values as the DBMS reports them).")
 	public static final String PROPKEY_persistCounters_abs            = "persistCounters.abs";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the difference values (this sample minus the previous sample).")
 	public static final String PROPKEY_persistCounters_diff           = "persistCounters.diff";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the rate values (the difference per second).")
 	public static final String PROPKEY_persistCounters_rate           = "persistCounters.rate";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Use the postpone time (`postponeTime`) or not: false = sample on every sample interval, without changing the postpone time.")
 	public static final String PROPKEY_postponeIsEnabled              = "postponeIsEnabled";
+	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "Sample this Counter Model at most every N seconds (it skips the samples in between). 0 = on every sample. Example: `600` = every 10 minutes, `86400` = once a day (in the GUI field you can also write `10m` or `24h`). Used for heavy queries that do not need to run on every sample.")
 	public static final String PROPKEY_postponeTime                   = "postponeTime";
+	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "How long to wait for the DBMS to deliver the result of this Counter Model's query before it is cancelled. Empty = the Counter Model's default.")
 	public static final String PROPKEY_queryTimeout                   = "queryTimeout";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, tools = "ase", desc = "Sample the Counter Model even when the ASE configuration it needs (for example 'enable monitoring') is not set (some columns are then empty or zero).")
 	public static final String PROPKEY_nonConfiguredMonitoringAllowed = "nonConfiguredMonitoringAllowed";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: highlight rows that are new in the difference/rate values.")
 	public static final String PROPKEY_highlightNewDateOrRateRows     = "highlightNewDateOrRateRows";
 
 

@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -68,6 +69,8 @@ public class LlmClientBedrock
 extends LlmClientAbstract
 {
 	public static final String TYPE            = "bedrock";
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Amazon Bedrock: a named AWS profile (in ~/.aws) to log in with. Not set: the standard AWS credential chain.")
+	public static final String PROPKEY_PART_profile = "profile";
 	public static final String DEFAULT_MODEL   = "anthropic.claude-opus-5-5";
 	public static final String FORMAT_MESSAGES = "messages";
 	public static final String FORMAT_CONVERSE = "converse";
@@ -88,7 +91,7 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(cfg(key("region")));
+		return StringUtil.hasValue(cfg(key(PROPKEY_PART_region)));
 	}
 
 	/** The 'apiKey' setting, or env AWS_BEARER_TOKEN_BEDROCK. */
@@ -109,7 +112,7 @@ extends LlmClientAbstract
 
 		String modelId = model.getModelId();
 		String format  = model.getFormat() != null ? model.getFormat() : (modelId.startsWith("anthropic.") ? FORMAT_MESSAGES : FORMAT_CONVERSE);
-		String region  = cfg(key("region"));
+		String region  = cfg(key(PROPKEY_PART_region));
 
 		// Streamed (the default): progress while we wait. Messages (anthropic.*): the thinking summary only for a model seen
 		// thinking, and sent again without it if the model does not take it (see askThinkingSummary(), isThinkingSummaryRejected()).
@@ -262,7 +265,7 @@ extends LlmClientAbstract
 	private synchronized AwsCredentials getCredentials()
 	throws Exception
 	{
-		String profile = cfg(key("profile"));
+		String profile = cfg(key(PROPKEY_PART_profile));
 		String source  = StringUtil.hasValue(profile) ? "the AWS profile '" + profile + "'" : "the AWS default credential chain";
 		try
 		{

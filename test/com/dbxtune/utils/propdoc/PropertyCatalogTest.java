@@ -155,6 +155,9 @@ public class PropertyCatalogTest
 				+ "  @PropDoc(desc = \"secret text\", level = PropDoc.Level.INTERNAL)\n"
 				+ "  public static final String PROPKEY_secret = \"x.secret\";\n"
 				+ "  public static final String DEFAULT_secret = \"abc\";\n"
+				+ "  @PropDoc(prefix = \"llm.<PROVIDER>.\", desc = \"provider max tokens\")\n"
+				+ "  @PropDoc(prefix = \"llm.<PROVIDER>.<MODEL>.\", desc = \"model max tokens\")\n"
+				+ "  public static final String PROPKEY_PART_maxTokens = \"maxTokens\";\n"
 				+ "}\n");
 		write(srcB, "package pdtest;\n"
 				+ "import com.dbxtune.utils.propdoc.PropDoc;\n"
@@ -181,6 +184,8 @@ public class PropertyCatalogTest
 		String text = new String(Files.readAllBytes(jsonl.toPath()), StandardCharsets.UTF_8);
 		assertTrue( ! text.contains("secret text") && ! text.contains("\"abc\""), "INTERNAL: no desc/default in the file");
 		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
+		assertEquals("provider max tokens", pc.lookup("llm.claude.maxTokens", null).desc,       "repeated @PropDoc: 1st");
+		assertEquals("model max tokens",    pc.lookup("llm.vertex.opus-high.maxTokens", null).desc, "repeated @PropDoc: 2nd (more specific pattern)");
 
 		// Incremental: compile only B (changed); A's lines must stay
 		write(srcB, new String(Files.readAllBytes(srcB.toPath()), StandardCharsets.UTF_8).replace("B key", "B key v2"));

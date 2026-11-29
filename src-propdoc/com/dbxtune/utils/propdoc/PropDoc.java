@@ -21,6 +21,7 @@
 package com.dbxtune.utils.propdoc;
 
 import java.lang.annotation.ElementType;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
@@ -39,9 +40,12 @@ import java.lang.annotation.Target;
  * in the class output, which the runtime class <code>PropertyCatalog</code> reads.
  * <p>
  * A key that is <b>not</b> annotated is not in the catalog (it is "internal" by default).
+ * <p>
+ * Repeatable: a "part" constant used under several prefixes gets one annotation per prefix (each with its own <code>prefix</code> or <code>key</code>).
  */
 @Retention(RetentionPolicy.CLASS)
 @Target(ElementType.FIELD)
+@Repeatable(PropDocs.class)
 public @interface PropDoc
 {
 	/** Who should see it */

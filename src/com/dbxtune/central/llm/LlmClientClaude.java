@@ -65,7 +65,7 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(getApiKey()) || StringUtil.hasValue(cfg(key("url")));
+		return StringUtil.hasValue(getApiKey()) || StringUtil.hasValue(cfg(key(PROPKEY_PART_url)));
 	}
 
 	@Override

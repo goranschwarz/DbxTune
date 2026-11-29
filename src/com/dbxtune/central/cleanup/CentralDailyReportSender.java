@@ -32,6 +32,7 @@ import com.dbxtune.central.pcs.ICentralPersistWriter;
 import com.dbxtune.central.pcs.report.DailyCentralSummaryReport;
 import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -41,9 +42,11 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "Start the job that sends the Daily Summary Reports (at the time in `CentralDailyReportSender.cron`).")
 	public static final String  PROPKEY_start = "CentralDailyReportSender.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "When the Daily Summary Reports are sent: a cron expression (minute hour day-of-month month day-of-week). Default 23:58 every day.")
 	public static final String PROPKEY_cron = "CentralDailyReportSender.cron";
 	public static final String DEFAULT_cron = "58 23 * * *"; // at 23:58 every day
 

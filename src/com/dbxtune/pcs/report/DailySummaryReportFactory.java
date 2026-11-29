@@ -39,6 +39,8 @@ import com.dbxtune.pcs.report.senders.IReportSender;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DailySummaryReportFactory
 {
@@ -53,9 +55,11 @@ public class DailySummaryReportFactory
 	public static final String  PROPKEY_filter_skip_servername = "DailySummaryReport.filter.skip.serverName";
 	public static final String  DEFAULT_filter_skip_servername = "";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report: the class that creates the report (one per tool, the default is right for the tool).")
 	public static final String  PROPKEY_reportClassname = "DailySummaryReport.report.classname";
 	public static final String  DEFAULT_reportClassname = "com.dbxtune.pcs.report.DailySummaryReport" + Version.getAppName();
 
+	@PropDoc(desc = "Daily Summary Report: how the report is sent. `com.dbxtune.pcs.report.senders.ReportSenderToMail` = by mail (its settings are `ReportSenderToMail.*`).")
 	public static final String  PROPKEY_senderClassname = "DailySummaryReport.sender.classname";
 	public static final String  DEFAULT_senderClassname = "com.dbxtune.pcs.report.senders.ReportSenderToMail";
 

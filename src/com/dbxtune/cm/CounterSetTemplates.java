@@ -29,10 +29,12 @@ import java.util.Set;
 import com.dbxtune.CounterController;
 import com.dbxtune.CounterControllerNoOp;
 import com.dbxtune.utils.PropPropEntry;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class CounterSetTemplates
 {
+	@PropDoc(desc = "The template level (SMALL, MEDIUM, LARGE, ALL) this file was made for. A Counter Model that is not in this file (for example one added in a newer release) is recorded when it is part of this level.")
 	public static final String PROPKEY_templateDefaultName = "CounterSet.template.default";
 	public static final String DEFAULT_templateDefaultName = "NOT_SET";
 

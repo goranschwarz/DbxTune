@@ -40,6 +40,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -61,6 +62,7 @@ public class LlmClientRegistry
 	 * When disabled: the API servlets reject requests, {@code /llm-advice} shows a "not enabled" page,
 	 * and no trigger UI (DSR links, Active Statements buttons, Showplan section) renders at all.
 	 */
+	@PropDoc(tools = "central", desc = "Enable 'LLM Optimization Advice': ask an AI model (Claude, OpenAI, Gemini, ...) about a SQL statement or plan from the DSR and the Active Statements pages. Off by default.")
 	public static final String  PROPKEY_ENABLED = "DbxCentral.llm.enabled";
 	public static final boolean DEFAULT_ENABLED = false;
 
@@ -144,9 +146,11 @@ public class LlmClientRegistry
 		}
 	}
 
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: the provider used by default (claude, openai, gemini, vertex, bedrock, foundry, ollama, or a name from `DbxCentral.llm.extraProviders`). Empty = the first one that is configured.")
 	public static final String  PROPKEY_DEFAULT_PROVIDER = "DbxCentral.llm.provider";
 
 	/** If true, the LLM endpoints can be used by non-logged-in callers. Defaults to false (login required). */
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: allow users that are not logged in to ask (the AI provider may cost money per request).")
 	public static final String  PROPKEY_ALLOW_ANONYMOUS = "DbxCentral.llm.allowAnonymous";
 	public static final boolean DEFAULT_ALLOW_ANONYMOUS  = false;
 
@@ -168,6 +172,7 @@ public class LlmClientRegistry
 	 * DbxCentral.llm.mistral.model=mistral-large-latest
 	 * </pre>
 	 */
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: more providers (comma separated names of your own) for services that speak the same API as a built-in one (Mistral, DeepSeek, a company gateway, ...). Each one is configured like a built-in provider under its own name, plus `DbxCentral.llm.<name>.type`.")
 	public static final String  PROPKEY_EXTRA_PROVIDERS = "DbxCentral.llm.extraProviders";
 
 	/** The built-in types, in dropdown order. Each has a built-in instance with the type name as its id. */
@@ -289,7 +294,7 @@ public class LlmClientRegistry
 
 		for (String id : StringUtil.parseCommaStrToList(extraProviders, true))
 		{
-			String type = Configuration.getCombinedConfiguration().getProperty(LlmClientAbstract.PROPKEY_PREFIX + id + ".type", "").trim();
+			String type = Configuration.getCombinedConfiguration().getProperty(LlmClientAbstract.PROPKEY_PREFIX + id + "." + LlmClientAbstract.PROPKEY_PART_type, "").trim();
 
 			if ( ! id.matches("[A-Za-z0-9_-]+") )
 				_logger.warn("LLM extra provider '{}' in '{}' is skipped: use only letters, digits, '-' and '_' in the name.", id, PROPKEY_EXTRA_PROVIDERS);

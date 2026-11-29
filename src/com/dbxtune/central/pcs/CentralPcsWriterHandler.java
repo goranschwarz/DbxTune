@@ -42,6 +42,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class CentralPcsWriterHandler 
@@ -72,6 +74,7 @@ implements Runnable
 //	public static final String  PROPKEY_ddl_addDependantObjectsToDdlInQueue      = "CentralPcsWriterHandler.ddl.addDependantObjectsToDdlInQueue";
 //	public static final boolean DEFAULT_ddl_addDependantObjectsToDdlInQueue      = true;
                                                                                  
+	@PropDoc(tools = "central", level = Level.ADVANCED, desc = "Write a warning in the log when more received samples than this wait to be saved (the database is too slow).")
 	public static final String  PROPKEY_warnQueueSizeThresh                      = "CentralPcsWriterHandler.warnQueueSizeThresh";
 	public static final int     DEFAULT_warnQueueSizeThresh                      = 2;
 
@@ -128,6 +131,7 @@ implements Runnable
 //	public static final String  PROPKEY_sqlCap_isNonConfiguredMonitoringAllowed  = "CentralPcsWriterHandler.sqlCapture.isNonConfiguredMonitoringAllowed";
 //	public static final boolean DEFAULT_sqlCap_isNonConfiguredMonitoringAllowed  = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "Where DbxCentral saves the samples it receives: writer classes, comma separated. Normally `com.dbxtune.central.pcs.CentralPersistWriterJdbc`.")
 	public static final String  PROPKEY_WriterClass                              = "CentralPcsWriterHandler.WriterClass";
 //	public static final String  DEFAULT_WriterClass                              = null; // no default
 

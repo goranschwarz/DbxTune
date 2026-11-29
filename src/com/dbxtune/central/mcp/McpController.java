@@ -39,6 +39,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -71,22 +72,28 @@ extends HttpServlet
 	// -------------------------------------------------------------------------
 	// Configuration property keys
 	// -------------------------------------------------------------------------
+	@PropDoc(tools = "central", restartRequired = true, desc = "Enable the MCP (Model Context Protocol) server at /mcp, so AI assistants can read DbxCentral's data (servers, metrics, alarms, top SQL, ...).")
 	public static final String  PROPKEY_enabled            = "DbxTuneCentral.mcp.enabled";
 	public static final boolean DEFAULT_enabled            = false;
 
+	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: the token a client must send (`Authorization: Bearer <token>`). Empty = a DbxCentral login (session cookie) is needed instead.")
 	public static final String  PROPKEY_apiToken           = "DbxTuneCentral.mcp.apiToken";
 	public static final String  DEFAULT_apiToken           = "";
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: IP addresses that may call /mcp (comma separated). `*` or empty = any.")
 	public static final String  PROPKEY_allowedHosts       = "DbxTuneCentral.mcp.allowedHosts";
 //	public static final String  DEFAULT_allowedHosts       = "127.0.0.1";
 	public static final String  DEFAULT_allowedHosts       = "*";
 
+	@PropDoc(tools = "central", restartRequired = true, unit = "hours", desc = "MCP: the longest time range one call may ask for (protects the database from very large queries).")
 	public static final String  PROPKEY_maxTimeRangeHours  = "DbxTuneCentral.mcp.maxTimeRangeHours";
 	public static final int     DEFAULT_maxTimeRangeHours  = 168;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow the `get_dbms_config` tool (the DBMS configuration can hold sensitive settings).")
 	public static final String  PROPKEY_exposeDbmsConfig   = "DbxTuneCentral.mcp.exposeDbmsConfig";
 	public static final boolean DEFAULT_exposeDbmsConfig   = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow clients to subscribe to alarm events (server sent events at GET /mcp).")
 	public static final String  PROPKEY_sseNotifications   = "DbxTuneCentral.mcp.sseNotificationsEnabled";
 	public static final boolean DEFAULT_sseNotifications   = false;
 

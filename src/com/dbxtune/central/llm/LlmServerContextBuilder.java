@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -53,6 +54,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 public class LlmServerContextBuilder
 {
 	/** Send the server configuration and hardware with the prompt (when the Collector is known, and the vendor has a build method here). */
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: send the server's configuration and hardware (from its collector) with the question, so the advice fits the server.")
 	public static final String  PROPKEY_ENABLED = "DbxCentral.llm.serverContext";
 	public static final boolean DEFAULT_ENABLED = true;
 

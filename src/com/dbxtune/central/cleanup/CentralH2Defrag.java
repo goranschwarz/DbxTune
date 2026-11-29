@@ -36,6 +36,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -48,9 +49,11 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "Start the job that compacts (defragments) DbxCentral's H2 database, to give unused disk space back.")
 	public static final String  PROPKEY_start = "CentralH2Defrag.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "When DbxCentral's H2 database is compacted: a cron expression. DbxCentral does not take new samples while it runs (it can take an hour or more). Default 04:00 every day.")
 	public static final String PROPKEY_cron = "CentralH2Defrag.cron";
 //	public static final String DEFAULT_cron = "* * * * *"; // at 02:00, 06:00, 10:00, 14:00, 18:00, 22:00 every day
 //	public static final String DEFAULT_cron = "0 * * * *"; // at every hour, every day

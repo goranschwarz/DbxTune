@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.auth.oauth2.ExternalAccountCredentials;
@@ -65,6 +66,14 @@ public class LlmClientVertex
 extends LlmClientAbstract
 {
 	public static final String TYPE                     = "vertex";
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Google Vertex AI: the GCP project id (the models are billed to it).")
+	public static final String PROPKEY_PART_projectId = "projectId";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Google Vertex AI: a credentials file (service account key, gcloud login, Workload Identity Federation config). Not set: Google Application Default Credentials.")
+	public static final String PROPKEY_PART_credentialsFile = "credentialsFile";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Google Cloud: use 'Claude Models on Google Cloud (Anthropic managed)' instead of Vertex AI for the claude models: your workspace id.")
+	public static final String PROPKEY_PART_claudeWorkspaceId = "claudeWorkspaceId";
 	public static final String DEFAULT_MODEL            = "claude-opus-5-5";
 	public static final String DEFAULT_REGION           = "global";
 	public static final String VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16";
@@ -89,7 +98,7 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(cfg(key("projectId")));
+		return StringUtil.hasValue(cfg(key(PROPKEY_PART_projectId)));
 	}
 
 	@Override
@@ -100,9 +109,9 @@ extends LlmClientAbstract
 
 		String modelId   = model.getModelId();
 		String format    = model.getFormat() != null ? model.getFormat() : (modelId.startsWith("claude") ? FORMAT_ANTHROPIC : FORMAT_GEMINI);
-		String projectId = cfg(key("projectId"));
-		String region    = cfg(key("region"), DEFAULT_REGION).trim();
-		String workspace = cfg(key("claudeWorkspaceId"));
+		String projectId = cfg(key(PROPKEY_PART_projectId));
+		String region    = cfg(key(PROPKEY_PART_region), DEFAULT_REGION).trim();
+		String workspace = cfg(key(PROPKEY_PART_claudeWorkspaceId));
 
 		// The Vertex AI host depends on the endpoint type: global, multi-region (us / eu) or a region
 		String vertexHost = "global".equals(region) ? "https://aiplatform.googleapis.com"
@@ -195,7 +204,7 @@ extends LlmClientAbstract
 	private synchronized String getAccessToken()
 	throws Exception
 	{
-		String file   = cfg(key("credentialsFile"));
+		String file   = cfg(key(PROPKEY_PART_credentialsFile));
 		String source = StringUtil.hasValue(file) ? "the credentials file '" + file + "'" : "Google Application Default Credentials";
 		try
 		{

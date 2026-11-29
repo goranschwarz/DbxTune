@@ -63,6 +63,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Logging;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 /**
@@ -78,9 +79,11 @@ implements Runnable
 
 	public static final String  DEFAULT_INSTANCE              = "DEFAULT";
 
+	@PropDoc(desc = "Check alarms (the system defined and user defined alarms of the Counter Models) and send them with the alarm writers in `AlarmHandler.WriterClass`.")
 	public static final String  PROPKEY_enable                = "AlarmHandler.enable";
 	public static final boolean DEFAULT_enable                = true;
 
+	@PropDoc(desc = "Where alarms are sent: a comma separated list of alarm writer classes, for example `com.dbxtune.alarm.writers.AlarmWriterToMail, com.dbxtune.alarm.writers.AlarmWriterToFile`. Each writer has its own settings (`AlarmWriterToMail.*`, ...).")
 	public static final String  PROPKEY_WriterClass           = "AlarmHandler.WriterClass";
 	public static final String  DEFAULT_WriterClass           = null; // no default
 //	public static final String  DEFAULT_WriterClass           = "com.dbxtune.alarm.writers.AlarmWriterToStdout";

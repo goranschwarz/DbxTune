@@ -40,6 +40,7 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.pcs.PersistWriterToDbxCentral;
 import com.dbxtune.pcs.PersistWriterToHttpJson;
 import com.dbxtune.pcs.PersistWriterToInfluxDb;
+import com.dbxtune.pcs.report.DailySummaryReportFactory;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -98,6 +99,7 @@ public class PropCatalogHarvest
 			}
 			catch (Exception | LinkageError ex) { System.out.println("WARNING: " + src + ": " + ex); }
 		}
+		try { add(entries, DailySummaryReportFactory      .getAvailableSettings(), null, "DailySummaryReport",                    "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: DailySummaryReportFactory: " + ex); }
 		try { add(entries, new ReportSenderToMail()       .getAvailableSettings(), null, "ReportSender:ReportSenderToMail",       "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: ReportSenderToMail: "        + ex); }
 		try { add(entries, new PersistWriterToDbxCentral().getAvailableSettings(), null, "PersistWriter:PersistWriterToDbxCentral", "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToDbxCentral: " + ex); }
 		try { add(entries, new PersistWriterToHttpJson()  .getAvailableSettings(), null, "PersistWriter:PersistWriterToHttpJson",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToHttpJson: "   + ex); }

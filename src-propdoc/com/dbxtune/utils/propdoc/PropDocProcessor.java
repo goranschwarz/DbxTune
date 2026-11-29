@@ -80,14 +80,22 @@ extends AbstractProcessor
 				_compiledClasses.add(((TypeElement) e).getQualifiedName().toString());
 		}
 
-		for (Element e : roundEnv.getElementsAnnotatedWith(PropDoc.class))
+		// One @PropDoc, or several (javac wraps them in a @PropDocs)
+		Set<Element> annotated = new HashSet<>();
+		annotated.addAll(roundEnv.getElementsAnnotatedWith(PropDoc.class));
+		annotated.addAll(roundEnv.getElementsAnnotatedWith(PropDocs.class));
+		for (Element e : annotated)
 		{
 			if (e.getKind() != ElementKind.FIELD)
 				continue;
 			VariableElement field = (VariableElement) e;
-			String json = toJson(field, field.getAnnotation(PropDoc.class));
-			if (json != null)
-				_lines.put(topLevelClassName(field) + "#" + field.getSimpleName(), json);
+			PropDoc[] docs = field.getAnnotationsByType(PropDoc.class);
+			for (int i = 0; i < docs.length; i++)
+			{
+				String json = toJson(field, docs[i]);
+				if (json != null)
+					_lines.put(topLevelClassName(field) + "#" + field.getSimpleName() + "#" + i, json);
+			}
 		}
 
 		if (roundEnv.processingOver())

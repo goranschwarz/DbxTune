@@ -50,6 +50,7 @@ import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -75,29 +76,37 @@ extends Task
 
 	private final String DATA_DIR = DbxTuneCentral.getAppDataDir();
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "Start the job that removes old recording databases (H2 files) from the data directory when the disk is filling up.")
 	public static final String  PROPKEY_start = "DataDirectoryCleaner.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "When the data directory is checked: a cron expression. Default 23:54 every day (just before the recordings roll over to a new day).")
 	public static final String  PROPKEY_cron = "DataDirectoryCleaner.cron";
 	public static final String  DEFAULT_cron = "54 23 * * *";
 //	public static final String  DEFAULT_cron = "* * * * *";
 
+	@PropDoc(tools = "central", desc = "Free space to keep, as a factor of the largest day of recordings: the oldest recording files are removed until there is room for this many days. 1.2 = 1.2 days.")
 	public static final String  PROPKEY_multiplyFactor = "DataDirectoryCleaner.multiply.factor";
 //	public static final double  DEFAULT_multiplyFactor = 2.0;
 	public static final double  DEFAULT_multiplyFactor = 1.2;
 
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Write the space usage of the data directory (per server and per day) to the log.")
 	public static final String  PROPKEY_printSpaceInfo = "DataDirectoryCleaner.print.space.info";
 	public static final boolean DEFAULT_printSpaceInfo = true;
 
+	@PropDoc(tools = "central", unit = "GB", desc = "Also remove the oldest recording files when all of them together use more than this. -1 = no limit.")
 	public static final String  PROPKEY_maxHistoricalSpaceUsageInGb  = "DataDirectoryCleaner.max.historical.space.usage.GB";
 	public static final int     DEFAULT_maxHistoricalSpaceUsageInGb  = -1; // -1 == DISABLED
 
+	@PropDoc(tools = "central", unit = "percent", desc = "Also remove the oldest recording files when the file system is fuller than this. -1 = no limit.")
 	public static final String  PROPKEY_maxHistoricalSpaceUsageInPct = "DataDirectoryCleaner.max.historical.space.usage.pct";
 	public static final double  DEFAULT_maxHistoricalSpaceUsageInPct = 94.0; // -1 == DISABLED
 
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Log4j pattern for this job's own log file.")
 	public static final String  PROPKEY_LOG_FILE_PATTERN = "DataDirectoryCleaner.log.file.pattern";
 	public static final String  DEFAULT_LOG_FILE_PATTERN    = "%d - %-5p - %m%n";
 	
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Only log what would be removed, remove nothing (for testing).")
 	public static final String  PROPKEY_dryRun = "DataDirectoryCleaner.dryRun";
 	public static final boolean DEFAULT_dryRun = false;
 //	public static final boolean DEFAULT_dryRun = true; // For test purposes
