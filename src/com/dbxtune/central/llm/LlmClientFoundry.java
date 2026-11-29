@@ -63,6 +63,7 @@ public class LlmClientFoundry
 extends LlmClientAbstract
 {
 	public static final String TYPE                   = "foundry";
+
 	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Microsoft Foundry: the Foundry resource name (or set the full `url` instead).")
 	public static final String PROPKEY_PART_resource = "resource";
 

@@ -133,12 +133,16 @@ public class PersistWriterJdbc
 
 	@PropDoc(desc = "Recording database: JDBC driver class. Normally `org.h2.Driver` (an H2 database file).")
 	public static final String PROPKEY_jdbcDriver                = "PersistWriterJdbc.jdbcDriver";
+
 	@PropDoc(desc = "Recording database: JDBC URL. Variables like `${DBXTUNE_SAVE_DIR}`, `${SERVERNAME}` and `${DATE:format=yyyy-MM-dd;roll=true}` (a new database every day) can be used.")
 	public static final String PROPKEY_jdbcUrl                   = "PersistWriterJdbc.jdbcUrl";
+
 	@PropDoc(desc = "Recording database: user name.")
 	public static final String PROPKEY_jdbcUsername              = "PersistWriterJdbc.jdbcUser";
+
 	@PropDoc(sensitive = true, desc = "Recording database: password.")
 	public static final String PROPKEY_jdbcPassword              = "PersistWriterJdbc.jdbcPasswd";
+
 	@PropDoc(desc = "Start the H2 TCP/web server, so others (for example DbxCentral, or a GUI in offline mode) can read the recording while it is written.")
 	public static final String PROPKEY_startH2NetworkServer      = "PersistWriterJdbc.startH2NetworkServer";
 

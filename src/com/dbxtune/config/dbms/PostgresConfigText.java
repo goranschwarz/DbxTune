@@ -166,8 +166,6 @@ public abstract class PostgresConfigText
 				    + "select \n"
 				    + "     current_database()  AS at_dbname \n"
 				    + "    ,srvname             AS server_name \n"
-//				    + "    ,srvowner::regrole   AS owner \n"
-//				    + "    ,(select a.rolname from pg_authid a where s.oid = a.oid) AS owner \n"
 				    + "    ,pg_get_userbyid(s.srvowner) AS owner \n"
 				    + "    ,fdwname             AS wrapper_name \n"
 				    + "    ,srvoptions          AS options \n"
@@ -230,6 +228,7 @@ public abstract class PostgresConfigText
 			{
 //				long   dbid   = e.getKey();
 				String dbname = e.getValue();
+
 				if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
 					continue;
 

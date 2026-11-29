@@ -308,12 +308,12 @@ implements LlmClient
 
 	private LlmModelEntry createModelEntry(String name)
 	{
-		String modelId   = cfg(key(name + "." + PROPKEY_PART_model), name);
-		String label     = cfg(key(name + "." + PROPKEY_PART_label), name);
-		int    maxTokens = cfgInt(key(name + "." + PROPKEY_PART_maxTokens), cfgInt(key(PROPKEY_PART_maxTokens), DEFAULT_MAX_TOKENS));
-		int    timeout   = cfgInt(key(name + "." + PROPKEY_PART_timeout),   cfgInt(key(PROPKEY_PART_timeout),   -1)); // not set: a default per meaning, below
-		boolean stream   = cfgBool(key(name + "." + PROPKEY_PART_stream),  cfgBool(key(PROPKEY_PART_stream),  true));
-		String format    = cfg(key(name + "." + PROPKEY_PART_format), cfg(key(PROPKEY_PART_format), "")).trim();
+		String modelId   = cfg(    key(name + "." + PROPKEY_PART_model)    , name);
+		String label     = cfg(    key(name + "." + PROPKEY_PART_label)    , name);
+		int    maxTokens = cfgInt( key(name + "." + PROPKEY_PART_maxTokens), cfgInt( key(PROPKEY_PART_maxTokens), DEFAULT_MAX_TOKENS));
+		int    timeout   = cfgInt( key(name + "." + PROPKEY_PART_timeout)  , cfgInt( key(PROPKEY_PART_timeout)  , -1)); // not set: a default per meaning, below
+		boolean stream   = cfgBool(key(name + "." + PROPKEY_PART_stream)   , cfgBool(key(PROPKEY_PART_stream)   , true));
+		String format    = cfg(    key(name + "." + PROPKEY_PART_format)   , cfg(    key(PROPKEY_PART_format)   , "")).trim();
 
 		List<ObjectNode>    extraBodies  = new ArrayList<>();
 		Map<String, String> extraHeaders = new LinkedHashMap<>();

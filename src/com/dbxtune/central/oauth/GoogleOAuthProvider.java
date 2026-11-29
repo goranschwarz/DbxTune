@@ -45,8 +45,10 @@ extends AbstractOAuthProvider
 {
 	@PropDoc(tools = "central", desc = "Show 'Log in with Google' on the login page.")
 	public static final String PROPKEY_ENABLED       = "DbxCentral.login.google.enabled";
+
 	@PropDoc(tools = "central", desc = "Log in with Google: the OAuth 2.0 Client ID (Google Cloud console).")
 	public static final String PROPKEY_CLIENT_ID     = "DbxCentral.login.google.clientId";
+
 	@PropDoc(tools = "central", sensitive = true, desc = "Log in with Google: the OAuth 2.0 Client Secret.")
 	public static final String PROPKEY_CLIENT_SECRET = "DbxCentral.login.google.clientSecret";
 
