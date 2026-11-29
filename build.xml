@@ -189,9 +189,28 @@
 
 
 	<!-- - - - - - - - - - - - - - -->
+	<!--  target: propdoc-coverage -->
+	<!-- - - - - - - - - - - - - - -->
+	<!-- Report: which keys in the GENERIC templates (and DBX_CENTRAL.conf) have no description. Never fails. -->
+	<!-- 'ant propdoc-coverage -Dpropdoc.verbose=-v' lists every key without a description.                   -->
+	<target name="propdoc-coverage" depends="compile" description="report the template keys without a description in the property catalog" >
+		<property name="propdoc.verbose" value=""/>
+		<java classname="com.dbxtune.utils.propdoc.PropDocCoverage" fork="true" failonerror="false" dir="${basedir}">
+			<classpath>
+				<pathelement location="${build}"/>
+				<pathelement location="${src}"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<arg value="resources/dbxcentral/scripts/conf"/>
+			<arg line="${propdoc.verbose}"/>
+		</java>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - -->
 	<!--  target: dist             -->
 	<!-- - - - - - - - - - - - - - -->
-	<target name="dist" depends="compile,propdoc-cm,propdoc-since" description="generate the distribution" >
+	<target name="dist" depends="compile,propdoc-cm,propdoc-since,propdoc-coverage" description="generate the distribution" >
 		<!-- Create the distribution directory -->
 		<mkdir dir="${dist}/bin"/>
 		<mkdir dir="${dist}/conf"/>
