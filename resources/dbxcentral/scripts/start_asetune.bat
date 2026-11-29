@@ -60,7 +60,7 @@ rem ## The ASE login to monitor with (needs mon_role and sa_role for --reconfigu
 rem ## You need to add the password using: dbxPassword.bat set -UdbmsUser -SsrvName -PtheSecretPassword
 rem set dbmsUser=dbxtune
 rem ##----------------------------------------------
-set dbmsUser=sa
+set dbmsUser=dbxtune
 
 rem ##----------------------------------------------
 rem ## For OS monitoring (SSH to the ASE host) set username, and the password with dbxPassword.bat

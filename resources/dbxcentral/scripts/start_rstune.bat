@@ -60,7 +60,7 @@ rem ## The Replication Server login to monitor with. How to set it up: see DbmsS
 rem ## You need to add the password using: dbxPassword.bat set -UdbmsUser -SsrvName -PtheSecretPassword
 rem set dbmsUser=dbxtune
 rem ##----------------------------------------------
-set dbmsUser=sa
+set dbmsUser=dbxtune
 
 rem ##----------------------------------------------
 rem ## For OS monitoring (SSH to the Replication Server host) set username, and the password with dbxPassword.bat

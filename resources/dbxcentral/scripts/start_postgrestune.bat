@@ -60,7 +60,7 @@ rem ## The Postgres login to monitor with. How to set it up: see DbmsSetup\postg
 rem ## You need to add the password using: dbxPassword.bat set -UdbmsUser -SsrvName -PtheSecretPassword
 rem set dbmsUser=dbxtune
 rem ##----------------------------------------------
-set dbmsUser=postgres
+set dbmsUser=dbxtune
 
 rem ##----------------------------------------------
 rem ## For OS monitoring (SSH to the Postgres host) set username, and the password with dbxPassword.bat

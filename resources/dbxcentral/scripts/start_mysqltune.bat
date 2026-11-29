@@ -60,7 +60,7 @@ rem ## The MySQL login to monitor with. How to set it up: see DbmsSetup\mysql.tx
 rem ## You need to add the password using: dbxPassword.bat set -UdbmsUser -SsrvName -PtheSecretPassword
 rem set dbmsUser=dbxtune
 rem ##----------------------------------------------
-set dbmsUser=mysql
+set dbmsUser=dbxtune
 
 rem ##----------------------------------------------
 rem ## JDBC URL options. If the MySQL server's time zone is not understood by the JDBC driver, set it here
