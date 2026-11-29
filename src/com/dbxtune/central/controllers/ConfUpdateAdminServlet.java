@@ -63,6 +63,7 @@ import com.dbxtune.utils.DbxConfUpdater.MergeOptions;
 import com.dbxtune.utils.DbxConfUpdater.MergeResult;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropertyCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -589,8 +590,43 @@ extends HttpServlet
 		out.put("currentText",     curText.text);
 		out.put("templateText",    tplText.text);
 		out.put("mergedText",      mrgText.text);
+		out.put("propDocs",        propDocsFor(PropertyCatalog.toolFromFileName(templateFile.getName()), curText.text, tplText.text));
 
 		om.writeValue(resp.getWriter(), out);
+	}
+
+	/** A key on a line: 'key = value' or '#key = value' (the key may hold &lt;placeholders&gt;) */
+	private static final Pattern CONF_KEY_LINE = Pattern.compile("^\\s*#?\\s*([A-Za-z_][A-Za-z0-9_.<>{}$\\-]*)\\s*[=:]");
+
+	/**
+	 * What the keys in these texts mean (from the property catalog): key -> {desc, level, since, default, unit, sensitive, ...}.
+	 * Only keys the catalog knows (and that are PUBLIC or ADVANCED) are in the map.
+	 *
+	 * @param tool   ase, sqlserver, ..., central (null = any tool)
+	 * @param texts  .conf file contents (active and commented-out keys are both looked up)
+	 */
+	static Map<String, Object> propDocsFor(String tool, String... texts)
+	{
+		Map<String, Object> docs = new LinkedHashMap<>();
+		PropertyCatalog pc = PropertyCatalog.getInstance();
+		for (String text : texts)
+		{
+			if (text == null)
+				continue;
+			for (String line : text.split("\n"))
+			{
+				java.util.regex.Matcher m = CONF_KEY_LINE.matcher(line);
+				if ( ! m.find() )
+					continue;
+				String key = m.group(1);
+				if (docs.containsKey(key))
+					continue;
+				PropertyCatalog.Entry e = pc.lookup(key, tool);
+				if (e != null)
+					docs.put(key, e.toMap());
+			}
+		}
+		return docs;
 	}
 
 	// -------------------------------------------------------------------------
@@ -1009,6 +1045,8 @@ extends HttpServlet
 		out.put("templateName",     tpl != null ? tpl.getName() : null);
 		out.put("templatePath",     tpl != null ? tpl.getAbsolutePath() : null);
 		out.put("templateText",     tplText != null ? tplText.text : null);
+		if (f.getName().endsWith(".conf"))
+			out.put("propDocs",     propDocsFor(PropertyCatalog.toolFromFileName(tpl != null ? tpl.getName() : f.getName()), cur.text, tplText != null ? tplText.text : null));
 		out.put("backups",          listBackupsFor(f.getParentFile(), f.getName()));
 		out.put("secretsMasked",    masked);
 		out.put("readOnly",         masked);

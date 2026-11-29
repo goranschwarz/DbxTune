@@ -78,8 +78,10 @@ public class PropCatalogHarvest
 		for (CountersModel cm : CounterController.getInstance().getCmList())
 		{
 			String src = "CM:" + cm.getName();
-			try { add(entries, cm.getLocalSettings(),      tool, src, "PUBLIC");   } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalSettings(): "      + ex); }
-			try { add(entries, cm.getLocalAlarmSettings(), tool, src, "ADVANCED"); } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalAlarmSettings(): " + ex); }
+			// The host monitor CMs (CmOsXxx) are the same in every tool, and DbxCentral has them too (DBX_CENTRAL.conf): for all tools
+			String cmTool = cm.getClass().getName().startsWith("com.dbxtune.cm.os.") ? null : tool;
+			try { add(entries, cm.getLocalSettings(),      cmTool, src, "PUBLIC");   } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalSettings(): "      + ex); }
+			try { add(entries, cm.getLocalAlarmSettings(), cmTool, src, "ADVANCED"); } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalAlarmSettings(): " + ex); }
 		}
 
 		// Not tool specific, but written by every tool (the merge makes them "all tools" when the text is the same)
@@ -126,7 +128,7 @@ public class PropCatalogHarvest
 			if (desc.isEmpty())
 				continue;
 
-			// Writers are for all tools, but some texts name the tool ("starting SqlServerTune with -D..."): one text for all
+			// Writers (and CmOsXxx) are for all tools, but some texts name the tool ("starting SqlServerTune with -D..."): one text for all
 			if (tool == null && Version.getAppName() != null)
 				desc = desc.replace(Version.getAppName(), "XxxTune");
 
@@ -149,7 +151,7 @@ public class PropCatalogHarvest
 		}
 	}
 
-	/** The CmSettingsHelper texts are often Swing HTML: make them plain text (one line) */
+	/** The CmSettingsHelper texts are often Swing HTML: make them plain text (line breaks are kept as \n) */
 	static String toPlainText(String str)
 	{
 		if (str == null)
@@ -159,11 +161,30 @@ public class PropCatalogHarvest
 		// Only a Swing HTML text is stripped: a plain text may mention a tag ("if the content starts with <html>")
 		if (s.regionMatches(true, 0, "<html>", 0, 6))
 		{
-			s = s.replaceAll("(?i)<br\\s*/?>", " ").replaceAll("(?i)</?(li|p|ul|ol|tr|td)\\b[^>]*>", " ");
+			// <pre> blocks keep their lines; elsewhere a newline in the HTML source is just a space
+			StringBuilder sb = new StringBuilder();
+			java.util.regex.Matcher pre = java.util.regex.Pattern.compile("(?is)<pre>(.*?)</pre>").matcher(s);
+			int last = 0;
+			while (pre.find())
+			{
+				sb.append(s.substring(last, pre.start()).replaceAll("\\s*[\\r\\n]+\\s*", " "));
+				sb.append('\n').append(pre.group(1).replace("\r", "").replace("\n", "\u0001")).append('\n');
+				last = pre.end();
+			}
+			sb.append(s.substring(last).replaceAll("\\s*[\\r\\n]+\\s*", " "));
+			s = sb.toString();
+
+			s = s.replaceAll("(?i)<code>(.*?)</code>", "`$1`");
+			s = s.replaceAll("(?i)<br\\s*/?>", "\n").replaceAll("(?i)<li\\b[^>]*>", "\n- ").replaceAll("(?i)</?(p|ul|ol|tr|div|h[1-6])\\b[^>]*>", "\n");
 			s = StringUtil.stripHtml(s);
 			s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
 		}
-		return s.replaceAll("\\s+", " ").trim();
+		s = s.replace("\r", "");
+		s = s.replaceAll("[ \\t]+", " ");          // spaces, not newlines (a <pre> keeps its indent: \u0001 below)
+		s = s.replaceAll(" *\\n *", "\n");         // no spaces around a newline
+		s = s.replaceAll("\\n{2,}", "\n");         // no empty lines
+		s = s.replace('\u0001', '\n');
+		return s.trim();
 	}
 
 	/**

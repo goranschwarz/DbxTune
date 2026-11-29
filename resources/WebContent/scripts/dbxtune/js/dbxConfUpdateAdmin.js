@@ -32,6 +32,37 @@ var dbxConfUpdateAdmin = (function()
 		return $('<span>').text(v === null || v === undefined ? '' : String(v)).html();
 	}
 
+	/** A property catalog text (plain text, `backticks` = code) as HTML */
+	function propDocText(s)
+	{
+		return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+	}
+
+	/** The tooltip for a key: description + default/unit/since (the property catalog entry from the servlet's propDocs) */
+	function propDocTitle(doc)
+	{
+		var t = (doc.desc || '').replace(/`/g, '');
+		if (doc['default'] !== undefined && !doc.sensitive) t += '\nDefault: ' + doc['default'] + (doc.unit ? ' (' + doc.unit + ')' : '');
+		else if (doc.unit)                                  t += '\nUnit: ' + doc.unit;
+		if (doc.since)                                      t += '\nSince: ' + doc.since;
+		if (doc.restartRequired)                            t += '\nRead at start: a restart is needed';
+		return t;
+	}
+
+	/** The description shown under a key in the Properties table */
+	function propDocHtml(doc)
+	{
+		var title = propDocTitle(doc).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		// At most 2 lines (a long text is in the tooltip, and a click shows it all)
+		return '<div class="dbx-cu-propdoc text-muted small fw-normal" style="word-break:normal; white-space:pre-line; font-family:var(--bs-body-font-family);'
+			+ ' display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; cursor:help;"'
+			+ ' onclick="this.style.webkitLineClamp = this.style.webkitLineClamp === \'unset\' ? \'2\' : \'unset\';" title="' + title + '">'
+			+ (doc.level === 'ADVANCED' ? '<span class="badge text-bg-light border me-1" title="Advanced / expert setting">advanced</span>' : '')
+			+ propDocText(doc.desc)
+			+ (doc.since ? ' <span class="text-nowrap opacity-75">&middot; since ' + esc(doc.since) + '</span>' : '')
+			+ '</div>';
+	}
+
 	/** ' title="<full path>"' (file names show their full path as a tooltip) */
 	function titleAttr(path)
 	{
@@ -2256,20 +2287,28 @@ var dbxConfUpdateAdmin = (function()
 			var all = propRows();
 			var diffCnt = all.filter(function(r) { return r.differs; }).length;
 			var filter = (state.propFilter || '').toLowerCase();
-			var rows = all.filter(function(r) { return (state.propAll || r.differs) && (!filter || r.key.toLowerCase().indexOf(filter) >= 0); });
+			var docsF = p.propDocs || {};
+			var rows = all.filter(function(r)
+			{
+				var d = docsF[r.key];
+				return (state.propAll || r.differs) && (!filter || r.key.toLowerCase().indexOf(filter) >= 0 || (d && (d.desc || '').toLowerCase().indexOf(filter) >= 0));
+			});
 			var can = canEditResult();
 			var dis = can ? '' : ' disabled title="' + esc(NO_EDIT_REASON) + '"';
 			var mineLbl = state.mode === 'create' ? 'Seed file' : 'Your file';
 
 			function val(v, extra) { return v === undefined ? '<span class="text-muted">not set' + (extra || '') + '</span>' : '<code class="dbx-cu-val">' + esc(v) + '</code>'; }
+			var docs = p.propDocs || {};
 
 			var body = rows.map(function(r)
 			{
 				var pickMine = r.res === r.mine, pickTpl = r.res === r.tpl;
 				var name = 'dbx-cu-pick-' + r.key.replace(/[^\w]/g, '_');
 				var lock = r.multi ? ' disabled title="A value on several lines (\\): edit it in the Result text tab"' : dis;
+				var doc = docs[r.key];
 				var badges = (!r.inTemplate ? ' <span class="badge text-bg-info" title="Not in the template">custom key</span>' : '')
-					+ (r.mine === undefined && hasMine && r.tpl !== undefined ? ' <span class="badge text-bg-primary" title="Not set in ' + esc(mineLbl.toLowerCase()) + '">new in template</span>' : '');
+					+ (r.mine === undefined && hasMine && r.tpl !== undefined ? ' <span class="badge text-bg-primary" title="Not set in ' + esc(mineLbl.toLowerCase()) + (doc && doc.since ? '. The setting exists since ' + esc(doc.since) : '') + '">new in template</span>' : '')
+					+ (doc ? propDocHtml(doc) : '');
 				var resCell = r.res === undefined ? '<span class="text-muted">not set</span>' : '<code class="dbx-cu-val">' + esc(r.res) + '</code>';
 				if (!pickMine && !pickTpl) resCell += ' <span class="badge text-bg-warning" title="Changed in the Result text">edited</span>';
 				return '<tr data-key="' + esc(r.key) + '"' + (r.differs ? '' : ' class="text-muted"') + '>'
@@ -2286,7 +2325,7 @@ var dbxConfUpdateAdmin = (function()
 				+     '<button type="button" class="btn ' + (!state.propAll ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-propall" data-all="false">Only differences (' + diffCnt + ')</button>'
 				+     '<button type="button" class="btn ' + (state.propAll ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-propall" data-all="true">All properties (' + all.length + ')</button>'
 				+   '</div>'
-				+   '<input type="text" class="form-control form-control-sm dbx-cu-propfilter" style="width:200px;" placeholder="Filter keys" value="' + esc(state.propFilter || '') + '">'
+				+   '<input type="text" class="form-control form-control-sm dbx-cu-propfilter" style="width:200px;" placeholder="Filter keys / descriptions" value="' + esc(state.propFilter || '') + '">'
 				+   '<span class="ms-auto"></span>'
 				+   (hasMine ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="mine"' + dis + '>Take all of ' + (state.mode === 'create' ? 'the seed' : 'yours') + '</button>' : '')
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="tpl"' + dis + '>Take all template values</button>'
