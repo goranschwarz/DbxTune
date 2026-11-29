@@ -3416,6 +3416,26 @@ public class StringUtil
 		return b.toString();
 	}
 
+	private static final String  CMDLINE_PWD_VAL   = "(\"[^\"\\n]*\"|'[^'\\n]*'|\\S+)";
+	private static final Pattern CMDLINE_PWD_LONG  = Pattern.compile("(^|\\s)(--(?:passwd|sshPasswd))(=|[ \\t]+)" + CMDLINE_PWD_VAL);
+	private static final Pattern CMDLINE_PWD_SHORT = Pattern.compile("(^|\\s)(-[Pp])([ \\t]*)" + CMDLINE_PWD_VAL);
+	private static final Pattern CMDLINE_PWD_PROP  = Pattern.compile("(?i)(^|\\s)(-D[^=\\s]*pass(?:word|wd))=" + CMDLINE_PWD_VAL);
+
+	/**
+	 * Replace the passwords in a (DbxTune) command line with '********':
+	 * {@code -P<pwd>}, {@code -P <pwd>}, {@code -p<pwd>} (ssh), {@code --passwd=<pwd>}, {@code --sshPasswd <pwd>} and {@code -Dxxx.password=<pwd>}.
+	 * Works on several lines too (the output of a start script).
+	 */
+	public static String maskCommandLinePasswords(String str)
+	{
+		if (str == null)
+			return null;
+		str = CMDLINE_PWD_LONG .matcher(str).replaceAll("$1$2$3********");
+		str = CMDLINE_PWD_SHORT.matcher(str).replaceAll("$1$2$3********");
+		str = CMDLINE_PWD_PROP .matcher(str).replaceAll("$1$2=********");
+		return str;
+	}
+
 	/**
 	 * Crack a command line.
 	 *

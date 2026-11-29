@@ -849,6 +849,78 @@ var dbxServerAdmin = (function()
 			}
 		}
 
+		// -----------------------------------------------------------------
+		// Show the start command: SERVER_LIST field 4, expanded, and the java command line the scripts would run now
+		// (op=dryRun: the launcher prints it instead of starting java), + the one a running collector was started with
+		// -----------------------------------------------------------------
+		function showCommandDialog(s)
+		{
+			function pre(txt, cls) { return '<pre class="mb-2 p-2 border rounded bg-body-tertiary small ' + (cls || '') + '" style="white-space:pre-wrap; word-break:break-all;">' + esc(txt) + '</pre>'; }
+			function copyBtn(id) { return ' <button type="button" class="btn btn-sm btn-link p-0 dbx-sc-copy" data-copy="' + id + '" title="Copy"><i class="fa fa-clipboard"></i></button>'; }
+
+			var $m = $('<div class="modal fade" tabindex="-1" aria-hidden="true">'
+				+ '<div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">'
+				+ '<div class="modal-header py-2"><h5 class="modal-title">Start command of <code>' + esc(s.name) + '</code></h5>'
+				+   '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
+				+ '<div class="modal-body small">'
+				+   '<div class="fw-semibold">In SERVER_LIST <span class="text-muted fw-normal">(field 4)</span></div>' + pre('', 'dbx-sc-cmd')
+				+   '<div class="fw-semibold">Runs</div>' + pre('', 'dbx-sc-expanded')
+				+   '<div class="dbx-sc-result"><i class="fa fa-spinner fa-spin"></i> Running the start command in dry-run mode (<code>DBXTUNE_DRYRUN=1</code>: nothing is started)...</div>'
+				+ '</div>'
+				+ '<div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+				+ '</div></div></div>');
+			$('body').append($m);
+			$m.on('hidden.bs.modal', function() { $m.remove(); });
+			$m.on('click', '.dbx-sc-copy', function()
+			{
+				var txt = $m.find('.' + $(this).attr('data-copy')).text();
+				if (navigator.clipboard) navigator.clipboard.writeText(txt);
+			});
+			new bootstrap.Modal($m[0]).show();
+
+			post('dryRun', { name: s.name })
+				.done(function(res)
+				{
+					// The server's copies: passwords masked
+					$m.find('.dbx-sc-cmd').text(res.command || '');
+					$m.find('.dbx-sc-expanded').text(res.commandExpanded || '');
+
+					var h = '';
+					if (res.message)
+						h += '<div class="alert alert-warning py-1 px-2 mb-2">' + esc(res.message) + '</div>';
+					if (res.javaCmd)
+						h += '<div class="fw-semibold">Java command line the start scripts would run now' + copyBtn('dbx-sc-java') + '</div>' + pre(res.javaCmd, 'dbx-sc-java');
+
+					if (res.runningCmd)
+					{
+						h += '<div class="fw-semibold">The running collector was started with' + copyBtn('dbx-sc-running') + '</div>' + pre(res.runningCmd, 'dbx-sc-running');
+						if (res.javaCmd)
+						{
+							// Compare the words, without quotes: cmd.exe's echo keeps them (-Dx="C:\dir"), the JVM gets the value without them
+							function words(str) { return str.replace(/"/g, '').split(/\s+/).filter(function(w) { return w !== ''; }); }
+							var a = words(res.javaCmd), b = words(res.runningCmd);
+							var onlyNew = a.filter(function(w) { return b.indexOf(w) < 0; });
+							var onlyRun = b.filter(function(w) { return a.indexOf(w) < 0; });
+							if (onlyNew.length === 0 && onlyRun.length === 0)
+								h += '<div class="alert alert-success py-1 px-2 mb-2"><i class="fa fa-check"></i> The running collector uses the same command line.</div>';
+							else
+								h += '<div class="alert alert-warning py-1 px-2 mb-2"><i class="fa fa-exclamation-triangle"></i> The start scripts (or the files they read) changed after the collector was started: restart it to use the new command line.'
+									+ (onlyNew.length ? '<div class="mt-1">Only in the new: ' + onlyNew.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
+									+ (onlyRun.length ? '<div class="mt-1">Only in the running: ' + onlyRun.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
+									+ '</div>';
+						}
+					}
+					else if (s.running)
+						h += '<div class="text-muted mb-2">The collector runs, but its info file has no command line (it was started by an older version): restart it to see it here.</div>';
+
+					h += '<details' + (res.javaCmd ? '' : ' open') + '><summary class="text-muted">Output of the start scripts (exit code ' + esc(res.exitCode === null ? '-' : res.exitCode) + ', ' + esc(res.elapsedMs) + ' ms)</summary>' + pre(res.output || '(none)') + '</details>';
+					h += '<div class="text-muted">Note: what the start script does before it calls the DbxTune launcher (for example reading <code>DBXTUNE.env</code>) is done as by Start. '
+						+ (state.scripts && state.scripts.isWindows ? 'With the DbxStarter service, Start runs as the service account, which may have another environment.' : '') + '</div>';
+					$m.find('.dbx-sc-result').html(h);
+				})
+				.fail(function(xhr) { $m.find('.dbx-sc-result').html('<div class="alert alert-danger py-1 px-2 mb-0">' + esc(errMsg(xhr)) + '</div>'); });
+		}
+
 		/** Edit SERVER_LIST or a start script in a modal (dbxConfUpdateAdmin.editFile); onClose(savedCount) when it is gone */
 		function openFile(id, onClose)
 		{
@@ -893,7 +965,7 @@ var dbxServerAdmin = (function()
 					.fail(function(xhr) { showMsg(esc(errMsg(xhr)), 'danger'); });
 			}
 			else if (act === 'showcmd')
-				showMsg('Start command of <b>' + esc(name) + '</b>:<br><code>' + esc(s.command) + '</code><br>Runs:<br><code>' + esc(s.commandExpanded) + '</code>', 'secondary');
+				showCommandDialog(s);
 			else if (act === 'clearalarms')
 			{
 				if (typeof window.clearActiveAlarms === 'function')

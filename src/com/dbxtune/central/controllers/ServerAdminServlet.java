@@ -29,6 +29,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -101,6 +102,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code POST buildRow}       - the SERVER_LIST row the "Add server" dialog will write (+ problems), nothing is written</li>
  *   <li>{@code POST save}           - add/update a row (+ copy a wrapper from a template, + save the password), optionally start it</li>
  *   <li>{@code POST testConnection} - connect to the DBMS with the given user/password (or the saved password)</li>
+ *   <li>{@code POST dryRun}         - run the start command with DBXTUNE_DRYRUN=1: the java command line it would run (+ the running one)</li>
  *   <li>{@code POST start|stop|restart} - the collector of a server (Windows: through the DbxStarter service when it runs)</li>
  *   <li>{@code GET  status}         - running or not + the end of the {@code .console} file</li>
  * </ul>
@@ -323,11 +325,12 @@ extends HttpServlet
 				case "buildRow":       out = opBuildRow(body);                   break;
 				case "save":           out = opSave(body, actor);                break;
 				case "testConnection": out = opTestConnection(body);             break;
-				case "start":          out = opStart  (body.path("name").asText(), actor); break;
-				case "stop":           out = opStop   (body.path("name").asText(), actor); break;
-				case "restart":        out = opRestart(body.path("name").asText(), actor); break;
+				case "dryRun":         out = opDryRun    (body.path("name").asText(), actor); break;
+				case "start":          out = opStart     (body.path("name").asText(), actor); break;
+				case "stop":           out = opStop      (body.path("name").asText(), actor); break;
+				case "restart":        out = opRestart   (body.path("name").asText(), actor); break;
 				case "removeStep":     out = opRemoveStep(body.path("name").asText(), body.path("step").asText(), actor); break;
-				case "setHidden":      out = opSetHidden(body.path("name").asText(), body.path("hidden").asBoolean(true), actor); break;
+				case "setHidden":      out = opSetHidden (body.path("name").asText(), body.path("hidden").asBoolean(true), actor); break;
 				case "setEnabled":     out = opSetEnabled(body.path("name").asText(), body.path("enabled").asBoolean(true), actor); break;
 				default:
 					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
@@ -1431,6 +1434,137 @@ extends HttpServlet
 		return out;
 	}
 
+	/** The start command of a SERVER_LIST row as it is run: {@code <SRVNAME>} and the variables replaced */
+	String getStartCommand(Line l)
+	{
+		return expandVars(StringUtil.nullToValue(l.command, "").replace("<SRVNAME>", l.name));
+	}
+
+	/**
+	 * How Start (and the dry run) runs a start command: {@code cmd.exe /c} on Windows, {@code bash -c "exec ..."} elsewhere.
+	 * Output is not redirected here (stderr goes to stdout), stdin is empty.
+	 * @param detach  Unix: in its own session (setsid), so it survives a DbxCentral restart
+	 */
+	ProcessBuilder newStartProcessBuilder(String cmd, boolean detach)
+	{
+		ProcessBuilder pb;
+		if (_isWindows)
+		{
+			// One argument per token: a single "whole command" argument gets an extra '"' at the end through cmd.exe's quote rules
+			List<String> args = new ArrayList<>(Arrays.asList("cmd.exe", "/c"));
+			args.addAll(Arrays.asList(StringUtil.translateCommandline(cmd, false)));
+			pb = new ProcessBuilder(args);
+		}
+		else
+		{
+			// As dbxc_start_ALL.sh: the command is shell text ("eval"), a '\' in the name (HOST\INSTANCE) must survive the shell
+			String shCmd = "exec " + cmd.replace("\\", "\\\\");
+			boolean hasSetsid = detach && (new File("/usr/bin/setsid").exists() || new File("/bin/setsid").exists());
+			pb = hasSetsid ? new ProcessBuilder("setsid", "bash", "-c", shCmd) : new ProcessBuilder("bash", "-c", shCmd);
+		}
+		pb.environment().putIfAbsent("DBXTUNE_CENTRAL_BASE", _baseDir.getPath());
+		pb.environment().putIfAbsent("DBXTUNE_HOME", getDbxHome());
+		pb.directory(getBinDir().isDirectory() ? getBinDir() : _baseDir);
+		pb.redirectErrorStream(true);
+		pb.redirectInput(Redirect.from(new File(_isWindows ? "NUL" : "/dev/null")));
+		return pb;
+	}
+
+	/** The line bin/dbxtune.sh|bat prints instead of starting java when DBXTUNE_DRYRUN=1 */
+	static final String DRYRUN_MARKER = "DBXTUNE_DRYRUN_CMD: ";
+
+	/**
+	 * Run the start command with {@code DBXTUNE_DRYRUN=1}: the launcher prints the java command line it would run, and exits.
+	 * What the start script does before it calls the launcher (sourcing DBXTUNE.env, setting variables) is still done.
+	 * Always run by DbxCentral itself (also on Windows with DbxStarter: nothing is started).
+	 */
+	Map<String, Object> opDryRun(String name, String actor)
+	throws Exception
+	{
+		Line l = findServerOrFail(name);
+		String cmd = getStartCommand(l);
+		if (StringUtil.isNullOrBlank(cmd))
+			throw new UserException("Server '" + l.name + "' has no start command.");
+
+		File outFile = File.createTempFile("dbxc_dryrun_", ".txt");
+		try
+		{
+			ProcessBuilder pb = newStartProcessBuilder(cmd, false);
+			pb.environment().put("DBXTUNE_DRYRUN", "1");
+			pb.environment().remove("DBXTUNE_PAUSE_ON_EXIT");
+			pb.redirectOutput(Redirect.to(outFile));
+
+			long startTime = System.currentTimeMillis();
+			Process p = pb.start();
+			_logger.info("ServerAdminServlet: DRY RUN '" + l.name + "' (pid " + p.pid() + ") by " + actor + ". Command: " + StringUtil.maskCommandLinePasswords(cmd));
+
+			int timeoutSec = 30;
+			boolean ended = p.waitFor(timeoutSec, TimeUnit.SECONDS);
+			if ( ! ended )
+			{
+				p.descendants().forEach(ProcessHandle::destroyForcibly);
+				p.destroyForcibly();
+				p.waitFor(5, TimeUnit.SECONDS);
+			}
+
+			String javaCmd = null;
+			List<String> other = new ArrayList<>();
+			// new String() (not readAllLines): a byte that is not valid in the charset is replaced, not an exception
+			String outText = new String(Files.readAllBytes(outFile.toPath()), _isWindows ? Charset.defaultCharset() : StandardCharsets.UTF_8);
+			for (String line : outText.split("\\r?\\n"))
+			{
+				if (javaCmd == null && line.startsWith(DRYRUN_MARKER))
+					javaCmd = line.substring(DRYRUN_MARKER.length()).trim();
+				else
+					other.add(line);
+			}
+
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status",    "success");
+			out.put("name",      l.name);
+			out.put("command",   StringUtil.maskCommandLinePasswords(l.command));
+			out.put("commandExpanded", StringUtil.maskCommandLinePasswords(cmd));
+			out.put("javaCmd",   StringUtil.maskCommandLinePasswords(javaCmd));
+			out.put("output",    StringUtil.maskCommandLinePasswords(String.join("\n", other)));
+			out.put("exitCode",  ended ? p.exitValue() : null);
+			out.put("timedOut",  ! ended);
+			out.put("elapsedMs", System.currentTimeMillis() - startTime);
+			if ( ! ended )
+				out.put("message", "The start command did not end within " + timeoutSec + " seconds (it was stopped). It may not be a DbxTune start script, or it waits for something.");
+			else if (javaCmd == null)
+				out.put("message", "The start command did not reach the DbxTune launcher (bin/dbxtune" + getScriptExt() + "), or the launcher is older than this DbxCentral. See the output.");
+
+			long pid = getRunningPid(collectorName(l));
+			if (pid > 0)
+				out.put("runningCmd", getRunningCmd(collectorName(l)));
+			return out;
+		}
+		finally
+		{
+			outFile.delete();
+		}
+	}
+
+	/** The command line a running collector was started with (from its info file, written by DbxTune), null if not known */
+	String getRunningCmd(String nameOrAlias)
+	{
+		File f = new File(_infoDir, nameOrAlias + ".dbxtune");
+		if ( ! f.exists() )
+			return null;
+		try
+		{
+			Configuration conf = new Configuration(f.getAbsolutePath());
+			conf.load();
+			String val = conf.getProperty("dbxtune.cmdline", null);
+			return StringUtil.hasValue(val) ? val : null;
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("Problems reading info file '" + f + "'.", ex);
+			return null;
+		}
+	}
+
 	Map<String, Object> opStart(String name, String actor)
 	throws Exception
 	{
@@ -1457,31 +1591,12 @@ extends HttpServlet
 			return out;
 		}
 
-		String cmd = expandVars(l.command.replace("<SRVNAME>", l.name));
+		String cmd = getStartCommand(l);
 		File console = new File(_logDir, key + ".console");
 		_logDir.mkdirs();
 
-		ProcessBuilder pb;
-		if (_isWindows)
-		{
-			// One argument per token: a single "whole command" argument gets an extra '"' at the end through cmd.exe's quote rules
-			List<String> args = new ArrayList<>(Arrays.asList("cmd.exe", "/c"));
-			args.addAll(Arrays.asList(StringUtil.translateCommandline(cmd, false)));
-			pb = new ProcessBuilder(args);
-		}
-		else
-		{
-			// As dbxc_start_ALL.sh: the command is shell text ("eval"), a '\' in the name (HOST\INSTANCE) must survive the shell
-			String shCmd = "exec " + cmd.replace("\\", "\\\\");
-			boolean hasSetsid = new File("/usr/bin/setsid").exists() || new File("/bin/setsid").exists();
-			pb = hasSetsid ? new ProcessBuilder("setsid", "bash", "-c", shCmd) : new ProcessBuilder("bash", "-c", shCmd);
-		}
-		pb.environment().putIfAbsent("DBXTUNE_CENTRAL_BASE", _baseDir.getPath());
-		pb.environment().putIfAbsent("DBXTUNE_HOME", getDbxHome());
-		pb.directory(getBinDir().isDirectory() ? getBinDir() : _baseDir);
-		pb.redirectErrorStream(true);
+		ProcessBuilder pb = newStartProcessBuilder(cmd, true);
 		pb.redirectOutput(Redirect.to(console));
-		pb.redirectInput(Redirect.from(new File(_isWindows ? "NUL" : "/dev/null")));
 
 		Process p = pb.start();
 		_logger.info("ServerAdminServlet: START '" + l.name + "' (pid " + p.pid() + ", output to '" + console + "') by " + actor + ". Command: " + cmd);

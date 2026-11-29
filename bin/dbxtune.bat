@@ -407,21 +407,16 @@ rem --- set JVM MEMORY parameters
 rem ------------------------------------------------------------------------
 echo NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS which may be stored in %DBXTUNE_JVM_PARAMETER_FILE%
 
-set JVM_MEMORY_PARAMS_32=-Xmx1024m -Xms64m
-set JVM_MEMORY_PARAMS_64=-Xmx4096m -Xms64m
-
-IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS_32=%DBXTUNE_JVM_MEMORY_PARAMS%
-IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS_64=%DBXTUNE_JVM_MEMORY_PARAMS%
+rem --- Java 11+ is required, which is 64 bit in practice (32 bit is removed from OpenJDK); a 32 bit JVM can't reserve -Xmx4096m: set DBXTUNE_JVM_MEMORY_PARAMS=-Xmx1024m
+set JVM_MEMORY_PARAMS=-Xmx4096m -Xms64m
+IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS=%DBXTUNE_JVM_MEMORY_PARAMS%
 
 
 rem ------------------------------------------------------------------------
 rem --- set JVM GARBAGE COLLECTION parameters
 rem ------------------------------------------------------------------------
-set JVM_GC_PARAMS_32=
-set JVM_GC_PARAMS_64=
-
-IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS_32=%DBXTUNE_JVM_GC_PARAMS%
-IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS_64=%DBXTUNE_JVM_GC_PARAMS%
+set JVM_GC_PARAMS=
+IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS=%DBXTUNE_JVM_GC_PARAMS%
 
 
 rem ------------------------------------------------------------------------
@@ -621,19 +616,8 @@ rem -- IF %ERRORLEVEL% NEQ 0 GOTO to_low_java_version
 
 
 rem ------------------------------------------------------------------------
-rem --- SET memory parameters, if 64 bit java: add more memory
+rem --- Memory parameters (set above: DBXTUNE_JVM_MEMORY_PARAMS / DBXTUNE_JVM_GC_PARAMS)
 rem ------------------------------------------------------------------------
-java com.dbxtune.utils.JavaBitness
-set JavaBitness=%ERRORLEVEL%
-rem ---echo Java Bitness: %JavaBitness%
-
-set JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS_32%
-set JVM_GC_PARAMS=%JVM_GC_PARAMS_32%
-if %JavaBitness% == 64 (
-	set JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS_64%
-	set JVM_GC_PARAMS=%JVM_GC_PARAMS_64%
-	echo NOTE: Java is a 64 bit, %APP_NAME% will be allowed to use more memory
-)
 echo JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS%
 echo JVM_GC_PARAMS=%JVM_GC_PARAMS%
 
@@ -665,15 +649,21 @@ rem --- pushd \\192.168.0.130\xxx\yyy     if it's a UNC path like the example, p
 rem ------------------------------------------------------------------------
 pushd %DBXTUNE_HOME%
 rem echo CLASSPATH=%CLASSPATH%
+
+rem --- DBXTUNE_DRYRUN=1: only print the java command line (with a marker DbxCentral looks for), do not start java
+set "DRYRUN_PREFIX="
+if /i "%DBXTUNE_DRYRUN%"=="true" set DBXTUNE_DRYRUN=1
+if "%DBXTUNE_DRYRUN%"=="1" set "DRYRUN_PREFIX=DBXTUNE_DRYRUN_CMD: "
 :restart_dbxtune
 
 echo .
 echo -----------------------------------------------------------------------
 echo Starting %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
 echo -----------------------------------------------------------------------
-echo java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+echo %DRYRUN_PREFIX%java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
 echo -----------------------------------------------------------------------
-     java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+if "%DBXTUNE_DRYRUN%"=="1" goto exit_dbxtune_dryrun
+java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
 
 IF %ERRORLEVEL% EQU 8 GOTO restart_dbxtune
 
@@ -756,6 +746,11 @@ echo -- Have a look at: https://github.com/goranschwarz/DbxTune/blob/master/READ
 echo -----------------------------------------------------------------------
 pause
 goto exit_dbxtune
+
+:exit_dbxtune_dryrun
+popd
+endlocal
+exit /b 0
 
 :exit_dbxtune
 popd

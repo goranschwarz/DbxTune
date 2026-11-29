@@ -115,6 +115,8 @@ public abstract class DbxTune
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	private static String _mainClassName = "unknown"; // this is set in main() by looking at the stack trace, by getting the last entry";
+	private static String   _mainClassFullName = "unknown"; // set in main(): com.dbxtune.AseTune
+	private static String[] _mainArgs = new String[0];      // set in main(): the program arguments
 
 	public static final String DBXTUNE_NOGUI_INFO_CONFIG = "DBXTUNE_NOGUI_INFO_CONFIG";
 
@@ -1505,7 +1507,12 @@ if (_gui && startEvenIfGui_justToTestTheService)
 				conf.setProperty("dbxtune.dbms.srvAliasName",   dbmsSrvAliasName == null ? "" : dbmsSrvAliasName); // on null: set it to ""
 				conf.setProperty("dbxtune.dbms.srvOrAliasName", dbmsSrvOrAliasName);
 				conf.setProperty("dbxtune.refresh.rate",        storeConfigProps.getProperty("offline.sampleTime", ""));
-				
+
+				// The command line this collector runs with (passwords masked): DbxCentral compares it with what the start script would run now
+				RuntimeMXBean rtBean = ManagementFactory.getRuntimeMXBean();
+				conf.setProperty("dbxtune.cmdline", StringUtil.maskCommandLinePasswords(
+						"java " + String.join(" ", rtBean.getInputArguments()) + " " + _mainClassFullName + " " + String.join(" ", _mainArgs)));
+
 				conf.setProperty("dbxtune.management.host",     noGuiMngmntSrv.getListenerHost());
 				conf.setProperty("dbxtune.management.port",     noGuiMngmntSrv.getPort());
 				conf.setProperty("dbxtune.management.info",     noGuiMngmntSrv.getExInfo());
@@ -2377,6 +2384,8 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		StackTraceElement[] stack = Thread.currentThread().getStackTrace();
 		StackTraceElement main = stack[stack.length - 1];
 		_mainClassName = main.getClassName().toLowerCase();
+		_mainClassFullName = main.getClassName();
+		_mainArgs = args == null ? new String[0] : args.clone();
 		int lastDot = _mainClassName.lastIndexOf('.');
 		if (lastDot != -1)
 			_mainClassName = _mainClassName.substring(lastDot+1);

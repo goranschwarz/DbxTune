@@ -456,11 +456,9 @@ export JAVA_HOME=${JAVA_HOME:-$SYBASE_JRE7}
 
 echo "NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS" 
 
-export JVM_MEMORY_PARAMS_32=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx1024m -Xms64m"}
-export JVM_MEMORY_PARAMS_64=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx2048m -Xms64m"}
-
-export JVM_GC_PARAMS_32=${DBXTUNE_JVM_GC_PARAMS:-""}
-export JVM_GC_PARAMS_64=${DBXTUNE_JVM_GC_PARAMS:-""}
+## Java 11+ is required, which is 64 bit in practice (32 bit is removed from OpenJDK); a 32 bit JVM can't reserve -Xmx2048m: set DBXTUNE_JVM_MEMORY_PARAMS=-Xmx1024m
+export JVM_MEMORY_PARAMS=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx2048m -Xms64m"}
+export JVM_GC_PARAMS=${DBXTUNE_JVM_GC_PARAMS:-""}
 
 #export JVM_PARAMS=${DBXTUNE_JVM_PARAMS:-"-noverify"}
 export JVM_PARAMS=${DBXTUNE_JVM_PARAMS:-"-XX:-UseGCOverheadLimit"}
@@ -610,12 +608,13 @@ echo "================================================================"
 echo "Checking Java Version"
 echo "----------------------------------------------------------------"
 javaLocation=$(which java)
-javaVersionStr=$(java -version 2>&1 | awk -F '"' '/version/ {print $2}')
-javaVersionNum=$(java -version 2>&1 | head -n 1 | awk -F'["_.]' '{print $2}') ## get MAJOR
+javaVersionOut=$(java -version 2>&1)  ## run java only once
+javaVersionStr=$(echo "${javaVersionOut}" | awk -F '"' '/version/ {print $2}')
+javaVersionNum=$(echo "${javaVersionOut}" | head -n 1 | awk -F'["_.]' '{print $2}') ## get MAJOR
 if [ ${javaVersionNum} -eq 1 ]
 then
 	## if old java versioning schema (1.6.xx | 1.7.xx | 1.8.xx)
-	javaVersionNum=$(java -version 2>&1 | head -n 1 | awk -F'["_.]' '{print $3}')
+	javaVersionNum=$(echo "${javaVersionOut}" | head -n 1 | awk -F'["_.]' '{print $3}')
 fi
 echo "JAVA Location:       ${javaLocation}"
 echo "JAVA Version String: ${javaVersionStr}"
@@ -623,7 +622,7 @@ echo "JAVA Version Number: ${javaVersionNum}"
 #if [ ${javaVersionNum} -lt 7 ]
 if [ ${javaVersionNum} -lt 11 ]
 then
-	java -version
+	echo "${javaVersionOut}"
 	echo ""
 	echo "===================================================================="
 	echo "ERROR: require a later version of 'java'...  Aborting."
@@ -717,17 +716,8 @@ fi
 
 
 #------------------------------------------------------------------------
-#--- SET memory parameters, if 64 bit java: add more memory
+#--- Memory parameters (set at the top: DBXTUNE_JVM_MEMORY_PARAMS / DBXTUNE_JVM_GC_PARAMS)
 #------------------------------------------------------------------------
-export JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS_32}
-export JVM_GC_PARAMS=${JVM_GC_PARAMS_32}
-java com.dbxtune.utils.JavaBitness
-if [ $? -eq 64 ]
-then
-	export JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS_64}
-	export JVM_GC_PARAMS=${JVM_GC_PARAMS_64}
-	echo "NOTE: Java is a 64 bit, DbxTune will be allowed to use more memory"
-fi
 echo "JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS}"
 echo "JVM_GC_PARAMS=${JVM_GC_PARAMS}"
 
@@ -769,11 +759,22 @@ echo "Starting ${longAppName}"
 echo "Using: ${javaMainClass} ${javaMainParams} $@"
 echo "----------------------------------------------------------------"
 
+## DBXTUNE_DRYRUN=1: only print the java command line (with a marker DbxCentral looks for), do not start java
+dryRunPrefix=""
+case "${DBXTUNE_DRYRUN}" in
+	1 | [Tt][Rr][Uu][Ee]) dryRunPrefix="DBXTUNE_DRYRUN_CMD: " ;;
+esac
+
 osRc=0
 while true
 do
-	echo java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
-	     java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
+	echo "${dryRunPrefix}"java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
+	if [ -n "${dryRunPrefix}" ]
+	then
+		exit 0
+	fi
+
+	java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
 	osRc=$?
 
 	## OS Retcun code 8 = restart	     
