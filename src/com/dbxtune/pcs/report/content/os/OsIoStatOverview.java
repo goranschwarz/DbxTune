@@ -172,7 +172,7 @@ public class OsIoStatOverview extends OsAbstract
 					if ( ! str.endsWith("%") )
 						str = str + "%";
 
-					sql_skipDeviceNames = "  and [Instance] not like '" + str + "' \n";
+					sql_skipDeviceNames += "  and [Instance] not like '" + str.replace("'", "''") + "' \n";
 				}
 			}
 
@@ -349,7 +349,7 @@ public class OsIoStatOverview extends OsAbstract
 					if ( ! str.endsWith("%") )
 						str = str + "%";
 
-					sql_skipDeviceNames = "  and [device] not like '" + str + "' \n";
+					sql_skipDeviceNames += "  and [device] not like '" + str.replace("'", "''") + "' \n";
 				}
 			}
 

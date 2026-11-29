@@ -51,7 +51,6 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCacheSqlServer;
 import com.dbxtune.cache.SqlAgentJobInfoCache;
-import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.os.CmOsDiskSpace;
@@ -167,7 +166,7 @@ extends CounterControllerAbstract
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureQueryStore = "SqlServerTune.onPcsDatabaseRollover.captureQueryStore";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureQueryStore = true;
 
-	@PropDoc(level = Level.ADVANCED, desc = "Regular expression of server names whose Query Store should not be copied at rollover. Empty = no server is skipped. Note: today a match is only written to the log, the copy is still done.")
+	@PropDoc(level = Level.ADVANCED, desc = "Regular expression of server names whose Query Store should not be copied at rollover. Empty = no server is skipped.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureQueryStore_skipServer = "SqlServerTune.onPcsDatabaseRollover.captureQueryStore.skipServer";
 	public static final String  DEFAULT_onPcsDatabaseRollover_captureQueryStore_skipServer = "";
 	
@@ -669,7 +668,7 @@ extends CounterControllerAbstract
 					if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans, DEFAULT_NoGui_AutoEnable_TraceFlag_LiveQueryPlans))
 						noGuiSqlFixCmdList.put(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans, "dbcc traceon(7412, -1)");
 					else
-						_logger.info("TIP: in no-gui mode you can set property '" + PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats + "=true' to automatically enable 'Live-Query-Plans'.");
+						_logger.info("TIP: in no-gui mode you can set property '" + PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans + "=true' to automatically enable 'Live-Query-Plans'.");
 				}
 			}
 		}
@@ -1405,14 +1404,15 @@ extends CounterControllerAbstract
 				if ( srvName.matches(captureQueryStoreSkipServer) )
 				{
 					_logger.info("On PCS Database Rollover: Skipping 'Capture Query Store' for Server Name '" + srvName + "', due to Configuration '" + PROPKEY_onPcsDatabaseRollover_captureQueryStore_skipServer + "' is set to '" + captureQueryStoreSkipServer + "'.");
+					return;
 				}
 			}
-			catch (PatternSyntaxException ex) 
+			catch (PatternSyntaxException ex)
 			{
 				_logger.error("On PCS Database Rollover: Problems with regular expression '" + captureQueryStoreSkipServer + "' in cofiguration '" + PROPKEY_onPcsDatabaseRollover_captureQueryStore_skipServer + "'. Skipping this and Continuing...", ex);
 			}
 		}
-		
+
 		// Open a new connection to the monitored server
 		ConnectionProp connProp = getMonConnection().getConnPropOrDefault();
 		DbxConnection conn = null;
@@ -2059,7 +2059,7 @@ extends CounterControllerAbstract
 		//--------------------------------------------
 		// Get top ## SQL Statements, extract Table Names and send those for DDL Lookup/Storage
 		//--------------------------------------------
-		boolean queryStoreDdlExtractionStart = Configuration.getCombinedConfiguration().getBooleanProperty(DataDirectoryCleaner.PROPKEY_start, DataDirectoryCleaner.DEFAULT_start);
+		boolean queryStoreDdlExtractionStart = Configuration.getCombinedConfiguration().getBooleanProperty(SqlServerQueryStoreDdlExtractor.PROPKEY_start, SqlServerQueryStoreDdlExtractor.DEFAULT_start);
 		if (queryStoreDdlExtractionStart)
 		{
 			if (scheduler == null)

@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.net.BindException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 import org.apache.commons.lang3.RandomStringUtils;
@@ -333,6 +334,26 @@ public class NoGuiManagementServer
 					//		.addUserPath(authUser, authPasswd, "/config/set")
 					//		.addUserPath(authUser, authPasswd, "/restart")
 					//		.build();
+				}
+				else
+				{
+					// A configured token: "Bearer xxx", "Basic xxx", or a plain secret
+					// (a plain secret is the Bearer token, and the password of user 'admin' for Basic)
+					String token = authorizationToken.trim();
+					if (token.startsWith("Bearer "))
+					{
+						authorizationTokenBearer = token;
+					}
+					else if (token.startsWith("Basic "))
+					{
+						authorizationTokenBasic = token;
+					}
+					else
+					{
+						authorizationTokenBasic  = "Basic "  + Base64.getEncoder().encodeToString(("admin:" + token).getBytes(StandardCharsets.UTF_8));
+						authorizationTokenBearer = "Bearer " + token;
+						authorizationToken       = authorizationTokenBearer; // what is published: DbxCentral sends it as the Authorization header
+					}
 				}
 				// Set System Property, for easy access from Servlets
 				System.setProperty(PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic , authorizationTokenBasic);

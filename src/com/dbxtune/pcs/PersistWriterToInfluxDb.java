@@ -188,6 +188,10 @@ extends PersistWriterBase
 		if ( alarmHandler == null )
 			return;
 
+		// Alarms for this destination are turned off
+		if ( ! slot._errorSendAlarm )
+			return;
+
 		long lastSendSuccessInSec = (System.currentTimeMillis() - slot._lastSendSuccess) / 1000;
 
 		// Is it time to send Alarm
@@ -723,7 +727,7 @@ extends PersistWriterBase
 		_logger.info("    " + StringUtil.left(key(PROPKEY_url                              ), spaces) + ": " + _confSlot0._url);
 
 		_logger.info("    " + StringUtil.left(key(PROPKEY_username                         ), spaces) + ": " + _confSlot0._username);
-		_logger.info("    " + StringUtil.left(key(PROPKEY_password                         ), spaces) + ": " + _confSlot0._password);
+		_logger.info("    " + StringUtil.left(key(PROPKEY_password                         ), spaces) + ": " + (StringUtil.hasValue(_confSlot0._password) ? "*secret*" : ""));
 //		_logger.info("    " + StringUtil.left(key(PROPKEY_asUtcTime                        ), spaces) + ": " + _confSlot0._convertSampleTimeToUtc);
 		_logger.info("    " + StringUtil.left(key(PROPKEY_addMetaTags                      ), spaces) + ": " + _confSlot0._addMetaDataAsTags);
 
@@ -755,7 +759,7 @@ extends PersistWriterBase
 			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_url                              , slot._cfgName), spaces) + ": " + slot._url);
 
 			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_username                         , slot._cfgName), spaces) + ": " + slot._username);
-			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_password                         , slot._cfgName), spaces) + ": " + slot._password);
+			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_password                         , slot._cfgName), spaces) + ": " + (StringUtil.hasValue(slot._password) ? "*secret*" : ""));
 //			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_asUtcTime                        , slot._cfgName), spaces) + ": " + slot._convertSampleTimeToUtc);
 			if (StringUtil.hasValue(slot._url     )) _logger.info("    " + StringUtil.left(key(PROPKEY_addMetaTags                      , slot._cfgName), spaces) + ": " + slot._addMetaDataAsTags);
 
@@ -989,7 +993,7 @@ extends PersistWriterBase
 	public static final String  PROPKEY_url                               = "PersistWriterToInfluxDb.{KEY}.url";
 //	public static final String  DEFAULT_url                               = null;
 //	public static final String  DEFAULT_url                               = "http://localhost:8086";
-	public static final String  DEFAULT_url                               = "http://192.168.0.110:8086";
+	public static final String  DEFAULT_url                               = "http://localhost:8086";
 
 	@PropDoc(restartRequired = true, desc = "InfluxDB writer: user name for HTTP Basic Authentication. Empty = no authentication.")
 	public static final String  PROPKEY_username                          = "PersistWriterToInfluxDb.{KEY}.username";
@@ -1008,7 +1012,7 @@ extends PersistWriterBase
 	public static final boolean DEFAULT_addMetaTags                       = false;
 
 
-	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
+	@PropDoc(level = Level.ADVANCED, desc = "Send an alarm (AlarmEventHttpDestinationDown) when nothing could be sent to this destination for `error.sendAlarm.thresholdInSec` seconds. `false` = no alarm.")
 	public static final String  PROPKEY_errorSendAlarm                    = "PersistWriterToInfluxDb.{KEY}.error.sendAlarm";
 	public static final boolean DEFAULT_errorSendAlarm                    = true;
 
@@ -1350,7 +1354,7 @@ extends PersistWriterBase
 				String srv = cont.getServerNameOrAlias(); 
 
 				// Threshold for what to delete
-				long timeMillis = System.currentTimeMillis() - (_errorSaveToDiskDiscardAfterXDays * 3600 * 24 * 1000); 
+				long timeMillis = System.currentTimeMillis() - (_errorSaveToDiskDiscardAfterXDays * 3600L * 24 * 1000); 
 				
 				// grab error files, and send them
 				for (File file : FileUtils.listFiles(new File(_errorSaveToDiskPath), new String[] {RECOVERY_FILE_SUFFIX}, false) )

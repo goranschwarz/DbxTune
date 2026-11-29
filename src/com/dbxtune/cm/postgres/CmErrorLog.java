@@ -1393,7 +1393,7 @@ extends CountersModelAppend
 		// CHECK CSV requirements
 		if ( UseLogType.CSV.equals(_useLogType) )
 		{
-			if (hasCsvLog && hasJsonLog && preferJsonOverCsv)
+			if (hasCsvLog && hasJsonLog && ! preferJsonOverCsv)
 			{
 				_logger.info("Both CSV and JSON logger was found. The decision to use CSV over JSON was made, you can override this by setting property: " + PROPKEY_sample_JsonOverCsv + "=true");
 			}
@@ -1666,7 +1666,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// InternalErrors
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InternalErrors"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InternalErrors") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_InternalErrors, DEFAULT_alarm_InternalErrors))
 			{
 				// PG: XX000 == internal_error
 				// PG: XX001 == data_corrupted
@@ -1700,7 +1700,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// SystemError (errors external to PostgreSQL itself)
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("SystemErrors"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("SystemErrors") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_SystemErrors, DEFAULT_alarm_SystemErrors))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1726,7 +1726,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// InsufficientResources
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InsufficientResources"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InsufficientResources") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_InsufficientResources, DEFAULT_alarm_InsufficientResources))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1753,7 +1753,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// DeadlockDetected
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("Deadlocks"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("Deadlocks") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_Deadlocks, DEFAULT_alarm_Deadlocks))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1781,7 +1781,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// AlterSystem
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("AlterSystem"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("AlterSystem") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_AlterSystem, DEFAULT_alarm_AlterSystem))
 			{
 				// Try to parse the "config_param" and it's "value"
 				//message -->> execute : ALTER SYSTEM SET shared_buffers TO '1317MB'
@@ -1884,7 +1884,7 @@ extends CountersModelAppend
 		list.add(new CmSettingsHelper("InternalErrors"        , PROPKEY_alarm_InternalErrors       , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_InternalErrors        , DEFAULT_alarm_InternalErrors        ), DEFAULT_alarm_InternalErrors        , "On Error Codes XX000='internal_error', XX001='data_corrupted', XX002='index_corrupted': send 'AlarmEventPgInternalError'." ));
 		list.add(new CmSettingsHelper("SystemErrors"          , PROPKEY_alarm_SystemErrors         , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_SystemErrors          , DEFAULT_alarm_SystemErrors          ), DEFAULT_alarm_SystemErrors          , "On Error Codes 58000='system_error', 58030='io_error', 58P01='undefined_file', 58P02='duplicate_file': send 'AlarmEventPgSystemError'." ));
 		list.add(new CmSettingsHelper("InsufficientResources" , PROPKEY_alarm_InsufficientResources, Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_InsufficientResources , DEFAULT_alarm_InsufficientResources ), DEFAULT_alarm_InsufficientResources , "On Error Codes 53000='insufficient_resources', 53100='disk_full', 53200='out_of_memory', 53300='too_many_connections', 53400='configuration_limit_exceeded': send 'AlarmEventPgInsufficientResources'." ));
-		list.add(new CmSettingsHelper("DeadlockDetected"      , PROPKEY_alarm_Deadlocks            , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_Deadlocks             , DEFAULT_alarm_Deadlocks             ), DEFAULT_alarm_Deadlocks             , "On Error Codes 40P01='deadlock_detected': send 'AlarmEventPgDeadlock'." ));
+		list.add(new CmSettingsHelper("Deadlocks"             , PROPKEY_alarm_Deadlocks            , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_Deadlocks             , DEFAULT_alarm_Deadlocks             ), DEFAULT_alarm_Deadlocks             , "On Error Codes 40P01='deadlock_detected': send 'AlarmEventPgDeadlock'." ));
 		list.add(new CmSettingsHelper("AlterSystem"           , PROPKEY_alarm_AlterSystem          , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_AlterSystem           , DEFAULT_alarm_AlterSystem           ), DEFAULT_alarm_AlterSystem           , "If we see 'ALTER SYSTEM SET ...' , send 'AlarmEventConfigChanges'." ));
 
 		return list;

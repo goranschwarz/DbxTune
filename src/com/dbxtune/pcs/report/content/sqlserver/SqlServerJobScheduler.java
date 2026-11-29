@@ -780,9 +780,15 @@ extends SqlServerAbstract
 		// get: Errors
 		//================================
 		String agent_skip_msgNumberList  = Configuration.getCombinedConfiguration().getProperty(PROPKEY_errors_skip_msg_numbers, DEFAULT_errors_skip_msg_numbers);
-		List<String> skipMsgList = StringUtil.parseCommaStrToList(agent_skip_msgNumberList, true);
-		
-		// TODO: Check if above variable 'skipMsgList' entries are numbers ???... otherwise we will get Syntax Error...
+		List<String> skipMsgList = new ArrayList<>();
+		for (String str : StringUtil.parseCommaStrToList(agent_skip_msgNumberList, true))
+		{
+			// Only numbers go into the SQL (anything else would be a syntax error, or SQL from a config file)
+			if (str.trim().matches("-?\\d+"))
+				skipMsgList.add(str.trim());
+			else
+				_logger.warn("Skipping '" + str + "' in property '" + PROPKEY_errors_skip_msg_numbers + "', it is not a number.");
+		}
 
 		String sqlSkipMessageIds = "";
 		if ( ! skipMsgList.isEmpty() )

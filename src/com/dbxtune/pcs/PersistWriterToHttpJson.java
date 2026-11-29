@@ -178,6 +178,10 @@ extends PersistWriterBase
 		if ( alarmHandler == null )
 			return;
 
+		// Alarms for this destination are turned off
+		if ( ! slot._errorSendAlarm )
+			return;
+
 		long lastSendSuccessInSec = (System.currentTimeMillis() - slot._lastSendSuccess) / 1000;
 
 		// Is it time to send Alarm
@@ -690,7 +694,7 @@ extends PersistWriterBase
 		//--------------------------------------------
 		// Read "extra" configurations "slots"
 		//--------------------------------------------
-		String keyStr = conf.getProperty(PROPKEY_configKeys, DEFAULT_configKeys);
+		String keyStr = conf.getProperty(key(PROPKEY_configKeys), DEFAULT_configKeys);
 		List<String> keyList = StringUtil.commaStrToList(keyStr);
 		
 		for (String cfgKey : keyList)
@@ -729,7 +733,7 @@ extends PersistWriterBase
 	public static final String  DEFAULT_url               = "http://localhost:" + DbxTuneCentral.getWebHttpPort() + "/api/pcs/receiver";
 
 
-	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
+	@PropDoc(level = Level.ADVANCED, desc = "Send an alarm (AlarmEventHttpDestinationDown) when nothing could be sent to this destination for `error.sendAlarm.thresholdInSec` seconds. `false` = no alarm.")
 	public static final String  PROPKEY_errorSendAlarm                    = "{CLASSNAME}.{KEY}.error.sendAlarm";
 	public static final boolean DEFAULT_errorSendAlarm                    = true;
 
@@ -790,7 +794,7 @@ extends PersistWriterBase
 	public static final String  PROPKEY_header1           = "{CLASSNAME}.{KEY}.header.1";
 //	public static final String  DEFAULT_header1           = null;
 //	public static final String  DEFAULT_header1           = "Content-Type: application/json";
-	public static final String  DEFAULT_header1           = "Content-Type: text/plain";
+	public static final String  DEFAULT_header1           = "";   // no header unless configured (the receivers, DbxCentral too, do not need a Content-Type)
 
 	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 2 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header2           = "{CLASSNAME}.{KEY}.header.2";
@@ -1097,7 +1101,7 @@ extends PersistWriterBase
 				String srv = cont.getServerNameOrAlias(); 
 
 				// Threshold for what to delete
-				long timeMillis = System.currentTimeMillis() - (_errorSaveToDiskDiscardAfterXDays * 3600 * 24 * 1000); 
+				long timeMillis = System.currentTimeMillis() - (_errorSaveToDiskDiscardAfterXDays * 3600L * 24 * 1000); 
 				
 				// grab error files, and send them
 				for (File file : FileUtils.listFiles(new File(_errorSaveToDiskPath), new String[] {get_RECOVERY_FILE_SUFFIX()}, false) )

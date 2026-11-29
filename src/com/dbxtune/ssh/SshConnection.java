@@ -150,8 +150,9 @@ public class SshConnection
 	public static final boolean DEFAULT_ENABLE_OLD_SSH_RSA_ALGORITHM = true;
 
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Timeout when connecting to the SSH server. 0 = no timeout set.")
-	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC = "SshConnection.connection.timout.seconds";
-	public static final int     DEFAULT_CONNECT_TIMEOUT_SEC = 10;
+	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC     = "SshConnection.connection.timeout.seconds";
+	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC_OLD = "SshConnection.connection.timout.seconds"; // the old (misspelled) name, still read so existing configurations keep working
+	public static final int     DEFAULT_CONNECT_TIMEOUT_SEC     = 10;
 
 	/** How long to wait for the SSH Server to confirm a new channel (each command opens one). On a dead session channel.connect() could otherwise wait forever. 0 = wait forever */
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long to wait for the SSH server to confirm a new channel (each command opens one). 0 = wait forever.")
@@ -408,7 +409,10 @@ public class SshConnection
 
 		try
 		{
-			int connTimeoutInSec = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_CONNECT_TIMEOUT_SEC, DEFAULT_CONNECT_TIMEOUT_SEC);
+			// The old (misspelled) key is only read when the new one is not set (the new key always has a default in the property dictionary)
+			Configuration conf = Configuration.getCombinedConfiguration();
+			String timeoutKey = ( ! conf.hasProperty(PROPKEY_CONNECT_TIMEOUT_SEC) && conf.hasProperty(PROPKEY_CONNECT_TIMEOUT_SEC_OLD) ) ? PROPKEY_CONNECT_TIMEOUT_SEC_OLD : PROPKEY_CONNECT_TIMEOUT_SEC;
+			int connTimeoutInSec = conf.getIntProperty(timeoutKey, DEFAULT_CONNECT_TIMEOUT_SEC);
 			int connTimeoutInMs = connTimeoutInSec * 1000;
 			try 
 			{
@@ -2249,27 +2253,27 @@ public class SshConnection
 	public static final String  PROPKEY_LOG_TO_STDOUT = "SshConnection.log.jsch.to.stdout";
 	public static final boolean DEFAULT_LOG_TO_STDOUT = false;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) DEBUG messages.")
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) messages of any other (unknown) level.")
 	public static final String  PROPKEY_LOG_TRACE     = "SshConnection.log.jsch.trace";
 	public static final boolean DEFAULT_LOG_TRACE     = false;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) INFO messages.")
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) DEBUG messages.")
 	public static final String  PROPKEY_LOG_DEBUG     = "SshConnection.log.jsch.debug";
 	public static final boolean DEFAULT_LOG_DEBUG     = false;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) WARN messages.")
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) INFO messages.")
 	public static final String  PROPKEY_LOG_INFO      = "SshConnection.log.jsch.info";
 	public static final boolean DEFAULT_LOG_INFO      = false;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) ERROR messages.")
+	@PropDoc(level = Level.INTERNAL, desc = "Log the SSH library's (JSch) WARN messages.")
 	public static final String  PROPKEY_LOG_WARNING   = "SshConnection.log.jsch.warning";
 	public static final boolean DEFAULT_LOG_WARNING   = true;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) FATAL messages.")
+	@PropDoc(level = Level.INTERNAL, desc = "Log the SSH library's (JSch) ERROR messages.")
 	public static final String  PROPKEY_LOG_ERROR     = "SshConnection.log.jsch.error";
 	public static final boolean DEFAULT_LOG_ERROR     = true;
 
-	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) messages of any other (unknown) level.")
+	@PropDoc(level = Level.INTERNAL, desc = "Log the SSH library's (JSch) FATAL messages.")
 	public static final String  PROPKEY_LOG_FATAL     = "SshConnection.log.jsch.fatal";
 	public static final boolean DEFAULT_LOG_FATAL     = true;
 
@@ -2293,12 +2297,12 @@ public class SshConnection
 
 			switch (level)
 			{
-				case com.jcraft.jsch.Logger.DEBUG:  return conf.getBooleanProperty(PROPKEY_LOG_TRACE  , DEFAULT_LOG_TRACE  );
-				case com.jcraft.jsch.Logger.INFO:   return conf.getBooleanProperty(PROPKEY_LOG_DEBUG  , DEFAULT_LOG_DEBUG  );
-				case com.jcraft.jsch.Logger.WARN:   return conf.getBooleanProperty(PROPKEY_LOG_INFO   , DEFAULT_LOG_INFO   );
-				case com.jcraft.jsch.Logger.ERROR:  return conf.getBooleanProperty(PROPKEY_LOG_WARNING, DEFAULT_LOG_WARNING);
-				case com.jcraft.jsch.Logger.FATAL:  return conf.getBooleanProperty(PROPKEY_LOG_ERROR  , DEFAULT_LOG_ERROR  );
-				default:                            return conf.getBooleanProperty(PROPKEY_LOG_FATAL  , DEFAULT_LOG_FATAL  );
+				case com.jcraft.jsch.Logger.DEBUG:  return conf.getBooleanProperty(PROPKEY_LOG_DEBUG  , DEFAULT_LOG_DEBUG  );
+				case com.jcraft.jsch.Logger.INFO:   return conf.getBooleanProperty(PROPKEY_LOG_INFO   , DEFAULT_LOG_INFO   );
+				case com.jcraft.jsch.Logger.WARN:   return conf.getBooleanProperty(PROPKEY_LOG_WARNING, DEFAULT_LOG_WARNING);
+				case com.jcraft.jsch.Logger.ERROR:  return conf.getBooleanProperty(PROPKEY_LOG_ERROR  , DEFAULT_LOG_ERROR  );
+				case com.jcraft.jsch.Logger.FATAL:  return conf.getBooleanProperty(PROPKEY_LOG_FATAL  , DEFAULT_LOG_FATAL  );
+				default:                            return conf.getBooleanProperty(PROPKEY_LOG_TRACE  , DEFAULT_LOG_TRACE  );
 			}
 		}
 

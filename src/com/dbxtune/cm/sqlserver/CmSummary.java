@@ -169,7 +169,6 @@ extends CmSummaryAbstract
 	//------------------------------------------------------------
 	// Implementation
 	//------------------------------------------------------------
-	boolean getRootBlockerSpids = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_rootBlockerSpids, DEFAULT_sample_rootBlockerSpids);
 
 	// Below is used when setting "CLIENT PROPERTY" get/setClientProperty(PROPKEY_deadlockCountOverRecordingPeriod, deadlockCount)
 	@PropDoc(level = Level.INTERNAL, desc = "Not a configuration property: the name of an in-memory client property that holds the deadlock count since the last recording database rollover.")

@@ -53,7 +53,7 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "SqlServerTune: start the job that reads the top SQL statements from the Query Store and sends their tables to the DDL Storage (when, see `SqlServerQueryStoreDdlExtractor.cron`).")
 	public static final String  PROPKEY_start = "SqlServerQueryStoreDdlExtractor.start";
 	public static final boolean DEFAULT_start = true;
 

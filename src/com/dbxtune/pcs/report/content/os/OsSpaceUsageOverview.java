@@ -420,9 +420,17 @@ public class OsSpaceUsageOverview extends OsAbstract
 //				if ( severityCriticals.size() > 0 )
 				{
 					_logger.info("DUMMY-DEBUG: Resources Severity Count: Criticals=" + severityCriticals.size() + ", Warnings=" + severityWarnings.size() + ", OK=" + severityOk.size() + ".");
+					List<String> skipNames = StringUtil.parseCommaStrToList(Configuration.getCombinedConfiguration().getProperty(PROPKEY_DaysToDiskFull_SkipNames, DEFAULT_DaysToDiskFull_SkipNames), true);
 					for (PredictionResult pr : severityCriticals)
 					{
 						_logger.info("DUMMY-DEBUG: pr.getFmtResourceAndSecondaryNamePlainStr()=" + pr.getFmtResourceAndSecondaryNamePlainStr());
+
+						// Mount points in 'OsSpaceUsageOverview.alarm.DaysToDiskFull.skip.names' never raise an alarm (as in the DbxCentral path)
+						if (StringUtil.matchesAny(pr._resourceName, skipNames))
+						{
+							_logger.info("Skipping 'Days To Disk Full' alarm for '" + pr._resourceName + "', it matches '" + PROPKEY_DaysToDiskFull_SkipNames + "' " + skipNames + ".");
+							continue;
+						}
 
 						if (AlarmHandler.hasInstance())
 						{

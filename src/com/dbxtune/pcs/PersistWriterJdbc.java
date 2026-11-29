@@ -1957,7 +1957,7 @@ public class PersistWriterJdbc
 				cp.setAppName(appName);
 
 				_logger.info("Open a dedicated connection to store 'DDL Information' at '" + cp.getUrl() + "' with application name '" + appName + "'.");
-				_ddlStorageConn = DbxConnection.connect(null, connProp);
+				_ddlStorageConn = DbxConnection.connect(null, cp);
 			}
 
 			// SQL Capture connection
@@ -1968,7 +1968,7 @@ public class PersistWriterJdbc
 				cp.setAppName(appName);
 
 				_logger.info("Open a dedicated connection to store 'SQL Capture Information' at '" + cp.getUrl() + "' with application name '" + appName + "'.");
-				_sqlCaptureStorageConn = DbxConnection.connect(null, connProp);
+				_sqlCaptureStorageConn = DbxConnection.connect(null, cp);
 			}
 
 			// Write info about what JDBC driver we connects via.

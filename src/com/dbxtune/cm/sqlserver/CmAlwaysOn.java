@@ -625,7 +625,7 @@ extends CountersModel
 		list.add(new CmSettingsHelper("Update Primary DB Interval",            PROPKEY_update_primaryIntervalInSec , Long   .class, conf.getLongProperty   (PROPKEY_update_primaryIntervalInSec  , DEFAULT_update_primaryIntervalInSec  ), DEFAULT_update_primaryIntervalInSec , "Update Active DB, Every X second." ));
 
 		list.add(new CmSettingsHelper("Sample Live Remote Data",               PROPKEY_sample_liveRemoteData       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteData        , DEFAULT_sample_liveRemoteData        ), DEFAULT_sample_liveRemoteData       , "Fetch Live Data from SECONDARY Server, so we can check for 'SPLIT-BRAIN' (role PRIMARY in more than one instance) or similar issues." ));
-		list.add(new CmSettingsHelper("Sample Live Remote Data Perf Counters", PROPKEY_sample_liveRemoteData       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteDataPerfCnt , DEFAULT_sample_liveRemoteDataPerfCnt ), DEFAULT_sample_liveRemoteDataPerfCnt, "Fetch Live Data (PerfCounters) from SECONDARY Server, so we evaluate Remote Performance Counters on the local server side. NOTE: This also needs 'Sample Live Remote Data'." ));
+		list.add(new CmSettingsHelper("Sample Live Remote Data Perf Counters", PROPKEY_sample_liveRemoteDataPerfCnt, Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteDataPerfCnt , DEFAULT_sample_liveRemoteDataPerfCnt ), DEFAULT_sample_liveRemoteDataPerfCnt, "Fetch Live Data (PerfCounters) from SECONDARY Server, so we evaluate Remote Performance Counters on the local server side. NOTE: This also needs 'Sample Live Remote Data'." ));
 
 		return list;
 	}

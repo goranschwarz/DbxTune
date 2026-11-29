@@ -502,9 +502,9 @@ implements IAlarmWriter
 	public static final String  PROPKEY_filter_skip_state      = "<AlarmWriterName>.filter.skip.state";
 	public static final String  DEFAULT_filter_skip_state      = "";
 
-	@PropDoc(level = Level.ADVANCED, desc = "Alarm writer filter: always send alarms that affect up time (`Severity=ERROR` and `ServiceState=AFFECTED`).")
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm writer filter: send alarms that affect up time (`Severity=ERROR` and `ServiceState=AFFECTED`) even when one of the other filters would drop them.")
 	public static final String  PROPKEY_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = "<AlarmWriterName>.filter.alwaysSendAlarmOnErrorsThatAffectsUpTime";
-	public static final boolean DEFAULT_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = true;
+	public static final boolean DEFAULT_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = false;
 
 	@Override
 	public void printFilterConfig()
@@ -669,13 +669,11 @@ implements IAlarmWriter
 			}
 		}
 
-		// if we have passed all the filters... 
-		// if the alarm is an ERROR and service state is AFFECTED
-		// Then always send an Alarm
-		if ( doAlarm && AlarmEvent.Severity.ERROR.equals(ae.getSeverity()) && AlarmEvent.ServiceState.AFFECTED.equals(ae.getState()) )
+		// An ERROR that affects up time (Severity=ERROR, ServiceState=AFFECTED) is sent even if a filter above dropped it
+		if ( ! doAlarm && alwaysSendAlarmOnErrorsThatAffectsUpTime
+		     && AlarmEvent.Severity.ERROR.equals(ae.getSeverity()) && AlarmEvent.ServiceState.AFFECTED.equals(ae.getState()) )
 		{
-			if (alwaysSendAlarmOnErrorsThatAffectsUpTime)
-				doAlarm = true;
+			doAlarm = true;
 		}
 		
 		return doAlarm;
