@@ -105,6 +105,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code POST save}           - add/update a row (+ copy a wrapper from a template, + save the password), optionally start it</li>
  *   <li>{@code POST testConnection} - connect to the DBMS with the given user/password (or the saved password)</li>
  *   <li>{@code POST dryRun}         - run the start command with DBXTUNE_DRYRUN=1: the java command line it would run (+ the running one)</li>
+ *   <li>{@code POST dryRunEdited}   - the same for the row in the Edit/Add dialog (not saved; body as buildRow)</li>
  *   <li>{@code POST start|stop|restart} - the collector of a server (Windows: through the DbxStarter service when it runs)</li>
  *   <li>{@code GET  status}         - running or not + the end of the {@code .console} file</li>
  * </ul>
@@ -329,6 +330,7 @@ extends HttpServlet
 				case "save":           out = opSave(body, actor);                break;
 				case "testConnection": out = opTestConnection(body);             break;
 				case "dryRun":         out = opDryRun    (body.path("name").asText(), actor); break;
+				case "dryRunEdited":   out = opDryRunEdited(body, actor);        break;
 				case "start":          out = opStart     (body.path("name").asText(), actor); break;
 				case "stop":           out = opStop      (body.path("name").asText(), actor); break;
 				case "restart":        out = opRestart   (body.path("name").asText(), actor); break;
@@ -1166,6 +1168,21 @@ extends HttpServlet
 		return out;
 	}
 
+	/** The start script made from a template: a copy with cfgFile and dbmsUser set (executable on Unix) */
+	void writeTemplateCopy(ServerSpec s, File tpl, File newScript)
+	throws IOException
+	{
+		String text = new String(Files.readAllBytes(tpl.toPath()), StandardCharsets.ISO_8859_1);
+		text = setWrapperVariable(text, "cfgFile",  s.confFile, true);
+		text = setWrapperVariable(text, "dbmsUser", s.dbmsUser, false);
+		Files.write(newScript.toPath(), text.getBytes(StandardCharsets.ISO_8859_1));
+		if ( ! _isWindows )
+		{
+			try { Files.setPosixFilePermissions(newScript.toPath(), PosixFilePermissions.fromString("rwxr-xr-x")); }
+			catch (UnsupportedOperationException ignore) {}
+		}
+	}
+
 	Map<String, Object> opSave(JsonNode body, String actor)
 	throws Exception
 	{
@@ -1213,15 +1230,7 @@ extends HttpServlet
 		{
 			File tpl = new File(_scriptTemplateDir, getType(s.dbmsType).templateBase() + getScriptExt());
 			getBinDir().mkdirs();
-			String text = new String(Files.readAllBytes(tpl.toPath()), StandardCharsets.ISO_8859_1);
-			text = setWrapperVariable(text, "cfgFile",  s.confFile, true);
-			text = setWrapperVariable(text, "dbmsUser", s.dbmsUser, false);
-			Files.write(newScript.toPath(), text.getBytes(StandardCharsets.ISO_8859_1));
-			if ( ! _isWindows )
-			{
-				try { Files.setPosixFilePermissions(newScript.toPath(), PosixFilePermissions.fromString("rwxr-xr-x")); }
-				catch (UnsupportedOperationException ignore) {}
-			}
+			writeTemplateCopy(s, tpl, newScript);
 			done.add("Created the start script bin/" + newScript.getName() + " from the template " + tpl.getName() + ".");
 			_logger.info("ServerAdminServlet: created start script '" + newScript + "' from template '" + tpl + "' by " + actor + ".");
 		}
@@ -1485,10 +1494,64 @@ extends HttpServlet
 	throws Exception
 	{
 		Line l = findServerOrFail(name);
-		String cmd = getStartCommand(l);
-		if (StringUtil.isNullOrBlank(cmd))
+		if (StringUtil.isNullOrBlank(l.command))
 			throw new UserException("Server '" + l.name + "' has no start command.");
+		return dryRun(l.name, l.command, getStartCommand(l), l, actor);
+	}
 
+	/**
+	 * The dry run of the row as it is in the Edit/Add dialog (not saved): the same spec as buildRow/save.
+	 * A "new start script from a template" does not exist yet: a temporary copy (as the save would make it) is run, and deleted.
+	 */
+	Map<String, Object> opDryRunEdited(JsonNode body, String actor)
+	throws Exception
+	{
+		ServerSpec s = specFromJson(body);
+		checkSpec(s);
+		String cmd = buildCommand(s);
+		String runCmd = expandVars(cmd.replace("<SRVNAME>", s.name));
+
+		File tmpScript = null;
+		if ("template".equals(s.scriptChoice))
+		{
+			DbmsType t = getType(s.dbmsType);
+			File tpl = (t != null && _scriptTemplateDir != null) ? new File(_scriptTemplateDir, t.templateBase() + getScriptExt()) : null;
+			if (tpl == null || ! tpl.isFile())
+				throw new UserException("The template for the new start script was not found in '" + _scriptTemplateDir + "'.");
+			// In bin/ (as the real copy), so the script finds what it reads relative to itself
+			tmpScript = new File(getBinDir(), "dbxc_dryrun_" + System.currentTimeMillis() + "_" + s.newScriptName);
+			writeTemplateCopy(s, tpl, tmpScript);
+			runCmd = runCmd.replace("/" + s.newScriptName + " ", "/" + tmpScript.getName() + " ");
+		}
+		try
+		{
+			// The running collector is the one of the saved row
+			Line saved = s.originalName != null ? readServerList().findServer(s.originalName) : null;
+			Map<String, Object> out = dryRun(s.name, cmd, runCmd, saved, actor);
+			if (tmpScript != null)
+			{
+				for (String key : new String[] { "javaCmd", "output" })
+					if (out.get(key) instanceof String)
+						out.put(key, ((String) out.get(key)).replace(tmpScript.getName(), s.newScriptName));
+				out.put("commandExpanded", StringUtil.maskCommandLinePasswords(runCmd.replace(tmpScript.getName(), s.newScriptName)));
+			}
+			return out;
+		}
+		finally
+		{
+			if (tmpScript != null)
+				tmpScript.delete();
+		}
+	}
+
+	/**
+	 * @param rawCmd   the start command as in SERVER_LIST (shown)
+	 * @param cmd      the command that is run (variables expanded)
+	 * @param running  the saved row, to show the command line of its running collector (null: none)
+	 */
+	private Map<String, Object> dryRun(String srvName, String rawCmd, String cmd, Line running, String actor)
+	throws Exception
+	{
 		File outFile = File.createTempFile("dbxc_dryrun_", ".txt");
 		try
 		{
@@ -1499,7 +1562,7 @@ extends HttpServlet
 
 			long startTime = System.currentTimeMillis();
 			Process p = pb.start();
-			_logger.info("ServerAdminServlet: DRY RUN '" + l.name + "' (pid " + p.pid() + ") by " + actor + ". Command: " + StringUtil.maskCommandLinePasswords(cmd));
+			_logger.info("ServerAdminServlet: DRY RUN '" + srvName + "' (pid " + p.pid() + ") by " + actor + ". Command: " + StringUtil.maskCommandLinePasswords(cmd));
 
 			int timeoutSec = 30;
 			boolean ended = p.waitFor(timeoutSec, TimeUnit.SECONDS);
@@ -1524,8 +1587,8 @@ extends HttpServlet
 
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("status",    "success");
-			out.put("name",      l.name);
-			out.put("command",   StringUtil.maskCommandLinePasswords(l.command));
+			out.put("name",      srvName);
+			out.put("command",   StringUtil.maskCommandLinePasswords(rawCmd));
 			out.put("commandExpanded", StringUtil.maskCommandLinePasswords(cmd));
 			out.put("javaCmd",   StringUtil.maskCommandLinePasswords(javaCmd));
 			out.put("output",    StringUtil.maskCommandLinePasswords(String.join("\n", other)));
@@ -1537,9 +1600,8 @@ extends HttpServlet
 			else if (javaCmd == null)
 				out.put("message", "The start command did not reach the DbxTune launcher (bin/dbxtune" + getScriptExt() + "), or the launcher is older than this DbxCentral. See the output.");
 
-			long pid = getRunningPid(collectorName(l));
-			if (pid > 0)
-				out.put("runningCmd", getRunningCmd(collectorName(l)));
+			if (running != null && getRunningPid(collectorName(running)) > 0)
+				out.put("runningCmd", getRunningCmd(collectorName(running)));
 			return out;
 		}
 		finally

@@ -473,6 +473,7 @@ var dbxServerAdmin = (function()
 				+ '<div class="fw-semibold">The row in SERVER_LIST</div>'
 				+ '<pre class="mb-1 p-2 border rounded bg-body-tertiary dbx-sd-row" style="white-space:pre-wrap; word-break:break-all;"></pre>'
 				+ '<div class="text-muted mb-1">Runs: <code class="dbx-sd-expanded" style="word-break:break-all;"></code></div>'
+				+ '<div class="mb-1"><button type="button" class="btn btn-sm btn-outline-secondary dbx-sd-dryrun" title="Run this start command (not saved yet) in dry-run mode: nothing is started"><i class="fa fa-terminal"></i> Show the java command line it runs</button></div>'
 				+ '<div class="dbx-sd-problems"></div>'
 				+ '</div>'
 				+ '<div class="modal-footer py-2">'
@@ -552,6 +553,19 @@ var dbxServerAdmin = (function()
 				dlg.modal.hide();
 			});
 			$m.on('click', '.dbx-sd-test', testConnection);
+			$m.on('click', '.dbx-sd-dryrun', function()
+			{
+				// The row as it is now (not saved). Hide this dialog (keeps what you typed), show the result, then come back
+				var sp = spec();
+				delete sp.dbmsPassword;
+				dlg.suspended = true;
+				$m.one('hidden.bs.modal', function()
+				{
+					showCommandDialog({ name: sp.name || '?', running: mode === 'edit' && server.running }, 'dryRunEdited', sp,
+						function() { dlg.suspended = false; dlg.modal.show(); });
+				});
+				dlg.modal.hide();
+			});
 			$m.on('click', '.dbx-sd-save', save);
 			$m.on('hidden.bs.modal', function() { if (dlg && dlg.suspended) return; $m.remove(); dlg = null; });
 
@@ -853,24 +867,26 @@ var dbxServerAdmin = (function()
 		// Show the start command: SERVER_LIST field 4, expanded, and the java command line the scripts would run now
 		// (op=dryRun: the launcher prints it instead of starting java), + the one a running collector was started with
 		// -----------------------------------------------------------------
-		function showCommandDialog(s)
+		// op/params: 'dryRun' (the saved row, default) or 'dryRunEdited' (the row in the Edit/Add dialog); onClose() when it is gone
+		function showCommandDialog(s, op, params, onClose)
 		{
+			var edited = op === 'dryRunEdited';
 			function pre(txt, cls) { return '<pre class="mb-2 p-2 border rounded bg-body-tertiary small ' + (cls || '') + '" style="white-space:pre-wrap; word-break:break-all;">' + esc(txt) + '</pre>'; }
 			function copyBtn(id) { return ' <button type="button" class="btn btn-sm btn-link p-0 dbx-sc-copy" data-copy="' + id + '" title="Copy"><i class="fa fa-clipboard"></i></button>'; }
 
 			var $m = $('<div class="modal fade" tabindex="-1" aria-hidden="true">'
 				+ '<div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">'
-				+ '<div class="modal-header py-2"><h5 class="modal-title">Start command of <code>' + esc(s.name) + '</code></h5>'
+				+ '<div class="modal-header py-2"><h5 class="modal-title">Start command of <code>' + esc(s.name) + '</code>' + (edited ? ' <span class="badge text-bg-warning">not saved yet</span>' : '') + '</h5>'
 				+   '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
 				+ '<div class="modal-body small">'
-				+   '<div class="fw-semibold">In SERVER_LIST <span class="text-muted fw-normal">(field 4)</span></div>' + pre('', 'dbx-sc-cmd')
+				+   '<div class="fw-semibold">' + (edited ? 'The row as edited' : 'In SERVER_LIST') + ' <span class="text-muted fw-normal">(field 4)</span></div>' + pre('', 'dbx-sc-cmd')
 				+   '<div class="fw-semibold">Runs</div>' + pre('', 'dbx-sc-expanded')
 				+   '<div class="dbx-sc-result"><i class="fa fa-spinner fa-spin"></i> Running the start command in dry-run mode (<code>DBXTUNE_DRYRUN=1</code>: nothing is started)...</div>'
 				+ '</div>'
 				+ '<div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 				+ '</div></div></div>');
 			$('body').append($m);
-			$m.on('hidden.bs.modal', function() { $m.remove(); });
+			$m.on('hidden.bs.modal', function() { $m.remove(); if (onClose) onClose(); });
 			$m.on('click', '.dbx-sc-copy', function()
 			{
 				var txt = $m.find('.' + $(this).attr('data-copy')).text();
@@ -878,7 +894,7 @@ var dbxServerAdmin = (function()
 			});
 			new bootstrap.Modal($m[0]).show();
 
-			post('dryRun', { name: s.name })
+			post(op || 'dryRun', params || { name: s.name })
 				.done(function(res)
 				{
 					// The server's copies: passwords masked
@@ -904,7 +920,9 @@ var dbxServerAdmin = (function()
 							if (onlyNew.length === 0 && onlyRun.length === 0)
 								h += '<div class="alert alert-success py-1 px-2 mb-2"><i class="fa fa-check"></i> The running collector uses the same command line.</div>';
 							else
-								h += '<div class="alert alert-warning py-1 px-2 mb-2"><i class="fa fa-exclamation-triangle"></i> The start scripts (or the files they read) changed after the collector was started: restart it to use the new command line.'
+								h += '<div class="alert alert-warning py-1 px-2 mb-2"><i class="fa fa-exclamation-triangle"></i> '
+									+ (edited ? 'The running collector uses another command line: save, and restart it, to use this one.'
+									          : 'The start scripts (or the files they read) changed after the collector was started: restart it to use the new command line.')
 									+ (onlyNew.length ? '<div class="mt-1">Only in the new: ' + onlyNew.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
 									+ (onlyRun.length ? '<div class="mt-1">Only in the running: ' + onlyRun.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
 									+ '</div>';
@@ -918,7 +936,7 @@ var dbxServerAdmin = (function()
 						+ (state.scripts && state.scripts.isWindows ? 'With the DbxStarter service, Start runs as the service account, which may have another environment.' : '') + '</div>';
 					$m.find('.dbx-sc-result').html(h);
 				})
-				.fail(function(xhr) { $m.find('.dbx-sc-result').html('<div class="alert alert-danger py-1 px-2 mb-0">' + esc(errMsg(xhr)) + '</div>'); });
+				.fail(function(xhr) { $m.find('.dbx-sc-result').html('<div class="alert alert-danger py-1 px-2 mb-0" style="white-space:pre-wrap;">' + esc(errMsg(xhr)) + '</div>'); });
 		}
 
 		/** Edit SERVER_LIST or a start script in a modal (dbxConfUpdateAdmin.editFile); onClose(savedCount) when it is gone */
