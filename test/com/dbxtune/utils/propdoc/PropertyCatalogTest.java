@@ -63,8 +63,10 @@ public class PropertyCatalogTest
 		testLookup();
 		testToolNames();
 		testSinceTokens();
+		testDefaults();
 		testProcessor(scratch);
 		testClassPathCatalog();
+		testConfigurationDefaults();
 
 		System.out.println("OK: PropertyCatalogTest, " + _passed + " checks passed.");
 		System.exit(0);
@@ -106,6 +108,74 @@ public class PropertyCatalogTest
 		pc.addJsonLine("{\"key\":\"all.tools\",\"desc\":\"for all v2\"}");
 		assertEquals("for all v2", pc.lookup("all.tools", null).desc, "replaced");
 		assertEquals(9, pc.size(), "size after replace");
+	}
+
+	/** PropertyCatalog.getDefault(): per tool, only exact keys, only "config defaults" (DEFAULT_ constant or CM option) */
+	private static void testDefaults()
+	{
+		PropertyCatalog pc = new PropertyCatalog();
+		pc.addJsonLine("{\"key\":\"CmSummary.x\",\"tools\":[\"ase\",\"sqlserver\"],\"default\":\"60\",\"src\":\"CM:CmSummary\"}");
+		pc.addJsonLine("{\"key\":\"CmSummary.x\",\"tools\":[\"postgres\"],\"default\":\"3600\",\"src\":\"CM:CmSummary\"}");
+		pc.addJsonLine("{\"key\":\"a.const\",\"default\":\"42\",\"src\":\"com.dbxtune.A\"}");
+		pc.addJsonLine("{\"key\":\"<CM_NAME>.postponeTime\",\"default\":\"0\",\"src\":\"com.dbxtune.cm.CountersModel\"}");
+		pc.addJsonLine("{\"key\":\"Writer.url\",\"default\":\"http://localhost:80/x\",\"src\":\"PersistWriter:PersistWriterToHttpJson\"}");
+		pc.addJsonLine("{\"key\":\"ENV_X\",\"kind\":\"ENV\",\"default\":\"1\",\"src\":\"com.dbxtune.utils.DbxEnvironment\"}");
+
+		assertEquals("60",   pc.getDefault("CmSummary.x", "ase"),      "default: ase");
+		assertEquals("3600", pc.getDefault("CmSummary.x", "postgres"), "default: postgres has its own");
+		assertEquals(null,   pc.getDefault("CmSummary.x", "oracle"),   "default: not for oracle");
+		assertEquals(null,   pc.getDefault("CmSummary.x", null),       "default: no tool + tools disagree = none");
+		assertEquals("42",   pc.getDefault("a.const", null),           "default: DEFAULT_ constant, all tools");
+		assertEquals("42",   pc.getDefault("a.const", "oracle"),       "default: all-tools entry for a tool");
+		assertEquals(null,   pc.getDefault("CmWho.postponeTime", "ase"), "default: never from a pattern");
+		assertEquals(null,   pc.getDefault("Writer.url", null),        "default: a harvested writer default is only shown");
+		assertTrue(pc.lookup("Writer.url", null).defaultValue != null, "default: ... but it is shown");
+		assertEquals(null,   pc.getDefault("ENV_X", null),             "default: not for an environment variable");
+		assertEquals(null,   pc.getDefault("no.such.key", null),       "default: unknown key");
+
+		assertEquals(null,   PropertyCatalog.toolFromAppName("DbxTune"), "app: DbxTune (no tool yet) = none");
+	}
+
+	/** Configuration: file value -> registered default -> dictionary default -> the caller's default (needs build/ on the class path) */
+	private static void testConfigurationDefaults()
+	{
+		String retentionKey = "dbxtune.h2.RETENTION_TIME"; // CentralPersistWriterJdbc, DEFAULT 45000, central only
+		String oldTranKey   = "CmSummary.alarm.system.if.oldestOpenTranInSec.gt"; // ase 60, postgres 3600 (CM option)
+		String saveAppName  = com.dbxtune.Version.getAppName();
+		try
+		{
+			com.dbxtune.Version.setAppName("DbxTuneCentral");
+			com.dbxtune.utils.Configuration conf = new com.dbxtune.utils.Configuration();
+			assertEquals(45000, conf.getIntProperty(retentionKey, 999), "conf: dictionary default wins over the caller's");
+			assertEquals("45000", conf.getProperty(retentionKey),        "conf: dictionary default, no caller default");
+			assertTrue( ! conf.hasProperty(retentionKey),                  "conf: hasProperty ignores the dictionary default");
+			assertEquals("xyz", conf.getProperty("no.such.key.in.dict", "xyz"), "conf: unknown key -> the caller's default");
+			assertEquals(null, conf.getProperty("no.such.key.in.dict"),  "conf: unknown key, no caller default -> null");
+			assertEquals(null, conf.getProperty("PersistWriterToHttpJson.url", null), "conf: harvested writer default is not used");
+
+			conf.setProperty(retentionKey, "1234");
+			assertEquals(1234, conf.getIntProperty(retentionKey, 999),   "conf: the file value wins");
+			assertTrue(conf.hasProperty(retentionKey),                     "conf: hasProperty with a file value");
+			conf.remove(retentionKey);
+
+			com.dbxtune.utils.Configuration.registerDefaultValue(retentionKey, 777);
+			assertEquals(777, conf.getIntProperty(retentionKey, 999),    "conf: a registered default wins over the dictionary");
+			com.dbxtune.utils.Configuration.removeAllRegisterDefaultValues();
+
+			conf.setProperty(retentionKey, com.dbxtune.utils.Configuration.USE_DEFAULT_PREFIX + "555");
+			assertEquals("45000", conf.getProperty(retentionKey),        "conf: USE_DEFAULT: -> the dictionary default");
+			conf.remove(retentionKey);
+
+			com.dbxtune.Version.setAppName("PostgresTune");
+			assertEquals(3600, conf.getIntProperty(oldTranKey, 1),       "conf: per tool (postgres)");
+			assertEquals(null, conf.getProperty(retentionKey),           "conf: a central key is not for postgres");
+			com.dbxtune.Version.setAppName("AseTune");
+			assertEquals(60,   conf.getIntProperty(oldTranKey, 1),       "conf: per tool (ase), cache follows the app name");
+		}
+		finally
+		{
+			com.dbxtune.Version.setAppName(saveAppName);
+		}
 	}
 
 	private static void testToolNames()
@@ -182,7 +252,8 @@ public class PropertyCatalogTest
 		assertTrue(pc.lookup("CmWho.postponeTime", "sqlserver") != null, "prefix <CM_NAME>.");
 		assertTrue(pc.lookupAnyLevel("x.secret", null) != null, "INTERNAL listed");
 		String text = new String(Files.readAllBytes(jsonl.toPath()), StandardCharsets.UTF_8);
-		assertTrue( ! text.contains("secret text") && ! text.contains("\"abc\""), "INTERNAL: no desc/default in the file");
+		assertTrue( ! text.contains("secret text"), "INTERNAL: no desc in the file");
+		assertEquals("abc", pc.getDefault("x.secret", "sqlserver"), "INTERNAL: the default is kept (Configuration uses it)");
 		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
 		assertEquals("provider max tokens", pc.lookup("llm.claude.maxTokens", null).desc,       "repeated @PropDoc: 1st");
 		assertEquals("model max tokens",    pc.lookup("llm.vertex.opus-high.maxTokens", null).desc, "repeated @PropDoc: 2nd (more specific pattern)");

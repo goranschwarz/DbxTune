@@ -940,7 +940,8 @@ public class WizardOffline
 			writeln(bw, "##---- BEGIN: DSR - Daily Summary Report");
 			writeln(bw, "##---------------------------------------------------------");
 			List<String> dsrKeys    = cc.getKeys("DailySummaryReport");
-			List<String> dsrWriters = StringUtil.parseCommaStrToList(cc.getProperty("DailySummaryReport.sender.classname", ""), true);
+			// Only the senders chosen in the wizard (not the property dictionary's default sender)
+			List<String> dsrWriters = StringUtil.parseCommaStrToList(cc.containsKey("DailySummaryReport.sender.classname") ? cc.getProperty("DailySummaryReport.sender.classname") : "", true);
 
 			// Write all keys 'DailySummaryReport.*'
 			for (String key : dsrKeys)

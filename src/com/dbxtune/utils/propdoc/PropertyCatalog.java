@@ -28,6 +28,7 @@ import java.lang.invoke.MethodHandles;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -67,6 +68,9 @@ public class PropertyCatalog
 	public static final String RES_CM      = "com/dbxtune/utils/propdoc/propdoc_cm.jsonl";
 	public static final String RES_SINCE   = "com/dbxtune/utils/propdoc/propdoc_since.properties";
 
+	/** The collector tools (DbxCentral is "central") */
+	private static final String[] TOOLS = { "ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax" };
+
 	/** One described key (or key pattern), for one or more tools */
 	public static class Entry
 	{
@@ -89,6 +93,11 @@ public class PropertyCatalog
 		public boolean isPattern()  { return _pattern != null; }
 		public boolean isVisible()  { return "PUBLIC".equals(level) || "ADVANCED".equals(level); }
 		public boolean isForTool(String tool) { return tools.isEmpty() || tool == null || tools.contains(tool); }
+		/** A default Configuration may use: a property, from a DEFAULT_ constant (src = class name) or a CM option (src = "CM:...") */
+		public boolean hasConfigDefault()
+		{
+			return defaultValue != null && "PROPERTY".equals(kind) && src != null && (src.startsWith("com.") || src.startsWith("CM:"));
+		}
 
 		/** A map for JSON output (only what the UI needs) */
 		public Map<String, Object> toMap()
@@ -293,6 +302,40 @@ public class PropertyCatalog
 		return e;
 	}
 
+	/**
+	 * The default value of a property, used by Configuration when a key has no value and no registered default.
+	 * <p>
+	 * Only exact keys (a pattern like <code>&lt;CM_NAME&gt;.postponeTime</code> has a different default per CM) and only
+	 * properties (not environment variables or -D). With no tool, a default is only returned if all tools agree on it.
+	 * <p>
+	 * Only defaults that are the same on every machine: a <code>DEFAULT_xxx</code> constant (from @PropDoc) or a CM option.
+	 * The harvested writer / report defaults (AlarmWriter, PersistWriter, ReportSender, DailySummaryReport) can be computed
+	 * from the machine that ran the harvest (a port, a host name), so they are only shown, not used.
+	 *
+	 * @return The default, or null if the dictionary doesn't know one
+	 */
+	public String getDefault(String key, String tool)
+	{
+		List<Entry> list = (key == null) ? null : _exact.get(key);
+		if (list == null || list.isEmpty())
+			return null;
+		if (tool != null)
+		{
+			Entry e = bestForTool(list, tool);
+			return (e != null && e.hasConfigDefault()) ? e.defaultValue : null;
+		}
+		String def = null;
+		for (Entry e : list)
+		{
+			if ( ! e.hasConfigDefault() )
+				return null;
+			if (def != null && ! def.equals(e.defaultValue))
+				return null;
+			def = e.defaultValue;
+		}
+		return def;
+	}
+
 	/** An entry for this tool first, then one for all tools, then (tool == null) the first one */
 	private static Entry bestForTool(List<Entry> list, String tool)
 	{
@@ -351,7 +394,7 @@ public class PropertyCatalog
 		if (name.startsWith("dbx_central"))
 			return "central";
 		String first = name.split("\\.")[0];
-		for (String t : new String[] { "ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax" })
+		for (String t : TOOLS)
 		{
 			if (first.equals(t))
 				return t;
@@ -371,6 +414,7 @@ public class PropertyCatalog
 			a = a.substring(0, a.length() - "tune".length());
 		if (a.equals("mariadb"))
 			return "mysql";
-		return a.isEmpty() ? null : a;
+		// Only the known tools ("DbxTune", before a tool has set its name, is none of them)
+		return Arrays.asList(TOOLS).contains(a) ? a : null;
 	}
 }

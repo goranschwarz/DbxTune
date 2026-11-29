@@ -224,7 +224,8 @@ public class PropCatalogHarvest
 					continue;
 				ObjectNode n = (ObjectNode) _om.readTree(line);
 				String key  = n.get("key").asText();
-				String desc = n.get("desc").asText();
+				// Tools share an entry only when the text AND the default (and type) are the same (CmSummary has another default in Postgres)
+				String desc = n.get("desc").asText() + "\u0000" + n.path("default").asText("<none>") + "\u0000" + n.path("type").asText("");
 				Map<String, ObjectNode> byDesc = merged.computeIfAbsent(key, k -> new LinkedHashMap<>());
 				ObjectNode existing = byDesc.get(desc);
 				if (existing == null)

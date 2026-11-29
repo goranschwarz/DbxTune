@@ -506,7 +506,10 @@ extends CountersModel
 	private static int getAlarmThresholdPgWaldirTotalSizeMb()
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
-		return conf.getIntProperty(PROPKEY_alarm_pgWaldirTotalSizeMb, conf.getIntProperty(PROPKEY_alarm_pgWaldirTotalSizeMb_old, DEFAULT_alarm_pgWaldirTotalSizeMb));
+		// The old key is only read when the new one is not set (the new key always has a default in the property dictionary)
+		if ( ! conf.hasProperty(PROPKEY_alarm_pgWaldirTotalSizeMb) && conf.hasProperty(PROPKEY_alarm_pgWaldirTotalSizeMb_old) )
+			return conf.getIntProperty(PROPKEY_alarm_pgWaldirTotalSizeMb_old, DEFAULT_alarm_pgWaldirTotalSizeMb);
+		return conf.getIntProperty(PROPKEY_alarm_pgWaldirTotalSizeMb, DEFAULT_alarm_pgWaldirTotalSizeMb);
 	}
 
 	@Override

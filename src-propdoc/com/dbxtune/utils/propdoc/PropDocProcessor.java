@@ -150,13 +150,14 @@ extends AbstractProcessor
 		sb.append(",\"level\":").append(q(pd.level().name()));
 		if (pd.kind() != PropDoc.Kind.PROPERTY) sb.append(",\"kind\":").append(q(pd.kind().name()));
 		if (tools.length > 0)                   sb.append(",\"tools\":").append(arr(tools));
+		// The default is also kept for INTERNAL keys: Configuration uses it when the key has no value
+		if (type != null)                       sb.append(",\"type\":").append(q(type));
+		if (defVal != null)                     sb.append(",\"default\":").append(q(String.valueOf(defVal)));
 
-		// An INTERNAL key is listed (the coverage report knows it is handled), but nothing else about it is published
+		// An INTERNAL key is listed (the coverage report knows it is handled), but its description is not published
 		if (pd.level() != PropDoc.Level.INTERNAL)
 		{
 			sb.append(",\"desc\":").append(q(pd.desc()));
-			if (type != null)                  sb.append(",\"type\":").append(q(type));
-			if (defVal != null)                sb.append(",\"default\":").append(q(String.valueOf(defVal)));
 			if (pd.sensitive())                sb.append(",\"sensitive\":true");
 			if ( ! pd.unit().isEmpty() )       sb.append(",\"unit\":").append(q(pd.unit()));
 			if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));

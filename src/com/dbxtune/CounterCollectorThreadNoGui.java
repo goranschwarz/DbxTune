@@ -677,7 +677,8 @@ implements Memory.MemoryListener
 		{
 			// Get a "template level" that will be used from the Config File
 			CounterSetTemplates.Type cfgTemplateLevel = CounterSetTemplates.Type.LARGE;
-			String cfgTemplateLevelStr = _storeProps.getProperty(CounterSetTemplates.PROPKEY_templateDefaultName, null);
+			// Only a value IN the file (the default "NOT_SET" from the property dictionary means: not set)
+			String cfgTemplateLevelStr = _storeProps.containsKey(CounterSetTemplates.PROPKEY_templateDefaultName) ? _storeProps.getProperty(CounterSetTemplates.PROPKEY_templateDefaultName) : null;
 			if (cfgTemplateLevelStr != null)
 				cfgTemplateLevel = CounterSetTemplates.Type.fromString(cfgTemplateLevelStr, cfgTemplateLevel);
 
