@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -248,7 +249,7 @@ extends CountersModel
 	}
 
 	@Override
-	public java.util.Map<String, String> getPkRewriteColumns()
+	public Map<String, String> getPkRewriteColumns()
 	{
 		return buildPkRewriteColumns(getPk(),
 			"DBID",        "DBName",

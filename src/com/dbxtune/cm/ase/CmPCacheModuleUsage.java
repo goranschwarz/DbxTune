@@ -27,6 +27,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -212,7 +213,7 @@ extends CountersModel
 	}
 
 	@Override
-	public java.util.Map<String, String> getPkRewriteColumns()
+	public Map<String, String> getPkRewriteColumns()
 	{
 		return buildPkRewriteColumns(getPk(),
 			"ModuleID", "ModuleName");

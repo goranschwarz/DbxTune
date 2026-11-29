@@ -22,6 +22,7 @@ package com.dbxtune.cm.ase;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -153,7 +154,7 @@ extends CountersModel
 	}
 
 	@Override
-	public java.util.Map<String, String> getPkRewriteColumns()
+	public Map<String, String> getPkRewriteColumns()
 	{
 		return buildPkRewriteColumns(getPk(),
 			"DBID",          "dbname",
