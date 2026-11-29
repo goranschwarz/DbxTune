@@ -405,9 +405,53 @@ public class DbxConfUpdaterTest
 			Files.deleteIfExists(p);
 	}
 
+	// -------------------------------------------------------------------------
+	// 6. A value that is just the application default ('#key = USE_DEFAULT:value' in the template) stays commented out
+	// -------------------------------------------------------------------------
+	public void testDefaultValueStaysCommented() throws Exception
+	{
+		String tpl = ""
+				+ "##---- BEGIN: CmActiveStatements -- DisplayName='Active Statements'\n"
+				+ "##---- Options ----\n"
+				+ "CmActiveStatements.persistCounters = true\n"
+				+ "#CmActiveStatements.persistCounters.abs = USE_DEFAULT:true\n"
+				+ "#CmActiveStatements.postponeTime = USE_DEFAULT:0\n"
+				+ "#CmActiveStatements.queryTimeout = USE_DEFAULT:20\n"
+				+ "##---- Settings ----\n"
+				+ "#CmActiveStatements.sample.procCallStack = USE_DEFAULT:false\n"
+				+ "#CmActiveStatements.sample.example = some-example\n"
+				+ "##---- Alarms ----\n"
+				+ "##---- END: CmActiveStatements -- DisplayName='Active Statements'\n";
+		String cur = ""
+				+ "CmActiveStatements.persistCounters = true\n"
+				+ "CmActiveStatements.persistCounters.abs = true\n"          // = default            -> commented
+				+ "CmActiveStatements.postponeTime = 0\n"                    // = default            -> commented
+				+ "CmActiveStatements.queryTimeout = USE_DEFAULT:20\n"       // USE_DEFAULT          -> commented (as before)
+				+ "CmActiveStatements.sample.procCallStack = true\n"         // not the default      -> uncommented (as before)
+				+ "CmActiveStatements.sample.example = some-example\n";      // not a USE_DEFAULT hint -> uncommented (as before)
+
+		MergeResult res = DbxConfUpdater.mergeStrings(cur, tpl, new MergeOptions());
+		ParsedConfFile out = DbxConfUpdater.parseString(res.getMergedContent());
+
+		assertFalse(out.activeProps.containsKey("CmActiveStatements.persistCounters.abs"), "default value -> commented");
+		assertFalse(out.activeProps.containsKey("CmActiveStatements.postponeTime"),         "default value -> commented");
+		assertFalse(out.activeProps.containsKey("CmActiveStatements.queryTimeout"),         "USE_DEFAULT -> commented");
+		assertTrue(res.getMergedContent().contains("#CmActiveStatements.postponeTime = USE_DEFAULT:0"), "the template line as it is");
+		assertEquals("true",         out.getActiveValue("CmActiveStatements.sample.procCallStack"));
+		assertEquals("some-example", out.getActiveValue("CmActiveStatements.sample.example"));
+
+		assertEquals(2, res.countChanges(ChangeType.DEFAULT_LEFT_COMMENTED));
+		assertEquals(2, res.countChanges(ChangeType.UNCOMMENTED_CUSTOM));
+
+		// and a second run is UP TO DATE
+		assertTrue(DbxConfUpdater.mergeStrings(res.getMergedContent(), tpl, new MergeOptions()).upToDate, "second run is UP TO DATE");
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		DbxConfUpdaterTest t = new DbxConfUpdaterTest();
+		System.out.println("Running testDefaultValueStaysCommented...");
+		t.testDefaultValueStaysCommented();
 		System.out.println("Running testFreshTemplatesAreUpToDate...");
 		t.testFreshTemplatesAreUpToDate();
 		System.out.println("Running testCollectorSameTierUpgradeAndIdempotency...");

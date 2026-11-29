@@ -2216,6 +2216,18 @@ var dbxConfUpdateAdmin = (function()
 			return fromLines(tl);
 		}
 
+		/**
+		 * Your value is just the application default: the template has '#key = USE_DEFAULT:<value>' (not active), and your value
+		 * is that value or a 'USE_DEFAULT...' itself - the merge keeps the template line commented (it is not a setting of yours)
+		 */
+		function isTheDefault(mine, t)
+		{
+			if (mine === undefined || t.active !== undefined || t.commented === undefined)
+				return false;
+			var m = /^USE_DEFAULT:(.*)$/.exec(t.commented.trim());
+			return !!m && (mine.trim() === m[1].trim() || /^USE_DEFAULT(:|$)/.test(mine.trim()));
+		}
+
 		function propRows()
 		{
 			var p = state.preview;
@@ -2229,7 +2241,7 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var c = cur[k] || {}, t = tpl[k] || {}, r = res[k] || {};
 				return { key: k, mine: c.active, tpl: t.active, tplCommented: t.commented, res: r.active,
-					differs: c.active !== t.active, multi: !!(c.multi || t.multi || r.multi),
+					differs: c.active !== t.active && !isTheDefault(c.active, t), multi: !!(c.multi || t.multi || r.multi),
 					inTemplate: t.active !== undefined || t.commented !== undefined };
 			});
 		}
@@ -2453,6 +2465,12 @@ var dbxConfUpdateAdmin = (function()
 				'tpl-mrg');
 
 			html += buildChangeGroupTable(
+				'Same as the Default (left commented out, they follow the application default)',
+				'secondary',
+				changes.filter(function(c) { return c.type === 'DEFAULT_LEFT_COMMENTED'; }),
+				'cur-mrg');
+
+			html += buildChangeGroupTable(
 				'Template Tier Preset Adjustments (' + esc(p.currentTier || '') + ' -> ' + esc(p.templateTier || '') + ')',
 				'info',
 				changes.filter(function(c) { return c.type === 'TIER_PRESET_APPLIED'; }),
@@ -2497,6 +2515,7 @@ var dbxConfUpdateAdmin = (function()
 				'KEPT_CUSTOM':          '<span class="badge text-bg-success">Modified</span>',
 				'UNCOMMENTED_CUSTOM':   '<span class="badge text-bg-success">Uncommented</span>',
 				'COMMENTED_BY_USER':    '<span class="badge text-bg-secondary">Kept Commented</span>',
+				'DEFAULT_LEFT_COMMENTED': '<span class="badge text-bg-secondary" title="Your value is the application default: the template line is kept (commented out)">Default &rarr; Commented</span>',
 				'INSERTED_CUSTOM':      '<span class="badge text-bg-info">Custom Key</span>',
 				'UNMATCHED_DEPRECATED': '<span class="badge text-bg-warning">Unmatched CM</span>',
 				'TIER_PRESET_APPLIED':  '<span class="badge text-bg-primary">Tier Preset</span>',

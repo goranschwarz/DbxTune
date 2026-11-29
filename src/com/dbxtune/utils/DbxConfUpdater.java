@@ -109,6 +109,8 @@ public class DbxConfUpdater
 		UNCOMMENTED_CUSTOM,
 		/** Key was active in template, but commented out in current; kept commented out */
 		COMMENTED_BY_USER,
+		/** Active key in current has the value of the template's '#key = USE_DEFAULT:value' hint; the template line is kept (commented out) */
+		DEFAULT_LEFT_COMMENTED,
 		/** Active key in current does not exist in template; inserted into matching section */
 		INSERTED_CUSTOM,
 		/** Active key in current belongs to a CounterModel not present in collector template */
@@ -570,6 +572,15 @@ public class DbxConfUpdater
 	// Placeholder & value comparison helpers
 	// -------------------------------------------------------------------------
 
+	/** The value of a 'USE_DEFAULT:value' hint (the application default), null if it isn't one (or a bare 'USE_DEFAULT') */
+	static String useDefaultHintValue(String parsedValue)
+	{
+		if (parsedValue == null)
+			return null;
+		String t = parsedValue.trim();
+		return t.startsWith(Configuration.USE_DEFAULT_PREFIX) ? t.substring(Configuration.USE_DEFAULT_PREFIX.length()).trim() : null;
+	}
+
 	static boolean isUseDefaultValue(String parsedValue)
 	{
 		if (parsedValue == null)
@@ -857,7 +868,15 @@ public class DbxConfUpdater
 				{
 					handledCurrentActiveKeys.add(key);
 
-					if (!ceActive.isUseDefault && !isPlaceholderValue(key, ceActive.parsedValue))
+					String defaultValue = useDefaultHintValue(te.parsedValue);
+					if (!ceActive.isUseDefault && !isPlaceholderValue(key, ceActive.parsedValue)
+							&& defaultValue != null && valuesSemanticallyEqual(key, ceActive.parsedValue, defaultValue))
+					{
+						// Same as the application default -> keep the template's commented line (it follows the default in later releases)
+						res.changes.add(new KeyChange(ChangeType.DEFAULT_LEFT_COMMENTED, key, ceActive.parsedValue, te.parsedValue,
+								"same as the default -> left commented out"));
+					}
+					else if (!ceActive.isUseDefault && !isPlaceholderValue(key, ceActive.parsedValue))
 					{
 						rendered = uncommentAndSetTemplateLine(te.rawLines.get(0), ceActive.rawLines);
 						rendered = prependUserCommentsIfMissing(tpl, idx, ceActive.attachedUserComments, rendered);
@@ -1605,6 +1624,7 @@ public class DbxConfUpdater
 		int tierPresets = res.countChanges(ChangeType.TIER_PRESET_APPLIED);
 		int addedActive = res.countChanges(ChangeType.ADDED_ACTIVE_KEY);
 		int addedComm   = res.countChanges(ChangeType.ADDED_COMMENTED_KEY);
+		int defaults    = res.countChanges(ChangeType.DEFAULT_LEFT_COMMENTED);
 
 		if (currentFile != null)
 		{
@@ -1616,6 +1636,8 @@ public class DbxConfUpdater
 				out.println(String.format(" Template tier presets       : %d key(s) set to '%s' preset", tierPresets, res.templateTier));
 			if (deprecated > 0)
 				out.println(String.format(" Unmatched / deprecated keys : %d key(s) (preserved with NOTE)", deprecated));
+			if (defaults > 0)
+				out.println(String.format(" Same as the default         : %d key(s) left commented out (they follow the application default)", defaults));
 		}
 
 		if (!res.addedSections.isEmpty())
@@ -1630,6 +1652,7 @@ public class DbxConfUpdater
 		{
 			printChangeGroup(out, "Preserved customer values", res.getChanges(ChangeType.KEPT_CUSTOM, ChangeType.UNCOMMENTED_CUSTOM));
 			printChangeGroup(out, "Kept commented out (disabled in current)", res.getChanges(ChangeType.COMMENTED_BY_USER));
+			printChangeGroup(out, "Same as the default (left commented out)", res.getChanges(ChangeType.DEFAULT_LEFT_COMMENTED));
 			printChangeGroup(out, "Inserted custom/dynamic keys", res.getChanges(ChangeType.INSERTED_CUSTOM));
 			printChangeGroup(out, "Template tier preset changes", res.getChanges(ChangeType.TIER_PRESET_APPLIED));
 			printChangeGroup(out, "New active keys from template", res.getChanges(ChangeType.ADDED_ACTIVE_KEY));

@@ -551,6 +551,7 @@ extends HttpServlet
 		counts.put("keptCustom",         res.countChanges(ChangeType.KEPT_CUSTOM));
 		counts.put("uncommentedCustom",  res.countChanges(ChangeType.UNCOMMENTED_CUSTOM));
 		counts.put("commentedByUser",    res.countChanges(ChangeType.COMMENTED_BY_USER));
+		counts.put("defaultLeftCommented", res.countChanges(ChangeType.DEFAULT_LEFT_COMMENTED));
 		counts.put("insertedCustom",     res.countChanges(ChangeType.INSERTED_CUSTOM));
 		counts.put("deprecatedCm",       res.countChanges(ChangeType.UNMATCHED_DEPRECATED));
 		counts.put("tierPresetApplied",  res.countChanges(ChangeType.TIER_PRESET_APPLIED));

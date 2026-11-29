@@ -412,7 +412,7 @@ public class ConfUpdateAdminServletTest
 			read = callServlet(servlet, "GET", true, p, null);
 			assertEquals(200, read.status);
 			assertEquals("conf", read.json.get("kind").asText());
-			assertEquals("postgres.GENERIC.conf", read.json.get("templateName").asText());
+			assertTrue(read.json.get("templateName").asText().startsWith("postgres.GENERIC."), "the matched release template"); // LARGE has the same content
 			body = OM.writeValueAsString(Map.of("op", "plainWrite", "file", "conf/my_pg.conf", "content", read.json.get("text").asText() + "offline.sampleTime = 30\n", "expectedLastModifiedMs", read.json.get("lastModifiedMs").asLong()));
 			ok = callServlet(servlet, "POST", true, null, body);
 			assertEquals(200, ok.status);
