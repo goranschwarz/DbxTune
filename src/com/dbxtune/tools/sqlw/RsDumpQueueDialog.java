@@ -115,6 +115,7 @@ import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.Encrypter;
 import com.dbxtune.utils.JavaVersion;
@@ -292,9 +293,9 @@ implements ActionListener
 		// -----------------------------------------------------------------
 		// CHECK/SETUP information from the CommandLine switches
 		// -----------------------------------------------------------------
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME",      "conf" + File.separatorChar + "dbxtune.properties");
-		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", "conf" + File.separatorChar + "rsDumpQueue.user.properties");
-		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  "conf" + File.separatorChar + "rsDumpQueue.save.properties");
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME,      "conf" + File.separatorChar + "dbxtune.properties");
+		final String USER_CONFIG_FILE_NAME = System.getProperty(DbxEnvironment.USER_CONFIG_FILE_NAME, "conf" + File.separatorChar + "rsDumpQueue.user.properties");
+		final String TMP_CONFIG_FILE_NAME  = System.getProperty(DbxEnvironment.TMP_CONFIG_FILE_NAME,  "conf" + File.separatorChar + "rsDumpQueue.save.properties");
 		final String RS_DUMP_QUEUE_HOME    = System.getProperty("RS_DUMP_QUEUE_HOME");
 		
 		String defaultPropsFile     = (RS_DUMP_QUEUE_HOME         != null) ? RS_DUMP_QUEUE_HOME         + File.separator + CONFIG_FILE_NAME      : CONFIG_FILE_NAME;
@@ -355,7 +356,7 @@ implements ActionListener
 		//---------------------------------------------------------------
 		String aseUsername = System.getProperty("user.name"); 
 		String asePassword = "";
-		String aseServer   = System.getenv("DSQUERY");
+		String aseServer   = System.getenv(DbxEnvironment.DSQUERY);
 		String aseDbname   = "";
 		String rsSrvDbStr  = "";
 //		String sqlQuery    = "";

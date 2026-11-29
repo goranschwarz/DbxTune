@@ -1370,17 +1370,17 @@ public class DbxConfUpdater
 	public static File resolveDefaultConfDir()
 	{
 		String[] envCandidates = {
-				System.getProperty("DBXTUNE_CONF_DIR"),
-				System.getenv("DBXTUNE_CONF_DIR"),
-				System.getProperty("DBXTUNE_CENTRAL_CONF_DIR"),
-				System.getenv("DBXTUNE_CENTRAL_CONF_DIR")
+				System.getProperty(DbxEnvironment.DBXTUNE_CONF_DIR),
+				System.getenv(DbxEnvironment.DBXTUNE_CONF_DIR),
+				System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_CONF_DIR),
+				System.getenv(DbxEnvironment.DBXTUNE_CENTRAL_CONF_DIR)
 		};
 		for (String c : envCandidates)
 		{
 			if (c != null && !c.trim().isEmpty())
 				return new File(c.trim()).getAbsoluteFile();
 		}
-		String centralBase = System.getenv("DBXTUNE_CENTRAL_BASE");
+		String centralBase = System.getenv(DbxEnvironment.DBXTUNE_CENTRAL_BASE);
 		if (centralBase != null && !centralBase.trim().isEmpty())
 			return new File(centralBase.trim(), "conf").getAbsoluteFile();
 
@@ -1390,8 +1390,8 @@ public class DbxConfUpdater
 	public static File resolveDefaultTemplateDir()
 	{
 		String[] homeCandidates = {
-				System.getProperty("DBXTUNE_HOME"),
-				System.getenv("DBXTUNE_HOME"),
+				System.getProperty(DbxEnvironment.DBXTUNE_HOME),
+				System.getenv(DbxEnvironment.DBXTUNE_HOME),
 				"."
 		};
 		for (String h : homeCandidates)

@@ -90,6 +90,7 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.CollectionUtils;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
@@ -3339,7 +3340,7 @@ extends CountersModel
 		CountersModel cm = this;
 		String dbmsSrvName = cm.getServerName();
 
-		boolean debugPrint = System.getProperty("sendAlarmRequest.debug", "false").equalsIgnoreCase("true");
+		boolean debugPrint = System.getProperty(DbxEnvironment.SEND_ALARM_REQUEST_DEBUG, "false").equalsIgnoreCase("true");
 
 		
 		

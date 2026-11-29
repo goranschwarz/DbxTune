@@ -127,7 +127,7 @@ public class AseConnectionFactory
 		
 		// Get SYBASE ENV and check if the interfaces file exist
 //		String envSybase = System.getProperty("SYBASE");
-		String envSybase = System.getenv("SYBASE");
+		String envSybase = System.getenv(DbxEnvironment.SYBASE);
 		String interfacesFile = null;
 		boolean interfacesFileExist = false;
 		if (envSybase != null)
@@ -222,7 +222,7 @@ public class AseConnectionFactory
 		if (setSybaseHome)
 		{
     		// Note: this might get printed several times
-    		if (System.getenv("SYBASE") == null)
+    		if (System.getenv(DbxEnvironment.SYBASE) == null)
     		{
     			_logger.info("SYBASE environment variable was not set, setting System Property 'sybase.home' to '" + tmpSybaseEnvLocation + "'.");
     			System.setProperty("sybase.home", tmpSybaseEnvLocation);

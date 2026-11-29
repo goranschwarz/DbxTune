@@ -38,6 +38,7 @@ import com.dbxtune.DebugOptions;
 import com.dbxtune.NormalExitException;
 import com.dbxtune.Version;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.JavaVersion;
 import com.dbxtune.utils.StringUtil;
@@ -73,7 +74,7 @@ public class SqlCommandLine
 		//---------------------------------------------------------------
 		String aseUsername  = System.getProperty("user.name"); 
 		String asePassword  = null;
-		String aseServer    = System.getenv("DSQUERY");
+		String aseServer    = System.getenv(DbxEnvironment.DSQUERY);
 		String aseDbname    = "";
 		String jdbcUsername = System.getProperty("user.name");
 		String jdbcPassword = null;

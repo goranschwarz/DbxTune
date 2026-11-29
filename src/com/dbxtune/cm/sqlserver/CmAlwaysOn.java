@@ -82,6 +82,7 @@ import com.dbxtune.sql.conn.DbxConnectionPoolMap;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.JsonUtils;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.OpenSslAesUtil;
@@ -872,7 +873,7 @@ extends CountersModel
 				if (_logger.isDebugEnabled())
 					_logger.info("No DBMS password was specified. But the password '" + passwd + "', for user '" + userName + "', DBMS Server '" + srvName + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-				if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+				if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 					System.out.println("#### DEBUG ####: No DBMS password was specified. But the password '" + passwd + "', for user '" + userName + "', DBMS Server '" + srvName + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 				return passwd;

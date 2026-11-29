@@ -71,6 +71,7 @@ import com.dbxtune.sql.ddl.model.Schema;
 import com.dbxtune.sql.ddl.model.Table;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.Logging;
@@ -178,7 +179,7 @@ implements AutoCloseable
 
 	public void setDefaults()
 	{
-		String DBXTUNE_SAVE_DIR = System.getProperty("DBXTUNE_SAVE_DIR");
+		String DBXTUNE_SAVE_DIR = System.getProperty(DbxEnvironment.DBXTUNE_SAVE_DIR);
 		if (DBXTUNE_SAVE_DIR == null && StringUtil.isNullOrBlank(_sourceUrl))
 			throw new RuntimeException("System property 'DBXTUNE_SAVE_DIR' is NOT set.");
 		
@@ -272,7 +273,7 @@ implements AutoCloseable
 	public void init(CommandLine cmd)
 	throws Exception
 	{
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME", getConfigFileName());
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME, getConfigFileName());
 
 //		final String APP_HOME              = System.getProperty(getAppHomeEnvName());
 //

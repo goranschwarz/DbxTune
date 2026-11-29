@@ -89,6 +89,7 @@ import com.dbxtune.ui.autocomplete.completions.TableExtraInfo;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.RepServerUtils;
 import com.dbxtune.utils.StringUtil;
@@ -394,7 +395,7 @@ implements Connection, AutoCloseable
 					_logger.warn(msg, new Exception(msg));
 				}
 
-				if (System.getProperty("DbxConnection.connect.nogui.print", "false").equalsIgnoreCase("true"))
+				if (System.getProperty(DbxEnvironment.DBXCONNECTION_NOGUI_PRINT, "false").equalsIgnoreCase("true"))
 					System.out.println("#### DEBUG ####: no-gui: DbxConnection.connect(): url='" + url + "', props[" + StringUtil.toCommaStr(props) + "], connProp=[" + connProp + "].");
 				
 //System.out.println("DEBUG: DbxConnection.connect(): props="+props);

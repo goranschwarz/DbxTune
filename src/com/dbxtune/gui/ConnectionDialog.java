@@ -168,6 +168,7 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.AseUrlHelper;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.JdbcDriverHelper;
@@ -6188,10 +6189,10 @@ if ( ! jdbcSshTunnelUse )
 		// --- ASE: BUTTON: "..." Open file to get interfaces/sql.ini file ---
 		if (_aseIfile_but.equals(source))
 		{
-			String dir = System.getProperty("SYBASE");
+			String dir = System.getProperty(DbxEnvironment.SYBASE);
 			if (dir == null)
 			{
-				dir = System.getenv("SYBASE");
+				dir = System.getenv(DbxEnvironment.SYBASE);
 			}
 			if (dir != null)
 			{
@@ -10624,9 +10625,9 @@ if ( ! jdbcSshTunnelUse )
 	//--------------------------------------------------
 	public static void main(String[] args)
 	{
-		final String CONFIG_FILE_NAME     = System.getProperty("CONFIG_FILE_NAME",     "conf" + File.separatorChar + "dbxtune.properties");
-		final String TMP_CONFIG_FILE_NAME = System.getProperty("TMP_CONFIG_FILE_NAME", "asetune.save.properties");
-		final String DBXTUNE_HOME         = System.getProperty("DBXTUNE_HOME");
+		final String CONFIG_FILE_NAME     = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME,     "conf" + File.separatorChar + "dbxtune.properties");
+		final String TMP_CONFIG_FILE_NAME = System.getProperty(DbxEnvironment.TMP_CONFIG_FILE_NAME, "asetune.save.properties");
+		final String DBXTUNE_HOME         = System.getProperty(DbxEnvironment.DBXTUNE_HOME);
 		
 		String defaultPropsFile    = (DBXTUNE_HOME               != null) ? DBXTUNE_HOME               + File.separator + CONFIG_FILE_NAME     : CONFIG_FILE_NAME;
 		String defaultTmpPropsFile = (AppDir.getDbxUserHomeDir() != null) ? AppDir.getDbxUserHomeDir() + File.separator + TMP_CONFIG_FILE_NAME : TMP_CONFIG_FILE_NAME;

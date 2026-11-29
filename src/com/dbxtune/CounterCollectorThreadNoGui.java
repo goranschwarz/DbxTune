@@ -94,6 +94,7 @@ import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.AseLicensInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.HeartbeatMonitor;
 import com.dbxtune.utils.MandatoryPropertyException;
 import com.dbxtune.utils.Memory;
@@ -1343,7 +1344,7 @@ implements Memory.MemoryListener
 //					{
 //					}
 
-					if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+					if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 						System.out.println("#### DEBUG ####: Connecting to DBMS server using. user='" + _dbmsUsername + "', passwd='" + _dbmsPassword + "', hostPortStr='" + _dbmsHostPortStr + "'. dbmsServer='" + _dbmsServer + "'");
 
 					// Make a connection using any specific implementation for the installed counter controller
@@ -1495,7 +1496,7 @@ implements Memory.MemoryListener
 					if (_sshHostname != null && _sshUsername != null && (_sshPassword != null || _sshKeyFile != null))
 					{
 						_logger.info( "Connecting to SSH server using. user='" + _sshUsername + "', passwd='" + "*hidden*" + "', port='" + _sshPort + "'. hostname='" + _sshHostname + "', keyFile='" + _sshKeyFile + "'.");
-						if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+						if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 							System.out.println("#### DEBUG ####: Connecting to SSH server using. user='" + _sshUsername + "', passwd='" + _sshPassword + "', port='" + _sshPort + "', hostname='" + _sshHostname + "', keyFile='" + _sshKeyFile + "'.");
 		
 						// get a connection

@@ -85,6 +85,7 @@ import com.dbxtune.sql.IDbmsVersionHelper;
 import com.dbxtune.tools.tailw.LogTailWindow;
 import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.Encrypter;
 import com.dbxtune.utils.JavaUtils;
@@ -381,9 +382,9 @@ public abstract class DbxTune
 //		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", "dbxtune.user.properties");
 //		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  "iqtune.save.properties");
 //		final String IQTUNE_HOME           = System.getProperty("IQTUNE_HOME");
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME",      getConfigFileName());
-		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", getUserConfigFileName());
-		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  getSaveConfigFileName());
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME,      getConfigFileName());
+		final String USER_CONFIG_FILE_NAME = System.getProperty(DbxEnvironment.USER_CONFIG_FILE_NAME, getUserConfigFileName());
+		final String TMP_CONFIG_FILE_NAME  = System.getProperty(DbxEnvironment.TMP_CONFIG_FILE_NAME,  getSaveConfigFileName());
 		final String APP_HOME              = System.getProperty(getAppHomeEnvName());
 
 		String defaultPropsFile     = (APP_HOME                   != null) ? APP_HOME                   + File.separator + CONFIG_FILE_NAME      : CONFIG_FILE_NAME;
@@ -1099,7 +1100,7 @@ public abstract class DbxTune
 							if (_logger.isDebugEnabled())
 								_logger.info("No DBMS password was specified. But the password '" + asePasswd + "', for user '" + aseUser + "', DBMS Server '" + aseServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-							if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+							if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 								System.out.println("#### DEBUG ####: No DBMS password was specified. But the password '" + asePasswd + "', for user '" + aseUser + "', DBMS Server '" + aseServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 							storeConfigProps.setProperty("conn.dbmsPassword", asePasswd, true); // should we encrypt the passwd or not
@@ -1210,7 +1211,7 @@ public abstract class DbxTune
 						if (_logger.isDebugEnabled())
 							_logger.debug("No SSH password was specified. But the password '" + sshPasswd + "', for user '" + sshUser + "', SSH Server '" + sshServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-						if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+						if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 							System.out.println("#### DEBUG ####: No SSH password was specified. But the password '" + sshPasswd + "', for user '" + sshUser + "', SSH Server '" + sshServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 						storeConfigProps.setProperty("conn.sshPassword", sshPasswd, true); // should we encrypt the passwd or not
@@ -2383,7 +2384,7 @@ if (_gui && startEvenIfGui_justToTestTheService)
 
 		// if we want to print input arguments
 		//System.setProperty("dbxtune.print.input.args", "true");
-		if ( System.getProperty("dbxtune.print.input.args") != null )
+		if ( System.getProperty(DbxEnvironment.DBXTUNE_PRINT_INPUT_ARGS) != null )
 		{
 			for (int i=0; i<args.length; i++)
 			{

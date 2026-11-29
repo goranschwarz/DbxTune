@@ -78,6 +78,7 @@ import com.dbxtune.central.pcs.objects.ServerListFile.Problem;
 import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbxConfUpdater;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.OpenSslAesUtil;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
@@ -191,7 +192,7 @@ extends HttpServlet
 
 	static String getDbxHome()
 	{
-		return System.getProperty("DBXTUNE_HOME", DbxTuneCentral.getAppHomeDir());
+		return System.getProperty(DbxEnvironment.DBXTUNE_HOME, DbxTuneCentral.getAppHomeDir());
 	}
 
 	/** ${VAR}, $VAR and %VAR% in a start command: DbxCentral's own dirs first, then the environment */

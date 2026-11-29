@@ -113,6 +113,7 @@ import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.CronUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.JavaUtils;
@@ -415,7 +416,7 @@ public class DbxTuneCentral
 		List<String> crAppDirLog = AppDir.checkCreateAppDir( null, System.out, cmd );
 
 		
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME", getConfigFileName());
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME, getConfigFileName());
 
 		final String APP_HOME              = System.getProperty(getAppHomeEnvName());
 
@@ -873,8 +874,8 @@ public class DbxTuneCentral
 	/** where is application started */
 	public static String getAppHomeDir()
 	{
-		String dbx = System.getProperty("DBXTUNE_HOME", ".");
-		String val = System.getProperty("DBXTUNE_CENTRAL_HOME", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_HOME, ".");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_HOME, dbx);
 	//	       val = System.getProperty("DBXTUNE_CENTRAL_BASE", val);
 		
 		return val;
@@ -883,8 +884,8 @@ public class DbxTuneCentral
 	public static String getAppConfDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_CONF_DIR", getAppHomeDir() + File.separator + "conf");
-		String dbx = System.getProperty("DBXTUNE_CONF_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "conf");
-		String val = System.getProperty("DBXTUNE_CENTRAL_CONF_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_CONF_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "conf");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_CONF_DIR, dbx);
 		
 		return val;
 	}
@@ -892,10 +893,10 @@ public class DbxTuneCentral
 	public static String getAppDataDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_SAVE_DIR", getAppHomeDir() + File.separator + "data");
-		String dbx = System.getProperty("DBXTUNE_SAVE_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "data");
-		String val = System.getProperty("DBXTUNE_CENTRAL_SAVE_DIR", dbx);
-		       val = System.getProperty("DBXTUNE_DATA_DIR", val);
-		       val = System.getProperty("DBXTUNE_CENTRAL_DATA_DIR", val);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_SAVE_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "data");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_SAVE_DIR, dbx);
+		       val = System.getProperty(DbxEnvironment.DBXTUNE_DATA_DIR, val);
+		       val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_DATA_DIR, val);
 		
 		return val;
 	}
@@ -903,8 +904,8 @@ public class DbxTuneCentral
 	public static String getAppLogDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_LOG_DIR", getAppHomeDir() + File.separator + "log");
-		String dbx = System.getProperty("DBXTUNE_LOG_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "log");
-		String val = System.getProperty("DBXTUNE_CENTRAL_LOG_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_LOG_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "log");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_LOG_DIR, dbx);
 		
 		return val;
 	}
@@ -915,15 +916,15 @@ public class DbxTuneCentral
 //		String val = System.getProperty("DBXTUNE_CENTRAL_INFO_DIR", dbx);
 
 		// NOTE: This is placed by The Collectors... and by default they do not place it in DbxCentral catalog structure
-		String dbx = System.getProperty("DBXTUNE_INFO_DIR", AppDir.getDbxUserHomeDir() + File.separator + "info");
-		String val = System.getProperty("DBXTUNE_CENTRAL_INFO_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_INFO_DIR, AppDir.getDbxUserHomeDir() + File.separator + "info");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_INFO_DIR, dbx);
 		
 		return val;
 	}
 	/** Where is DbxTune Central Web "content" directory located */
 	public static String getAppWebDir()
 	{
-		String val = System.getProperty("DBXTUNE_CENTRAL_WEB_DIR", getAppHomeDir() + File.separator + "resources/WebContent");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_WEB_DIR, getAppHomeDir() + File.separator + "resources/WebContent");
 		
 		return val;
 	}
@@ -931,8 +932,8 @@ public class DbxTuneCentral
 	public static String getAppReportsDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_REPORTS_DIR", getAppHomeDir() + File.separator + "reports");
-		String dbx = System.getProperty("DBXTUNE_REPORTS_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "reports");
-		String val = System.getProperty("DBXTUNE_CENTRAL_REPORTS_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_REPORTS_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "reports");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_REPORTS_DIR, dbx);
 		
 		return val;
 	}

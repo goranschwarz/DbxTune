@@ -179,10 +179,10 @@ public class SqlUtils
 	private static String formatUsingWindowsBinary(String sql)
 	throws Exception
 	{
-		String dbxTuneHome = System.getenv("DBXTUNE_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty("DBXTUNE_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getenv("APPL_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty("APPL_HOME");
+		String dbxTuneHome = System.getenv(DbxEnvironment.DBXTUNE_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty(DbxEnvironment.DBXTUNE_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getenv(DbxEnvironment.APPL_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty(DbxEnvironment.APPL_HOME);
 		
 		String progDir      = System.getProperties().getProperty("dbxtune.sql.pretty.print.dir",      new File(dbxTuneHome + "/resources/bin").toString());
 		String progCmd      = System.getProperties().getProperty("dbxtune.sql.pretty.print.cmd",      "SqlFormatter");
