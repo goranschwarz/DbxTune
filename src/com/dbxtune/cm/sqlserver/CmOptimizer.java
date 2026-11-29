@@ -42,6 +42,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -141,6 +143,7 @@ extends CountersModel
 		"maximum DOP", 
 		"maximum recursion level"
 	};
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of counters (from `sys.dm_exec_query_optimizer_info`) that get no percent value in the column pct (their value is not a count of optimizations).")
 	public static final String PROPKEY_nonPctCounters_csv = CM_NAME + ".nonPctCounters.csv";
 	public static final String DEFAULT_nonPctCounters_csv = StringUtil.toCommaStr(NON_PCT_COUNTERS_CSV);
 
@@ -168,6 +171,7 @@ extends CountersModel
 			"dynamic cursor request",
 			"fast forward cursor request"
 		};
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of the optimizer counters shown as lines in the graph 'Optimizer Statistics by Type per Second'.")
 	public static final String PROPKEY_graph_OptimizerStatKeys_csv = CM_NAME + ".graph.OptimizerStatKeys.csv";
 	public static final String DEFAULT_graph_OptimizerStatKeys_csv = StringUtil.toCommaStr(DEFAULT_GRAPH_OPTIMIZER_STAT_KEYS);
 

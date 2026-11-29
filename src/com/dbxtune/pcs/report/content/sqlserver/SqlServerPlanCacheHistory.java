@@ -39,11 +39,13 @@ import com.dbxtune.pcs.report.content.ase.AseAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlTableProducer;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class SqlServerPlanCacheHistory extends AseAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "rows", desc = "Daily Summary Report, SQL Server plan cache history: number of rows shown in the table.")
 	public static final String PROPKEY_top = "DailySummaryReport.SqlServerPlanCacheHistory.top.rows";
 	public static final int    DEFAULT_top = 50;
 

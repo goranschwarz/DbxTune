@@ -48,6 +48,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * "Possible N+1 / chatty statements" from <code>CmChattyStatements</code> (Db2 MON_GET_PKG_CACHE_STMT).
@@ -107,6 +109,7 @@ extends Db2Abstract
 	}
 
 	// Db2's own SQL (and DbxTune's): CmChattyStatements.IS_SYSTEM_STMT = 'Y' (SYS* package, or only Db2's own tables). It can be "N+1", but it is nothing a DBA can change
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report, Db2 chatty statements: statements with `IS_SYSTEM_STMT = Y` (Db2's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.")
 	public static final String  PROPKEY_skipSystemStmt = "Db2ChattyStatements.nplusone.skip.systemStmt";
 	public static final boolean DEFAULT_skipSystemStmt = true;
 

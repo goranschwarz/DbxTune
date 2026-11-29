@@ -49,6 +49,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AseWaitStats 
 extends AseAbstract
@@ -127,9 +128,11 @@ extends AseAbstract
 		return sb.length() == 0 ? null : sb.toString();
 	}
 
+	@PropDoc(unit = "minutes", desc = "Daily Summary Report, wait statistics: the charts sum the wait time into periods of this many minutes.")
 	public static final String PROPKEY_SamplePeriodInMinutes = "DailySummaryReport.AseWaitStats.samplePeriodInminutes";
 	public static final int    DEFAULT_SamplePeriodInMinutes = 10;
 
+	@PropDoc(desc = "Daily Summary Report, wait statistics: number of wait events in the top list for the whole period.")
 	public static final String PROPKEY_TopCount              = "DailySummaryReport.AseWaitStats.top.count";
 	public static final int    DEFAULT_TopCount              = 20;
 

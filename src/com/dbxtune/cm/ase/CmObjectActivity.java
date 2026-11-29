@@ -60,6 +60,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -170,12 +172,15 @@ extends CountersModel
 	public static final String  PROPKEY_sample_tabRowCount            = PROP_PREFIX + ".sample.TabRowCount";
 	public static final boolean DEFAULT_sample_tabRowCount            = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "On a query timeout: first reset the query timeout to its default, and if it still times out, turn off `CmObjectActivity.sample.TabRowCount` (saved in the temp config) so the CM can still be sampled. It is turned on again at the next recording database rollover.")
 	public static final String  PROPKEY_disable_tabRowCount_onTimeout = PROP_PREFIX + ".disable.TabRowCount.onTimeoutException";
 	public static final boolean DEFAULT_disable_tabRowCount_onTimeout = true;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Internal: the time when `CmObjectActivity.sample.TabRowCount` was turned off by a query timeout (saved in the temp config, cleared at startup and at the recording database rollover).")
 	public static final String  PROPKEY_disable_tabRowCount_timestamp = PROP_PREFIX + ".disable.TabRowCount.timestamp"; // When we do PROPKEY_disable_tabRowCount_onTimeout, then save the time we last did it.
 	public static final String  DEFAULT_disable_tabRowCount_timestamp = "";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Debug/trace: resolve ObjectName with `object_name(ObjectID, DBID)` and show 'ObjId=<id>' when it can't be resolved, instead of the monitor table's ObjectName.")
 	public static final String  PROPKEY_sample_objectName             = PROP_PREFIX + ".sample.ObjectName";
 	public static final boolean DEFAULT_sample_objectName             = false;
 

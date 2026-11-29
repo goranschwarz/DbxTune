@@ -67,6 +67,8 @@ import com.dbxtune.utils.HtmlUtils;
 import com.dbxtune.utils.SpaceFullPredictor;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DailySummaryReportDefault
 extends DailySummaryReportAbstract
@@ -2076,14 +2078,17 @@ extends DailySummaryReportAbstract
 	//--------------------------------------------------------------------------------
 
 	/** Write the digest into the full report, and the "AI Analysis" button */
+	@PropDoc(desc = "Write an LLM digest (numbers and names, no SQL text) into the full report, and add the `LLM/AI Analysis` button that opens DbxCentral's AI review of the report. `false` = neither.")
 	public static final String  PROPKEY_llmDigestEnabled         = "DailySummaryReport.llm.digest.enabled";
 	public static final boolean DEFAULT_llmDigestEnabled         = true;
 
 	/** Max characters of the 'data' of one section (IReportEntry.getLlmDigest) */
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Max size of the data of one report section in the LLM digest.")
 	public static final String  PROPKEY_llmDigestSectionMaxChars = "DailySummaryReport.llm.digest.section.maxChars";
 	public static final int     DEFAULT_llmDigestSectionMaxChars = 4000;
 
 	/** Max characters of the whole digest: the sections that do not fit are only listed in 'dropped' */
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Max size of the whole LLM digest: sections that do not fit (most important first) are only listed as dropped.")
 	public static final String  PROPKEY_llmDigestTotalMaxChars   = "DailySummaryReport.llm.digest.total.maxChars";
 	public static final int     DEFAULT_llmDigestTotalMaxChars   = 40000;
 

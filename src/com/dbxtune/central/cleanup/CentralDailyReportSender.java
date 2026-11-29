@@ -33,6 +33,7 @@ import com.dbxtune.central.pcs.report.DailyCentralSummaryReport;
 import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -50,6 +51,7 @@ extends Task
 	public static final String PROPKEY_cron = "CentralDailyReportSender.cron";
 	public static final String DEFAULT_cron = "58 23 * * *"; // at 23:58 every day
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Log4j pattern for this job's own log file.")
 	public static final String  PROPKEY_LOG_FILE_PATTERN = "CentralDailyReportSender.log.file.pattern";
 	public static final String  DEFAULT_LOG_FILE_PATTERN    = "%d - %-5p - %-30c{1} - %m%n";
 	

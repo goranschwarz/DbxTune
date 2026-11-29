@@ -47,6 +47,8 @@ import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class CounterCollectorThreadAbstract
 extends Thread
@@ -59,6 +61,7 @@ extends Thread
 	public static final String PROPERTY_MEMORY_OUT_OF_MEMORY_THRESHOLD_IN_MB = "dbxtune.memory.monitor.threshold.out_of_memory.mb";
 	public static final int    DEFAULT_MEMORY_OUT_OF_MEMORY_THRESHOLD_IN_MB  = 30; 
 
+	@PropDoc(level = Level.ADVANCED, desc = "After each sample: write how long the Counter Model refreshes took to the log (total, the slowest and a list sorted by time).")
 	public static final String  PROPKEY_PRINT_CM_REFRESH_TIME                = "dbxtune.print.cm.refresh.time";
 //	public static final boolean DEFAULT_PRINT_CM_REFRESH_TIME                = false; 
 	public static final boolean DEFAULT_PRINT_CM_REFRESH_TIME                = true; 

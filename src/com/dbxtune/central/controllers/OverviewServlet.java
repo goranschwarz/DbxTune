@@ -87,6 +87,7 @@ import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class OverviewServlet extends HttpServlet
 {
@@ -100,6 +101,7 @@ public class OverviewServlet extends HttpServlet
 	private static final String REPORTS_DIR = DbxTuneCentral.getAppReportsDir();
 	private static final String DATA_DIR    = DbxTuneCentral.getAppDataDir();
 
+	@PropDoc(level = Level.ADVANCED, desc = "Log file endings that get an 'Open ALL ... files in tail mode' shortcut on the Overview page's log files section: a comma separated list such as `*.console`.")
 	public static final String PROPKEY_LogfilesShortcuts = "logfiles.shortcuts";
 	public static final String DEFAULT_LogfilesShortcuts = "*.console";
 
@@ -109,6 +111,7 @@ public class OverviewServlet extends HttpServlet
 	public static final String DEFAULT_h2Hostname = null;
 
 //	public static final String  PROPKEY_enableDownloadRecordings = "OverviewServlet.enable.download.recordings";
+	@PropDoc(desc = "Allow downloading recording database files from the Overview page.")
 	public static final String  PROPKEY_enableDownloadRecordings = "download.recordings.enabled";
 	public static final boolean DEFAULT_enableDownloadRecordings = true;
 	

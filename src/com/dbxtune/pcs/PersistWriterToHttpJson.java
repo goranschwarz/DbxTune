@@ -60,6 +60,8 @@ import com.dbxtune.utils.JsonUtils;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class PersistWriterToHttpJson 
 extends PersistWriterBase
@@ -716,18 +718,22 @@ extends PersistWriterBase
 		printConfig();
 	}
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: a comma separated list of extra destination names (`{KEY}`), each with its own `{CLASSNAME}.{KEY}.*` settings. The first destination (DbxCentral) uses the keys without `{KEY}`.")
 	public static final String  PROPKEY_configKeys        = "{CLASSNAME}.config.keys";
 	public static final String  DEFAULT_configKeys        = null;
 
+	@PropDoc(restartRequired = true, desc = "HTTP JSON writer: URL the JSON messages are sent to with HTTP POST. For DbxCentral: `http://host:port/api/pcs/receiver`.")
 	public static final String  PROPKEY_url               = "{CLASSNAME}.{KEY}.url";
 //	public static final String  DEFAULT_url               = null;
 //	public static final String  DEFAULT_url               = "http://localhost:8080/api/pcs/receiver";
 	public static final String  DEFAULT_url               = "http://localhost:" + DbxTuneCentral.getWebHttpPort() + "/api/pcs/receiver";
 
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_errorSendAlarm                    = "{CLASSNAME}.{KEY}.error.sendAlarm";
 	public static final boolean DEFAULT_errorSendAlarm                    = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "seconds", desc = "HTTP JSON writer: raise an alarm (AlarmEventHttpDestinationDown) when the destination can not be reached and the last successful send is older than this.")
 	public static final String  PROPKEY_errorSendAlarmThresholdInSec      = "{CLASSNAME}.{KEY}.error.sendAlarm.thresholdInSec";
 //	public static final int     DEFAULT_errorSendAlarmThresholdInSec      = 60 * 30;  // 30  minutes
 //	public static final int     DEFAULT_errorSendAlarmThresholdInSec      = 60 * 60;  // 1   Hour
@@ -737,9 +743,11 @@ extends PersistWriterBase
 	public static final int     DEFAULT_errorSendAlarmThresholdInSec      = 60 * 180; // 3   Hour
 
 	
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: when a send fails, save the JSON message to a file and send it later. `false` = keep it in an in-memory queue.")
 	public static final String  PROPKEY_errorSaveToDisk                   = "{CLASSNAME}.{KEY}.error.saveToDisk";
 	public static final boolean DEFAULT_errorSaveToDisk                   = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: directory where failed JSON messages are saved. Default: `<java.io.tmpdir>/DbxTune/<writer class name>`.")
 	public static final String  PROPKEY_errorSaveToDiskPath               = "{CLASSNAME}.{KEY}.error.saveToDisk.path";
 //	public static final String  DEFAULT_errorSaveToDiskPath               = System.getProperty("java.io.tmpdir") + File.separatorChar + "DbxTune" + File.separatorChar + "PersistWriterToHttpJson";
 //	public static final String  DEFAULT_errorSaveToDiskPath               = System.getProperty("java.io.tmpdir") + File.separatorChar + "DbxTune" + File.separatorChar + MethodHandles.lookup().lookupClass().getSimpleName();
@@ -749,55 +757,70 @@ extends PersistWriterBase
 		return System.getProperty("java.io.tmpdir") + File.separatorChar + "DbxTune" + File.separatorChar + this.getClass().getSimpleName();
 	}
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "days", desc = "HTTP JSON writer: saved failed messages older than this are removed without being sent.")
 	public static final String  PROPKEY_errorSaveToDiskDiscardAfterXDays  = "{CLASSNAME}.{KEY}.error.saveToDisk.discard.after.days";
 	public static final int     DEFAULT_errorSaveToDiskDiscardAfterXDays  = 1;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "ms", desc = "HTTP JSON writer: when saved messages are resent and the receiver has a queue, sleep this long (times the number of times the queue was too long) between files, so the receiver is not overloaded.")
 	public static final String  PROPKEY_errorSaveToDiskSuccessSleepTimeMs = "{CLASSNAME}.{KEY}.error.saveToDisk.success.sleep.time.ms";
 	public static final int     DEFAULT_errorSaveToDiskSuccessSleepTimeMs = 2000;
 
 	
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: how many failed messages are kept in memory for a resend (the oldest is removed). Only used when `error.saveToDisk` is `false`.")
 	public static final String  PROPKEY_errorMemQueueSize                 = "{CLASSNAME}.{KEY}.error.in-memory.queue.size";
 	public static final int     DEFAULT_errorMemQueueSize                 = 10;
 
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: send the extended description of the alarms as HTML. `false` = plain text.")
 	public static final String  PROPKEY_sendAlarmExtDescAsHtml            = "{CLASSNAME}.{KEY}.send.alarm.extendedDescAsHtml";
 	public static final boolean DEFAULT_sendAlarmExtDescAsHtml            = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: which Counter Models to send counter data for: `CmName1, CmName2=adr, ...` where a=absolute, d=diff, r=rate, j=JDBC meta data, c=CM meta data. `all` or `*` = all, `none` or empty = none.")
 	public static final String  PROPKEY_sendCounters      = "{CLASSNAME}.{KEY}.send.counters";
 //	public static final boolean DEFAULT_sendCounters      = false;
 //	public static final String  DEFAULT_sendCounters      = "none";
 	public static final String  DEFAULT_sendCounters      = "CmActiveStatements=adrc";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTTP JSON writer: which Counter Models to send graph data for: `CmName1, CmName2`. `all` or `*` = all, `none` or empty = none.")
 	public static final String  PROPKEY_sendGraphs        = "{CLASSNAME}.{KEY}.send.graphs";
 //	public static final boolean DEFAULT_sendGraphs        = true;
 	public static final String  DEFAULT_sendGraphs        = "all";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 1 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header1           = "{CLASSNAME}.{KEY}.header.1";
 //	public static final String  DEFAULT_header1           = null;
 //	public static final String  DEFAULT_header1           = "Content-Type: application/json";
 	public static final String  DEFAULT_header1           = "Content-Type: text/plain";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 2 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header2           = "{CLASSNAME}.{KEY}.header.2";
 	public static final String  DEFAULT_header2           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 3 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header3           = "{CLASSNAME}.{KEY}.header.3";
 	public static final String  DEFAULT_header3           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 4 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header4           = "{CLASSNAME}.{KEY}.header.4";
 	public static final String  DEFAULT_header4           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 5 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header5           = "{CLASSNAME}.{KEY}.header.5";
 	public static final String  DEFAULT_header5           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 6 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header6           = "{CLASSNAME}.{KEY}.header.6";
 	public static final String  DEFAULT_header6           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 7 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header7           = "{CLASSNAME}.{KEY}.header.7";
 	public static final String  DEFAULT_header7           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 8 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header8           = "{CLASSNAME}.{KEY}.header.8";
 	public static final String  DEFAULT_header8           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "HTTP JSON writer: extra HTTP header 9 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.")
 	public static final String  PROPKEY_header9           = "{CLASSNAME}.{KEY}.header.9";
 	public static final String  DEFAULT_header9           = null;
 

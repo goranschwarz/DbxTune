@@ -74,6 +74,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
@@ -87,6 +89,7 @@ public class CentralPersistReader
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "List the servers in the order of the `SERVER_LIST` file (servers not in the file come last). false = the order they are found in DbxCentral's database.")
 	public static final String  PROPKEY_SERVER_LIST_SORT = "CentralPersistReader.server.list.sort";
 	public static final boolean DEFAULT_SERVER_LIST_SORT = true;
 	

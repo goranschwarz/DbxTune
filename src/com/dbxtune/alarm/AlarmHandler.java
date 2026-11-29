@@ -90,16 +90,20 @@ implements Runnable
 //	public static final String  DEFAULT_WriterClass           = "com.dbxtune.alarm.writers.AlarmWriterToStdout, com.dbxtune.alarm.writers.AlarmWriterToFile";
 //	public static final String  DEFAULT_WriterClass           = "com.dbxtune.alarm_ToBeRemoved.writers.AlarmWriterDummy"; // no default
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "GUI mode: save the active alarms to a file (`AlarmHandler.persist.alarms.gui.filename`), so they can be canceled (and are not raised again) after a restart.")
 	public static final String  PROPKEY_persistAlarmsEnabled_gui    = "AlarmHandler.persist.alarms.gui.enabled";
 	public static final boolean DEFAULT_persistAlarmsEnabled_gui    = false; // no default
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "GUI mode: the file where the active alarms are saved between restarts, when `AlarmHandler.persist.alarms.gui.enabled` is true.")
 	public static final String  PROPKEY_persistAlarmsFilename_gui   = "AlarmHandler.persist.alarms.gui.filename";
 	public static final String  DEFAULT_persistAlarmsFilename_gui   = AppDir.getDbxUserHomeDir() + File.separator + Version.getAppName() + ".AlarmHandler.jso";
 
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "No-GUI (collector) mode: save the active alarms to a file (`AlarmHandler.persist.alarms.nogui.filename`), so they can be canceled (and are not raised again, muted alarms stay muted) after a restart.")
 	public static final String  PROPKEY_persistAlarmsEnabled_nogui  = "AlarmHandler.persist.alarms.nogui.enabled";
 	public static final boolean DEFAULT_persistAlarmsEnabled_nogui  = true; // This since we do not want NEW alarms on restart (and loosing the "muted" alarmId's)
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "No-GUI (collector) mode: the file where the active alarms are saved between restarts. `<SRVNAME>` is replaced with the server name.")
 	public static final String  PROPKEY_persistAlarmsFilename_nogui = "AlarmHandler.persist.alarms.nogui.filename";
 	public static final String  DEFAULT_persistAlarmsFilename_nogui = AppDir.getAppConfDir() + File.separator + "servers" + File.separator + "<SRVNAME>.AlarmHandler.jso";
 

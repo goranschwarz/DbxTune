@@ -46,16 +46,19 @@ import com.dbxtune.AppDir;
 import com.dbxtune.Version;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class NormalizerCompiler
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Directory with user defined SQL normalizer classes (`.java` source) that are compiled at startup. `${DBXTUNE_NORMALIZER_SOURCE_DIR}` defaults to DbxTune's user home directory.")
 	public final static String PROPKEY_sourceDir         = "NormalizerCompiler.source.dir";
 //	public final static String DEFAULT_sourceDir         = "resources/normalizer-src";
 	public final static String DEFAULT_sourceDir         = "${DBXTUNE_NORMALIZER_SOURCE_DIR:-}/resources/normalizer-src"; // default for ${DBXTUNE_NORMALIZER_SOURCE_DIR} is ''
 	
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Java package name of the user defined SQL normalizer classes in `NormalizerCompiler.source.dir`. Default: the application name in lower case.")
 	public final static String PROPKEY_packetBaseName    = "NormalizerCompiler.packet.base.name";
 //	public final static String DEFAULT_packetBaseName    = "com.dbxtune.sql.norm";
 	public final static String DEFAULT_packetBaseName    = Version.getAppName().toLowerCase();

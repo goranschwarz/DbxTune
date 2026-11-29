@@ -58,6 +58,7 @@ import com.dbxtune.central.pcs.DbxTuneSample.AlarmEntry;
 import com.dbxtune.ui.autocomplete.completions.ShorthandCompletionX;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import freemarker.core.ParseException;
 import freemarker.core.TemplateClassResolver;
@@ -194,13 +195,19 @@ public class WriterUtils
 	}
 
 	/** A Counter Model with a few alarm settings: the example alarm's <code>${alarmOptions}</code> (the table telling how to change the alarm) */
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_1         = "DummyCm.alarm.system.on.Dummy1";
 	private static final boolean DEFAULT_alarm_dummy_1         = true;
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2         = "DummyCm.alarm.system.on.Dummy2";
 	private static final boolean DEFAULT_alarm_dummy_2         = true;
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2_KeepMsg = "DummyCm.alarm.system.on.Dummy2.keep.regex";
 	private static final String  DEFAULT_alarm_dummy_2_KeepMsg = "";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2_SkipMsg = "DummyCm.alarm.system.on.Dummy2.skip.regex";
 	private static final String  DEFAULT_alarm_dummy_2_SkipMsg = "(xxx|yyy)";
 

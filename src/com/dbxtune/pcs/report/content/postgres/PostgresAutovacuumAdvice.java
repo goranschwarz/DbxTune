@@ -44,6 +44,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Is a table vacuumed (and analyzed) often enough? Used by the Table Information (PostgresAbstract) and by "Top Dead Rows" (PostgresTopDeadRows).
@@ -63,12 +65,15 @@ public class PostgresAutovacuumAdvice
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "percent", desc = "Daily Summary Report, Postgres autovacuum advice: a table counts as 'autovacuum not keeping up' or 'stale statistics' when its dead rows (or changed rows) were above autovacuum's start point in at least this percent of the samples.")
 	public static final String PROPKEY_pctSamplesAboveTrigger = "DailySummaryReport.Postgres.Autovacuum.pctSamplesAboveTrigger";
 	public static final int    DEFAULT_pctSamplesAboveTrigger = 25;
 
+	@PropDoc(level = Level.ADVANCED, unit = "rows", desc = "Daily Summary Report, Postgres autovacuum advice: tables with at least this many live rows are 'big', the only ones checked for too high scale factors and for an upcoming forced (anti-wraparound) vacuum.")
 	public static final String PROPKEY_bigTableRows           = "DailySummaryReport.Postgres.Autovacuum.bigTableRows";
 	public static final long   DEFAULT_bigTableRows           = 1_000_000;
 
+	@PropDoc(level = Level.ADVANCED, unit = "percent", desc = "Daily Summary Report, Postgres autovacuum advice: warn for a big table when its transaction id (or multixact) age reaches this percent of `autovacuum_freeze_max_age` (or `autovacuum_multixact_freeze_max_age`).")
 	public static final String PROPKEY_freezeWarnPct          = "DailySummaryReport.Postgres.Autovacuum.freezeWarnPct";
 	public static final int    DEFAULT_freezeWarnPct          = 50;
 

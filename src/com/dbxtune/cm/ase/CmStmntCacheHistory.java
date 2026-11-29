@@ -37,6 +37,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -134,6 +136,7 @@ extends CountersModel
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX            = CM_NAME;
 	
+	@PropDoc(level = Level.ADVANCED, unit = "rows", desc = "Max number of rows (`SELECT TOP n`) returned by the statement cache history query (statements grouped by creation date and hour, newest first).")
 	public static final String  PROPKEY_sample_top_rows = PROP_PREFIX + ".sample.top";
 	public static final int     DEFAULT_sample_top_rows = 1000;
 	

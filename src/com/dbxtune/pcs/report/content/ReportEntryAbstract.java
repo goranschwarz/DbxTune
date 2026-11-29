@@ -74,6 +74,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.SpaceForecast.SpaceForecastResult;
 import com.dbxtune.utils.SpaceForecast.SpaceForecastResult.SpaceType;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 public abstract class ReportEntryAbstract
@@ -90,9 +92,11 @@ implements IReportEntry
 	public static final String  PROPKEY_DSR_QUERY_TIMEOUT_IN_SEC = "DailySummaryReport.queryTimeoutInSec";
 	public static final int     DEFAULT_DSR_QUERY_TIMEOUT_IN_SEC = 60 * 15; // 15 Minutes
 	
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Table information texts (DDL, columns, sp_help like text) in the report's table details are truncated after this length. 0 = no limit.")
 	public static final String  PROPKEY_DSR_DDL_MAX_LEN_TABLE   = "DailySummaryReport.ddl.maxlen.table";
 	public static final int     DEFAULT_DSR_DDL_MAX_LEN_TABLE   = 8192; // the sp_help like texts (Table Info), not SQL Text. ASE + SQL Server show DDL made from it (much smaller)
 
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Trigger texts in the report's table details are truncated after this length. 0 = no limit.")
 	public static final String  PROPKEY_DSR_DDL_MAX_LEN_TRIGGER = "DailySummaryReport.ddl.maxlen.trigger";
 	public static final int     DEFAULT_DSR_DDL_MAX_LEN_TRIGGER = 4096;
 

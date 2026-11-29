@@ -45,6 +45,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DictCompression
 {
@@ -87,15 +89,19 @@ public class DictCompression
 
 	public static final String DCC_MARKER = "$dcc$";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Dictionary Compression: hash algorithm used to make the id of a stored value: `MD5`, `SHA1` or `SHA256`.")
 	public static final String  PROPKEY_digestType                = "DictCompression.digest.type";
 	public static final String  DEFAULT_digestType                = DigestType.MD5.toString();
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Dictionary Compression: store long, repeated column values (like SQL text) only once in the recording database and refer to them by a hash id. Only used when a new recording database is created; an existing database keeps its setting.")
 	public static final String  PROPKEY_enabled                   = "DictCompression.enabled";
 	public static final boolean DEFAULT_enabled                   = true;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_statistics_enabled        = "DictCompression.statistics.enabled";
 	public static final boolean DEFAULT_statistics_enabled        = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "Dictionary Compression: how often statistics (saved space, lookups, reuse) are written to the log, when there is activity.")
 	public static final String  PROPKEY_statistics_printTimeInSec = "DictCompression.statistics.printTimeInSec";
 //	public static final int     DEFAULT_statistics_printTimeInSec = 3600; // 1 hour
 //	public static final int     DEFAULT_statistics_printTimeInSec = 1800; // 30 minutes

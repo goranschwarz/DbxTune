@@ -51,6 +51,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class PostgresSrvWaitStats 
 extends AseAbstract
@@ -129,9 +130,11 @@ extends AseAbstract
 		return sb.length() == 0 ? null : sb.toString();
 	}
 
+	@PropDoc(unit = "minutes", desc = "Daily Summary Report, Postgres wait statistics: the charts sum the wait time into periods of this many minutes.")
 	public static final String PROPKEY_SamplePeriodInMinutes = "DailySummaryReport.PostgresSrvWaitStats.samplePeriodInminutes";
 	public static final int    DEFAULT_SamplePeriodInMinutes = 10;
 
+	@PropDoc(desc = "Daily Summary Report, Postgres wait statistics: number of wait events in the top list for the whole period.")
 	public static final String PROPKEY_TopCount              = "DailySummaryReport.PostgresSrvWaitStats.top.count";
 	public static final int    DEFAULT_TopCount              = 20;
 

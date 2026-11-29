@@ -54,6 +54,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 /**
@@ -97,6 +99,7 @@ extends DbmsConfigAbstract
 
 	/** Parameters that the installer (DBCA) must set: they are never NonDefault (a comma separated list of parameter names) */
 //	public static final String PROPKEY_installationParameters = "OracleConfig.nonDefault.installationParameters";
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of Oracle parameters that the installer (DBCA) sets: they are never marked NonDefault.")
 	public static final String PROPKEY_installationParameters = "OracleConfig.nonDefault.always";
 	public static final String DEFAULT_installationParameters = ""
 //		+ "db_name, "
@@ -881,6 +884,7 @@ extends DbmsConfigAbstract
 		}
 	}
 
+	@PropDoc(unit = "MB", desc = "Config check: report an issue when the audit trail (`SYS.AUD$`, `SYS.FGA_LOG$` and the `AUDSYS` schema) is larger than this.")
 	public static final String PROPKEY_check_auditTrailSizeInMb = "OracleConfig.check.auditTrail.sizeInMb.gt";
 	public static final int    DEFAULT_check_auditTrailSizeInMb = 1024;
 

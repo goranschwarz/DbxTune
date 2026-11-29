@@ -32,6 +32,7 @@ import com.dbxtune.pcs.report.content.IReportChart;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OsIoStatSlowIo extends OsAbstract
 {
@@ -129,12 +130,15 @@ public class OsIoStatSlowIo extends OsAbstract
 	}
 
 
+	@PropDoc(desc = "Daily Summary Report, OS slow disk IO: only list samples where the device did more than this many reads or writes per second.")
 	public static final String PROPKEY_ABOVE_TOTAL_IOS    = OsIoStatSlowIo.class.getSimpleName() + ".above.total_ios";
 	public static final int    DEFAULT_ABOVE_TOTAL_IOS    = 2;
 
+	@PropDoc(unit = "ms", desc = "Daily Summary Report, OS slow disk IO: only list samples where the device's wait time (`await`, or `r_await + w_await`; Windows: `Avg. Disk sec/Transfer`) is above this.")
 	public static final String PROPKEY_ABOVE_SERVICE_TIME = OsIoStatSlowIo.class.getSimpleName() + ".above.await";
 	public static final int    DEFAULT_ABOVE_SERVICE_TIME = 50;
 
+	@PropDoc(desc = "Daily Summary Report, OS slow disk IO: comma separated device name prefixes that are left out (for example `sd` skips `sda`, `sdb`...). Empty = all devices.")
 	public static final String PROPKEY_SKIP_DEVICE_NAMES  = OsIoStatSlowIo.class.getSimpleName() + ".skip.device.names";
 //	public static final String DEFAULT_SKIP_DEVICE_NAMES  = "";
 	public static final String DEFAULT_SKIP_DEVICE_NAMES  = "sd";

@@ -54,6 +54,7 @@ import com.dbxtune.cm.CmSettingsHelper.UrlInputValidator;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HttpUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -943,12 +944,15 @@ extends AlarmWriterAbstract
 	/** Max number of 'route.N.regex'/'route.N.url' rule slots available */
 	public static final int     MAX_ROUTES               = 9;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): if the alarm's server name matches this regexp, the message is sent to `AlarmWriterToTeams.route.<N>.url` instead of the default URL. If `groupRegex` is also set both must match; rules are checked in order, first match wins.")
 	public static final String  PROPKEY_routeRegex      = "AlarmWriterToTeams.route.<N>.regex";
 	public static final String  DEFAULT_routeRegex      = null;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): if the server's DbxCentral server group (from DbxCentral's `SERVER_LIST`) matches this regexp, the message is sent to `AlarmWriterToTeams.route.<N>.url`. A server without a known group never matches.")
 	public static final String  PROPKEY_routeGroupRegex = "AlarmWriterToTeams.route.<N>.groupRegex";
 	public static final String  DEFAULT_routeGroupRegex = null;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): the Teams channel webhook URL used when the rule matches.")
 	public static final String  PROPKEY_routeUrl        = "AlarmWriterToTeams.route.<N>.url";
 	public static final String  DEFAULT_routeUrl        = null;
 

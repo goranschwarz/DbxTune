@@ -48,27 +48,35 @@ import com.dbxtune.utils.SpaceFullPredictor;
 import com.dbxtune.utils.SpaceFullPredictor.PredictionResult;
 import com.dbxtune.utils.SpaceFullPredictor.SourceDataSize;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class OsSpaceUsageOverview extends OsAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, OS disk space forecast: a file system predicted to be full within this many days is CRITICAL, and an alarm is raised (see `OsSpaceUsageOverview.alarm.DaysToDiskFull.enable`).")
 	public static final String PROPKEY_DaysToDiskFull_error          = "OsSpaceUsageOverview.alarm.DaysToDiskFull.error";
 	public static final int    DEFAULT_DaysToDiskFull_error          = 7;
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, OS disk space forecast: a file system predicted to be full within this many days is marked WARNING in the report (no alarm).")
 	public static final String PROPKEY_DaysToDiskFull_warning        = "OsSpaceUsageOverview.alarm.DaysToDiskFull.warning";
 	public static final int    DEFAULT_DaysToDiskFull_warning        = 14;
 
 	/** This is a CSV list of names... The list can contain regular expressions */
+	@PropDoc(desc = "Daily Summary Report, OS disk space forecast: comma separated mount points (regexp allowed) that never raise a disk full alarm. Empty = none skipped.")
 	public static final String PROPKEY_DaysToDiskFull_SkipNames      = "OsSpaceUsageOverview.alarm.DaysToDiskFull.skip.names";
 	public static final String DEFAULT_DaysToDiskFull_SkipNames      = "";
 	
+	@PropDoc(desc = "Daily Summary Report, OS disk space forecast: raise an alarm for each file system predicted to be full within the CRITICAL days. `false` = only shown in the report.")
 	public static final String  PROPKEY_DaysToDiskFull_alarmIsEnable = "OsSpaceUsageOverview.alarm.DaysToDiskFull.enable";
 	public static final boolean DEFAULT_DaysToDiskFull_alarmIsEnable = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "days", desc = "Daily Summary Report, OS disk space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.")
 	public static final String PROPKEY_DaysToDiskFull_historicalDays = "OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.days";
 	public static final int    DEFAULT_DaysToDiskFull_historicalDays = 30;
 
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "Daily Summary Report, OS disk space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.")
 	public static final String PROPKEY_DaysToDiskFull_sampleMinutes  = "OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.sampleMinutes";
 	public static final int    DEFAULT_DaysToDiskFull_sampleMinutes  = 60;
 

@@ -43,16 +43,20 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DbmsObjectIdCacheSqlServer 
 extends DbmsObjectIdCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Load the object id to name cache for all databases when the collector connects. The Counter Models CmIndexUsage, CmIndexOpStat, CmIndexPhysical and CmTableSize then get the names from the cache instead of resolving them in their SQL.")
 	public static final String  PROPKEY_BulkLoadOnStart = "SqlServerTune.objectIdCahe.bulkLoadOnStart";
 	public static final boolean DEFAULT_BulkLoadOnStart = true;  // for testing just now...
 //	public static final boolean DEFAULT_BulkLoadOnStart = false; // if we want to revert back for X number of CM's to use SQL Server direct lookups of: sys.objects, etc...
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "`SET LOCK_TIMEOUT` on the connection used by the object id cache, so its lookups do not wait long for locks.")
 	public static final String  PROPKEY_lockTimeoutMs = "SqlServerTune.objectIdCahe.lockTimeout";
 	public static final int     DEFAULT_lockTimeoutMs = 1000;
 

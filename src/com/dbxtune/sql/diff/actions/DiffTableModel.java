@@ -32,6 +32,8 @@ import com.dbxtune.sql.diff.DiffSink.DiffColumnValues;
 import com.dbxtune.sql.diff.DiffTable;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DiffTableModel
 extends AbstractTableModel
@@ -47,6 +49,8 @@ extends AbstractTableModel
 	public static final String PROPKEY_COLUMN_NO_DIFF = "DiffTableModel.column.no.diff.str";
 	public static final String PROPKEY_COLOR_BG_LEFT  = "DiffTableModel.color.bg.left";
 	public static final String PROPKEY_COLOR_BG_RIGHT = "DiffTableModel.color.bg.right";
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "HTML color of the primary key values in the data diff result table.")
 	public static final String PROPKEY_COLOR_FG_PK    = "DiffTableModel.color.fg.pk";
 	
 	public static final String DEFAULT_COLUMN_NO_DIFF = null;

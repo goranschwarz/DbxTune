@@ -32,6 +32,8 @@ import com.dbxtune.central.pcs.ICentralPersistWriter;
 import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -41,17 +43,21 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Start the job that drops columns holding only NULL values from all tables in DbxCentral's database (at the time in `CentralPcsDropEmptyColumns.cron`).")
 	public static final String  PROPKEY_start = "CentralPcsDropEmptyColumns.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "When the empty columns are dropped: a cron expression. Default 01:00 on the first day of Feb, May, Aug and Nov.")
 	public static final String PROPKEY_cron = "CentralPcsDropEmptyColumns.cron";
 //	public static final String DEFAULT_cron = "00 01 1 * *"; // 01:00 first day of the month
 	public static final String DEFAULT_cron = "00 01 1 Feb,May,Aug,Nov *"; // 01:00 first day of: Feb,May,Aug,Nov (so every 3 month)
 
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Log4j pattern for this job's own log file.")
 	public static final String  PROPKEY_LOG_FILE_PATTERN = "CentralPcsDropEmptyColumns.log.file.pattern";
 	public static final String  DEFAULT_LOG_FILE_PATTERN    = "%d - %-5p - %m%n";
 	
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Only log the `ALTER TABLE ... DROP COLUMN` statements, drop nothing (for testing).")
 	public static final String  PROPKEY_dryRun = "CentralPcsDropEmptyColumns.dryRun";
 	public static final boolean DEFAULT_dryRun = false;
 //	public static final boolean DEFAULT_dryRun = true; // For test purposes

@@ -72,6 +72,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -3062,8 +3064,11 @@ extends CountersModel
 		}
 	}
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "The 'LiteralSql' check scans the plan cache: log an info message when that lookup takes longer than this.")
 	public static final String  PROPKEY_LiteralSqlLookupWarnTimeMs    = CM_NAME + ".LiteralSql.lookup.warn.timeMs";
 	public static final int     DEFAULT_LiteralSqlLookupWarnTimeMs    = 500;
+
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "The 'LiteralSql' check scans the plan cache: if that lookup takes longer than this, the check is disabled until the collector is restarted. Also used as the query timeout of the lookup.")
 	public static final String  PROPKEY_LiteralSqlLookupDisableTimeMs = CM_NAME + ".LiteralSql.lookup.disable.timeMs";
 	public static final int     DEFAULT_LiteralSqlLookupDisableTimeMs = 5000;
 

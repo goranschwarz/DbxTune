@@ -45,6 +45,8 @@ import com.dbxtune.sql.FilterPredicate;
 import com.dbxtune.ssh.SshConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * FIXME: describe me
@@ -64,6 +66,7 @@ implements Runnable
 	 * auto = only on Windows build >= {@link #WINDOWS_BUILD_FIRST_WITH_CONPTY} (where Win32-OpenSSH uses a real ConPTY, which honors the requested width)<br>
 	 * On older Windows (like Server 2016) Win32-OpenSSH uses 'ssh-shellhost.exe', which wraps at 128 columns and repaints the "screen" (garbles the CSV)
 	 */
+	@PropDoc(level = Level.ADVANCED, desc = "Windows host monitoring: request a PTY over SSH for streaming commands (typeperf). `auto` = only on Windows build 17763 (Server 2019) or later, `true` = always, `false` = never.")
 	public static final String  PROPKEY_windows_ssh_requestPty = "HostMonitor.windows.ssh.requestPty";
 	public static final String  DEFAULT_windows_ssh_requestPty = "auto";
 
@@ -71,20 +74,25 @@ implements Runnable
 	public static final int     WINDOWS_BUILD_FIRST_WITH_CONPTY = 17763;
 
 	/** Max time (in seconds) a non-streaming OS Command may run in executeAndParse(), after that the sample is abandoned. 0 = wait forever */
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Max time a non-streaming host monitor OS command may run, after that the sample is abandoned. 0 = wait forever.")
 	public static final String  PROPKEY_executeAndParse_timeoutSec = "HostMonitor.executeAndParse.timeout.seconds";
 	public static final int     DEFAULT_executeAndParse_timeoutSec = 30;
 
 	/** Windows: Execute non-streaming PowerShell scripts in a long lived PowerShell session (started once per connection), instead of starting a new 'powershell' for every execution. See {@link PowershellSession} */
+	@PropDoc(level = Level.ADVANCED, desc = "Windows host monitoring: run the non-streaming PowerShell scripts in one long lived PowerShell session per connection, instead of starting a new `powershell` for every execution.")
 	public static final String  PROPKEY_windows_powershell_session_enabled = "HostMonitor.windows.powershell.session.enabled";
 	public static final boolean DEFAULT_windows_powershell_session_enabled = true;
 
 	/** Max time (in seconds) to wait for the PowerShell session to start (load PowerShell/.NET and answer on the first command) */
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Windows host monitoring: max time to wait for the PowerShell session to start and answer the first command.")
 	public static final String  PROPKEY_windows_powershell_session_startTimeoutSec = "HostMonitor.windows.powershell.session.start.timeout.seconds";
 	public static final int     DEFAULT_windows_powershell_session_startTimeoutSec = 20;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Windows host monitoring: directory prefix put in front of `typeperf` (include the trailing path separator). Blank = `typeperf` is found in the PATH.")
 	public static final String  PROPKEY_windows_typeperf_cmd_path = "HostMonitor.windows.typeperf.cmd.path";
 	public static final String  DEFAULT_windows_typeperf_cmd_path = "";
 	
+	@PropDoc(level = Level.ADVANCED, unit = "hours", desc = "Windows host monitoring: `typeperf` stops by itself after this many hours (its `-sc` sample count), so orphan processes do not live forever. 0 = never stop.")
 	public static final String  PROPKEY_windows_typeperf_stopAfterXHours = "HostMonitor.windows.typeperf.stop.after.x.hours";
 	public static final int     DEFAULT_windows_typeperf_stopAfterXHours = 8;
 

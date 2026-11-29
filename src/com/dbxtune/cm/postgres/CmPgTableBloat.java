@@ -50,6 +50,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -414,10 +416,12 @@ extends CountersModel
 	}
 
 	/** Measured bloat (pgstattuple_approx): only tables of at least this size (MB). Bloat in small tables does not matter, and it bounds the cost */
+	@PropDoc(level = Level.ADVANCED, unit = "MB", desc = "Measured bloat (`pgstattuple_approx()`, extension pgstattuple): only measure tables of at least this size. Smaller tables use the estimate from pg_stats.")
 	public static final String  PROPKEY_approx_minTableMb      = CM_NAME + ".approx.minTableMb";
 	public static final long    DEFAULT_approx_minTableMb      = 100;
 
 	/** Measured bloat: skip a table (this sample) when it would read more than this (MB): the pages the visibility map does not mark all-visible */
+	@PropDoc(level = Level.ADVANCED, unit = "MB", desc = "Measured bloat: skip a table (in this sample) when `pgstattuple_approx()` would have to read more than this (the pages the visibility map does not mark all-visible).")
 	public static final String  PROPKEY_approx_maxScanMb       = CM_NAME + ".approx.maxScanMb";
 	public static final long    DEFAULT_approx_maxScanMb       = 1024;
 

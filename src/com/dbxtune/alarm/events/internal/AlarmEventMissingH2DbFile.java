@@ -23,12 +23,15 @@ package com.dbxtune.alarm.events.internal;
 import com.dbxtune.Version;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class AlarmEventMissingH2DbFile
 extends AlarmEvent 
 {
 	private static final long serialVersionUID = 1L;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long the alarm for a missing H2 database file (a one time event) is kept active (not canceled) after it was raised.")
 	public static final String  PROPKEY_alarm_timeToLiveInSeconds = "AlarmEventMissingH2DbFile.timeToLive.seconds";
 	public static final int     DEFAULT_alarm_timeToLiveInSeconds = 1800; // 30 minutes
 

@@ -55,6 +55,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -237,9 +239,11 @@ extends CountersModel
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX                = CM_NAME;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_createExtension     = PROP_PREFIX + ".if.missing.pg_stat_statements.createExtension";
 	public static final boolean DEFAULT_createExtension     = true; 
 
+	@PropDoc(level = Level.ADVANCED, desc = "Exclude the statements of the users that PostgresTune is connected as (not when it connects as `postgres`, or when there is only one user in the DBMS).")
 	public static final String  PROPKEY_excludeDbxTune      = PROP_PREFIX + ".exclude.dbxtune";
 	public static final boolean DEFAULT_excludeDbxTune      = true; 
 

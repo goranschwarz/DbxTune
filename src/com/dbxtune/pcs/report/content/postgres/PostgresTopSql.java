@@ -56,6 +56,7 @@ import com.dbxtune.utils.HtmlTableProducer.ColumnCopyRow;
 import com.dbxtune.utils.HtmlTableProducer.ColumnStatic;
 import com.dbxtune.utils.HtmlTableProducer.EmptyColumn;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class PostgresTopSql
 extends PostgresAbstract
@@ -68,9 +69,11 @@ extends PostgresAbstract
 //	private Exception           _problem = null;
 	private List<String>        _miniChartJsList = new ArrayList<>();
 
+	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: comma separated database names whose statements are left out. Empty = none skipped.")
 	public static final String PROPKEY_skip_dbname_csv   = "PostgresTopSql.skip.dbname.csv";
 	public static final String DEFAULT_skip_dbname_csv   = null;
 
+	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: comma separated user names whose statements are left out. Empty = none skipped.")
 	public static final String PROPKEY_skip_username_csv = "PostgresTopSql.skip.username.csv";
 	public static final String DEFAULT_skip_username_csv = null;
 

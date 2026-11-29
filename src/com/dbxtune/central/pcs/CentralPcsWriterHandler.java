@@ -135,6 +135,7 @@ implements Runnable
 	public static final String  PROPKEY_WriterClass                              = "CentralPcsWriterHandler.WriterClass";
 //	public static final String  DEFAULT_WriterClass                              = null; // no default
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Store the metrics DbxCentral collects about its own machine (the local metrics collector) in DbxCentral's database.")
 	public static final String  PROPKEY_localMetrics_doCapture                   = "CentralPcsWriterHandler.localMetrics.doCapture";
 	public static final boolean DEFAULT_localMetrics_doCapture                   = true;
 

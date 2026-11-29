@@ -320,6 +320,7 @@ implements Cloneable, ITableTooltip
 	private int _aseError_2714_actionThreshold = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_aseError_2714_actionThreshold, DEFAULT_aseError_2714_actionThreshold);
 
 	
+	@PropDoc(level = Level.ADVANCED, unit = "count", restartRequired = true, desc = "ASE: after this many 'Msg 2714, There is already an object named #xxx' errors in a Counter Model, the DBMS connection is marked to be re-connected.")
 	public static final String 	PROPKEY_aseError_2714_actionThreshold = "CounterModel.ase.error.2714.action.threshold";
 	public static final int     DEFAULT_aseError_2714_actionThreshold = 5;
 

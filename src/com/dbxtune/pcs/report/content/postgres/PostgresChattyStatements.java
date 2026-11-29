@@ -50,6 +50,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * "Possible N+1 / chatty statements" from <code>CmPgStatements</code> (pg_stat_statements).
@@ -63,6 +65,7 @@ extends PostgresAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "Daily Summary Report, Postgres chatty statements: the assumed cost of one client round trip, used for the estimated round trip time (calls * this).")
 	public static final String  PROPKEY_roundTripMs = "PostgresChattyStatements.roundTripMs";
 	public static final double  DEFAULT_roundTripMs = 0.3;
 

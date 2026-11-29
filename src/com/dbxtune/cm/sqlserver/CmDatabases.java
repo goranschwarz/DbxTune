@@ -94,6 +94,8 @@ import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -224,6 +226,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_monSqlText            = PROP_PREFIX + ".sample.monSqltext";
 	public static final boolean DEFAULT_sample_monSqlText            = true;
 
+	@PropDoc(desc = "For the SPID with the oldest open transaction in a database: also get a summary of the locks it holds.")
 	public static final String  PROPKEY_sample_locks                 = PROP_PREFIX + ".sample.locks";
 	public static final boolean DEFAULT_sample_locks                 = true;
 

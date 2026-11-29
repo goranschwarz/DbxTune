@@ -66,6 +66,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.VersionShort;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ConfigRepository;
 import com.jcraft.jsch.JSch;
@@ -143,16 +145,20 @@ public class SshConnection
 
 	public static final String  PROMPT_FOR_PASSWORD = "<PROMPT_FOR_PASSWORD>";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Also offer the old `ssh-rsa` and `ssh-dss` algorithms (host key and public key) when connecting, so older SSH servers can be reached.")
 	public static final String  PROPKEY_ENABLE_OLD_SSH_RSA_ALGORITHM = "SshConnection.enable.old.ssh-rsa.algorithm";
 	public static final boolean DEFAULT_ENABLE_OLD_SSH_RSA_ALGORITHM = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Timeout when connecting to the SSH server. 0 = no timeout set.")
 	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC = "SshConnection.connection.timout.seconds";
 	public static final int     DEFAULT_CONNECT_TIMEOUT_SEC = 10;
 
 	/** How long to wait for the SSH Server to confirm a new channel (each command opens one). On a dead session channel.connect() could otherwise wait forever. 0 = wait forever */
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long to wait for the SSH server to confirm a new channel (each command opens one). 0 = wait forever.")
 	public static final String  PROPKEY_CHANNEL_CONNECT_TIMEOUT_SEC = "SshConnection.channel.connect.timeout.seconds";
 	public static final int     DEFAULT_CHANNEL_CONNECT_TIMEOUT_SEC = 30;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Without a GUI (or without a `known_hosts` file): true = let the internal user info object answer the SSH host key questions, false = connect with `StrictHostKeyChecking=no`.")
 	public static final String  PROPKEY_NOGUI_trust_DbxUserInfo_object = "SshConnection.trust.DbxUserInfo.object";
 //	public static final boolean DEFAULT_NOGUI_trust_DbxUserInfo_object = true;
 	public static final boolean DEFAULT_NOGUI_trust_DbxUserInfo_object = false;
@@ -2239,13 +2245,33 @@ public class SshConnection
 	
 	
 	
-	public static final String PROPKEY_LOG_TO_STDOUT = "SshConnection.log.jsch.to.stdout"; public static final boolean DEFAULT_LOG_TO_STDOUT = false;
-	public static final String PROPKEY_LOG_TRACE     = "SshConnection.log.jsch.trace"    ; public static final boolean DEFAULT_LOG_TRACE     = false;
-	public static final String PROPKEY_LOG_DEBUG     = "SshConnection.log.jsch.debug"    ; public static final boolean DEFAULT_LOG_DEBUG     = false;
-	public static final String PROPKEY_LOG_INFO      = "SshConnection.log.jsch.info"     ; public static final boolean DEFAULT_LOG_INFO      = false;
-	public static final String PROPKEY_LOG_WARNING   = "SshConnection.log.jsch.warning"  ; public static final boolean DEFAULT_LOG_WARNING   = true;
-	public static final String PROPKEY_LOG_ERROR     = "SshConnection.log.jsch.error"    ; public static final boolean DEFAULT_LOG_ERROR     = true;
-	public static final String PROPKEY_LOG_FATAL     = "SshConnection.log.jsch.fatal"    ; public static final boolean DEFAULT_LOG_FATAL     = true;
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: also print the SSH library (JSch) log messages to stdout.")
+	public static final String  PROPKEY_LOG_TO_STDOUT = "SshConnection.log.jsch.to.stdout";
+	public static final boolean DEFAULT_LOG_TO_STDOUT = false;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) DEBUG messages.")
+	public static final String  PROPKEY_LOG_TRACE     = "SshConnection.log.jsch.trace";
+	public static final boolean DEFAULT_LOG_TRACE     = false;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) INFO messages.")
+	public static final String  PROPKEY_LOG_DEBUG     = "SshConnection.log.jsch.debug";
+	public static final boolean DEFAULT_LOG_DEBUG     = false;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) WARN messages.")
+	public static final String  PROPKEY_LOG_INFO      = "SshConnection.log.jsch.info";
+	public static final boolean DEFAULT_LOG_INFO      = false;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) ERROR messages.")
+	public static final String  PROPKEY_LOG_WARNING   = "SshConnection.log.jsch.warning";
+	public static final boolean DEFAULT_LOG_WARNING   = true;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) FATAL messages.")
+	public static final String  PROPKEY_LOG_ERROR     = "SshConnection.log.jsch.error";
+	public static final boolean DEFAULT_LOG_ERROR     = true;
+
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: log the SSH library's (JSch) messages of any other (unknown) level.")
+	public static final String  PROPKEY_LOG_FATAL     = "SshConnection.log.jsch.fatal";
+	public static final boolean DEFAULT_LOG_FATAL     = true;
 
 	/**
 	 * JSch logging to the Log4J or STDOUT.

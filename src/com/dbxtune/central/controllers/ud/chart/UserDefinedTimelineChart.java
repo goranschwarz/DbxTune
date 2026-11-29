@@ -48,12 +48,14 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class UserDefinedTimelineChart
 extends UserDefinedChartAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`), timeline chart: the start time used when the URL has no `startTime` parameter: `TODAY`, `WEEK`, `-#h`/`d`/`w`/`m` back from now, `#` hours, or a date. Default `-2` (2 hours back).")
 	public static final String PROPKEY_startTime = "startTime.default";
 	public static final String DEFAULT_startTime = "-2";
 	

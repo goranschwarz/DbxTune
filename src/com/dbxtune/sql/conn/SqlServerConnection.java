@@ -58,6 +58,8 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.MathUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.microsoft.sqlserver.jdbc.ISQLServerMessageHandler;
 import com.microsoft.sqlserver.jdbc.SQLServerConnection;
 
@@ -66,9 +68,11 @@ extends DbxConnection
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_getTableExtraInfo_useSpSpaceused = "SqlServerConnection.getTableExtraInfo.useSpSpaceused";
 	public static final boolean DEFAULT_getTableExtraInfo_useSpSpaceused = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Extra table information (the table tooltip in the SQL code completion): get index details (usage, operational stats and sizes from the DMVs).")
 	public static final String  PROPKEY_getTableExtraInfo_getIndexTypeInfo = "SqlServerConnection.getTableExtraInfo.getIndexTypeInfo";
 	public static final boolean DEFAULT_getTableExtraInfo_getIndexTypeInfo = true;
 

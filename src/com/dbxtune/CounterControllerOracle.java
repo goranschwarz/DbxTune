@@ -89,6 +89,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class CounterControllerOracle 
@@ -465,6 +466,7 @@ extends CounterControllerAbstract
 	//==================================================================
 	// BEGIN: Extract "things" on "Recording Database Rollover"
 	//==================================================================
+	@PropDoc(desc = "Before the recording database rolls over: copy the log of the Oracle Scheduler jobs into the recording, for the Daily Summary Report.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureJobScheduler = "OracleTune.onPcsDatabaseRollover.captureJobScheduler";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureJobScheduler = true;
 

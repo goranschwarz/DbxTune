@@ -44,17 +44,22 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class DbmsObjectIdCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "percent", desc = "When the JVM is low on memory: remove this percent of the entries in the DBMS object id cache (object id to name lookups).")
 	public static final String  PROPKEY_lowOnMememory_removePct  = "DbmsObjectIdCache.lowOnMememory.removePct";
 	public static final int     DEFAULT_lowOnMememory_removePct  = 20;
 
+	@PropDoc(level = Level.ADVANCED, desc = "How many times an object id that is not found in the DBMS is looked up again. After that the DBMS is not asked again for that id.")
 	public static final String  PROPKEY_DbmsLookupNotFoundThreshold = "DbmsObjectIdCache.dbms.lookup.notFound.threshold";
 	public static final int     DEFAULT_DbmsLookupNotFoundThreshold = 5;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When an object id has not been found `DbmsObjectIdCache.dbms.lookup.notFound.threshold` times: cache a placeholder (`-unknown-object-`) for it instead of returning nothing.")
 	public static final String  PROPKEY_DbmsLookupNotFound_callCreateObject = "DbmsObjectIdCache.dbms.lookup.notFound.call.createObject";
 	public static final boolean DEFAULT_DbmsLookupNotFound_callCreateObject = false;
 	

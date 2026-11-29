@@ -45,6 +45,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.LoggingConsole;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,15 +63,18 @@ implements AutoCloseable
 	public static final String  PROPKEY_priorityDisabledServernameRegex = "DailySummaryReport.priority.disabled.servername.regex";
 	public static final String  DEFAULT_priorityDisabledServernameRegex = "";
 
+	@PropDoc(level = Level.ADVANCED, desc = "The shared priority file DbxCentral writes and the collectors on this host use to take turns creating their Daily Summary Reports; `${tmpDir}` = the Java temp directory. Must be the same for DbxCentral and all collectors.")
 	public static final String  PROPKEY_priorityFile                    = "DailySummaryReport.priority.file";
 	public static final String  DEFAULT_priorityFile                    = "${tmpDir}/DbxTune/DbxCentral/DailySummaryReport.priority";
 
 	public static final String  PROPKEY_priorityMaxWaitTimeMinutes      = "DailySummaryReport.priority.max.wait.time.minutes";
 	public static final int     DEFAULT_priorityMaxWaitTimeMinutes      = 60;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long a collector sleeps between checks of the priority file while it waits for a free slot to create its Daily Summary Report.")
 	public static final String  PROPKEY_prioritySleepTimeSeconds        = "DailySummaryReport.priority.sleep.time.seconds";
 	public static final int     DEFAULT_prioritySleepTimeSeconds        = 10;
 
+	@PropDoc(level = Level.ADVANCED, desc = "How many Daily Summary Reports may be created at the same time on this host: CPU core count times this factor (at least 1). Read by DbxCentral when it writes the priority file (each night).")
 	public static final String  PROPKEY_priorityCoreCountParallelFactor = "DailySummaryReport.priority.core.count.parallel.factor";
 //	public static final double  DEFAULT_priorityCoreCountParallelFactor = 0.4; // this is "modest" and probably to under-allocated
 	public static final double  DEFAULT_priorityCoreCountParallelFactor = 0.5; // 50 % ... might be good since we do shutdown "compress" after as well

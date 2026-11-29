@@ -83,6 +83,8 @@ import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.OpenSslAesUtil;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -114,6 +116,7 @@ extends HttpServlet
 	private static final long   serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "URL of the DbxStarter service (Windows): when it is reachable, the server admin page asks it to start the collectors.")
 	public static final String  PROPKEY_starterUrl = "DbxTuneCentral.starter.url";
 	public static final String  DEFAULT_starterUrl = "http://localhost:8055";
 

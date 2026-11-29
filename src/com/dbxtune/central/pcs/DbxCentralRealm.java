@@ -42,6 +42,8 @@ import com.dbxtune.central.pcs.objects.DbxCentralUser;
 import com.dbxtune.central.utils.PasswordHashUtil;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DbxCentralRealm 
 extends AbstractLoginService
@@ -87,6 +89,7 @@ extends AbstractLoginService
 	public static final String ROLE_UD_ACTION = Role.UD_ACTION.getRoleName();
 	public static final String ROLE_USER      = Role.USER     .getRoleName();
 
+	@PropDoc(level = Level.ADVANCED, sensitive = true, desc = "Password of the `admin` user while it is not stored in DbxCentral's database (normally this machine's IP address), used when the IP address can't be found.")
 	public static final String PROPKEY_USER_ADMIN_FALLBACK = "DbxCentralRealm.user.admin.fallback";
 	public static final String DEFAULT_USER_ADMIN_FALLBACK = "admin";
 

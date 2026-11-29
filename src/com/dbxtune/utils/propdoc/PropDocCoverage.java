@@ -148,9 +148,13 @@ public class PropDocCoverage
 	{
 		for (String tool : TOOLS)
 		{
-			PropertyCatalog.Entry e = pc.lookupAnyLevel(key, tool);
-			if (e != null && ! e.undocumented)
-				return true;
+			// The key, or a "part" key under a prefix like "<CM_NAME>." (CountersModel.PROPKEY_persistCounters_abs = "persistCounters.abs")
+			for (String k : new String[] { key, "CmX." + key })
+			{
+				PropertyCatalog.Entry e = pc.lookupAnyLevel(k, tool);
+				if (e != null && ! e.undocumented)
+					return true;
+			}
 		}
 		return false;
 	}

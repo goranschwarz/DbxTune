@@ -185,15 +185,19 @@ implements Runnable
 	public static final String  PROPKEY_sqlCap_sendDdlForLookup_gt_physicalReads = "PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.physicalReads";
 	public static final int     DEFAULT_sqlCap_sendDdlForLookup_gt_physicalReads = -1; // -1 = always send
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_sendSizeThreshold                 = "PersistentCounterHandler.sqlCapture.sendSizeThreshold";
 	public static final int     DEFAULT_sqlCap_sendSizeThreshold                 = 1000;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): discard what is already in the statement pipes (monSysStatement, monSysSQLText, monSysPlanText) at the first poll, so old statements from before the start are not saved.")
 	public static final String  PROPKEY_sqlCap_clearBeforeFirstPoll              = "PersistentCounterHandler.sqlCapture.clearBeforeFirstPoll";
 	public static final boolean DEFAULT_sqlCap_clearBeforeFirstPoll              = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture: the GUI status bar shows the number of captured entries that wait to be saved in red when it is above this.")
 	public static final String  PROPKEY_sqlCap_warnStoreQueueSizeThresh          = "PersistentCounterHandler.sqlCapture.warnStoreQueueSizeThresh";
 	public static final int     DEFAULT_sqlCap_warnStoreQueueSizeThresh          = 5000;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): keep capturing even when some monitoring configuration is missing; the ASE messages about it (Msg 12052, 12036) are ignored. `false` = those messages are raised as errors.")
 	public static final String  PROPKEY_sqlCap_isNonConfiguredMonitoringAllowed  = "PersistentCounterHandler.sqlCapture.isNonConfiguredMonitoringAllowed";
 	public static final boolean DEFAULT_sqlCap_isNonConfiguredMonitoringAllowed  = true;
 

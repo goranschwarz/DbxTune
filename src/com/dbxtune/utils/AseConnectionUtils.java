@@ -61,6 +61,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.TdsConnection;
 import com.dbxtune.sql.conn.info.DbxConnectionStateInfoAse;
 import com.dbxtune.sql.conn.info.DbxConnectionStateInfoAse.LockRecord;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.sybase.jdbc42.jdbc.SybSQLWarning;
 //import com.sybase.jdbc4.jdbc.SybSQLWarning;
 import com.sybase.jdbcx.EedInfo;
@@ -87,6 +89,7 @@ public class AseConnectionUtils
 //	private static String SQL_SP_VERSION  = "sp_version 'installmontables'";
 
 	
+	@PropDoc(level = Level.ADVANCED, desc = "ASE 16 and later: call `sp_showplan` with the `'long'` option.")
 	public static final String  PROPKEY_getShowplan_useLongOption = "AseConnectionUtils.getShowplan.useLongOption";
 	public static final boolean DEFAULT_getShowplan_useLongOption = true;
 	

@@ -53,6 +53,8 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class ObjectLookupInspectorSqlServer
 extends ObjectLookupInspectorAbstract
@@ -109,9 +111,11 @@ extends ObjectLookupInspectorAbstract
 //	private long _parserExceptionCount = 0;
 //	private ConcurrentHashMap<String, Integer> _parserFailCache = new ConcurrentHashMap<>();
 	
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: when the XML plan of a statement is saved, parse its SQL text and send the tables it uses to the DDL Storage too.")
 	public static final String  PROPKEY_xmlPlan_parseAndSendTables = Version.getAppName() + "." + ObjectLookupInspectorSqlServer.class.getSimpleName() + ".xmlPlan.parse.send.tables";
 	public static final boolean DEFAULT_xmlPlan_parseAndSendTables = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.")
 	public static final String  PROPKEY_view_parseAndSendTables    = Version.getAppName() + "." + ObjectLookupInspectorSqlServer.class.getSimpleName() + ".view.parse.send.tables";
 	public static final boolean DEFAULT_view_parseAndSendTables    = true;
 

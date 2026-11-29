@@ -61,6 +61,8 @@ import com.dbxtune.utils.HttpUtils;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Write a sample to InfluxDB using the REST api
@@ -979,17 +981,21 @@ extends PersistWriterBase
 		printConfig();
 	}
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "InfluxDB writer: a comma separated list of extra destination names (`{KEY}`), each with its own `PersistWriterToInfluxDb.{KEY}.*` settings. The first destination uses the keys without `{KEY}`.")
 	public static final String  PROPKEY_configKeys                        = "PersistWriterToInfluxDb.config.keys";
 	public static final String  DEFAULT_configKeys                        = null;
 
+	@PropDoc(restartRequired = true, desc = "InfluxDB writer: base URL of the InfluxDB server, for example `http://host:8086`. The data is written to `/write` into a database named after the monitored server.")
 	public static final String  PROPKEY_url                               = "PersistWriterToInfluxDb.{KEY}.url";
 //	public static final String  DEFAULT_url                               = null;
 //	public static final String  DEFAULT_url                               = "http://localhost:8086";
 	public static final String  DEFAULT_url                               = "http://192.168.0.110:8086";
 
+	@PropDoc(restartRequired = true, desc = "InfluxDB writer: user name for HTTP Basic Authentication. Empty = no authentication.")
 	public static final String  PROPKEY_username                          = "PersistWriterToInfluxDb.{KEY}.username";
 	public static final String  DEFAULT_username                          = "";
 
+	@PropDoc(restartRequired = true, sensitive = true, desc = "InfluxDB writer: password for HTTP Basic Authentication.")
 	public static final String  PROPKEY_password                          = "PersistWriterToInfluxDb.{KEY}.password";
 	public static final String  DEFAULT_password                          = "";
 
@@ -997,31 +1003,39 @@ extends PersistWriterBase
 ////	public static final boolean DEFAULT_asUtcTime                         = true;  // true  = As to InfuxDB, all time stamps should be written as UTC, but that comes out wrong in my tests (I don't know what's wrong)
 //	public static final boolean DEFAULT_asUtcTime                         = false; // false = Is a workaround... It seems that my InfluxDB converts the LocalTime to UTC... is it my InfluxDB or Grafana that is not properly configured...
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "InfluxDB writer: add the graph meta data (label, category, percentGraph, visibleAtStart, props) as tags on each measurement.")
 	public static final String  PROPKEY_addMetaTags                       = "PersistWriterToInfluxDb.{KEY}.addGraphMetaDataAsTags";
 	public static final boolean DEFAULT_addMetaTags                       = false;
 
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_errorSendAlarm                    = "PersistWriterToInfluxDb.{KEY}.error.sendAlarm";
 	public static final boolean DEFAULT_errorSendAlarm                    = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "seconds", desc = "InfluxDB writer: raise an alarm (AlarmEventHttpDestinationDown) when the destination can not be reached and the last successful send is older than this.")
 	public static final String  PROPKEY_errorSendAlarmThresholdInSec      = "PersistWriterToInfluxDb.{KEY}.error.sendAlarm.thresholdInSec";
 //	public static final int     DEFAULT_errorSendAlarmThresholdInSec      = 60 * 30; // 30 minutes
 	public static final int     DEFAULT_errorSendAlarmThresholdInSec      = 60 * 60; // 1 Hour
 
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "InfluxDB writer: when a send fails, save the message to a file and send it later. `false` = keep it in an in-memory queue.")
 	public static final String  PROPKEY_errorSaveToDisk                   = "PersistWriterToInfluxDb.{KEY}.error.saveToDisk";
 	public static final boolean DEFAULT_errorSaveToDisk                   = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "InfluxDB writer: directory where failed messages are saved. Default: `<java.io.tmpdir>/DbxTune/PersistWriterToInfluxDb`.")
 	public static final String  PROPKEY_errorSaveToDiskPath               = "PersistWriterToInfluxDb.{KEY}.error.saveToDisk.path";
 	public static final String  DEFAULT_errorSaveToDiskPath               = System.getProperty("java.io.tmpdir") + File.separatorChar + "DbxTune" + File.separatorChar + "PersistWriterToInfluxDb";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "days", desc = "InfluxDB writer: saved failed messages older than this are removed without being sent.")
 	public static final String  PROPKEY_errorSaveToDiskDiscardAfterXDays  = "PersistWriterToInfluxDb.{KEY}.error.saveToDisk.discard.after.days";
 	public static final int     DEFAULT_errorSaveToDiskDiscardAfterXDays  = 1;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "ms", desc = "InfluxDB writer: when saved messages are resent and the receiver has a queue, sleep this long between files, so the receiver is not overloaded.")
 	public static final String  PROPKEY_errorSaveToDiskSuccessSleepTimeMs = "PersistWriterToInfluxDb.{KEY}.error.saveToDisk.success.sleep.time.ms";
 	public static final int     DEFAULT_errorSaveToDiskSuccessSleepTimeMs = 2000;
 
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "InfluxDB writer: how many failed messages are kept in memory for a resend (the oldest is removed). Only used when `error.saveToDisk` is `false`.")
 	public static final String  PROPKEY_errorMemQueueSize                 = "PersistWriterToInfluxDb.{KEY}.error.in-memory.queue.size";
 	public static final int     DEFAULT_errorMemQueueSize                 = 10;
 
@@ -1032,32 +1046,41 @@ extends PersistWriterBase
 //	public static final String  PROPKEY_sendGraphs        = "PersistWriterToInfluxDb.{KEY}.send.graphs";
 //	public static final boolean DEFAULT_sendGraphs        = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 1 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header1           = "PersistWriterToInfluxDb.{KEY}.header.1";
 //	public static final String  DEFAULT_header1           = null;
 //	public static final String  DEFAULT_header1           = "Content-Type: application/json";
 	public static final String  DEFAULT_header1           = "Content-Type: text/plain";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 2 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header2           = "PersistWriterToInfluxDb.{KEY}.header.2";
 	public static final String  DEFAULT_header2           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 3 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header3           = "PersistWriterToInfluxDb.{KEY}.header.3";
 	public static final String  DEFAULT_header3           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 4 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header4           = "PersistWriterToInfluxDb.{KEY}.header.4";
 	public static final String  DEFAULT_header4           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 5 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header5           = "PersistWriterToInfluxDb.{KEY}.header.5";
 	public static final String  DEFAULT_header5           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 6 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header6           = "PersistWriterToInfluxDb.{KEY}.header.6";
 	public static final String  DEFAULT_header6           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 7 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header7           = "PersistWriterToInfluxDb.{KEY}.header.7";
 	public static final String  DEFAULT_header7           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 8 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header8           = "PersistWriterToInfluxDb.{KEY}.header.8";
 	public static final String  DEFAULT_header8           = null;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, sensitive = true, desc = "InfluxDB writer: extra HTTP header 9 added to each request, as `Name: value`. Empty = not added.")
 	public static final String  PROPKEY_header9           = "PersistWriterToInfluxDb.{KEY}.header.9";
 	public static final String  DEFAULT_header9           = null;
 

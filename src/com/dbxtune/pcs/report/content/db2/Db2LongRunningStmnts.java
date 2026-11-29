@@ -33,6 +33,7 @@ import com.dbxtune.pcs.DictCompression;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Long running statements, the connections that blocked others, and open units of work that waited for the client (from CmActiveStatements). Built on MySqlLongRunningStmnts.
@@ -102,12 +103,15 @@ extends Db2Abstract
 		return new String[] { "CmActiveStatements_abs" };
 	}
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, Db2 long running statements: list statements that ran for at least this long.")
 	public static final String PROPKEY_minExecTimeInSec = "DailySummaryReport.Db2LongRunningStmnts.minExecTimeInSec";
 	public static final int    DEFAULT_minExecTimeInSec = 10;
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, Db2 long running statements: list idle open transactions (a unit of work holding locks while the connection waits for the client) that waited at least this long.")
 	public static final String PROPKEY_minIdleTxnInSec  = "DailySummaryReport.Db2LongRunningStmnts.minIdleTxnInSec";
 	public static final int    DEFAULT_minIdleTxnInSec  = 60;
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, Db2 long running statements: list connections that blocked others (the root cause) for at least this long.")
 	public static final String PROPKEY_minBlockingInSec = "DailySummaryReport.Db2LongRunningStmnts.minBlockingInSec";
 	public static final int    DEFAULT_minBlockingInSec = 10;
 

@@ -48,6 +48,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * "Possible N+1 / chatty statements" from <code>CmChattyStatements</code> (Oracle V$SQLSTATS).
@@ -107,6 +109,7 @@ extends OracleAbstract
 	}
 
 	// Oracle's own recursive SQL (dictionary lookups after a hard parse...) is parsed by SYS, and is often "N+1" (cdef$ -> ccol$), but nothing a DBA can change
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report, Oracle chatty statements: statements parsed by a schema matching this regexp (mostly Oracle's own recursive SQL) are listed but not taken as N+1. Empty = none skipped.")
 	public static final String PROPKEY_skipParsingSchema = "OracleChattyStatements.nplusone.skip.parsingSchema";
 	public static final String DEFAULT_skipParsingSchema = "SYS";
 

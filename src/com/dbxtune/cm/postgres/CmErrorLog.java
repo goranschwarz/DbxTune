@@ -72,6 +72,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -281,6 +283,7 @@ extends CountersModelAppend
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX                = CM_NAME;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When Postgres writes both a CSV and a JSON log (`log_destination` has `csvlog` and `jsonlog`): read the JSON log. false = read the CSV log. Decided when the Counter Model is initialized.")
 	public static final String  PROPKEY_sample_JsonOverCsv  = PROP_PREFIX + ".sample.json.over.csv";
 	public static final boolean DEFAULT_sample_JsonOverCsv  = false;
 

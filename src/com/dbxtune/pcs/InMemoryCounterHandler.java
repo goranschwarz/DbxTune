@@ -40,6 +40,8 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class InMemoryCounterHandler 
@@ -47,9 +49,11 @@ implements Runnable
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "seconds", desc = "How long the samples are kept in memory, for the GUI to move back in time (the timeline slider). Set from the GUI and saved in the user temp file.")
 	public  static final String PROPKEY_HISTORY_SIZE_IN_SECONDS      = "InMemoryCounterHandler.history";
 	public  static final int    DEFAULT_HISTORY_SIZE_IN_SECONDS      = 10 * 60;
 	
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Write a warning in the log when more samples than this wait to be added to the in-memory history.")
 	private static final String PROPKEY_QUEUE_SIZE_WARNING_THRESHOLD = "InMemoryCounterHandler.warnQueueSizeThresh";
 	private static final int    DEFAULT_QUEUE_SIZE_WARNING_THRESHOLD = 2;
 	

@@ -47,11 +47,14 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SparklineHelper
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Query timeout for the query that fetches the sparkline (mini chart) data from the recording database.")
 	public static final String PROPKEY_getSparclineData_timeout = "SparklineHelper.getSparclineData.timeout";
 	public static final int    DEFAULT_getSparclineData_timeout = 600;
 	

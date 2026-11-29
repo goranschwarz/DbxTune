@@ -39,6 +39,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+
 //import org.apache.commons.io.FilenameUtils;
 //import org.apache.commons.lang3.StringUtils;
 
@@ -73,6 +75,7 @@ import java.util.logging.Logger;
  * @author gorans
  *
  */
+@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Test program settings.")
 public class H2WriterStat
 {
 //	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());

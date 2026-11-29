@@ -101,6 +101,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class CounterControllerPostgres 
@@ -354,6 +356,7 @@ extends CounterControllerAbstract
 	private long                    _ipToHostLastLookup    = 0;        // Time stamp when we did last getHostName()
 	private long                    _ipToHostLastLookupTtl = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_ipToHostCache_ttl, DEFAULT_ipToHostCache_ttl);
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", restartRequired = true, desc = "How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.")
 	public static final String PROPKEY_ipToHostCache_ttl = "CounterControllerPostgres.ipToHostCache.ttl.ms";
 	public static final long   DEFAULT_ipToHostCache_ttl = 600 * 1000; // 10 minutes
 	
@@ -477,6 +480,7 @@ extends CounterControllerAbstract
 //		return false;
 //	}
 
+	@PropDoc(level = Level.ADVANCED, desc = "Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.")
 	public static final String  PROPKEY_postgres_setDbmsOption_prefix   = Version.getAppName() + ".onMonConnect.set.dbms.option."; // DEFAULT -> DEFAULT; val -> 'val'; noop == DO-NOT-SET
 
 	@Override

@@ -42,11 +42,14 @@ import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class LocalMetricsCounterController extends CounterControllerAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", restartRequired = true, desc = "DbxCentral's local metrics: no load average alarms (`CmOsUptime`) this long after DbxCentral starts, since starting all collectors gives a high load.")
 	public static final String PROPKEY_cmOsUptime_alarmDisabledAtStartupForXMinutes = "DbxCentralLocalMetrics.CmOsUptime.alarm.disabled.at.startup.for.x.minutes";
 	public static final int    DEFAULT_cmOsUptime_alarmDisabledAtStartupForXMinutes = 10;
 

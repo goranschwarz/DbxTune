@@ -48,6 +48,8 @@ import com.dbxtune.cm.CmSettingsHelper.UrlInputValidator;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HttpUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonWriter;
 
@@ -446,6 +448,7 @@ extends AlarmWriterAbstract
 	public static final String  DEFAULT_msgTemplate      = createMsgTemplate();
 
 	/** The default template: true = a Block Kit message (JSON), false = the old text message */
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Which default message template is used when `AlarmWriterToSlack.msg.template` is not set: true = a Slack Block Kit message (JSON), false = the old text message.")
 	public static final String  PROPKEY_msgTemplateUseBlocks = "AlarmWriterToSlack.msg.template.default.blocks";
 	public static final boolean DEFAULT_msgTemplateUseBlocks = true;
 

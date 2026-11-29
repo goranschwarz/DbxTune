@@ -91,6 +91,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.cm.CmHighlighterDescriptor;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -188,15 +190,18 @@ extends CountersModel
 	public static final String  PROPKEY_update_primaryIntervalInSec  = PROP_PREFIX + ".update.primary.intervalInSec";
 	public static final long    DEFAULT_update_primaryIntervalInSec  = 300;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: show the rows where column locality is 'REMOTE' in the AlwaysOn table. false = filter them out.")
 	public static final String  PROPKEY_show_RemoteRows              = PROP_PREFIX + ".show.remote.rows";
 	public static final boolean DEFAULT_show_RemoteRows              = true;
 
 	public static final String  PROPKEY_sample_liveRemoteData        = PROP_PREFIX + ".sample.live.remoteData";
 	public static final boolean DEFAULT_sample_liveRemoteData        = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Fetch live Performance Counters from the SECONDARY servers, so remote performance counters can be evaluated on the local side. Also needs `CmAlwaysOn.sample.live.remoteData`.")
 	public static final String  PROPKEY_sample_liveRemoteDataPerfCnt = PROP_PREFIX + ".sample.live.remoteData.perfCounters";
 	public static final boolean DEFAULT_sample_liveRemoteDataPerfCnt = true;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: show the rows where column locality is 'REMOTE-LIVE-DATA' (live data from the remote servers, to check for split-brain) in the AlwaysOn table. false = filter them out.")
 	public static final String  PROPKEY_show_liveRemoteData          = PROP_PREFIX + ".show.live.remoteData";
 	public static final boolean DEFAULT_show_liveRemoteData          = true;
 

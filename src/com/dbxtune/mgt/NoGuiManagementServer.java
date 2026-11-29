@@ -62,6 +62,8 @@ import com.dbxtune.mgt.controllers.SqlServerJobSchedulerTimeline;
 import com.dbxtune.mgt.controllers.AlarmWriterTryServlet;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class NoGuiManagementServer
 {
@@ -73,35 +75,45 @@ public class NoGuiManagementServer
 	 * Change this value — and redeploy both sides — if the token is ever compromised.
 	 * Can be overridden via config property: {@code DbxTune.central.registration.token}
 	 */
+	@PropDoc(level = Level.ADVANCED, sensitive = true, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
 	public static final String  PROPKEY_collectorRegToken                      = "DbxTune.central.registration.token";
 	public static final String  DEFAULT_collectorRegToken                      = "DbxTune-CollectorReg-2026-v1";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Start the collector's management HTTP server (REST API under `/api/mgt/...`), used by DbxCentral to read and change the collector's configuration, restart it, run reports, etc.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_START                 = "DbxTune.nogui.management.start";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_START                 = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Address the collector's management HTTP server listens on. `127.0.0.1` = local connections only (DbxCentral on the same host), `0.0.0.0` = all network interfaces.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_listener_address = "DbxTune.nogui.management.http.listener.address";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_listener_address = "127.0.0.1";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "First port the collector's management HTTP server tries; if it is busy the next ports are tried. 0 = any free port.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_listener_port    = "DbxTune.nogui.management.http.listener.port";
 	public static final int     DEFAULT_NOGUI_MANAGEMENT_http_listener_port    = 8900;
 
+	@PropDoc(level = Level.ADVANCED, sensitive = true, restartRequired = true, desc = "Authorization value of the collector's management HTTP server (published in the collector's info file). Blank = a random token is generated at each start.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_token       = "DbxTune.nogui.management.http.auth.token";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_token       = "";
 
+	@PropDoc(level = Level.INTERNAL, sensitive = true, desc = "Internal: set at startup (as a system property) to the generated Basic authorization value, which the management servlets check. Do not set.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic       = "DbxTune.nogui.management.http.auth.basic";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Basic       = "";
 
+	@PropDoc(level = Level.INTERNAL, sensitive = true, desc = "Internal: set at startup (as a system property) to the generated Bearer authorization value, which the management servlets check. Do not set.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer      = "DbxTune.nogui.management.http.auth.bearer";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Bearer      = "";
 
 	/** Kill switch: allow DbxCentral's "SQL Query Tool" to run ad-hoc SQL on the monitored DBMS (/api/mgt/exec-sql) */
+	@PropDoc(desc = "Allow DbxCentral's SQL Query Tool to run ad-hoc SQL on the monitored DBMS through this collector (`/api/mgt/exec-sql`). false = turned off.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_sqlQueryTool_enabled  = "DbxTune.nogui.management.sqlQueryTool.enabled";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_sqlQueryTool_enabled  = true;
 
 	/** SQL Query Tool: also allow it when the Collector's login is an admin (sysadmin, superuser, DBA...). At customers the Collector should NOT use a privileged login */
+	@PropDoc(desc = "Allow DbxCentral's SQL Query Tool also when the collector's DBMS login is privileged (sysadmin, superuser, DBA, ...). Off by default, a collector should not use a privileged login.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_sqlQueryTool_allowPrivilegedLogin = "DbxTune.nogui.management.sqlQueryTool.allowPrivilegedLogin";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_sqlQueryTool_allowPrivilegedLogin = false;
 
+	@PropDoc(level = Level.INTERNAL, restartRequired = true, desc = "Debug: write the Jetty configuration of the management HTTP server to the log when it starts.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_onStartup_doDump ="DbxTune.nogui.management.http.onStartup.doDump";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_http_onStartup_doDump = false;
 

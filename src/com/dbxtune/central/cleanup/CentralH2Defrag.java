@@ -37,6 +37,7 @@ import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -63,6 +64,7 @@ extends Task
 //	public static final String DEFAULT_cron = "30 02 1 * *"; // 02:30 first day of the month
 //	public static final String DEFAULT_cron = "59 * * * *"; // testing set this to nearest minute
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Log4j pattern for this job's own log file.")
 	public static final String  PROPKEY_LOG_FILE_PATTERN = "CentralH2Defrag.log.file.pattern";
 	public static final String  DEFAULT_LOG_FILE_PATTERN    = "%d - %-5p - %-30c{1} - %m%n";
 	
@@ -78,6 +80,7 @@ extends Task
 
 	public static final String H2_STORAGE_INFO_FILENAME = System.getProperty("java.io.tmpdir", "/tmp") + File.separatorChar + "dbxcentral.h2-storage-info.json";
 	
+	@PropDoc(level = Level.ADVANCED, unit = "MB", desc = "The compaction job only compacts the database when its file has grown by at least this much since the size was last saved.")
 	public static final String  PROPKEY_H2_DEFRAG_THRESHOLD_MB = "CentralH2Defrag.threshold.mb";
 	public static final int     DEFAULT_H2_DEFRAG_THRESHOLD_MB = 4096; // When the H2 database has increased with 4 GB, lets do a 'shutdown defrag'
 	

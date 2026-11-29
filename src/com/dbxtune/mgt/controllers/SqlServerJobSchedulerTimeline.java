@@ -65,6 +65,8 @@ import com.dbxtune.utils.MathUtils;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlServerJobSchedulerTimeline
 extends DbxCentralPageTemplate
@@ -72,9 +74,11 @@ extends DbxCentralPageTemplate
 	private static final long serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Default `startTime` of the SQL Server Job Scheduler timeline page when the URL has none, for example `-2h`, `TODAY`, `-1d` or an absolute timestamp.")
 	public static final String PROPKEY_startTime = "SqlServerJobSchedulerTimeline.startTime.default";
 	public static final String DEFAULT_startTime = "-2h";
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Default auto refresh interval of the SQL Server Job Scheduler timeline page when the URL has no `refresh`. 0 = no auto refresh.")
 	public static final String PROPKEY_refreshTime = "SqlServerJobSchedulerTimeline.refreshTime.default";
 	public static final int    DEFAULT_refreshTime = 0;
 

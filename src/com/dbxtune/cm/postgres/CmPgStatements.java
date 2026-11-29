@@ -64,6 +64,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -287,15 +289,18 @@ extends CountersModel
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX                = CM_NAME;
 
+	@PropDoc(level = Level.ADVANCED, desc = "If the view `pg_stat_statements` is missing: try `CREATE EXTENSION pg_stat_statements` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgStatements and CmPgStatementsSumDb.")
 	public static final String  PROPKEY_createExtension     = PROP_PREFIX + ".if.missing.pg_stat_statements.createExtension";
 	public static final boolean DEFAULT_createExtension     = true; 
 
 	public static final String  PROPKEY_sample_total_time_gt = PROP_PREFIX + ".sample.total_time.gt";
 	public static final int     DEFAULT_sample_total_time_gt = 1000;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Parse the SQL text of the top statements (by total time) and send the tables they use to the DDL Storage, so their DDL is saved in the recording.")
 	public static final String  PROPKEY_view_parseAndSendTables = PROP_PREFIX + ".ddlStore.parse.send.tables";
 	public static final boolean DEFAULT_view_parseAndSendTables = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "rows", desc = "When `CmPgStatements.ddlStore.parse.send.tables` is true: how many of the top statements (sorted by total time in this sample) are parsed for table names.")
 	public static final String  PROPKEY_view_parseAndSendTables_topTotalTimeRowcount = PROP_PREFIX + ".ddlStore.parse.send.tables.top.total_time.rowcount";
 	public static final int     DEFAULT_view_parseAndSendTables_topTotalTimeRowcount = 10;
 	

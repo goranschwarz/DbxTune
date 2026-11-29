@@ -35,6 +35,8 @@ import org.apache.commons.text.StringEscapeUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Builds a "View Execution Plan" link to DbxCentral's own graphical Showplan viewer
@@ -60,6 +62,7 @@ import com.dbxtune.utils.StringUtil;
 public class ShowplanLinkBuilder
 {
 	/** Write the execution plans gzip'ed + base64 (the browser unpacks them at page load, see dsrPlanUnpackAll()). Plans are often the biggest part of a report */
+	@PropDoc(level = Level.ADVANCED, desc = "Write the execution plans in the report gzip'ed and base64 encoded (the browser unpacks them when the page loads), which makes the report much smaller. `false` = plain text.")
 	public static final String  PROPKEY_COMPRESS_PLANS = "DailySummaryReport.plans.compress";
 	public static final boolean DEFAULT_COMPRESS_PLANS = true;
 

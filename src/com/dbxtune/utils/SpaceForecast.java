@@ -69,6 +69,8 @@ import com.dbxtune.pcs.report.content.SparklineHelper.SparklineResult;
 import com.dbxtune.pcs.report.content.SparklineHelper.SparklineResultType;
 import com.dbxtune.pcs.report.content.SparklineJfreeChart;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -353,13 +355,17 @@ public class SpaceForecast
 		}
 	}
 
+	@PropDoc(level = Level.ADVANCED, unit = "MB", restartRequired = true, desc = "Space forecast report: the lowest free space during a temporary dip (backups, temp files) is marked red when it is below this.")
 	public static final String  PROPKEY_tmpDipsMinThreshold = "SpaceForecast.tmpDipsMinThreshold";
 	public static final int     DEFAULT_tmpDipsMinThreshold = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_tmpDipsMinThreshold, 2048);
 	private int _tmpDipsMinThreshold = DEFAULT_tmpDipsMinThreshold;
 	public int           getTmpDipsMinThreshold()              { return _tmpDipsMinThreshold; }
 	public SpaceForecast setTmpDipsMinThreshold(int threshold) { _tmpDipsMinThreshold  = threshold; return this; }
 	
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space forecast report: a time until full (also for the temporary dips) below this is critical. The Daily Summary Report sets its own value.")
 	public static final String  PROPKEY_criticalThresholdHours = "SpaceForecast.criticalThresholdHours";
+
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space forecast report: a time until full (also for the temporary dips) below this is a warning. The Daily Summary Report sets its own value.")
 	public static final String  PROPKEY_warningThresholdHours  = "SpaceForecast.warningThresholdHours";
 
 	public static final int     DEFAULT_criticalThresholdHours = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_criticalThresholdHours           , 7  * 24);
@@ -377,6 +383,7 @@ public class SpaceForecast
 	public SpaceForecast setWarningThresholdDays  (int warningThresholdDays  ) { _warningThresholdHours  = warningThresholdDays  * 24; return this; }
 	
 
+	@PropDoc(level = Level.ADVANCED, unit = "pixels", restartRequired = true, desc = "Space forecast report: width of the sparkline charts.")
 	public static final String  PROPKEY_sparklineChartWidth = "SpaceForecast.sparklineChartWidth";
 	public static final int     DEFAULT_sparklineChartWidth = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sparklineChartWidth, 800);
 	private int _sparklineChartWidth = DEFAULT_sparklineChartWidth;
@@ -528,29 +535,49 @@ public class SpaceForecast
 		NONE
 	}
 
+	@PropDoc(level = Level.ADVANCED, unit = "days", restartRequired = true, desc = "Space forecast: how many days of history are read.")
 	public static final String  PROPKEY_sampleDays                        = "DiskForecast.sample.days";
-	public static final String  PROPKEY_minSamples                        = "DiskForecast.minSamples";
-	public static final String  PROPKEY_rollingWindowSize                 = "DiskForecast.rollingWindowSize";
-//	public static final String  PROPKEY_r2Threshold                       = "DiskForecast.r2Threshold";
-	public static final String  PROPKEY_anomalyZScoreThreshold            = "DiskForecast.anomalyZScoreThreshold";
-	public static final String  PROPKEY_cleanupJumpMbThreshold            = "DiskForecast.cleanupJumpMbThreshold";
-	public static final String  PROPKEY_criticalThresholdDays             = "DiskForecast.criticalThresholdDays";
-	public static final String  PROPKEY_warningThresholdHDays             = "DiskForecast.warningThresholdDays";
-	public static final String  PROPKEY_dipNeighborDropFactor             = "DiskForecast.dipNeighborDropFactor";  // NEW
-	public static final String  PROPKEY_staleThresholdHours               = "DiskForecast.staleThresholdHours";
-	public static final String  PROPKEY_zeroValueThresholdMb              = "DiskForecast.zeroValueThresholdMb";
-
 	public static final int     DEFAULT_sampleDays                        = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_sampleDays                 , 30);
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Space forecast: a disk or database with fewer samples than this gets no forecast.")
+	public static final String  PROPKEY_minSamples                        = "DiskForecast.minSamples";
 	public static final int     DEFAULT_minSamples                        = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_minSamples                 , 30);
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Space forecast: number of samples in each of the two windows (first and last) whose slopes are compared to compute the growth acceleration.")
+	public static final String  PROPKEY_rollingWindowSize                 = "DiskForecast.rollingWindowSize";
 	public static final int     DEFAULT_rollingWindowSize                 = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_rollingWindowSize          , 24);
+
+//	public static final String  PROPKEY_r2Threshold                       = "DiskForecast.r2Threshold";
 //	public static final double  DEFAULT_r2Threshold                       = Configuration.getCombinedConfiguration().getDoubleProperty (PROPKEY_r2Threshold                , 0.6);
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Space forecast: z-score (standard deviations) above which the latest sample is an anomaly compared to the trend line.")
+	public static final String  PROPKEY_anomalyZScoreThreshold            = "DiskForecast.anomalyZScoreThreshold";
 	public static final double  DEFAULT_anomalyZScoreThreshold            = Configuration.getCombinedConfiguration().getDoubleProperty (PROPKEY_anomalyZScoreThreshold     , 3.0);
+
+	@PropDoc(level = Level.ADVANCED, unit = "MB", restartRequired = true, desc = "Space forecast: an increase of free space larger than this between two samples is a cleanup (two or more = a saw-tooth pattern).")
+	public static final String  PROPKEY_cleanupJumpMbThreshold            = "DiskForecast.cleanupJumpMbThreshold";
 	public static final double  DEFAULT_cleanupJumpMbThreshold            = Configuration.getCombinedConfiguration().getDoubleProperty (PROPKEY_cleanupJumpMbThreshold     , 500);
+
+	@PropDoc(level = Level.ADVANCED, unit = "days", restartRequired = true, desc = "Space forecast engine: a time until full below this is classified CRITICAL.")
+	public static final String  PROPKEY_criticalThresholdDays             = "DiskForecast.criticalThresholdDays";
 	public static final int     DEFAULT_criticalThresholdDays             = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_criticalThresholdDays      , 7);
+
+	@PropDoc(level = Level.ADVANCED, unit = "days", restartRequired = true, desc = "Space forecast engine: a time until full below this is classified WARNING.")
+	public static final String  PROPKEY_warningThresholdHDays             = "DiskForecast.warningThresholdDays";
 	public static final int     DEFAULT_warningThresholdDays              = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_warningThresholdHDays      , 14);
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Space forecast: a sample is a temporary dip when it is more than this times `DiskForecast.cleanupJumpMbThreshold` below the average of its neighbours.")
+	public static final String  PROPKEY_dipNeighborDropFactor             = "DiskForecast.dipNeighborDropFactor";  // NEW
 	public static final double  DEFAULT_dipNeighborDropFactor             = Configuration.getCombinedConfiguration().getDoubleProperty (PROPKEY_dipNeighborDropFactor      , 5.0); // NEW: dip must be this many times cleanupJumpMbThreshold vs neighbors
+
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space forecast: a disk or database with no samples in this many hours is left out.")
+	public static final String  PROPKEY_staleThresholdHours               = "DiskForecast.staleThresholdHours";
 	public static final int     DEFAULT_staleThresholdHours               = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_staleThresholdHours        , 48);  // discard if no data in last 48h
+
+	@PropDoc(level = Level.ADVANCED, unit = "MB", restartRequired = true, desc = "Space forecast: samples with free space at or below this (offline or invalid readings) are left out.")
+	public static final String  PROPKEY_zeroValueThresholdMb              = "DiskForecast.zeroValueThresholdMb";
 	public static final int     DEFAULT_zeroValueThresholdMb              = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_zeroValueThresholdMb       , 1);   // treat values <= 1 MB as "offline/invalid"
+
 
 //	public static class SpaceForecastEngine
 	public class SpaceForecastEngine

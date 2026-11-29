@@ -59,19 +59,24 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlServerJobScheduler 
 extends SqlServerAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(desc = "Daily Summary Report, SQL Server Agent jobs: comma separated TSQL error numbers that are left out of the job steps with errors or warnings. Empty = none skipped.")
 	public static final String PROPKEY_errors_skip_msg_numbers = "DailySummaryReport.SqlServerJobScheduler.skip.msg.numbers.csv";
 //	public static final String DEFAULT_errors_skip_msg_numbers = "0, 1945, 8153, 15477, 50000";
 	public static final String DEFAULT_errors_skip_msg_numbers = "50000";
 	
+	@PropDoc(desc = "Daily Summary Report, SQL Server Agent jobs: TSQL job step messages with a severity below this are left out of the job steps with errors or warnings. 0 = none skipped.")
 	public static final String PROPKEY_errors_skip_below_severity = "DailySummaryReport.SqlServerJobScheduler.skip.severity.below";
 	public static final int    DEFAULT_errors_skip_below_severity = 10; // 
 	
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", restartRequired = true, desc = "Daily Summary Report, SQL Server Agent jobs: bucket size of the mini Gantt chart that shows when each job ran during the last 24 hours.")
 	public static final String PROPKEY_JobSchedulerTimelineBucketSizeInMinutes = "DailySummaryReport.SqlServerJobScheduler.timeline.gantt.bucket.size.in.minutes";
 	public static final int    DEFAULT_JobSchedulerTimelineBucketSizeInMinutes = 5; // 
 	

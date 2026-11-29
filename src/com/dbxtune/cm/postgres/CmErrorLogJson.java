@@ -62,6 +62,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -759,18 +761,23 @@ extends CountersModelAppend
 
 	} // end: method
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm on error codes XX000 'internal_error', XX001 'data_corrupted', XX002 'index_corrupted': send AlarmEventPgInternalError. Note: only shown in the alarm settings, the check itself is switched by `CmErrorLogJson.alarm.system.enabled.InternalErrors`.")
 	public static final String  PROPKEY_alarm_InternalErrors        = CM_NAME + ".alarm.system.on.InternalErrors";
 	public static final boolean DEFAULT_alarm_InternalErrors        = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm on error codes 58000 'system_error', 58030 'io_error', 58P01 'undefined_file', 58P02 'duplicate_file': send AlarmEventPgSystemError. Note: only shown in the alarm settings, the check itself is switched by `CmErrorLogJson.alarm.system.enabled.SystemErrors`.")
 	public static final String  PROPKEY_alarm_SystemErrors          = CM_NAME + ".alarm.system.on.SystemErrors";
 	public static final boolean DEFAULT_alarm_SystemErrors          = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm on error codes 53000 'insufficient_resources', 53100 'disk_full', 53200 'out_of_memory', 53300 'too_many_connections', 53400 'configuration_limit_exceeded': send AlarmEventPgInsufficientResources. Note: only shown in the alarm settings, the check itself is switched by `CmErrorLogJson.alarm.system.enabled.InsufficientResources`.")
 	public static final String  PROPKEY_alarm_InsufficientResources = CM_NAME + ".alarm.system.on.InsufficientResources";
 	public static final boolean DEFAULT_alarm_InsufficientResources = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm on error code 40P01 'deadlock_detected': send AlarmEventPgDeadlock. Note: only shown in the alarm settings, the check itself is switched by `CmErrorLogJson.alarm.system.enabled.Deadlocks`.")
 	public static final String  PROPKEY_alarm_Deadlocks             = CM_NAME + ".alarm.system.on.Deadlocks";
 	public static final boolean DEFAULT_alarm_Deadlocks             = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm when an `ALTER SYSTEM SET ...` is seen in the log: send AlarmEventConfigChanges. Note: only shown in the alarm settings, the check itself is switched by `CmErrorLogJson.alarm.system.enabled.AlterSystem`.")
 	public static final String  PROPKEY_alarm_AlterSystem           = CM_NAME + ".alarm.system.on.AlterSystem";
 	public static final boolean DEFAULT_alarm_AlterSystem           = true;
 

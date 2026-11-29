@@ -50,6 +50,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -499,6 +501,7 @@ extends CountersModel
 	}
 
 	public static final String  PROPKEY_alarm_pgWaldirTotalSizeMb     = CM_NAME + ".alarm.system.if.pg_waldir_total_size_mb.gt";
+	@PropDoc(level = Level.ADVANCED, unit = "MB", desc = "Old (misnamed) key of `CmPgWal.alarm.system.if.pg_waldir_total_size_mb.gt`: only read when the new key is not set, so existing configurations keep working.")
 	public static final String  PROPKEY_alarm_pgWaldirTotalSizeMb_old = CM_NAME + ".alarm.system.if.pg_waldir_total_size_mb.lt"; // the old (wrong) name, still read so existing configurations keep working
 	public static final int     DEFAULT_alarm_pgWaldirTotalSizeMb     = 32 * 1024; // 32 GB
 

@@ -120,11 +120,11 @@ extends AbstractProcessor
 		String key = pd.key();
 		if (key.isEmpty())
 		{
-			Object val = field.getConstantValue();
-			if ( ! (val instanceof String) )
+			String val = keyValue(field);
+			if (val == null)
 			{
 				processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
-						"@PropDoc on a field that is not a String constant, and no key(): skipped", field);
+						"@PropDoc on a field whose value can't be worked out at compile time, and no key(): skipped", field);
 				return null;
 			}
 			key = pd.prefix() + val;
@@ -160,6 +160,109 @@ extends AbstractProcessor
 		sb.append(",\"src\":").append(q(topLevelClassName(field)));
 		sb.append('}');
 		return sb.toString();
+	}
+
+	//--------------------------------------------------------------------------
+	// The value of a String field that is not a compile time constant
+	//--------------------------------------------------------------------------
+
+	/** javac's Tree API (null in a compiler without it, Eclipse: then only constants are known) */
+	private com.sun.source.util.Trees _trees;
+	private boolean _treesTried;
+
+	private com.sun.source.util.Trees trees()
+	{
+		if ( ! _treesTried )
+		{
+			_treesTried = true;
+			try { _trees = com.sun.source.util.Trees.instance(processingEnv); }
+			catch (Throwable ignore) { _trees = null; }
+		}
+		return _trees;
+	}
+
+	/**
+	 * The value of a String field: the constant, or the field's initializer when it is built from string literals,
+	 * <code>+</code>, other such fields and <code>X.class.getSimpleName()</code>. The usual CM key is
+	 * <code>CM_NAME + ".sample.xxx"</code> with <code>CM_NAME = CmXxx.class.getSimpleName()</code>.
+	 * @return null if it can't be worked out
+	 */
+	private String keyValue(VariableElement field)
+	{
+		return fieldValue(field, 0);
+	}
+
+	private String fieldValue(VariableElement field, int depth)
+	{
+		Object c = field.getConstantValue();
+		if (c instanceof String)
+			return (String) c;
+		if (depth > 5 || trees() == null || ! field.getModifiers().contains(javax.lang.model.element.Modifier.FINAL))
+			return null;
+		try
+		{
+			com.sun.source.util.TreePath path = _trees.getPath(field);
+			if (path == null || ! (path.getLeaf() instanceof com.sun.source.tree.VariableTree))
+				return null;
+			com.sun.source.tree.ExpressionTree init = ((com.sun.source.tree.VariableTree) path.getLeaf()).getInitializer();
+			return init == null ? null : eval(new com.sun.source.util.TreePath(path, init), depth);
+		}
+		catch (RuntimeException ex)
+		{
+			return null;
+		}
+	}
+
+	private String eval(com.sun.source.util.TreePath path, int depth)
+	{
+		com.sun.source.tree.Tree t = path.getLeaf();
+		switch (t.getKind())
+		{
+			case STRING_LITERAL:
+				return (String) ((com.sun.source.tree.LiteralTree) t).getValue();
+
+			case PARENTHESIZED:
+				return eval(new com.sun.source.util.TreePath(path, ((com.sun.source.tree.ParenthesizedTree) t).getExpression()), depth);
+
+			case PLUS:
+			{
+				com.sun.source.tree.BinaryTree b = (com.sun.source.tree.BinaryTree) t;
+				String l = eval(new com.sun.source.util.TreePath(path, b.getLeftOperand()),  depth);
+				String r = eval(new com.sun.source.util.TreePath(path, b.getRightOperand()), depth);
+				return (l == null || r == null) ? null : l + r;
+			}
+
+			case IDENTIFIER:
+			case MEMBER_SELECT:
+			{
+				Element e = _trees.getElement(path);
+				return (e instanceof VariableElement) ? fieldValue((VariableElement) e, depth + 1) : null;
+			}
+
+			case METHOD_INVOCATION:
+			{
+				// X.class.getSimpleName()
+				com.sun.source.tree.MethodInvocationTree mi = (com.sun.source.tree.MethodInvocationTree) t;
+				if ( ! mi.getArguments().isEmpty() || ! (mi.getMethodSelect() instanceof com.sun.source.tree.MemberSelectTree) )
+					return null;
+				com.sun.source.tree.MemberSelectTree ms = (com.sun.source.tree.MemberSelectTree) mi.getMethodSelect();
+
+				// Version.getAppName() -> "<APP_NAME>" (known at runtime only: the key becomes a pattern, AseTune.xxx, SqlServerTune.xxx, ...)
+				if (ms.getIdentifier().contentEquals("getAppName") && ms.getExpression().toString().endsWith("Version"))
+					return "<APP_NAME>";
+
+				if ( ! ms.getIdentifier().contentEquals("getSimpleName") || ! (ms.getExpression() instanceof com.sun.source.tree.MemberSelectTree) )
+					return null;
+				com.sun.source.tree.MemberSelectTree cls = (com.sun.source.tree.MemberSelectTree) ms.getExpression();
+				if ( ! cls.getIdentifier().contentEquals("class") )
+					return null;
+				Element e = _trees.getElement(new com.sun.source.util.TreePath(new com.sun.source.util.TreePath(path, ms), cls.getExpression()));
+				return (e instanceof TypeElement) ? e.getSimpleName().toString() : null;
+			}
+
+			default:
+				return null;
+		}
 	}
 
 	/** The type and value of the DEFAULT_xxx constant next to a PROPKEY_xxx field: { type, value } (nulls if none, or not a constant) */
@@ -226,15 +329,15 @@ extends AbstractProcessor
 			if (member.getAnnotationsByType(PropDoc.class).length > 0)
 				continue;
 			VariableElement field = (VariableElement) member;
-			Object val = field.getConstantValue();
-			if ( ! (val instanceof String) || ((String) val).indexOf('.') < 0 )
+			String val = keyValue(field);
+			if (val == null || val.indexOf('.') < 0)
 				continue;
 
 			String[] typeAndDefault = typeAndDefault(field);
 			String[] tools = (classDoc != null && classDoc.tools().length > 0) ? classDoc.tools() : toolsFromPackage(packageName(type));
 
 			StringBuilder sb = new StringBuilder();
-			sb.append("{\"key\":").append(q((String) val));
+			sb.append("{\"key\":").append(q(val));
 			sb.append(",\"level\":").append(q(classDoc != null ? classDoc.level().name() : PropDoc.Level.INTERNAL.name()));
 			if (tools.length > 0)            sb.append(",\"tools\":").append(arr(tools));
 			if (classDoc == null)            sb.append(",\"undocumented\":true");

@@ -57,6 +57,8 @@ import com.dbxtune.gui.ConnectionProgressCallback;
 import com.dbxtune.gui.ConnectionProgressDialog;
 import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.ssh.SshTunnelInfo;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.sybase.util.ds.interfaces.Service;
 import com.sybase.util.ds.interfaces.SyInterfacesDriver;
 import com.sybase.util.ds.interfaces.SyInterfacesEntry;
@@ -65,6 +67,7 @@ public class AseConnectionFactory
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Login timeout (`DriverManager.setLoginTimeout`) when connecting with AseConnectionFactory.")
 	public static final String PROPKEY_LOGINTIMEOUT = "AseConnectionFactory.loginTimeout";
 	public static final int    DEFAULT_LOGINTIMEOUT = 10;
 	

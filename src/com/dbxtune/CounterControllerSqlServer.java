@@ -133,6 +133,8 @@ import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Scheduler;
 
@@ -144,9 +146,11 @@ extends CounterControllerAbstract
 
 	public static final int	   NUMBER_OF_PERFORMANCE_COUNTERS	= 54 + 10 + 20; 
 
+	@PropDoc(level = Level.ADVANCED, desc = "Before each sample: `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` on the monitor connection, so the collector's queries are not blocked by locks.")
 	public static final String  PROPKEY_onRefresh_setDirtyReads = "SqlServerTune.onRefresh.setDirtyReads";
 	public static final boolean DEFAULT_onRefresh_setDirtyReads = true;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Before each sample: `SET LOCK_TIMEOUT` (`SqlServerTune.onRefresh.setLockTimeout.ms`) on the monitor connection, so a blocked query gives up instead of waiting.")
 	public static final String  PROPKEY_onRefresh_setLockTimeout = "SqlServerTune.onRefresh.setLockTimeout";
 //	public static final boolean DEFAULT_onRefresh_setLockTimeout = true;
 	public static final boolean DEFAULT_onRefresh_setLockTimeout = false; // Testing without this for a while 
@@ -154,46 +158,59 @@ extends CounterControllerAbstract
 	// possibly a new CM method get|setDbmsServerSideTimeout if we can't trust the Statement.setTimeout (if it's at CM Level we can possibly get away with Vendor Specific syntax)
 	// and if we use it: we also need to "reset" it after each DBMS call...
 	
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "The lock timeout used when `SqlServerTune.onRefresh.setLockTimeout` is true.")
 	public static final String  PROPKEY_onRefresh_setLockTimeout_ms = "SqlServerTune.onRefresh.setLockTimeout.ms";
 	public static final int     DEFAULT_onRefresh_setLockTimeout_ms = 3000;
 
 
+	@PropDoc(desc = "Before the recording database rolls over: copy the Query Store data of each database that has Query Store enabled into the recording, for the Daily Summary Report.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureQueryStore = "SqlServerTune.onPcsDatabaseRollover.captureQueryStore";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureQueryStore = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Regular expression of server names whose Query Store should not be copied at rollover. Empty = no server is skipped. Note: today a match is only written to the log, the copy is still done.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureQueryStore_skipServer = "SqlServerTune.onPcsDatabaseRollover.captureQueryStore.skipServer";
 	public static final String  DEFAULT_onPcsDatabaseRollover_captureQueryStore_skipServer = "";
 	
+	@PropDoc(unit = "days", desc = "How many days of Query Store data are copied at rollover. -1 = all.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureQueryStore_daysToCopy = "SqlServerTune.onPcsDatabaseRollover.captureQueryStore.daysToCopy";
 	public static final int     DEFAULT_onPcsDatabaseRollover_captureQueryStore_daysToCopy = 1; // -1=ALL, 1=OneDay, 2=TwoDays...
 
 	
+	@PropDoc(desc = "Before the recording database rolls over: copy the SQL Agent job history into the recording, for the Daily Summary Report.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureJobScheduler = "SqlServerTune.onPcsDatabaseRollover.captureJobScheduler";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureJobScheduler = true;
 
+	@PropDoc(unit = "days", desc = "How many days of SQL Agent job history are copied at rollover. -1 = all.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureJobScheduler_daysToCopy = "SqlServerTune.onPcsDatabaseRollover.captureJobScheduler.daysToCopy";
 	public static final int     DEFAULT_onPcsDatabaseRollover_captureJobScheduler_daysToCopy = 1; // -1=ALL, 1=OneDay, 2=TwoDays...
 
 	
+	@PropDoc(desc = "Before the recording database rolls over: copy the backup history (msdb) into the recording, for the Daily Summary Report.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureBackupHistory = "SqlServerTune.onPcsDatabaseRollover.captureBackupHistory";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureBackupHistory = true;
 
+	@PropDoc(unit = "days", desc = "How many days of backup history are copied at rollover. -1 = all.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureBackupHistory_daysToCopy = "SqlServerTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy";
 	public static final int     DEFAULT_onPcsDatabaseRollover_captureBackupHistory_daysToCopy = 14; // -1=ALL, 1=OneDay, 2=TwoDays...
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI, SQL Server 2019 and later: when neither trace flag 2451 nor `LAST_QUERY_PLAN_STATS` is enabled, run `dbcc traceon(2451, -1)` at connect to get Actual-Query-Plans (lost when SQL Server restarts).")
 	public static final String  PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats = "SqlServerTune.nogui.autoEnable.traceflag.lastQueryPlanStats";
 	public static final boolean DEFAULT_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats = false;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI, SQL Server 2016 SP1 up to 2019: when trace flag 7412 is missing, run `dbcc traceon(7412, -1)` at connect to get Live-Query-Plans of other sessions (lost when SQL Server restarts).")
 	public static final String  PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans = "SqlServerTune.nogui.autoEnable.traceflag.liveQueryPlans";
 	public static final boolean DEFAULT_NoGui_AutoEnable_TraceFlag_LiveQueryPlans = false;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI: add `encrypt=true` to the JDBC URL options when connecting to SQL Server, unless `encrypt` is already given.")
 	public static final String  PROPKEY_NoGui_onConnectEnableConnProp_encrypt = "SqlServerTune.nogui.onConnect.enable.conn.prop.encrypt";
 	public static final boolean DEFAULT_NoGui_onConnectEnableConnProp_encrypt = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI: add `trustServerCertificate=true` to the JDBC URL options when connecting to SQL Server, unless `trustServerCertificate` is already given.")
 	public static final String  PROPKEY_NoGui_onConnectEnableConnProp_trustServerCertificate = "SqlServerTune.nogui.onConnect.enable.conn.prop.trustServerCertificate";
 	public static final boolean DEFAULT_NoGui_onConnectEnableConnProp_trustServerCertificate = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "JDBC network timeout set on the monitor connection at connect: a call that waits longer than this for the server is aborted. 0 or less = not set.")
 	public static final String  PROPKEY_onConnect_setNetworkTimeout_ms = "SqlServerTune.onConnect.setNetworkTimeout.ms";
 	public static final int     DEFAULT_onConnect_setNetworkTimeout_ms = 60_000;
 
@@ -204,6 +221,7 @@ extends CounterControllerAbstract
 	public static final String  PCS_KEY_VALUE_deadlockReport_xxx               = "deadlock.report.xxx";
 
 	/** Run sp_BlitzLock at PCS rollover even if CmDeadlocks saves the deadlocks */
+	@PropDoc(level = Level.ADVANCED, desc = "At rollover: run `sp_BlitzLock` to report the deadlocks of the period, also when CmDeadlocks already saves them in the recording.")
 	public static final String  PROPKEY_deadlock_blitzLock_force               = "CounterControllerSqlServer.deadlock.blitzLock.force";
 	public static final boolean DEFAULT_deadlock_blitzLock_force               = false;
 	
@@ -767,9 +785,16 @@ extends CounterControllerAbstract
 	// used when checking LAST_QUERY_PLAN_STATS is set in any database, or TF 2541 
 	private boolean _useLastQueryPlanStats = false;
 	
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: key in the collector's DBMS properties that holds `ServerProperty('Edition')`.")
 	public static final String PROPKEY_Edition                   = CounterControllerSqlServer.class.getSimpleName() + ".Edition";
+
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: key in the collector's DBMS properties that holds `ServerProperty('EngineEdition')`.")
 	public static final String PROPKEY_EngineEdition             = CounterControllerSqlServer.class.getSimpleName() + ".EngineEdition";
+
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: key in the collector's DBMS properties that holds `@@version`.")
 	public static final String PROPKEY_VersionStr                = CounterControllerSqlServer.class.getSimpleName() + ".VersionStr";
+
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Server 2019 and later: do not use Actual-Query-Plans (trace flag 2451 or `LAST_QUERY_PLAN_STATS`), get the estimated plans from `sys.dm_exec_query_plan` instead.")
 	public static final String PROPKEY_DisableLastQueryPlanStats = CounterControllerSqlServer.class.getSimpleName() + ".disable.LastQueryPlanStats";
 
 	// doc on @@version --- https://docs.microsoft.com/sv-se/sql/t-sql/functions/version-transact-sql-configuration-functions?view=sql-server-ver15&viewFallbackFrom=sqlallproducts-allversions

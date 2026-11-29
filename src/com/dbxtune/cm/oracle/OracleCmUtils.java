@@ -34,6 +34,8 @@ import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class OracleCmUtils
 {
@@ -121,6 +123,7 @@ public class OracleCmUtils
 	//   - a package (or SQL that is not in a CM): ask getManagementPackNotAllowedReason() first, and do not run it if you get a reason back
 	//------------------------------------------------------------------------------------------
 	/** Same values as the Oracle parameter 'control_management_pack_access': NONE, DIAGNOSTIC or DIAGNOSTIC+TUNING. Anything else is read as NONE */
+	@PropDoc(desc = "The Oracle management packs your organization has a license for: `NONE`, `DIAGNOSTIC` or `DIAGNOSTIC+TUNING` (same values as the parameter `control_management_pack_access`, anything else = `NONE`). Views and packages of a pack (ASH, AWR, ...) are only used when both this property and the database parameter allow it.")
 	public static final String PROPKEY_licensedManagementPacks = "OracleTune.licensed.management.packs";
 	public static final String DEFAULT_licensedManagementPacks = "NONE";
 

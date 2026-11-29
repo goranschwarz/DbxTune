@@ -35,14 +35,18 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class XmlPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_lowOnMememory_removePct        = "XmlPlanCache.lowOnMememory.removePct";
 	public static final int     DEFAULT_lowOnMememory_removePct        = 20;
 	
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.")
 	public static final String  PROPKEY_lowOnMememory_removeAgeMinutes = "XmlPlanCache.lowOnMememory.removeAgeInMinutes";
 	public static final int     DEFAULT_lowOnMememory_removeAgeMinutes = 60;
 

@@ -46,6 +46,8 @@ import com.dbxtune.central.pcs.DbxTuneSample.CmEntry;
 import com.dbxtune.central.pcs.DbxTuneSample.MissingFieldException;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 //@RestController
@@ -58,6 +60,7 @@ extends HttpServlet
 
 //	private final Map<String, SseEmitter> sseMap = new ConcurrentHashMap<>();
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Which collectors may send samples to DbxCentral (`/api/pcs/receiver`, `/api/pcs/refresh-status`): a comma separated list of regular expressions matched against the caller's IP address. Empty = everybody.")
 	public static final String PROPKEY_HOSTS_ALLOWED = "CentralPcsReceiver.hosts.allowed";
 	public static final String DEFAULT_HOSTS_ALLOWED = "";
 

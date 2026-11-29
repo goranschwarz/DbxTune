@@ -55,6 +55,8 @@ import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class CmOsPs
 extends CounterModelHostMonitor
@@ -117,9 +119,11 @@ extends CounterModelHostMonitor
 	public static final String  PROPKEY_top = CM_NAME + ".top";
 	public static final int     DEFAULT_top = -1; // ALL
 	
+	@PropDoc(level = Level.ADVANCED, unit = "percent", desc = "Linux (the /proc based process monitor): only keep processes that use more than this percent CPU.")
 	public static final String  PROPKEY_minCpuPctUsage = CM_NAME + ".min.cpu.pct.usage";
 	public static final double  DEFAULT_minCpuPctUsage = 0.1;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Linux: run the remote process collector script with `sudo`, so the /proc/PID/io counters of other users' processes can be read. Needs a sudoers entry for the script on the remote host.")
 	public static final String  PROPKEY_linux_useSudo = CM_NAME + ".linux.use.sudo";
 	public static final boolean DEFAULT_linux_useSudo = false;
 	

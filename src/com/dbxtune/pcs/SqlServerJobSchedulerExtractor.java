@@ -41,6 +41,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Most code for this was reused from SqlServerQueryStoreExtractor...
@@ -50,12 +51,15 @@ extends DbmsExtractorAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "days", desc = "SQL Server Job Scheduler (Daily Summary Report): the historical columns of the job overview (averages and counts) are based on this many days of the msdb job history.")
 	public static final String PROPKEY_overview_calcHistoricalDays = "SqlServerJobSchedulerExtractor.overview.calc.historical.days";
 	public static final int    DEFAULT_overview_calcHistoricalDays = 30;
 	
+	@PropDoc(unit = "days", desc = "SQL Server Job Scheduler (Daily Summary Report): how many days of the msdb job history are used for the average and standard deviation when job step outliers (steps that ran longer than normal) are found.")
 	public static final String PROPKEY_outliers_calcHistoricalDays = "SqlServerJobSchedulerExtractor.outliers.calc.historical.days";
 	public static final int    DEFAULT_outliers_calcHistoricalDays = 30;
 	
+	@PropDoc(desc = "SQL Server Job Scheduler (Daily Summary Report): job steps whose message contains this text are shown as WARNING in the errors section. Empty = no search.")
 	public static final String PROPKEY_search_errorMessage = "SqlServerJobSchedulerExtractor.search.errorMessage";
 	public static final String DEFAULT_search_errorMessage = "ERROR-MSG: ";
 	

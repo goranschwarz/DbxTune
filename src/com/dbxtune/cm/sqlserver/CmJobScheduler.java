@@ -66,6 +66,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -155,9 +157,11 @@ extends CountersModel
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX = CM_NAME;
 
+	@PropDoc(desc = "For a job with status FAILED_LAST_RUN: get the error messages of the last run from msdb and put them in the column extra_info (cached per job and run).")
 	public static final String  PROPKEY_when_status_FAILED_LAST_RUN_get_errors           = PROP_PREFIX + ".when.status.FAILED_LAST_RUN.get.errors";
 	public static final boolean DEFAULT_when_status_FAILED_LAST_RUN_get_errors           = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Show the last run errors of a failed job as one normal HTML table also without a GUI. false = without a GUI one small table per row (easier to read in alarm mails on a phone).")
 	public static final String  PROPKEY_when_status_FAILED_LAST_RUN_forceNormalHtmlTable = PROP_PREFIX + ".when.status.FAILED_LAST_RUN.force.normal.html.table";
 	public static final boolean DEFAULT_when_status_FAILED_LAST_RUN_forceNormalHtmlTable = false;
 

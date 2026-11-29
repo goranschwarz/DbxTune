@@ -56,6 +56,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -94,6 +95,7 @@ implements LlmClient
 	public static final int DEFAULT_SILENCE_TIMEOUT_SECONDS = 300;
 
 	/** Config-property prefix: every setting of a provider is {@code DbxCentral.llm.<providerId>.<setting>} */
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: the prefix of every LLM provider setting, `DbxCentral.llm.<PROVIDER>.<setting>` (see the `DbxCentral.llm.<PROVIDER>.` entries).")
 	public static final String PROPKEY_PREFIX = "DbxCentral.llm.";
 	// The settings of a provider: DbxCentral.llm.<providerId>.<part>, and of one model: DbxCentral.llm.<providerId>.<modelName>.<part>
 

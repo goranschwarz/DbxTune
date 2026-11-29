@@ -26,36 +26,47 @@ import java.util.List;
 
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Configuration holder for Cloud Host Monitoring and Cloud ErrorLog (GCP Cloud SQL, AWS RDS, Azure Database).
  */
 public class CloudConfig
 {
+	@PropDoc(restartRequired = true, desc = "Cloud provider for cloud host monitoring and the cloud error log: `GCP` (Google Cloud SQL), `AWS` (Amazon RDS / Aurora) or `AZURE` (Azure Database).")
 	public static final String PROPKEY_provider             = "conn.hostmon.cloud.provider";
 	public static final String DEFAULT_provider             = "GCP";
 
+	@PropDoc(restartRequired = true, desc = "Cloud project id of the monitored database instance (GCP). Blank = taken from the credentials file, an IAM user name (`sa@project.iam`) or the environment.")
 	public static final String PROPKEY_project              = "conn.hostmon.cloud.project";
 	public static final String DEFAULT_project              = "";
 
+	@PropDoc(restartRequired = true, desc = "Cloud region of the monitored database instance, for example `europe-north1`. Optional.")
 	public static final String PROPKEY_region               = "conn.hostmon.cloud.region";
 	public static final String DEFAULT_region               = "";
 
+	@PropDoc(restartRequired = true, desc = "Cloud instance id of the monitored database instance, or a shorthand like `project:region:instance` or `project:instance`.")
 	public static final String PROPKEY_instance             = "conn.hostmon.cloud.instance";
 	public static final String DEFAULT_instance             = "";
 
+	@PropDoc(restartRequired = true, desc = "GCP credentials JSON file (service account, gcloud ADC, ...) used for Cloud Monitoring and Cloud Logging. Blank = Application Default Credentials.")
 	public static final String PROPKEY_credentialsFile      = "conn.hostmon.cloud.credentialsFile";
 	public static final String DEFAULT_credentialsFile      = "";
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "How long a cloud host monitoring snapshot (metrics fetched from the cloud provider) is reused before it is fetched again.")
 	public static final String PROPKEY_cacheTtlSec          = "conn.hostmon.cloud.cacheTtlSec";
 	public static final int    DEFAULT_cacheTtlSec          = 30;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Extra Cloud Logging filter expression, added with `AND (...)` to the filter that reads the Postgres error log of the instance.")
 	public static final String PROPKEY_logFilter            = "conn.hostmon.cloud.logFilter";
 	public static final String DEFAULT_logFilter            = "";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Cloud Logging resource names to read the error log from (comma separated), for example a central log view `projects/<p>/locations/<region>/buckets/<b>/views/<v>`. `{project}`, `{region}` and `{instance}` are replaced. Blank = auto-detect.")
 	public static final String PROPKEY_logResourceNames     = "conn.hostmon.cloud.logResourceNames";
 	public static final String DEFAULT_logResourceNames     = "";
 
+	@PropDoc(level = Level.ADVANCED, unit = "rows", restartRequired = true, desc = "Max number of cloud error log entries read per sample.")
 	public static final String PROPKEY_maxLogRowsPerSample  = "conn.hostmon.cloud.maxLogRowsPerSample";
 	public static final int    DEFAULT_maxLogRowsPerSample  = 500;
 

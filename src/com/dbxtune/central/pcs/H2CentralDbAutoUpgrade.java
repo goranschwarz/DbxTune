@@ -32,6 +32,8 @@ import com.dbxtune.utils.H2FileFormat;
 import com.dbxtune.utils.H2FileFormat.OldFormatAction;
 import com.dbxtune.utils.H2UrlHelper;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Called at DbxCentral startup, <b>before</b> the Central database is opened.
@@ -45,11 +47,14 @@ public class H2CentralDbAutoUpgrade
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	/** Prefix for all properties: action, keepBackup, spaceFactor, spaceMarginMb, jar.format.N */
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: the prefix of the settings for upgrading a DbxCentral H2 database written by an older H2 version (`action`, `keepBackup`, `spaceFactor`, `spaceMarginMb`, `jar.format.N`).")
 	public static final String  PROPKEY_prefix        = "DbxTuneCentral.h2.oldFormat.";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "At startup, when DbxCentral's H2 database file is written by an older H2 version: `COPY_UPGRADE` = copy it into a new file with the current H2 format, `ERROR` = log an error and stop.")
 	public static final String  PROPKEY_action        = PROPKEY_prefix + "action";
 	public static final OldFormatAction DEFAULT_action = OldFormatAction.COPY_UPGRADE;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "After an upgrade of DbxCentral's H2 database file (`DbxTuneCentral.h2.oldFormat.action`): keep the original file as a backup. false = it is deleted after the new file has been verified.")
 	public static final String  PROPKEY_keepBackup    = PROPKEY_prefix + "keepBackup";
 	public static final boolean DEFAULT_keepBackup    = true;
 

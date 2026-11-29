@@ -72,6 +72,8 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -163,9 +165,11 @@ extends CmSummaryAbstract
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX = CM_NAME;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Get the column LockCount (`select count(*) from master..syslocks`) on every sample. false = LockCount is -1.")
 	public static final String  PROPKEY_sample_lockCount     = PROP_PREFIX + ".sample.lockCount";
 	public static final boolean DEFAULT_sample_lockCount     = true;
 	
+	@PropDoc(unit = "seconds", desc = "When the oldest open transaction (from syslogshold) is older than this, CmOpenDatabases is refreshed in the same sample (even if it is not scheduled). Also shown in the column oldestOpenTranInSecThreshold.")
 	public static final String  PROPKEY_oldestOpenTranInSecThreshold     = PROP_PREFIX + ".oldestOpenTranInSecThreshold";
 	public static final int     DEFAULT_oldestOpenTranInSecThreshold     = 10;
 	

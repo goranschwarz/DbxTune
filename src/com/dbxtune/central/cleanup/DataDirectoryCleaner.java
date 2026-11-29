@@ -111,6 +111,7 @@ extends Task
 	public static final boolean DEFAULT_dryRun = false;
 //	public static final boolean DEFAULT_dryRun = true; // For test purposes
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Name of the file (in the data directory) where the cleaner keeps the size each recording database had before it was compacted.")
 	public static final String  PROPKEY_savedFileInfo_filename = "DataDirectoryCleaner.savedFileInfo.filename";
 	public static final String  DEFAULT_savedFileInfo_filename = "DbxTune.pcs.savedFileInfo.properties";
 	

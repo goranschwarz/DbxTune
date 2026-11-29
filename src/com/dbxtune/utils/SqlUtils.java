@@ -28,6 +28,8 @@ import java.util.Scanner;
 
 import org.apache.commons.io.IOUtils;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.github.vertical_blank.sqlformatter.SqlFormatter;
 import com.github.vertical_blank.sqlformatter.core.FormatConfig;
 import com.github.vertical_blank.sqlformatter.languages.Dialect;
@@ -96,6 +98,7 @@ public class SqlUtils
 //		}
 //	}
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String PROPKEY_SQL_VENDOR = "sql.vendor";
 	
 

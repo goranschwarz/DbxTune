@@ -48,6 +48,7 @@ import com.dbxtune.central.controllers.CentralPcsReceiverController;
 import com.dbxtune.central.pcs.DbxTuneSample.MissingFieldException;
 import com.dbxtune.pcs.PersistWriterToDbxCentral;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Read JSON files posted by any Collector that writes to a directory instead of using the default HTTP CentralPcsReceiverController 
@@ -69,9 +70,11 @@ public class CentralPcsDirectoryReceiver
 	//----------------------------------------------------------------
 	// Configuration Properties
 	//----------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Directory where collectors on the same machine can drop their samples as `*.json` files instead of sending them over HTTP; DbxCentral reads and stores them. `${tmpDir}` = the Java temp directory.")
 	public static final String  PROPKEY_storageDir = "CentralPcsDirectoryReceiver.storage.dir";
 	public static final String  DEFAULT_storageDir = PersistWriterToDbxCentral.DEFAULT_writerTypeFileDir; // "${tmpDir}/DbxTune/DbxCentral/file_receiver";
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start the directory receiver (`CentralPcsDirectoryReceiver.storage.dir`) even if the directory does not exist. false = it only starts when the directory exists.")
 	public static final String  PROPKEY_forceStart = "CentralPcsDirectoryReceiver.forceStart";
 	public static final boolean DEFAULT_forceStart = false;
 

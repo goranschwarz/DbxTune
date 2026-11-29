@@ -44,12 +44,15 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DbmsObjectIdCachePostgres 
 extends DbmsObjectIdCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Load the object id to name cache for all databases when the collector connects, instead of looking up each id the first time it is needed.")
 	public static final String  PROPKEY_BulkLoadOnStart = "PostgresTune.objectIdCahe.bulkLoadOnStart";
 	public static final boolean DEFAULT_BulkLoadOnStart = true;  // for testing just now...
 //	public static final boolean DEFAULT_BulkLoadOnStart = false; // if we want to revert back for X number of CM's to use direct lookups of: pg_class, etc...

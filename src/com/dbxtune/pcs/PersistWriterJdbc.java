@@ -112,6 +112,7 @@ import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class PersistWriterJdbc
@@ -124,6 +125,7 @@ public class PersistWriterJdbc
 	** DEFINITIONS
 	**---------------------------------------------------
 	*/
+	@PropDoc(level = Level.INTERNAL, desc = "Prefix of the recording writer's properties, also used for `PersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `PersistWriterJdbc.ase.option.ENABLE_BULK_LOAD` (when the recording database is ASE).")
 	public static final String PROPKEY_BASE                      = "PersistWriterJdbc.";
 	public static final String PROPKEY_PART_jdbcDriver           = "jdbcDriver";
 	public static final String PROPKEY_PART_jdbcUrl              = "jdbcUrl";
@@ -146,45 +148,65 @@ public class PersistWriterJdbc
 	@PropDoc(desc = "Start the H2 TCP/web server, so others (for example DbxCentral, or a GUI in offline mode) can read the recording while it is written.")
 	public static final String PROPKEY_startH2NetworkServer      = "PersistWriterJdbc.startH2NetworkServer";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: reuse (cache) the prepared statements used for the inserts instead of preparing them each time. Set to `true` automatically when the recording database is ASE with DYNAMIC_PREPARE.")
 	public static final String PROPKEY_cachePreparedStatements   = "PersistWriterJdbc.cachePreparedStatements";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: keep the connection open between samples. `false` = connect and disconnect for every sample.")
 	public static final String PROPKEY_jdbcKeepConnOpen          = "PersistWriterJdbc.jdbcKeepConnOpen";
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): start a new database file when the date (formatted with `PersistWriterJdbc.h2DateParseFormat`) changes. The `roll` modifier of `${DATE}` in the JDBC URL overrides it.")
 	public static final String PROPKEY_h2NewDbOnDateChange       = "PersistWriterJdbc.h2NewDbOnDateChange";
+
 	/** Prefix for: action, keepBackup, spaceFactor, spaceMarginMb, jar.format.N */
+	@PropDoc(level = Level.ADVANCED, desc = "Prefix for the settings used when an old format H2 recording file is upgraded at start: `keepBackup` (keep the old file), `spaceFactor` and `spaceMarginMb` (free disk space needed for the copy).")
 	public static final String PROPKEY_h2OldFormatPrefix         = "PersistWriterJdbc.h2.oldFormat.";
+
+	@PropDoc(level = Level.ADVANCED, desc = "What to do at start when the H2 recording file has a format the current H2 can not read: `COPY_UPGRADE` = copy it into a new file in the current format (the start is delayed while copying), `ERROR` = log what to do and stop the collector.")
 	public static final String PROPKEY_h2OldFormatAction         = PROPKEY_h2OldFormatPrefix + "action";
 	public static final OldFormatAction DEFAULT_h2OldFormatAction = OldFormatAction.COPY_UPGRADE;
 	public static final boolean DEFAULT_h2OldFormatKeepBackup     = false;
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): date format (Java SimpleDateFormat) used for the date in the database file name, and when to roll over to a new file. The `format` modifier of `${DATE}` in the JDBC URL overrides it.")
 	public static final String PROPKEY_h2DateParseFormat         = "PersistWriterJdbc.h2DateParseFormat";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): when spillover is allowed (`PersistWriterJdbc.h2.allow.spilloverDb`) and more samples than this wait to be saved, a new (spillover) database file is created. At most once an hour.")
 	public static final String PROPKEY_h2_queueSizeWarning_createNewDbThreshold = "PersistWriterJdbc.h2.queueSizeWarning.createNewDbThreshold";
 	public static final int    DEFAULT_h2_queueSizeWarning_createNewDbThreshold = 40;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: save the DDL Storage information on its own connection. `false` = use the main connection of the recording writer.")
 	public static final String  PROPKEY_ddlInfoStorage_usePrivateConnection     = "PersistWriterJdbc.ddlInfoStorage.usePrivateConnection";
 	public static final boolean DEFAULT_ddlInfoStorage_usePrivateConnection     = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: save the SQL Capture information on its own connection. `false` = use the main connection of the recording writer.")
 	public static final String  PROPKEY_sqlCaptureStorage_usePrivateConnection  = "PersistWriterJdbc.sqlCaptureStorage.usePrivateConnection";
 	public static final boolean DEFAULT_sqlCaptureStorage_usePrivateConnection  = true;
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): the SHUTDOWN type used on the old database file at database rollover: `DEFAULT`, `IMMEDIATELY`, `COMPACT` or `DEFRAG`.")
 	public static final String  PROPKEY_h2_shutdown_dueToDatabaseRollover_type       = "PersistWriterJdbc.h2.shutdown.dueToDatabaseRollover.type";
 	public static final String  DEFAULT_h2_shutdown_dueToDatabaseRollover_type       = H2ShutdownType.DEFRAG.toString();
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): do the shutdown of the old database file (and the Daily Summary Report) at database rollover in a background thread, so the recording to the new file can start at once.")
 	public static final String  PROPKEY_h2_shutdown_dueToDatabaseRollover_inBgThread = "PersistWriterJdbc.h2.shutdown.dueToDatabaseRollover.inBgThread";
 	public static final boolean DEFAULT_h2_shutdown_dueToDatabaseRollover_inBgThread = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (not H2): create the Daily Summary Report at database rollover in a background thread.")
 	public static final String  PROPKEY_dailyReport_dueToDatabaseRollover_inBgThread = "PersistWriterJdbc.dailyReport.dueToDatabaseRollover.inBgThread";
 	public static final boolean DEFAULT_dailyReport_dueToDatabaseRollover_inBgThread = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): allow a new (spillover) database file to be created when too many samples wait to be saved (see `PersistWriterJdbc.h2.queueSizeWarning.createNewDbThreshold`).")
 	public static final String  PROPKEY_h2_allowSpilloverDb              = "PersistWriterJdbc.h2.allow.spilloverDb";
 	public static final boolean DEFAULT_h2_allowSpilloverDb              = false;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Test only: simulate a full disk in the recording database. A disk full shutdown is done when the file `DbxTune.pcs.isSevereProblem.simulateDiskFull.deleteme` exists in the Java temp directory.")
 	public static final String  PROPKEY_isSevereProblem_simulateDiskFull = "DbxTune.pcs.isSevereProblem.simulateDiskFull.enabled";
 	public static final boolean DEFAULT_isSevereProblem_simulateDiskFull = false;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database: save the extended description of the alarms as HTML. `false` = plain text.")
 	public static final String  PROPKEY_alarms_saveAsHtml                = "PersistWriterJdbc.alarms.saveAsHtml";
 	public static final boolean DEFAULT_alarms_saveAsHtml                = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database: also save the `END-OF-SCAN` events in the alarm history table.")
 	public static final String  PROPKEY_alarms_saveHistory_endOfScan     = "PersistWriterJdbc.alarms.saveHistory.endOfScan";
 	public static final boolean DEFAULT_alarms_saveHistory_endOfScan     = false;
 	/*---------------------------------------------------

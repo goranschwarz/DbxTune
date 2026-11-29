@@ -44,6 +44,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.ddl.DataTypeNotResolvedException;
 import com.dbxtune.sql.ddl.IDbmsDataTypeResolver;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * A class that implements ResultSetMetaData by making a copy of all the data from another ResultSetMetaData object. 
@@ -53,6 +55,7 @@ public class ResultSetMetaDataCached implements ResultSetMetaData, java.io.Seria
 	private static final long   serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(kind = PropDoc.Kind.SYSTEM_PROPERTY, level = Level.INTERNAL, desc = "Comma separated list of ResultSetMetaData method names whose exceptions are not logged when the meta data is copied.")
 	public static final String PROPKEY_SYSTEM_onException_skipMethodsCsv = "ResultSetMetaDataCached.populate.exceptions.skip.methods.csv";
 	
 	public enum State

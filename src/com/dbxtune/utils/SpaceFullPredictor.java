@@ -60,6 +60,8 @@ import com.dbxtune.utils.TimeSeriesAnalyzer.AggregatedDataPoint;
 import com.dbxtune.utils.TimeSeriesAnalyzer.ITsDataPoint;
 import com.dbxtune.utils.TimeSeriesAnalyzer.SparklineType;
 import com.dbxtune.utils.TimeSeriesAnalyzer.TsDataPoint;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 
@@ -137,21 +139,34 @@ public class SpaceFullPredictor
 	// Date/time formatter for consistent timestamp display
 	private static final DateTimeFormatter TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 	
+	@PropDoc(level = Level.ADVANCED, unit = "percent", restartRequired = true, desc = "Space full prediction: for each hour, the used size at this percentile of the samples goes into the growth regression (smooths out daily peaks).")
 	public static final String  PROPKEY_percentileFilter                  = "SpaceFullPredictor.percentileFilter";
-	public static final String  PROPKEY_hoursOfHistory                    = "SpaceFullPredictor.hoursOfHistory";
-	public static final String  PROPKEY_criticalThresholdHours            = "SpaceFullPredictor.criticalThresholdHours";
-	public static final String  PROPKEY_warningThresholdHours             = "SpaceFullPredictor.warningThresholdHours";
-	public static final String  PROPKEY_formatMbLessThanMbUsingOneDecimal = "SpaceFullPredictor.formatMbLessThanMbUsingOneDecimal";
-	public static final String  PROPKEY_createSparkLines                  = "SpaceFullPredictor.createSparkLines";
-	public static final String  PROPKEY_sparkLineGroupDataByMinutes       = "SpaceFullPredictor.sparkLine.groupDataByMinutes";
-
 	public static final int     DEFAULT_percentileFilter                  = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_percentileFilter                 , 75);
+
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space full prediction: how many hours of history are read. -1 = all samples in the recording.")
+	public static final String  PROPKEY_hoursOfHistory                    = "SpaceFullPredictor.hoursOfHistory";
 	public static final int     DEFAULT_hoursOfHistory                    = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_hoursOfHistory                   , -1);
+
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space full prediction: a time until full below this is critical. The Daily Summary Report may set its own value.")
+	public static final String  PROPKEY_criticalThresholdHours            = "SpaceFullPredictor.criticalThresholdHours";
 	public static final int     DEFAULT_criticalThresholdHours            = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_criticalThresholdHours           , 7  * 24);
+
+	@PropDoc(level = Level.ADVANCED, unit = "hours", restartRequired = true, desc = "Space full prediction: a time until full below this is a warning. The Daily Summary Report may set its own value.")
+	public static final String  PROPKEY_warningThresholdHours             = "SpaceFullPredictor.warningThresholdHours";
 	public static final int     DEFAULT_warningThresholdHours             = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_warningThresholdHours            , 14 * 24);
+
+	@PropDoc(level = Level.ADVANCED, unit = "MB", restartRequired = true, desc = "Space full prediction report: MB values below this are shown with one decimal, others with none.")
+	public static final String  PROPKEY_formatMbLessThanMbUsingOneDecimal = "SpaceFullPredictor.formatMbLessThanMbUsingOneDecimal";
 	public static final double  DEFAULT_formatMbLessThanMbUsingOneDecimal = Configuration.getCombinedConfiguration().getDoubleProperty (PROPKEY_formatMbLessThanMbUsingOneDecimal, 100.0);
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Space full prediction report: add sparkline charts of the used and free size.")
+	public static final String  PROPKEY_createSparkLines                  = "SpaceFullPredictor.createSparkLines";
 	public static final boolean DEFAULT_createSparkLines                  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_createSparkLines                 , true);
+
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", restartRequired = true, desc = "Space full prediction report: the samples are grouped into periods of this many minutes in the sparklines.")
+	public static final String  PROPKEY_sparkLineGroupDataByMinutes       = "SpaceFullPredictor.sparkLine.groupDataByMinutes";
 	public static final int     DEFAULT_sparkLineGroupDataByMinutes       = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_sparkLineGroupDataByMinutes      , 10);
+
 	
 	private static final double EPSILON = 1.0; // KB per hour
 

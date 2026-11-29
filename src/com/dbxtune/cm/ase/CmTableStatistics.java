@@ -52,6 +52,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -144,6 +146,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_spaceUsage             = PROP_PREFIX + ".sample.spaceUsage";
 	public static final boolean DEFAULT_sample_spaceUsage             = false;
 
+	@PropDoc(level = Level.ADVANCED, desc = "On a query timeout: first reset the query timeout to its default, and if it still times out, turn off `CmTableStatistics.sample.spaceUsage` (saved in the temp config) so the CM can still be sampled.")
 	public static final String  PROPKEY_disable_spaceUsage_onTimeout  = PROP_PREFIX + ".disable.spaceUsage.onTimeoutException";
 	public static final boolean DEFAULT_disable_spaceUsage_onTimeout  = true;
 

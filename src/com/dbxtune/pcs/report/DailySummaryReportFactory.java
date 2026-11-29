@@ -78,9 +78,11 @@ public class DailySummaryReportFactory
 	public static final int     DEFAULT_maxTableCellSizeKb = 128;
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "File with a custom HTML `<head>` section (CSS etc) used instead of the built-in one in the report; `${DBMS_SERVER_NAME}` in it is replaced with the server name. Empty = built-in head.")
 	public static final String  PROPKEY_reportHtml_headFile = "DailySummaryReport.report.html.headFile";
 	public static final String  DEFAULT_reportHtml_headFile = null;
 
+	@PropDoc(desc = "Enable or disable one report section: `<ENTRY-NAME>` is the section's class name, for example `DailySummaryReport.report.entry.enabled.AseTopCmStmntCacheDetails=false`.")
 	public static final String  PROPKEY_isReportEntryEnabled = "DailySummaryReport.report.entry.enabled.<ENTRY-NAME>"; // at runtime in each isEnabled() replace '<ENTRY-NAME>' with your class name
 	public static final boolean DEFAULT_isReportEntryEnabled = true;
 	

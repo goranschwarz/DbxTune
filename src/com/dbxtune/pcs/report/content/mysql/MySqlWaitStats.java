@@ -36,6 +36,7 @@ import com.dbxtune.pcs.report.content.SparklineHelper.DataSource;
 import com.dbxtune.pcs.report.content.SparklineHelper.SparkLineParams;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class MySqlWaitStats
 extends MySqlAbstract
@@ -99,6 +100,7 @@ extends MySqlAbstract
 		return false; // even if we found entries, do NOT indicate this as a Problem or Issue
 	}
 
+	@PropDoc(unit = "minutes", desc = "Daily Summary Report, MySQL wait statistics: the chart sums the wait time per wait class into periods of this many minutes.")
 	public static final String PROPKEY_SamplePeriodInMinutes = "DailySummaryReport.MySqlWaitStats.samplePeriodInminutes";
 	public static final int    DEFAULT_SamplePeriodInMinutes = 10;
 

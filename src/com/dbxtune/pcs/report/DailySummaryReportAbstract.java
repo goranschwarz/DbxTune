@@ -65,6 +65,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -73,6 +75,7 @@ implements IDailySummaryReport
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Base URL (like `http://dbxtune-vm.acme.internal:8080`) the Daily Summary Report and the LLM client use to call DbxCentral's REST API (skip entries, space forecasts, LLM config). Empty = built from `PersistWriterToHttpJson.url`, or this host and DbxCentral's web port.")
 	public static final String PROPKEY_DbxCentralInternalBaseUrl = "DbxCentral.internal.base.url";
 	public static final String DEFAULT_DbxCentralInternalBaseUrl = "";
 	

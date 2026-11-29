@@ -90,6 +90,7 @@ extends CentralPersistWriterBase
 {
 	private final Logger _logger = LoggerFactory.getLogger(this.getClass().getName());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: the prefix of the `CentralPersistWriterJdbc.*` settings (also used for `CentralPersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `.ENABLE_BULK_LOAD`).")
 	public static final String PROPKEY_BASE          = "CentralPersistWriterJdbc.";
 
 	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's database: JDBC driver class (normally `org.h2.Driver`).")
@@ -131,6 +132,7 @@ extends CentralPersistWriterBase
 	public static final String  PROPKEY_SAVE_SESSION_SAMPLE_DETAILS = "CentralPersistWriterJdbc.save.SESSION_SAMPLE_DETAILS";
 	public static final boolean DEFAULT_SAVE_SESSION_SAMPLE_DETAILS = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Keep every received sample of `CmActiveStatements` in a history table, not only the last one, so active statements can be looked at back in time.")
 	private static final String  PROPKEY_storeHistoryForCmActiveStatements = "CentralPersistWriterJdbc.save.history.for.CmActiveStatements";
 	private static final boolean DEFAULT_storeHistoryForCmActiveStatements = true;
 

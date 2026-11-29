@@ -46,6 +46,8 @@ import com.dbxtune.central.pcs.DbxTuneSample.MissingFieldException;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlQueryString;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class AlarmFormatterController 
@@ -55,6 +57,7 @@ extends HttpServlet
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Template for the message that `/api/alarm/formatter` makes from a JSON alarm. Empty = the mail body template `AlarmWriterToMail.msg.body.template`.")
 	public static final String  PROPKEY_template = "AlarmFormatter.template";
 	public static final String  DEFAULT_template = ""; // If not specified use: AlarmWriterToMail.PROPKEY_msgBodyTemplate, AlarmWriterToMail.DEFAULT_msgBodyTemplate
 	
@@ -66,6 +69,7 @@ extends HttpServlet
 //	{
 ////		JsonObject data = new Gson().fromJson(request.getReader(), JsonObject.class);
 //	}
+	@PropDoc(level = Level.ADVANCED, desc = "Who may call `/api/alarm/formatter`: a comma separated list of regular expressions matched against the caller's IP address. Empty = everybody.")
 	public static final String PROPKEY_HOSTS_ALLOWED = "AlarmFormatter.hosts.allowed";
 	public static final String DEFAULT_HOSTS_ALLOWED = "";
 

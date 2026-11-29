@@ -166,12 +166,15 @@ public class DbxTuneCentral
 	public static final String  PROPKEY_web_createRequestLog_retainDays = "DbxTuneCentral.web.createRequestLog.retainDays";
 	public static final int     DEFAULT_web_createRequestLog_retainDays = 7;
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, sensitive = true, restartRequired = true, desc = "Token for the management REST API (`Authorization` header). Empty = a random token is generated at each start (written to the info file).")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_token = "DbxCentral.management.http.auth.token";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_token = "";
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, sensitive = true, desc = "Set by DbxCentral at startup (system property): the expected `Basic` value of the management REST API `Authorization` header. Do not set it.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic = "DbxCentral.management.http.auth.basic";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Basic = "";
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, sensitive = true, desc = "Set by DbxCentral at startup (system property): the expected `Bearer` value of the management REST API `Authorization` header. Do not set it.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer = "DbxCentral.management.http.auth.bearer";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Bearer = "";
 	

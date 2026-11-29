@@ -30,6 +30,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.core.config.Configurator;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+
 /**
  * This installes a JVM shutdown hook by calling <code>Runtime.getRuntime().addShutdownHook(_shutdownHook);</code>
  * <p>
@@ -72,6 +74,7 @@ implements Runnable
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, unit = "ms", restartRequired = true, desc = "How long the JVM shutdown hook waits for the shutdown work to finish.")
 	public static final String  PROPKEY_maxWaitTime = "ShutdownHandler.maxWaitTime";
 	public static final int     DEFAULT_maxWaitTime = 120*1000; // 120 sec
 

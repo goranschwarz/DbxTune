@@ -73,6 +73,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Scheduler;
 import net.miginfocom.swing.MigLayout;
@@ -88,6 +90,7 @@ implements ICounterController
 	@Override public void   setSupportedProductName(String str) { _supportedProductString = str; }
 	@Override public String getSupportedProductName()           { return _supportedProductString; }
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Query timeout for the SQL that checks if the monitor connection is still alive.")
 	public static final String PROPKEY_isClosed_timeout = "CounterController.isClosed.timeout";
 	public static final int    DEFAULT_isClosed_timeout = 3;
 	
@@ -2293,9 +2296,11 @@ implements ICounterController
 	
 
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "While a Counter Model has asked for a refresh on demand and has not been refreshed: sleep this long between samples instead of the normal sample time.")
 	public static final String PROPKEY_cmDemandRefreshSleepTime = "CounterCollector.cmDemandRefreshSleepTime";
 	public static final int    DEFAULT_cmDemandRefreshSleepTime = 3;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "For how long the shorter sleep time (`CounterCollector.cmDemandRefreshSleepTime`) may be used; after that the normal sample time is used again.")
 	public static final String PROPKEY_cmDemandRefreshSleepTime_forMaxTimeInSec = "CounterCollector.cmDemandRefreshSleepTime.forMaxTimeInSec";
 	public static final int    DEFAULT_cmDemandRefreshSleepTime_forMaxTimeInSec = 300; // 5 Minutes
 

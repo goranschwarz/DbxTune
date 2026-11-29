@@ -22,10 +22,12 @@ package com.dbxtune;
 
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.gui.ISummaryPanel;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class CounterController 
 //implements ICounterController
 {
+	@PropDoc(restartRequired = true, desc = "Deferred start of a no-GUI recording: wait until this time of day (`HH` or `HH:MM`, 24 hour clock) before the collector starts. Set by the command line switch `-e|--enable`.")
 	public static final String PROPKEY_startRecordingAtTime = "offline.startRecordingAtTime";
 
 	private static ICounterController _instance = null;
