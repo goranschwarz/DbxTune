@@ -194,6 +194,8 @@ public class PropertyCatalogTest
 		assertEquals(Arrays.asList("CmX.sample.showplan", "sample.showplan"), Arrays.asList(PropDocSince.tokens("CmX.sample.showplan")), "tokens: CM key");
 		assertEquals(Arrays.asList("postponeTime"),                           Arrays.asList(PropDocSince.tokens("<CM_NAME>.postponeTime")), "tokens: pattern");
 		assertEquals(Arrays.asList("a.b"),                                    Arrays.asList(PropDocSince.tokens("a.b")), "tokens: 2 words");
+		assertEquals(Arrays.asList("ObjectLookupInspectorAse.ddl.table.useSql", "ddl.table.useSql", "table.useSql"),
+		             Arrays.asList(PropDocSince.tokens("<APP_NAME>.ObjectLookupInspectorAse.ddl.table.useSql")), "tokens: pattern, the literal part and its suffixes");
 	}
 
 	/** Compile with the processor: entries, defaults, INTERNAL, prefix, and the merge on an incremental compile */

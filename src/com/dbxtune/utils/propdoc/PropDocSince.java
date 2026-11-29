@@ -88,7 +88,10 @@ public class PropDocSince
 				if (line.trim().isEmpty())
 					continue;
 				String key = om.readTree(line).path("key").asText(null);
-				if (key != null && ! since.containsKey(key))
+				// A class level @PropDoc marker ("#class#com.dbxtune.xxx") is not a key
+				if (key == null || key.startsWith(PropertyCatalog.CLASS_KEY_PREFIX))
+					continue;
+				if ( ! since.containsKey(key) )
 					missing.add(key);
 			}
 		}
@@ -158,8 +161,9 @@ public class PropDocSince
 				if (part.length() > best.length())
 					best = part;
 			}
+			// the part AND its suffixes ("ObjectLookupInspectorAse.ddl.table.useSql", "ddl.table.useSql"), as for a plain key
 			if ( ! best.isEmpty() )
-				list.add(best);
+				list.addAll(java.util.Arrays.asList(tokens(best)));
 		}
 		else
 		{
