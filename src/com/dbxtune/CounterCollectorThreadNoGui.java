@@ -107,7 +107,6 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
-import com.github.vertical_blank.sqlformatter.core.util.Util;
 
 
 public class CounterCollectorThreadNoGui
@@ -122,32 +121,46 @@ implements Memory.MemoryListener
 	// The connection and sample settings of a collector (normally set by the command line switches)
 	@PropDoc(unit = "seconds", desc = "Seconds between each sample (the sample interval). Same as the command line switch `-i, --interval`.")
 	public static final String    PROPKEY_offline_sampleTime   = "offline.sampleTime";
+
 	@PropDoc(desc = "The DBMS user the collector logs in with. Normally the command line switch `-U, --user`.")
 	public static final String    PROPKEY_conn_dbmsUsername    = "conn.dbmsUsername";
+
 	@PropDoc(sensitive = true, desc = "The DBMS password. Normally not set: the password is read from `${HOME}/.passwd.enc` (maintained with dbxPassword.sh / dbxPassword.bat), or the command line switch `-P, --passwd`.")
 	public static final String    PROPKEY_conn_dbmsPassword    = "conn.dbmsPassword";
+
 	@PropDoc(desc = "The DBMS server name (as in the interfaces file / sql.ini for ASE). Normally the command line switch `-S, --server`.")
 	public static final String    PROPKEY_conn_dbmsName        = "conn.dbmsName";
+
 	@PropDoc(desc = "An alternate name for the server, used in the recording and in DbxCentral instead of the host name. Same as the command line switch `-A, --serverAlias`.")
 	public static final String    PROPKEY_conn_dbmsServerAlias = "conn.dbmsServerAlias";
+
 	@PropDoc(desc = "The name DbxCentral shows on the server's button on the start page. Same as the command line switch `-N, --displayName`.")
 	public static final String    PROPKEY_conn_dbmsDisplayName = "conn.dbmsDisplayName";
+
 	@PropDoc(desc = "The DBMS host name (with `conn.dbmsPort`). Normally the command line switch `-S, --server host:port`.")
 	public static final String    PROPKEY_conn_dbmsHost        = "conn.dbmsHost";
+
 	@PropDoc(desc = "The DBMS port number (with `conn.dbmsHost`).")
 	public static final String    PROPKEY_conn_dbmsPort        = "conn.dbmsPort";
+
 	@PropDoc(desc = "The DBMS host and port as `host:port` (several: `host1:port1,host2:port2`). Normally the command line switch `-S, --server`.")
 	public static final String    PROPKEY_conn_dbmsHostPort    = "conn.dbmsHostPort";
+
 	@PropDoc(level = Level.ADVANCED, desc = "Extra options added to the JDBC URL of the DBMS connection.")
 	public static final String    PROPKEY_conn_jdbcUrlOptions  = "conn.jdbcUrlOptions";
+
 	@PropDoc(desc = "Host Monitoring (OS counters, with SSH): the user to log in with. Normally the command line switch `-u, --sshUser`.")
 	public static final String    PROPKEY_conn_sshUsername     = "conn.sshUsername";
+
 	@PropDoc(sensitive = true, desc = "Host Monitoring (SSH): the password. Normally not set: read from `${HOME}/.passwd.enc` (dbxPassword.sh / dbxPassword.bat), or the command line switch `-p, --sshPasswd`.")
 	public static final String    PROPKEY_conn_sshPassword     = "conn.sshPassword";
+
 	@PropDoc(desc = "Host Monitoring (SSH): a private key file to log in with, instead of a password. Same as the command line switch `-k, --sshKeyFile`.")
 	public static final String    PROPKEY_conn_sshKeyFile      = "conn.sshKeyFile";
+
 	@PropDoc(desc = "Host Monitoring (SSH): the host to connect to. Normally the command line switch `-s, --sshServer`. Not set, but a user is: the DBMS host is used.")
 	public static final String    PROPKEY_conn_sshHostname     = "conn.sshHostname";
+
 	@PropDoc(desc = "Host Monitoring (SSH): the port (default 22).")
 	public static final String    PROPKEY_conn_sshPort         = "conn.sshPort";
 
