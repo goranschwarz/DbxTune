@@ -193,6 +193,11 @@ extends AbstractProcessor
 		{
 			// No existing file (first or clean compile)
 		}
+		catch (RuntimeException ex)
+		{
+			// Some compilers (Eclipse) may not support reading CLASS_OUTPUT: the file then only has the classes compiled now
+			processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "PropDocProcessor: could not read the existing " + OUTPUT_FILE + " (a full/clean build writes it complete): " + ex);
+		}
 
 		// Nothing compiled that has, or had, a @PropDoc: leave the file as it is
 		if (_lines.isEmpty() && kept.isEmpty() && _compiledClasses.isEmpty())
