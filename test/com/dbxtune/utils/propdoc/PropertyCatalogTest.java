@@ -1,0 +1,262 @@
+/*******************************************************************************
+ * Copyright (C) 2010-2027 Goran Schwarz
+ *
+ * This file is part of DbxTune
+ * DbxTune is a family of sub-products *Tune, hence the Dbx
+ * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune,
+ *          SqlServerTune, PostgresTune, MySqlTune, MariaDbTune, Db2Tune, ...
+ *
+ * DbxTune is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * DbxTune is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
+ ******************************************************************************/
+package com.dbxtune.utils.propdoc;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+
+/**
+ * Self-contained tests for {@link PropertyCatalog}, {@link PropDocProcessor} and {@link PropDocSince}.
+ * Run: {@code java -cp build;lib/*;lib/dbxtune-propdoc.jar;test-classes com.dbxtune.utils.propdoc.PropertyCatalogTest [scratch-dir]}
+ * <p>
+ * The processor test compiles small classes with the JDK compiler into a scratch directory
+ * (default: java.io.tmpdir), so it needs a JDK and lib/dbxtune-propdoc.jar.
+ */
+public class PropertyCatalogTest
+{
+	private static int _passed = 0;
+
+	private static void assertEquals(Object expected, Object actual, String msg)
+	{
+		if (!Objects.equals(expected, actual))
+			throw new AssertionError(msg + ": expected <" + expected + "> but was <" + actual + ">");
+		_passed++;
+	}
+
+	private static void assertTrue(boolean condition, String msg)
+	{
+		if (!condition)
+			throw new AssertionError("Assertion failed: " + msg);
+		_passed++;
+	}
+
+	public static void main(String[] args)
+	throws Exception
+	{
+		File scratch = new File(args.length > 0 ? args[0] : System.getProperty("java.io.tmpdir"), "PropertyCatalogTest");
+
+		testLookup();
+		testToolNames();
+		testSinceTokens();
+		testProcessor(scratch);
+		testClassPathCatalog();
+
+		System.out.println("OK: PropertyCatalogTest, " + _passed + " checks passed.");
+		System.exit(0);
+	}
+
+	private static void testLookup()
+	{
+		PropertyCatalog pc = new PropertyCatalog();
+		pc.addJsonLine("{\"key\":\"<CM_NAME>.postponeTime\",\"level\":\"PUBLIC\",\"desc\":\"pattern postpone\"}");
+		pc.addJsonLine("{\"key\":\"CmSummary.postponeTime\",\"level\":\"PUBLIC\",\"desc\":\"exact postpone\"}");
+		pc.addJsonLine("{\"key\":\"<CM_NAME>.alarm.system.enabled.<COL_NAME>\",\"level\":\"ADVANCED\",\"desc\":\"alarm switch\"}");
+		pc.addJsonLine("{\"key\":\"<CM_NAME>.alarm.system.enabled.<COL_NAME>.timeRange.cron\",\"level\":\"ADVANCED\",\"desc\":\"alarm cron\"}");
+		pc.addJsonLine("{\"key\":\"CmActiveStatements.sample.showplan\",\"tools\":[\"ase\"],\"desc\":\"ase showplan\"}");
+		pc.addJsonLine("{\"key\":\"CmActiveStatements.sample.showplan\",\"tools\":[\"sqlserver\",\"postgres\"],\"desc\":\"sqlserver showplan\"}");
+		pc.addJsonLine("{\"key\":\"x.secret\",\"level\":\"INTERNAL\"}");
+		pc.addJsonLine("{\"key\":\"x.window.width\",\"level\":\"UI_STATE\",\"desc\":\"width\"}");
+		pc.addJsonLine("{\"key\":\"all.tools\",\"desc\":\"for all\"}");
+		pc.addJsonLine("this is not json"); // skipped with a warning
+
+		assertEquals("exact postpone",   pc.lookup("CmSummary.postponeTime", null).desc,         "exact before pattern");
+		assertEquals("pattern postpone", pc.lookup("CmActiveStatements.postponeTime", null).desc, "pattern");
+		assertTrue(pc.lookup("a.b.postponeTime", null) == null,                                   "a placeholder in the middle does not span a dot");
+		assertEquals("alarm switch", pc.lookup("CmSummary.alarm.system.enabled.LockWaits", "ase").desc, "last placeholder");
+		assertEquals("alarm cron",   pc.lookup("CmSummary.alarm.system.enabled.LockWaits.timeRange.cron", "ase").desc, "the most specific pattern wins");
+
+		assertEquals("ase showplan",       pc.lookup("CmActiveStatements.sample.showplan", "ase").desc,       "per tool: ase");
+		assertEquals("sqlserver showplan", pc.lookup("CmActiveStatements.sample.showplan", "postgres").desc,  "per tool: postgres");
+		assertTrue(pc.lookup("CmActiveStatements.sample.showplan", "oracle") == null,                         "per tool: not for oracle");
+		assertTrue(pc.lookup("CmActiveStatements.sample.showplan", null) != null,                             "no tool: any entry");
+		assertEquals("for all", pc.lookup("all.tools", "oracle").desc, "no tools = all tools");
+
+		assertTrue(pc.lookup("x.secret", null) == null,           "INTERNAL is not returned");
+		assertTrue(pc.lookupAnyLevel("x.secret", null) != null,   "INTERNAL is known");
+		assertTrue(pc.lookup("x.window.width", null) == null,     "UI_STATE is not returned");
+		assertTrue(pc.lookup("no.such.key", null) == null,        "unknown key");
+		assertEquals(9, pc.size(), "size (the bad line is skipped)");
+
+		// Same key and tools: replaced (a @PropDoc text replaces a harvested one)
+		pc.addJsonLine("{\"key\":\"all.tools\",\"desc\":\"for all v2\"}");
+		assertEquals("for all v2", pc.lookup("all.tools", null).desc, "replaced");
+		assertEquals(9, pc.size(), "size after replace");
+	}
+
+	private static void testToolNames()
+	{
+		assertEquals("sqlserver", PropertyCatalog.toolFromFileName("sqlserver.GENERIC.conf"),                     "file: sqlserver");
+		assertEquals("ase",       PropertyCatalog.toolFromFileName("/x/y/ase.GENERIC.ALL.conf"),                  "file: ase");
+		assertEquals("central",   PropertyCatalog.toolFromFileName("C:\\dbxc\\conf\\DBX_CENTRAL.conf"),            "file: central");
+		assertEquals(null,        PropertyCatalog.toolFromFileName("PROD_A1_ASE.conf"),                           "file: unknown");
+		assertEquals("sqlserver", PropertyCatalog.toolFromAppName("SqlServerTune"),  "app: SqlServerTune");
+		assertEquals("central",   PropertyCatalog.toolFromAppName("DbxTuneCentral"), "app: DbxTuneCentral");
+		assertEquals("ase",       PropertyCatalog.toolFromAppName("AseTune"),        "app: AseTune");
+	}
+
+	private static void testSinceTokens()
+	{
+		assertEquals(Arrays.asList("CmX.sample.showplan", "sample.showplan"), Arrays.asList(PropDocSince.tokens("CmX.sample.showplan")), "tokens: CM key");
+		assertEquals(Arrays.asList("postponeTime"),                           Arrays.asList(PropDocSince.tokens("<CM_NAME>.postponeTime")), "tokens: pattern");
+		assertEquals(Arrays.asList("a.b"),                                    Arrays.asList(PropDocSince.tokens("a.b")), "tokens: 2 words");
+	}
+
+	/** Compile with the processor: entries, defaults, INTERNAL, prefix, and the merge on an incremental compile */
+	private static void testProcessor(File scratch)
+	throws Exception
+	{
+		JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+		if (javac == null)
+		{
+			System.out.println("SKIPPED: testProcessor (no JDK compiler)");
+			return;
+		}
+		deleteDir(scratch);
+		File srcA = new File(scratch, "src/com/dbxtune/cm/sqlserver/PdA.java");
+		File srcB = new File(scratch, "src/pdtest/PdB.java");
+		File out  = new File(scratch, "out");
+		srcA.getParentFile().mkdirs();
+		srcB.getParentFile().mkdirs();
+		out.mkdirs();
+
+		write(srcA, "package com.dbxtune.cm.sqlserver;\n"
+				+ "import com.dbxtune.utils.propdoc.PropDoc;\n"
+				+ "public class PdA {\n"
+				+ "  @PropDoc(desc = \"Seconds \\\"between\\\" samples\", unit = \"seconds\")\n"
+				+ "  public static final String PROPKEY_sampleTime = \"offline.sampleTime\";\n"
+				+ "  public static final int    DEFAULT_sampleTime = 30;\n"
+				+ "  @PropDoc(desc = \"part\", prefix = \"<CM_NAME>.\")\n"
+				+ "  public static final String PROPKEY_postpone = \"postponeTime\";\n"
+				+ "  @PropDoc(desc = \"secret text\", level = PropDoc.Level.INTERNAL)\n"
+				+ "  public static final String PROPKEY_secret = \"x.secret\";\n"
+				+ "  public static final String DEFAULT_secret = \"abc\";\n"
+				+ "}\n");
+		write(srcB, "package pdtest;\n"
+				+ "import com.dbxtune.utils.propdoc.PropDoc;\n"
+				+ "public class PdB {\n"
+				+ "  @PropDoc(desc = \"B key\", sensitive = true)\n"
+				+ "  public static final String PROPKEY_pw = \"b.password\";\n"
+				+ "}\n");
+
+		String processorJar = findProcessorJar();
+		int rc = javac.run(null, null, null, "-proc:full", "-processorpath", processorJar, "-cp", processorJar, "-d", out.getPath(), srcA.getPath(), srcB.getPath());
+		assertEquals(0, rc, "javac rc (full)");
+
+		File jsonl = new File(out, PropDocProcessor.OUTPUT_FILE);
+		PropertyCatalog pc = load(jsonl);
+		PropertyCatalog.Entry e = pc.lookup("offline.sampleTime", "sqlserver");
+		assertTrue(e != null, "offline.sampleTime written");
+		assertEquals("Seconds \"between\" samples", e.desc, "desc with quotes");
+		assertEquals("30",      e.defaultValue, "default from DEFAULT_xxx");
+		assertEquals("int",     e.type,         "type from DEFAULT_xxx");
+		assertEquals("seconds", e.unit,         "unit");
+		assertTrue(e.tools.contains("sqlserver"), "tools from the package");
+		assertTrue(pc.lookup("CmWho.postponeTime", "sqlserver") != null, "prefix <CM_NAME>.");
+		assertTrue(pc.lookupAnyLevel("x.secret", null) != null, "INTERNAL listed");
+		String text = new String(Files.readAllBytes(jsonl.toPath()), StandardCharsets.UTF_8);
+		assertTrue( ! text.contains("secret text") && ! text.contains("\"abc\""), "INTERNAL: no desc/default in the file");
+		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
+
+		// Incremental: compile only B (changed); A's lines must stay
+		write(srcB, new String(Files.readAllBytes(srcB.toPath()), StandardCharsets.UTF_8).replace("B key", "B key v2"));
+		rc = javac.run(null, null, null, "-proc:full", "-processorpath", processorJar, "-cp", processorJar + File.pathSeparator + out.getPath(), "-d", out.getPath(), srcB.getPath());
+		assertEquals(0, rc, "javac rc (incremental)");
+		pc = load(jsonl);
+		assertEquals("B key v2", pc.lookup("b.password", null).desc, "incremental: B replaced");
+		assertTrue(pc.lookup("offline.sampleTime", null) != null,   "incremental: A kept");
+
+		// Incremental: the annotation removed from B -> its line is gone
+		write(srcB, "package pdtest;\npublic class PdB {\n  public static final String PROPKEY_pw = \"b.password\";\n}\n");
+		rc = javac.run(null, null, null, "-proc:full", "-processorpath", processorJar, "-cp", processorJar + File.pathSeparator + out.getPath(), "-d", out.getPath(), srcB.getPath());
+		assertEquals(0, rc, "javac rc (annotation removed)");
+		pc = load(jsonl);
+		assertTrue(pc.lookup("b.password", null) == null,         "removed annotation: line gone");
+		assertTrue(pc.lookup("offline.sampleTime", null) != null, "removed annotation: A kept");
+
+		deleteDir(scratch);
+	}
+
+	/** The real catalog on the class path (needs build/ from 'ant compile' and the committed propdoc_cm.jsonl) */
+	private static void testClassPathCatalog()
+	{
+		PropertyCatalog pc = PropertyCatalog.getInstance();
+		assertTrue(pc.size() > 500, "class path catalog has entries: " + pc.size());
+
+		PropertyCatalog.Entry e = pc.lookup("AlarmWriterToMail.smtp.hostname", "sqlserver");
+		assertTrue(e != null && e.desc != null && ! e.desc.isEmpty(), "harvested AlarmWriterToMail.smtp.hostname");
+		assertTrue(e.since != null && e.since.matches("\\d{4}-\\d{2}-\\d{2}"), "since date: " + (e == null ? null : e.since));
+
+		List<PropertyCatalog.Entry> all = pc.getAll();
+		for (PropertyCatalog.Entry x : all)
+		{
+			if (x.isVisible() && (x.desc == null || x.desc.isEmpty()))
+				throw new AssertionError("visible entry without a description: " + x.key);
+		}
+		_passed++;
+	}
+
+	private static String findProcessorJar()
+	{
+		for (String p : System.getProperty("java.class.path").split(File.pathSeparator))
+		{
+			if (p.endsWith("dbxtune-propdoc.jar"))
+				return p;
+		}
+		File f = new File("lib/dbxtune-propdoc.jar");
+		if (f.exists())
+			return f.getPath();
+		throw new RuntimeException("lib/dbxtune-propdoc.jar not found (run from the repo root, or put it on the class path)");
+	}
+
+	private static PropertyCatalog load(File jsonl)
+	throws Exception
+	{
+		PropertyCatalog pc = new PropertyCatalog();
+		for (String line : Files.readAllLines(jsonl.toPath(), StandardCharsets.UTF_8))
+		{
+			if ( ! line.trim().isEmpty() )
+				pc.addJsonLine(line);
+		}
+		return pc;
+	}
+
+	private static void write(File f, String s)
+	throws Exception
+	{
+		Files.write(f.toPath(), s.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static void deleteDir(File dir)
+	{
+		File[] files = dir.listFiles();
+		if (files != null)
+			for (File f : files)
+				deleteDir(f);
+		dir.delete();
+	}
+}

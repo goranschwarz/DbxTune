@@ -100,6 +100,7 @@ import com.dbxtune.utils.SwingExceptionHandler;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropCatalogHarvest;
 
 /**
  * NOT YET EVEN CLOSE TO BE FINNISHED
@@ -362,7 +363,7 @@ public abstract class DbxTune
 
 		// Are we in GUI mode or not
 		_gui = true;
-		if (cmd.hasOption("noGui") || cmd.hasOption("cfgWizardNoGui"))
+		if (cmd.hasOption("noGui") || cmd.hasOption("cfgWizardNoGui") || cmd.hasOption("propCatalogNoGui"))
 //		if ( ! hasGui() )
 		{
 			_gui = false;
@@ -563,6 +564,19 @@ public abstract class DbxTune
 			System.out.println("WIZARD_CONFIG_FILE: " + cfgFile); // same output as the GUI wizard (read by DbxInstaller)
 
 			throw new NormalExitException("Done after --cfgWizardNoGui switch.");
+		}
+
+		//-------------------------------
+		// --propCatalogNoGui <filename>: Write the descriptions of this tool's CM options, alarms, writers (CmSettingsHelper) for the property catalog, and exit
+		//-------------------------------
+		if (cmd.hasOption("propCatalogNoGui"))
+		{
+			createCountersWithoutConnection();
+
+			int cnt = PropCatalogHarvest.writeToolFile(cmd.getOptionValue("propCatalogNoGui"));
+			System.out.println("PROP_CATALOG_FILE: " + cnt + " entries written to '" + cmd.getOptionValue("propCatalogNoGui") + "'.");
+
+			throw new NormalExitException("Done after --propCatalogNoGui switch.");
 		}
 
 		//-------------------------------
@@ -2079,6 +2093,8 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		pw.println("                               --cfgWizard from DbxInstaller and the CM defaults, and exit.");
 		pw.println("  --cfgTemplate <level>        Template level for --cfgWizardNoGui: SMALL|MEDIUM|LARGE|ALL (default LARGE)");
 		pw.println("  --cfgNoHostMon               For --cfgWizardNoGui: do not record any Host Monitoring CM (CmOsXxx).");
+		pw.println("  --propCatalogNoGui <filename> Write the descriptions of the CM options, alarms and writers to a file");
+		pw.println("                               (for the property catalog, ant target 'propdoc-cm'), and exit.");
 		pw.println("  ");                          
 		pw.println("  -U,--user <user>             Username when connecting to server.");
 		pw.println("  -P,--passwd <passwd>         Password when connecting to server. null=noPasswd");
@@ -2198,6 +2214,7 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		options.addOption( Option.builder().longOpt("cfgWizardNoGui"   ).hasArg(true ).build() );
 		options.addOption( Option.builder().longOpt("cfgTemplate"      ).hasArg(true ).build() );
 		options.addOption( Option.builder().longOpt("cfgNoHostMon"     ).hasArg(false).build() );
+		options.addOption( Option.builder().longOpt("propCatalogNoGui" ).hasArg(true ).build() );
 
 		options.addOption( Option.builder("U").longOpt("user"          ).hasArg(true ).build() );
 		options.addOption( Option.builder("P").longOpt("passwd"        ).hasArg(true ).build() );

@@ -30,6 +30,7 @@
 		</attributes>
 	</classpathentry>
 	<classpathentry kind="lib" path="lib/DDLGen.jar"/>
+	<classpathentry kind="lib" path="lib/dbxtune-propdoc.jar"/>
 	<classpathentry kind="lib" path="lib/balloontip-1.2.4.1.jar" sourcepath="3pp/balloontip-1.2.4.1-sources.jar"/>
 	<classpathentry kind="lib" path="lib/reflections-0.10.2.jar">
 		<attributes>
