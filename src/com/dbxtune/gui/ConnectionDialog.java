@@ -177,10 +177,12 @@ import com.dbxtune.utils.RepServerUtils;
 import com.dbxtune.utils.SqlUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of ConnectionDialog.")
 public class ConnectionDialog
 	extends JDialog
 	implements ActionListener, KeyListener, TableModelListener, ChangeListener, FocusListener
@@ -8883,7 +8885,7 @@ if ( ! jdbcSshTunnelUse )
 		bol = conf.getBooleanProperty(PROPKEY_CONNECT_ON_STARTUP, false);
 		_aseOptionConnOnStart_chk.setSelected(bol); 
 
-		bol = conf.getBooleanProperty(PROPKEY_RECONNECT_ON_FAILURE, true);
+		bol = conf.getBooleanProperty(PROPKEY_RECONNECT_ON_FAILURE, DEFAULT_RECONNECT_ON_FAILURE);
 		_aseOptionReConnOnFailure_chk.setSelected(bol); 
 
 		bol = conf.getBooleanProperty("conn.counter.use.template", false);

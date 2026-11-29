@@ -228,6 +228,15 @@ public class PropertyCatalogTest
 				+ "  @PropDoc(prefix = \"llm.<PROVIDER>.\", desc = \"provider max tokens\")\n"
 				+ "  @PropDoc(prefix = \"llm.<PROVIDER>.<MODEL>.\", desc = \"model max tokens\")\n"
 				+ "  public static final String PROPKEY_PART_maxTokens = \"maxTokens\";\n"
+				+ "  public static final String PROPKEY_plain = \"a.plain\";\n"        // no @PropDoc: undocumented, with its default
+				+ "  public static final int    DEFAULT_plain = 5;\n"
+				+ "  public static final String PROPKEY_PART_other = \"x.part\";\n"   // a part: skipped
+				+ "  public static final String PROPKEY_nodot = \"nodot\";\n"         // no dot: skipped
+				+ "  @PropDoc(level = PropDoc.Level.UI_STATE, desc = \"gui state\")\n"
+				+ "  public static class Inner {\n"
+				+ "    public static final String PROPKEY_width = \"c.window.width\";\n"
+				+ "    public static final int    DEFAULT_width = 800;\n"
+				+ "  }\n"
 				+ "}\n");
 		write(srcB, "package pdtest;\n"
 				+ "import com.dbxtune.utils.propdoc.PropDoc;\n"
@@ -257,6 +266,27 @@ public class PropertyCatalogTest
 		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
 		assertEquals("provider max tokens", pc.lookup("llm.claude.maxTokens", null).desc,       "repeated @PropDoc: 1st");
 		assertEquals("model max tokens",    pc.lookup("llm.vertex.opus-high.maxTokens", null).desc, "repeated @PropDoc: 2nd (more specific pattern)");
+
+		PropertyCatalog.Entry plain = pc.lookupAnyLevel("a.plain", "sqlserver");
+		assertTrue(plain != null && plain.undocumented && "INTERNAL".equals(plain.level), "undocumented PROPKEY_ listed as INTERNAL");
+		assertTrue(pc.lookup("a.plain", "sqlserver") == null,      "undocumented: never shown");
+		assertEquals("5", pc.getDefault("a.plain", "sqlserver"),   "undocumented: the default is known");
+		assertTrue(pc.lookupAnyLevel("x.part", null) == null,      "PROPKEY_PART_: skipped");
+		assertTrue(pc.lookupAnyLevel("nodot", null) == null,       "a value without a dot: skipped");
+		PropertyCatalog.Entry width = pc.lookupAnyLevel("c.window.width", null);
+		assertTrue(width != null && ! width.undocumented && "UI_STATE".equals(width.level), "class level @PropDoc: UI_STATE, not undocumented");
+		assertEquals("800", pc.getDefault("c.window.width", "sqlserver"), "class level: the default is known");
+		assertTrue(pc.getClassDoc("com.dbxtune.cm.sqlserver.PdA$Inner") != null, "class level: getClassDoc (nested, $ name)");
+		assertTrue(pc.getClassDoc("com.dbxtune.cm.sqlserver.PdA") == null,       "class level: not on the outer class");
+
+		// An undocumented line never replaces a described entry, and a described one wins in lookups
+		PropertyCatalog pc2 = new PropertyCatalog();
+		pc2.addJsonLine("{\"key\":\"m.k\",\"tools\":[\"central\"],\"desc\":\"described\",\"src\":\"com.x.A\"}");
+		pc2.addJsonLine("{\"key\":\"m.k\",\"tools\":[\"central\"],\"level\":\"INTERNAL\",\"undocumented\":true,\"src\":\"com.x.B\"}");
+		assertEquals("described", pc2.lookup("m.k", "central").desc, "undocumented does not replace a described entry");
+		pc2.addJsonLine("{\"key\":\"m.all\",\"desc\":\"for all\",\"src\":\"com.x.MailUtil\"}");
+		pc2.addJsonLine("{\"key\":\"m.all\",\"tools\":[\"central\"],\"level\":\"INTERNAL\",\"undocumented\":true,\"src\":\"com.x.B\"}");
+		assertEquals("for all", pc2.lookup("m.all", "central").desc, "a described all-tools entry wins over an undocumented tool entry");
 
 		// Incremental: compile only B (changed); A's lines must stay
 		write(srcB, new String(Files.readAllBytes(srcB.toPath()), StandardCharsets.UTF_8).replace("B key", "B key v2"));

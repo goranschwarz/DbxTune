@@ -68,8 +68,10 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of RefreshProcess.")
 public class RefreshProcess extends Thread 
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());

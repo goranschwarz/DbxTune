@@ -114,9 +114,11 @@ import com.dbxtune.utils.FileTail;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of CommandHistoryDialog.")
 public class CommandHistoryDialog
 extends JFrame
 //extends JDialog

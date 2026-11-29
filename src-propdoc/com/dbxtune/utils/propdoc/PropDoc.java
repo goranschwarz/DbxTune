@@ -39,12 +39,16 @@ import java.lang.annotation.Target;
  * entry (with the value of the matching <code>DEFAULT_xxx</code> constant) to <code>META-INF/dbxtune/propdoc.jsonl</code>
  * in the class output, which the runtime class <code>PropertyCatalog</code> reads.
  * <p>
- * A key that is <b>not</b> annotated is not in the catalog (it is "internal" by default).
+ * A <code>PROPKEY_xxx</code> constant that is <b>not</b> annotated is listed as "undocumented" (INTERNAL: never shown, but its
+ * <code>DEFAULT_xxx</code> is known, and the coverage report lists it as missing a description).
+ * <p>
+ * On a <b>class</b>: applies to the class's <code>PROPKEY_xxx</code> constants without their own annotation. Typically
+ * <code>&#64;PropDoc(level = Level.UI_STATE, desc = "SQL Window: saved GUI settings")</code> on a Swing class.
  * <p>
  * Repeatable: a "part" constant used under several prefixes gets one annotation per prefix (each with its own <code>prefix</code> or <code>key</code>).
  */
 @Retention(RetentionPolicy.CLASS)
-@Target(ElementType.FIELD)
+@Target({ElementType.FIELD, ElementType.TYPE})
 @Repeatable(PropDocs.class)
 public @interface PropDoc
 {

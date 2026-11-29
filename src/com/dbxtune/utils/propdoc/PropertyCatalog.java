@@ -87,6 +87,8 @@ public class PropertyCatalog
 		public boolean      restartRequired;
 		public List<String> related = new ArrayList<>();
 		public String       src;
+		/** A PROPKEY_ constant without a @PropDoc (listed by the processor: INTERNAL, but its default is known) */
+		public boolean      undocumented;
 
 		Pattern _pattern; // null when the key has no <PLACEHOLDER>
 
@@ -137,6 +139,11 @@ public class PropertyCatalog
 	private final Map<String, List<Entry>> _exact   = new LinkedHashMap<>();
 	/** pattern entries, the most specific (longest literal part) first */
 	private final List<Entry>              _patterns = new ArrayList<>();
+	/** class name -> its class level @PropDoc */
+	private final Map<String, Entry>       _classDocs = new LinkedHashMap<>();
+	/** The key of a class level @PropDoc line */
+	public static final String CLASS_KEY_PREFIX = "#class#";
+
 	/** key -> date (YYYY-MM-DD) */
 	private final Properties               _since   = new Properties();
 
@@ -206,6 +213,7 @@ public class PropertyCatalog
 			e.since           = text(n, "since");
 			e.restartRequired = n.path("restartRequired").asBoolean(false);
 			e.src             = text(n, "src");
+			e.undocumented    = n.path("undocumented").asBoolean(false);
 			for (JsonNode t : n.path("tools"))   e.tools  .add(t.asText());
 			for (JsonNode r : n.path("related")) e.related.add(r.asText());
 			add(e);
@@ -230,6 +238,13 @@ public class PropertyCatalog
 		if (e.key == null || e.key.isEmpty())
 			return;
 
+		// A class level @PropDoc ("#class#com.dbxtune.xxx"): for the coverage report
+		if (e.key.startsWith(CLASS_KEY_PREFIX))
+		{
+			_classDocs.put(e.key.substring(CLASS_KEY_PREFIX.length()), e);
+			return;
+		}
+
 		if (PLACEHOLDER.matcher(e.key).find())
 		{
 			e._pattern = toPattern(e.key);
@@ -240,6 +255,9 @@ public class PropertyCatalog
 		else
 		{
 			List<Entry> list = _exact.computeIfAbsent(e.key, k -> new ArrayList<>());
+			// An undocumented line never replaces a described entry (a harvested CM text, or a @PropDoc in another class)
+			if (e.undocumented && list.stream().anyMatch(x -> x.tools.equals(e.tools) && ! x.undocumented))
+				return;
 			list.removeIf(x -> x.tools.equals(e.tools));
 			list.add(e);
 		}
@@ -287,8 +305,10 @@ public class PropertyCatalog
 			return null;
 
 		Entry e = bestForTool(_exact.get(key), tool);
-		if (e == null)
+		// An undocumented exact entry (a PROPKEY_ without @PropDoc) does not hide a pattern that describes the key
+		if (e == null || e.undocumented)
 		{
+			Entry exact = e;
 			List<Entry> matching = new ArrayList<>();
 			for (Entry p : _patterns)
 			{
@@ -296,6 +316,8 @@ public class PropertyCatalog
 					matching.add(p);
 			}
 			e = bestForTool(matching, tool); // _patterns is sorted: the most specific pattern first
+			if (e == null)
+				e = exact;
 		}
 		if (e != null && e.since == null)
 			e.since = _since.getProperty(e.key);
@@ -336,8 +358,21 @@ public class PropertyCatalog
 		return def;
 	}
 
-	/** An entry for this tool first, then one for all tools, then (tool == null) the first one */
+	/** A described entry before an undocumented one (a PROPKEY_ without @PropDoc), then {@link #bestForToolInList(List, String)} */
 	private static Entry bestForTool(List<Entry> list, String tool)
+	{
+		if (list == null || list.isEmpty())
+			return null;
+		List<Entry> described = new ArrayList<>();
+		for (Entry e : list)
+			if ( ! e.undocumented )
+				described.add(e);
+		Entry e = bestForToolInList(described, tool);
+		return e != null ? e : bestForToolInList(list, tool);
+	}
+
+	/** An entry for this tool first, then one for all tools, then (tool == null) the first one */
+	private static Entry bestForToolInList(List<Entry> list, String tool)
 	{
 		if (list == null || list.isEmpty())
 			return null;
@@ -372,6 +407,18 @@ public class PropertyCatalog
 		for (List<Entry> list : _exact.values())
 			cnt += list.size();
 		return cnt;
+	}
+
+	/** The class level @PropDoc of a class (or of the class it is nested in), null if none */
+	public Entry getClassDoc(String className)
+	{
+		for (String name = className; name != null; name = name.contains("$") ? name.substring(0, name.lastIndexOf('$')) : null)
+		{
+			Entry e = _classDocs.get(name.replace('$', '.'));
+			if (e != null)
+				return e;
+		}
+		return null;
 	}
 
 	/** The date a key first showed up (from propdoc_since.properties), null if not known */

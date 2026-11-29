@@ -355,6 +355,7 @@ import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.WatchdogIsFileChanged;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.AzureDataStudio;
 import com.dbxtune.xmenu.SqlSentryPlanExplorer;
 import com.dbxtune.xmenu.TablePopupFactory;
@@ -375,6 +376,7 @@ import net.miginfocom.swing.MigLayout;
  * the results of the query in a scrolling JTable component.
  **/
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of QueryWindow.")
 public class QueryWindow
 //	extends JFrame
 //	extends JDialog

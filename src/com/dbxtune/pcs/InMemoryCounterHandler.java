@@ -109,7 +109,8 @@ implements Runnable
 
 		_warnQueueSizeThresh = _props.getIntProperty(PROPKEY_QUEUE_SIZE_WARNING_THRESHOLD, DEFAULT_QUEUE_SIZE_WARNING_THRESHOLD);
 
-		int hist = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_HISTORY_SIZE_IN_SECONDS, -1);
+		Configuration conf = Configuration.getCombinedConfiguration();
+		int hist = conf.hasProperty(PROPKEY_HISTORY_SIZE_IN_SECONDS) ? conf.getIntProperty(PROPKEY_HISTORY_SIZE_IN_SECONDS, -1) : -1;
 		if (hist == -1)
 		{
 			_logger.info("Can't find property '" + PROPKEY_HISTORY_SIZE_IN_SECONDS + "', using default '" + DEFAULT_HISTORY_SIZE_IN_SECONDS + "'.");

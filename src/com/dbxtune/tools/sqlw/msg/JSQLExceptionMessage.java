@@ -29,7 +29,9 @@ import com.dbxtune.utils.ColorUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of JSQLExceptionMessage.")
 public class JSQLExceptionMessage
 extends JAseMessage
 {

@@ -169,11 +169,13 @@ import com.dbxtune.utils.PropPropEntry;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
 //public class MainFrame
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of MainFrame.")
 public abstract class MainFrame
     extends JFrame
     implements 

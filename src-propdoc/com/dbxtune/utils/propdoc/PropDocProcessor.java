@@ -86,7 +86,7 @@ extends AbstractProcessor
 		annotated.addAll(roundEnv.getElementsAnnotatedWith(PropDocs.class));
 		for (Element e : annotated)
 		{
-			if (e.getKind() != ElementKind.FIELD)
+			if (e.getKind() != ElementKind.FIELD) // a class level @PropDoc is handled below
 				continue;
 			VariableElement field = (VariableElement) e;
 			PropDoc[] docs = field.getAnnotationsByType(PropDoc.class);
@@ -96,6 +96,13 @@ extends AbstractProcessor
 				if (json != null)
 					_lines.put(topLevelClassName(field) + "#" + field.getSimpleName() + "#" + i, json);
 			}
+		}
+
+		// Every PROPKEY_xxx constant WITHOUT a @PropDoc: listed as undocumented (or with the class level @PropDoc)
+		for (Element e : roundEnv.getRootElements())
+		{
+			if (e instanceof TypeElement)
+				addUndocumented((TypeElement) e);
 		}
 
 		if (roundEnv.processingOver())
@@ -124,23 +131,9 @@ extends AbstractProcessor
 		}
 
 		// The default: the DEFAULT_xxx constant next to PROPKEY_xxx
-		String type = null;
-		Object defVal = null;
-		String fieldName = field.getSimpleName().toString();
-		if (fieldName.startsWith("PROPKEY_"))
-		{
-			String defName = "DEFAULT_" + fieldName.substring("PROPKEY_".length());
-			for (Element sibling : owner.getEnclosedElements())
-			{
-				if (sibling.getKind() == ElementKind.FIELD && sibling.getSimpleName().contentEquals(defName))
-				{
-					VariableElement defField = (VariableElement) sibling;
-					type   = simpleTypeName(defField.asType().toString());
-					defVal = defField.getConstantValue();
-					break;
-				}
-			}
-		}
+		String[] typeAndDefault = typeAndDefault(field);
+		String type   = typeAndDefault[0];
+		Object defVal = typeAndDefault[1];
 
 		String[] tools = pd.tools().length > 0 ? pd.tools() : toolsFromPackage(packageName(owner));
 
@@ -167,6 +160,90 @@ extends AbstractProcessor
 		sb.append(",\"src\":").append(q(topLevelClassName(field)));
 		sb.append('}');
 		return sb.toString();
+	}
+
+	/** The type and value of the DEFAULT_xxx constant next to a PROPKEY_xxx field: { type, value } (nulls if none, or not a constant) */
+	private static String[] typeAndDefault(VariableElement field)
+	{
+		String fieldName = field.getSimpleName().toString();
+		if (fieldName.startsWith("PROPKEY_"))
+		{
+			String defName = "DEFAULT_" + fieldName.substring("PROPKEY_".length());
+			for (Element sibling : field.getEnclosingElement().getEnclosedElements())
+			{
+				if (sibling.getKind() == ElementKind.FIELD && sibling.getSimpleName().contentEquals(defName))
+				{
+					VariableElement defField = (VariableElement) sibling;
+					Object val = defField.getConstantValue();
+					return new String[] { simpleTypeName(defField.asType().toString()), val == null ? null : String.valueOf(val) };
+				}
+			}
+		}
+		return new String[] { null, null };
+	}
+
+	/**
+	 * A class (and its nested classes): every <code>PROPKEY_xxx</code> String constant without a @PropDoc becomes a line
+	 * <ul>
+	 *   <li>with the class level @PropDoc (level, desc, tools), if the class has one</li>
+	 *   <li>otherwise INTERNAL + <code>"undocumented":true</code> (never shown; the coverage report lists it; Configuration knows its default)</li>
+	 * </ul>
+	 * A class level @PropDoc also writes a line <code>"#class#&lt;name&gt;"</code>, so the coverage report knows the class
+	 * when its keys are not constants (<code>CM_NAME + ".xxx"</code>).
+	 * Skipped: <code>PROPKEY_PART_xxx</code> and values without a dot (parts of a key, not a key).
+	 */
+	private void addUndocumented(TypeElement type)
+	{
+		PropDoc classDoc = type.getAnnotation(PropDoc.class);
+		String top = topLevelClassName(type);
+		String typeName = type.getQualifiedName().toString();
+
+		if (classDoc != null)
+		{
+			String[] tools = classDoc.tools().length > 0 ? classDoc.tools() : toolsFromPackage(packageName(type));
+			StringBuilder sb = new StringBuilder();
+			sb.append("{\"key\":").append(q("#class#" + typeName));
+			sb.append(",\"level\":").append(q(classDoc.level().name()));
+			if (tools.length > 0) sb.append(",\"tools\":").append(arr(tools));
+			sb.append(",\"desc\":").append(q(classDoc.desc()));
+			sb.append(",\"src\":").append(q(top));
+			sb.append('}');
+			_lines.put(top + "#class#" + typeName, sb.toString());
+		}
+
+		for (Element member : type.getEnclosedElements())
+		{
+			if (member instanceof TypeElement)
+			{
+				addUndocumented((TypeElement) member);
+				continue;
+			}
+			if (member.getKind() != ElementKind.FIELD)
+				continue;
+			String fieldName = member.getSimpleName().toString();
+			if ( ! fieldName.startsWith("PROPKEY_") || fieldName.startsWith("PROPKEY_PART_") )
+				continue;
+			if (member.getAnnotationsByType(PropDoc.class).length > 0)
+				continue;
+			VariableElement field = (VariableElement) member;
+			Object val = field.getConstantValue();
+			if ( ! (val instanceof String) || ((String) val).indexOf('.') < 0 )
+				continue;
+
+			String[] typeAndDefault = typeAndDefault(field);
+			String[] tools = (classDoc != null && classDoc.tools().length > 0) ? classDoc.tools() : toolsFromPackage(packageName(type));
+
+			StringBuilder sb = new StringBuilder();
+			sb.append("{\"key\":").append(q((String) val));
+			sb.append(",\"level\":").append(q(classDoc != null ? classDoc.level().name() : PropDoc.Level.INTERNAL.name()));
+			if (tools.length > 0)            sb.append(",\"tools\":").append(arr(tools));
+			if (classDoc == null)            sb.append(",\"undocumented\":true");
+			if (typeAndDefault[0] != null)   sb.append(",\"type\":").append(q(typeAndDefault[0]));
+			if (typeAndDefault[1] != null)   sb.append(",\"default\":").append(q(typeAndDefault[1]));
+			sb.append(",\"src\":").append(q(top));
+			sb.append('}');
+			_lines.put(top + "#" + typeName + "." + fieldName + "#u", sb.toString());
+		}
 	}
 
 	/** Read the existing file (lines of classes not compiled now are kept), add this run's lines, write it */

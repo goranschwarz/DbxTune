@@ -46,7 +46,9 @@ import com.dbxtune.sql.pipe.PipeCommandException;
 import com.dbxtune.tools.sqlw.msg.JAseMessage;
 import com.dbxtune.tools.sqlw.msg.JSetOutput;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of SqlStatementCmdSet.")
 public class SqlStatementCmdSet 
 extends SqlStatementAbstract
 {

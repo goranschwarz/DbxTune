@@ -87,6 +87,7 @@ import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -102,6 +103,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * 
  * @author Goran Schwarz
  */
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of ResultSetTableModel.")
 public class ResultSetTableModel
     extends AbstractTableModel
 {

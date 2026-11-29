@@ -70,10 +70,12 @@ import com.dbxtune.utils.ColorUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.google.common.collect.MapDifference.ValueDifference;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of DbmsConfigDiffViewDialog.")
 public class DbmsConfigDiffViewDialog
 //extends JDialog
 extends JFrame

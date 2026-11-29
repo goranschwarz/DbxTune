@@ -95,7 +95,12 @@ public class ServletUtils
 			expectedBasicToken  = Configuration.getCombinedConfiguration().getProperty(NoGuiManagementServer.PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic , null);
 			expectedBearerToken = Configuration.getCombinedConfiguration().getProperty(NoGuiManagementServer.PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer, null);
 		}
-		
+
+		// An empty token means "not enabled": otherwise an empty "Bearer " / "Basic " header would match it
+		// (the key's DEFAULT is "", and a file may hold the key with no value)
+		if (StringUtil.isNullOrBlank(expectedBasicToken))  expectedBasicToken  = null;
+		if (StringUtil.isNullOrBlank(expectedBearerToken)) expectedBearerToken = null;
+
 		if (_logger.isDebugEnabled())
 		{
 			_logger.debug("Authentication: Basic is "  + (expectedBasicToken  == null ? "NOT enabled" : "enabled") + " for URL='" + url + "'.");

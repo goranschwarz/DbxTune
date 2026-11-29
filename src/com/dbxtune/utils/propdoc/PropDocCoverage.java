@@ -23,6 +23,7 @@ package com.dbxtune.utils.propdoc;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +39,10 @@ import java.util.regex.Pattern;
  * "newer" file are listed first, they are the ones a user sees as "new in template").
  * Never fails: it is a report, a warning at the most.
  * <p>
- * Usage: <code>PropDocCoverage [template-dir] [-v]</code> (default dir: resources/dbxcentral/scripts/conf; -v lists every missing key)
+ * With <code>-classes &lt;dir&gt;</code> also every <code>PROPKEY_xxx</code> constant in the compiled classes: described,
+ * handled by a class level @PropDoc (UI_STATE / INTERNAL), or missing (per package).
+ * <p>
+ * Usage: <code>PropDocCoverage [template-dir] [-classes dir] [-v]</code> (default dir: resources/dbxcentral/scripts/conf; -v lists every missing key)
  */
 public class PropDocCoverage
 {
@@ -48,11 +52,14 @@ public class PropDocCoverage
 	throws Exception
 	{
 		File dir = new File("resources/dbxcentral/scripts/conf");
+		File classesDir = null;
 		boolean verbose = false;
-		for (String a : args)
+		for (int i = 0; i < args.length; i++)
 		{
-			if ("-v".equals(a)) verbose = true;
-			else                dir = new File(a);
+			String a = args[i];
+			if      ("-v".equals(a))                                verbose = true;
+			else if ("-classes".equals(a) && i + 1 < args.length)   classesDir = new File(args[++i]);
+			else if ( ! a.trim().isEmpty() )                         dir = new File(a);
 		}
 
 		PropertyCatalog pc = PropertyCatalog.getInstance();
@@ -89,7 +96,7 @@ public class PropDocCoverage
 			for (String key : keys)
 			{
 				PropertyCatalog.Entry e = pc.lookupAnyLevel(key, tool);
-				if (e != null)
+				if (e != null && ! e.undocumented)
 					documented++;
 				else
 					missingAll.computeIfAbsent(key, k -> new TreeSet<>()).add(tool != null ? tool : f.getName());
@@ -102,9 +109,18 @@ public class PropDocCoverage
 		System.out.println(String.format("  %-32s %6d keys, %d described (%.1f%%), in %d files", "TOTAL", totalKeys, totalDocumented, totalKeys == 0 ? 100.0 : 100.0 * totalDocumented / totalKeys, files.length));
 		System.out.println("  Distinct keys without a description: " + missingAll.size());
 
-		if (missingAll.isEmpty())
-			return;
+		if ( ! missingAll.isEmpty() )
+			printMissingTemplateKeys(missingAll, verbose);
 
+		if (classesDir != null)
+			constantsCoverage(pc, classesDir, verbose);
+
+		// Loading the classes may have started threads (static initializers)
+		System.exit(0);
+	}
+
+	private static void printMissingTemplateKeys(Map<String, TreeSet<String>> missingAll, boolean verbose)
+	{
 		// Group by the first word (the CM / writer / module), so the list is readable
 		Map<String, List<String>> byPrefix = new TreeMap<>();
 		for (String key : missingAll.keySet())
@@ -122,6 +138,87 @@ public class PropDocCoverage
 				for (String key : e.getValue())
 					System.out.println("      " + key + "    [" + String.join(", ", missingAll.get(key)) + "]");
 			}
+		}
+	}
+
+	private static final String[] TOOLS = { null, "ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax", "central" };
+
+	/** Described = an entry for the key (any tool, or a pattern) that is not just "undocumented" */
+	private static boolean isDescribed(PropertyCatalog pc, String key)
+	{
+		for (String tool : TOOLS)
+		{
+			PropertyCatalog.Entry e = pc.lookupAnyLevel(key, tool);
+			if (e != null && ! e.undocumented)
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Every static String PROPKEY_xxx in the compiled classes (the value read with reflection, so CM keys like
+	 * <code>CM_NAME + ".xxx"</code> are known too). Skipped: PROPKEY_PART_xxx and values without a dot (parts of keys).
+	 */
+	private static void constantsCoverage(PropertyCatalog pc, File classesDir, boolean verbose)
+	throws Exception
+	{
+		Path root = classesDir.toPath();
+		List<Path> classFiles = new ArrayList<>();
+		try (java.util.stream.Stream<Path> st = Files.walk(root.resolve("com/dbxtune")))
+		{
+			st.filter(p -> p.toString().endsWith(".class")).forEach(classFiles::add);
+		}
+		java.util.Collections.sort(classFiles);
+
+		// package -> [total, described, byClass, missing]
+		Map<String, int[]> perPkg = new TreeMap<>();
+		Map<String, List<String>> missingPerPkg = new TreeMap<>();
+		int total = 0, described = 0, byClass = 0;
+		for (Path p : classFiles)
+		{
+			String className = root.relativize(p).toString().replace(File.separatorChar, '.').replace('/', '.');
+			className = className.substring(0, className.length() - ".class".length());
+			java.lang.reflect.Field[] fields;
+			try { fields = Class.forName(className, false, PropDocCoverage.class.getClassLoader()).getDeclaredFields(); }
+			catch (Throwable t) { continue; }
+
+			for (java.lang.reflect.Field f : fields)
+			{
+				String name = f.getName();
+				if ( ! name.startsWith("PROPKEY_") || name.startsWith("PROPKEY_PART_") || f.getType() != String.class || ! java.lang.reflect.Modifier.isStatic(f.getModifiers()) )
+					continue;
+				String key;
+				try { f.setAccessible(true); key = (String) f.get(null); }
+				catch (Throwable t) { continue; }
+				if (key == null || key.indexOf('.') < 0)
+					continue;
+
+				String pkg = className.substring(0, className.lastIndexOf('.'));
+				pkg = pkg.startsWith("com.dbxtune.") ? pkg.substring("com.dbxtune.".length()) : pkg;
+				int[] cnt = perPkg.computeIfAbsent(pkg, k -> new int[3]);
+				cnt[0]++; total++;
+				if (isDescribed(pc, key))                   { cnt[1]++; described++; }
+				else if (pc.getClassDoc(className) != null) { cnt[2]++; byClass++; }
+				else missingPerPkg.computeIfAbsent(pkg, k -> new ArrayList<>()).add(className.substring(className.lastIndexOf('.') + 1) + "." + name + " = " + key);
+			}
+		}
+
+		int missing = total - described - byClass;
+		System.out.println();
+		System.out.println(String.format("PROPKEY_ constants: %d, described %d (%.1f%%), handled by a class level @PropDoc %d, WITHOUT a description %d",
+				total, described, total == 0 ? 100.0 : 100.0 * described / total, byClass, missing));
+		if (missing == 0)
+			return;
+		System.out.println(String.format("  %-40s %6s %6s", "Package", "Total", "Missing"));
+		for (Map.Entry<String, int[]> e : perPkg.entrySet())
+		{
+			List<String> miss = missingPerPkg.get(e.getKey());
+			if (miss == null)
+				continue;
+			System.out.println(String.format("  %-40s %6d %6d", e.getKey(), e.getValue()[0], miss.size()));
+			if (verbose)
+				for (String m : miss)
+					System.out.println("      " + m);
 		}
 	}
 }

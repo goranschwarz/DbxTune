@@ -125,10 +125,11 @@ public class CloudConfig
 		if (conf == null)
 			conf = Configuration.getCombinedConfiguration();
 
+		// Set in the configuration (hasProperty: the property dictionary's default, provider=GCP, does not count)
 		boolean hasExplicitCloudProps = conf != null && (
-				StringUtil.hasValue(conf.getProperty(PROPKEY_provider, "")) ||
-				StringUtil.hasValue(conf.getProperty(PROPKEY_project,  "")) ||
-				StringUtil.hasValue(conf.getProperty(PROPKEY_instance, ""))
+				(conf.hasProperty(PROPKEY_provider) && StringUtil.hasValue(conf.getProperty(PROPKEY_provider, ""))) ||
+				(conf.hasProperty(PROPKEY_project ) && StringUtil.hasValue(conf.getProperty(PROPKEY_project,  ""))) ||
+				(conf.hasProperty(PROPKEY_instance) && StringUtil.hasValue(conf.getProperty(PROPKEY_instance, "")))
 		);
 
 		CloudConfig shorthandCfg = fromShorthand(sshHostname, sshUsername, sshKeyFile);
