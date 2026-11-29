@@ -241,6 +241,17 @@ public class WizardOffline
 				for (CmSettingsHelper cmsh : localSettings)
 					settings.put(cmsh.getPropName(), Configuration.USE_DEFAULT_PREFIX + cmsh.getDefaultValue());
 			}
+
+			// Page 9: CM alarms (defaults): written commented out in the "Alarms" part of the CM, so a user can see and change them
+			List<CmSettingsHelper> alarmSettings = cm.getLocalAlarmSettings();
+			if (alarmSettings != null)
+			{
+				for (CmSettingsHelper cmsh : alarmSettings)
+				{
+					if (StringUtil.hasValue(cmsh.getPropName()) && cmsh.getDefaultValue() != null)
+						settings.put(cmsh.getPropName(), Configuration.USE_DEFAULT_PREFIX + cmsh.getDefaultValue());
+				}
+			}
 		}
 
 		// Page 6: Capture SQL (only for AseTune and SqlServerTune)

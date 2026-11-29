@@ -214,7 +214,26 @@
 	<!-- - - - - - - - - - - - - - -->
 	<!--  target: dist             -->
 	<!-- - - - - - - - - - - - - - -->
-	<target name="dist" depends="compile,propdoc-cm,propdoc-since,propdoc-coverage" description="generate the distribution" >
+	<!-- - - - - - - - - - - - - - - -->
+	<!--  target: propdoc-templates -->
+	<!-- - - - - - - - - - - - - - - -->
+	<!-- resources/dbxcentral/scripts/conf/DBX_CENTRAL.conf (committed): the layout is in DbxCentralConfTemplateWriter,     -->
+	<!-- the text above each key and its default come from the property dictionary. Prints DbxCentral keys not in the file. -->
+	<target name="propdoc-templates" depends="compile" description="write the DBX_CENTRAL.conf template from the property dictionary" >
+		<java classname="com.dbxtune.central.DbxCentralConfTemplateWriter" fork="true" failonerror="true" dir="${basedir}">
+			<classpath>
+				<pathelement location="${build}"/>
+				<pathelement location="${src}"/>
+				<pathelement location="lib/h2-2.5.252.jar"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<sysproperty key="java.awt.headless" value="true"/>
+			<arg value="resources/dbxcentral/scripts/conf/DBX_CENTRAL.conf"/>
+		</java>
+	</target>
+
+
+	<target name="dist" depends="compile,propdoc-cm,propdoc-since,propdoc-templates,propdoc-coverage" description="generate the distribution" >
 		<!-- Create the distribution directory -->
 		<mkdir dir="${dist}/bin"/>
 		<mkdir dir="${dist}/conf"/>
