@@ -143,6 +143,11 @@
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-impl.jar"/>
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-jxc.jar"/>
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-xjc.jar"/>
+	<classpathentry kind="src" path=".apt_generated">
+		<attributes>
+			<attribute name="optional" value="true"/>
+		</attributes>
+	</classpathentry>
 	<classpathentry kind="output" path="classes"/>
 	<referencedentry kind="lib" path="lib/rsyntaxtextarea.jar" sourcepath="3pp/NEW/apache-mail/new/rsyntaxtextarea-3.5.1-sources.jar"/>
 </classpath>
