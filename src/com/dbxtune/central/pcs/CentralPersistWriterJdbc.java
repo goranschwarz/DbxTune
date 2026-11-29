@@ -123,6 +123,10 @@ extends CentralPersistWriterBase
 	@PropDoc(tools = "central", level = Level.ADVANCED, restartRequired = true, desc = "H2 option REUSE_SPACE (TRUE/FALSE) added to DbxCentral's database URL. Empty = the H2 default.")
 	public static final String  PROPKEY_H2_REUSE_SPACE = "dbxtune.h2.REUSE_SPACE";
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "ms", restartRequired = true, desc = "H2 option RETENTION_TIME added to DbxCentral's database URL: how long H2 keeps old, already written data before it reuses the space. -1 = not added (H2 default).")
+	public static final String  PROPKEY_H2_RETENTION_TIME = "dbxtune.h2.RETENTION_TIME";
+	public static final int     DEFAULT_H2_RETENTION_TIME = 45_000; // This is the H2 DEFAULT value
+
 	@PropDoc(tools = "central", level = Level.ADVANCED, desc = "Save details about each received sample (Counter Model, number of rows and graphs) in DbxCentral's database.")
 	public static final String  PROPKEY_SAVE_SESSION_SAMPLE_DETAILS = "CentralPersistWriterJdbc.save.SESSION_SAMPLE_DETAILS";
 	public static final boolean DEFAULT_SAVE_SESSION_SAMPLE_DETAILS = true;
@@ -410,7 +414,7 @@ extends CentralPersistWriterBase
 				if ( ! urlMap.containsKey("RETENTION_TIME") )
 				{
 //					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", -1);
-					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", 45_000); // This is the H2 DEFAULT value
+					int h2RetentionTime = getConfig().getIntProperty(PROPKEY_H2_RETENTION_TIME, DEFAULT_H2_RETENTION_TIME);
 //					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", 600_000); // default 10 minutes
 					if (h2RetentionTime > -1) // set to -1 to disable this option
 					{
