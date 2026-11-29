@@ -294,6 +294,8 @@ public class WebServerInitializerJetty
 		webapp.addServlet(GraphDescriptionController.class,           "/api/graph/description");
 		webapp.addServlet(GraphDataController.class,                  "/api/graph/data");
 		webapp.addServlet(HealthCheckController.class,                "/api/healthcheck");
+		webapp.addServlet(new ServletHolder("PropertyCatalogPage", PropertyCatalogServlet.class), PropertyCatalogServlet.PAGE_PATH); // Property Dictionary: what each config key means (page)
+		webapp.addServlet(new ServletHolder("PropertyCatalogApi",  PropertyCatalogServlet.class), PropertyCatalogServlet.API_PATH);  // .. same, as JSON
 		webapp.addServlet(ChartBroadcastWebSocketServlet.class,       "/api/chart/broadcast-ws");           // Notifies WebBrowser that we have received new data for a Collector
 		webapp.addServlet(UserDefinedContentServlet.class,            "/api/udc");                          // User defined Content in -- NavBar: Servers
 		webapp.addServlet(UserDefinedActionServlet.class,             "/api/udaction");                     // User defined Actions in -- NavBar: Servers

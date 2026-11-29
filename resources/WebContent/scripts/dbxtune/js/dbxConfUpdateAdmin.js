@@ -49,6 +49,16 @@ var dbxConfUpdateAdmin = (function()
 		return t;
 	}
 
+	/** The property catalog's tool name for a template file: 'sqlserver.GENERIC.conf' -> 'sqlserver', 'DBX_CENTRAL.conf' -> 'central' ('' = not known) */
+	function catalogTool(templateFile)
+	{
+		var n = String(templateFile || '').toLowerCase();
+		if (n.indexOf('dbx_central') === 0)
+			return 'central';
+		var first = n.split('.')[0];
+		return ['ase', 'sqlserver', 'postgres', 'oracle', 'mysql', 'db2', 'hana', 'iq', 'rs', 'rax'].indexOf(first) >= 0 ? first : '';
+	}
+
 	/** The description shown under a key in the Properties table */
 	function propDocHtml(doc)
 	{
@@ -672,7 +682,9 @@ var dbxConfUpdateAdmin = (function()
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'edit' ? 'active' : '') + '" href="#" data-tab="edit"><i class="fa fa-pencil"></i> Edit</a></li>'
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
 				+ '</ul>'
-				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div></div>'
+				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
+				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i></div>' : '')
+				+ '</div>'
 				+ '<div class="dbx-pfe-pane-diff" style="' + (st.tab === 'diff' ? '' : 'display:none;') + '"></div>'
 			);
 
@@ -701,6 +713,26 @@ var dbxConfUpdateAdmin = (function()
 					$e('dbx-pfe-dirty').toggle(st.dirty);
 					notifyState();
 				});
+				// What the key on the cursor's line means (from the property catalog)
+				if (d.kind === 'conf')
+				{
+					st.cm.on('cursorActivity', function()
+					{
+						var line = st.cm.getLine(st.cm.getCursor().line) || '';
+						var m = /^\s*#?\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]/.exec(line);
+						var doc = m && (d.propDocs || {})[m[1]];
+						$e('dbx-pfe-keydoc').html(!m
+							? '<i>Put the cursor on a line with a key to see what it means.</i>'
+							: (doc
+								? '<code>' + esc(m[1]) + '</code>' + (doc.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '') + ': '
+									+ '<span style="white-space:pre-line;">' + propDocText(doc.desc) + '</span>'
+									+ (doc['default'] !== undefined && !doc.sensitive ? ' &middot; default: <code>' + esc(doc['default']) + '</code>' : '')
+									+ (doc.unit ? ' &middot; unit: ' + esc(doc.unit) : '')
+									+ (doc.since ? ' &middot; since ' + esc(doc.since) : '')
+									+ (doc.restartRequired ? ' &middot; <span class="text-warning-emphasis">read at start (restart needed)</span>' : '')
+								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>'));
+					});
+				}
 				if (st.tab === 'diff')
 					renderDiff();
 			});
@@ -2326,6 +2358,7 @@ var dbxConfUpdateAdmin = (function()
 				+     '<button type="button" class="btn ' + (state.propAll ? 'btn-primary' : 'btn-outline-secondary') + ' dbx-cu-propall" data-all="true">All properties (' + all.length + ')</button>'
 				+   '</div>'
 				+   '<input type="text" class="form-control form-control-sm dbx-cu-propfilter" style="width:200px;" placeholder="Filter keys / descriptions" value="' + esc(state.propFilter || '') + '">'
+				+   '<a href="/property-catalog?tool=' + encodeURIComponent(catalogTool(p.templateFile)) + '" target="_blank" rel="noopener" title="Property dictionary: all configuration keys and what they mean (opens a new tab)"><i class="fa fa-book"></i> Dictionary</a>'
 				+   '<span class="ms-auto"></span>'
 				+   (hasMine ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="mine"' + dis + '>Take all of ' + (state.mode === 'create' ? 'the seed' : 'yours') + '</button>' : '')
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-takeall" data-pick="tpl"' + dis + '>Take all template values</button>'
