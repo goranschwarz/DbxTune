@@ -871,8 +871,68 @@ var dbxServerAdmin = (function()
 		function showCommandDialog(s, op, params, onClose)
 		{
 			var edited = op === 'dryRunEdited';
+			var raw = {}; // the java command lines as one line (what the copy buttons copy): { java, running }
 			function pre(txt, cls) { return '<pre class="mb-2 p-2 border rounded bg-body-tertiary small ' + (cls || '') + '" style="white-space:pre-wrap; word-break:break-all;">' + esc(txt) + '</pre>'; }
-			function copyBtn(id) { return ' <button type="button" class="btn btn-sm btn-link p-0 dbx-sc-copy" data-copy="' + id + '" title="Copy"><i class="fa fa-clipboard"></i></button>'; }
+			function copyBtn(id) { return ' <button type="button" class="btn btn-sm btn-link p-0 dbx-sc-copy" data-copy="' + id + '" title="Copy (as one line)"><i class="fa fa-clipboard"></i></button>'; }
+
+			// One line per switch: "java", the JVM options, the main class, then the program switches, each with its value
+			function cmdLines(str)
+			{
+				var tokens = str.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+				// JVM options with the value as the next word (the others are -Xmx..., -Dname=value, -XX:...)
+				var JVM_VALUE_OPTS = ['-cp', '-classpath', '--class-path', '-p', '--module-path', '--add-modules', '--add-opens', '--add-exports', '--add-reads', '-jar'];
+				// The collector switches the page knows (exact words): -U takes a value, -r does not
+				var known = {};
+				(state.switches || []).forEach(function(sw)
+				{
+					if (sw.short) known[sw.short] = sw.hasArg;
+					if (sw.long)  known[sw.long]  = sw.hasArg;
+				});
+				var lines = [], i = 0;
+				if (tokens.length && /(^|[\\\/])java(\.exe)?"?$/i.test(tokens[0]))
+					lines.push({ text: tokens[i++], indent: 0 });
+				for (; i < tokens.length && tokens[i].charAt(0) === '-'; i++)
+				{
+					var t = tokens[i];
+					if (JVM_VALUE_OPTS.indexOf(t) >= 0 && i + 1 < tokens.length)
+						t += ' ' + tokens[++i];
+					lines.push({ text: t, indent: 1 });
+				}
+				if (i < tokens.length)
+					lines.push({ text: tokens[i++], indent: 0 }); // the main class
+				for (; i < tokens.length; i++)
+				{
+					var a = tokens[i], next = tokens[i + 1];
+					// A switch takes the next word unless that is a switch too (the collectors have no plain arguments)
+					var takesValue = a.charAt(0) === '-' && next !== undefined
+						&& (known.hasOwnProperty(a) ? known[a] : next.charAt(0) !== '-');
+					if (takesValue)
+						a += ' ' + tokens[++i];
+					lines.push({ text: a, indent: 1 });
+				}
+				// Compared without quotes: cmd.exe's echo keeps them (-Dx="C:\dir"), the JVM gets the value without them
+				lines.forEach(function(l) { l.key = l.text.replace(/"/g, ''); });
+				return lines;
+			}
+
+			// The java command line in a box: one switch per line (lines not in 'other' highlighted), or as one line
+			function cmdBox(str, other, cls)
+			{
+				if (oneLine())
+					return pre(str, cls);
+				var otherKeys = other ? cmdLines(other).map(function(l) { return l.key; }) : null;
+				var html = cmdLines(str).map(function(l)
+				{
+					var diff = otherKeys && otherKeys.indexOf(l.key) < 0;
+					return '<div' + (diff ? ' class="bg-warning-subtle fw-semibold" title="Not in the other command line"' : '') + ' style="padding-left:' + (l.indent * 2) + 'em; text-indent:-1em; margin-left:1em;">' + esc(l.text) + '</div>';
+				}).join('');
+				return '<div class="mb-2 p-2 border rounded bg-body-tertiary small font-monospace ' + (cls || '') + '" style="word-break:break-all;">' + html + '</div>';
+			}
+
+			var ONE_LINE_KEY = 'dbxServerAdmin.cmdOneLine';
+			function oneLine() { return $m.find('.dbx-sc-oneline').is(':checked'); }
+			var oneLineSaved = false;
+			try { oneLineSaved = localStorage.getItem(ONE_LINE_KEY) === 'true'; } catch (e) {}
 
 			var $m = $('<div class="modal fade" tabindex="-1" aria-hidden="true">'
 				+ '<div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">'
@@ -883,15 +943,30 @@ var dbxServerAdmin = (function()
 				+   '<div class="fw-semibold">Runs</div>' + pre('', 'dbx-sc-expanded')
 				+   '<div class="dbx-sc-result"><i class="fa fa-spinner fa-spin"></i> Running the start command in dry-run mode (<code>DBXTUNE_DRYRUN=1</code>: nothing is started)...</div>'
 				+ '</div>'
-				+ '<div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+				+ '<div class="modal-footer py-2">'
+				+   '<div class="form-check me-auto"><input class="form-check-input dbx-sc-oneline" type="checkbox" id="dbx-sc-oneline"' + (oneLineSaved ? ' checked' : '') + '>'
+				+     '<label class="form-check-label small" for="dbx-sc-oneline">Java command lines as one line <span class="text-muted">(else one switch per line)</span></label></div>'
+				+   '<button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 				+ '</div></div></div>');
 			$('body').append($m);
 			$m.on('hidden.bs.modal', function() { $m.remove(); if (onClose) onClose(); });
 			$m.on('click', '.dbx-sc-copy', function()
 			{
-				var txt = $m.find('.' + $(this).attr('data-copy')).text();
-				if (navigator.clipboard) navigator.clipboard.writeText(txt);
+				var txt = raw[$(this).attr('data-copy')];
+				if (txt && navigator.clipboard) navigator.clipboard.writeText(txt);
 			});
+			$m.on('change', '.dbx-sc-oneline', function()
+			{
+				try { localStorage.setItem(ONE_LINE_KEY, oneLine() ? 'true' : 'false'); } catch (e) {}
+				renderCmds();
+			});
+			function renderCmds()
+			{
+				if (raw.java)
+					$m.find('.dbx-sc-java').replaceWith(cmdBox(raw.java, raw.running, 'dbx-sc-java'));
+				if (raw.running)
+					$m.find('.dbx-sc-running').replaceWith(cmdBox(raw.running, raw.java, 'dbx-sc-running'));
+			}
 			new bootstrap.Modal($m[0]).show();
 
 			post(op || 'dryRun', params || { name: s.name })
@@ -904,28 +979,25 @@ var dbxServerAdmin = (function()
 					var h = '';
 					if (res.message)
 						h += '<div class="alert alert-warning py-1 px-2 mb-2">' + esc(res.message) + '</div>';
-					if (res.javaCmd)
-						h += '<div class="fw-semibold">Java command line the start scripts would run now' + copyBtn('dbx-sc-java') + '</div>' + pre(res.javaCmd, 'dbx-sc-java');
+					raw.java    = res.javaCmd    || null;
+					raw.running = res.runningCmd || null;
+					var both = raw.java && raw.running;
+					if (raw.java)
+						h += '<div class="fw-semibold">Java command line the start scripts would run now' + copyBtn('java') + '</div>' + cmdBox(raw.java, raw.running, 'dbx-sc-java');
 
-					if (res.runningCmd)
+					if (raw.running)
 					{
-						h += '<div class="fw-semibold">The running collector was started with' + copyBtn('dbx-sc-running') + '</div>' + pre(res.runningCmd, 'dbx-sc-running');
-						if (res.javaCmd)
+						h += '<div class="fw-semibold">The running collector was started with' + copyBtn('running') + '</div>' + cmdBox(raw.running, raw.java, 'dbx-sc-running');
+						if (both)
 						{
-							// Compare the words, without quotes: cmd.exe's echo keeps them (-Dx="C:\dir"), the JVM gets the value without them
-							function words(str) { return str.replace(/"/g, '').split(/\s+/).filter(function(w) { return w !== ''; }); }
-							var a = words(res.javaCmd), b = words(res.runningCmd);
-							var onlyNew = a.filter(function(w) { return b.indexOf(w) < 0; });
-							var onlyRun = b.filter(function(w) { return a.indexOf(w) < 0; });
-							if (onlyNew.length === 0 && onlyRun.length === 0)
+							var keysOf = function(str) { return cmdLines(str).map(function(l) { return l.key; }).sort().join('\n'); };
+							if (keysOf(raw.java) === keysOf(raw.running))
 								h += '<div class="alert alert-success py-1 px-2 mb-2"><i class="fa fa-check"></i> The running collector uses the same command line.</div>';
 							else
 								h += '<div class="alert alert-warning py-1 px-2 mb-2"><i class="fa fa-exclamation-triangle"></i> '
 									+ (edited ? 'The running collector uses another command line: save, and restart it, to use this one.'
 									          : 'The start scripts (or the files they read) changed after the collector was started: restart it to use the new command line.')
-									+ (onlyNew.length ? '<div class="mt-1">Only in the new: ' + onlyNew.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
-									+ (onlyRun.length ? '<div class="mt-1">Only in the running: ' + onlyRun.map(function(w) { return '<code>' + esc(w) + '</code>'; }).join(' ') + '</div>' : '')
-									+ '</div>';
+									+ ' <span class="text-muted">(The lines that differ are highlighted, when not shown as one line.)</span></div>';
 						}
 					}
 					else if (s.running)
