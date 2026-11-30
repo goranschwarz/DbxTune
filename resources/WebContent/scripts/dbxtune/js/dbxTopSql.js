@@ -57,11 +57,11 @@ var DbxTopSql = (function () {
 		},
 		{
 			id: 'new', label: 'New', short: 'New', isTime: true,
-			tip: 'Statements that did not run in the Compare period, ranked by elapsed time.'
+			tip: 'Statements that ran now but not at all in the compare period (a new release, a new report, or SQL that changed its text), ranked by elapsed time.'
 		},
 		{
 			id: 'gone', label: 'Gone', short: 'Gone', isTime: true,
-			tip: 'The Compare period\'s top statements (by elapsed time) that did not run in this period.'
+			tip: 'The compare period\'s top 20 statements (by elapsed time) that did not run at all now (a job that did not run, removed code, or SQL that changed its text: then it is often Gone + New).'
 		},
 		{
 			id: 'planchange', label: 'Plan Changes', short: 'Plan chg', isTime: true,
@@ -72,6 +72,13 @@ var DbxTopSql = (function () {
 			tip: 'Cheap statements that run very often (one network round trip each), ranked by executions. N+1: a statement that runs once per row another statement returns (the parent), as in the Daily Summary Report.'
 		}
 	];
+
+	/** The tabs that need a compare period (in the "What changed vs" group) */
+	var CMP_ANGLES = ['regressed', 'new', 'gone'];
+
+	var CMP_TIP = 'Compare with the same time window yesterday or last week (for "Last 4 hours" at 14:00: yesterday 10:00-14:00).\n'
+		+ 'It applies to every tab: "then" under Avg / Exec (red when 2x or more slower), and the dashed line on the timeline (the selected statement\'s avg per execution then).\n'
+		+ 'Regressed / New / Gone list what changed. Clicking one of them with "none" compares with yesterday.';
 
 	var PERIOD_GROUPS = [
 		{
@@ -816,10 +823,19 @@ var DbxTopSql = (function () {
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
 			+       '<li><b>Hide DbxTune SQL</b> (on by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
-			+     '<h6>What changed: Compare, Regressed / New / Gone, Plan Changes</h6>'
+			+     '<h6>What changed: compare with an earlier period</h6>'
 			+     '<ul>'
-			+       '<li><b>Compare</b> (next to Period): the same window yesterday or last week. Each statement shows its average per execution then (under <i>Avg / Exec</i>), and the timeline draws the selected statement\'s average now (solid) and then (dashed).</li>'
-			+       '<li><b>Regressed</b>: at least 1.2x slower per execution than then, ranked by the extra time: (avg now - avg then) * executions now. <b>New</b>: did not run then. <b>Gone</b>: ran then, not now.</li>'
+			+       '<li><b>Where</b>: at the end of the tab row, <b>What changed vs [none / same time yesterday / same time last week]</b>, followed by the <b>Regressed</b>, <b>New</b> and <b>Gone</b> tabs. Clicking one of the three tabs while it is <i>none</i> compares with yesterday. The choice is kept in the URL (<code>&amp;compare=1d</code> or <code>7d</code>).</li>'
+			+       '<li><b>The compare period</b> is the same window moved back 1 or 7 days: "Last 4 hours" at 14:00 is compared with yesterday 10:00-14:00. The timeline header shows both windows.</li>'
+			+       '<li><b>On every tab</b>: <i>Avg / Exec</i> also shows <i>then</i> (red when 2x or more slower), statements that did not run then get a <span class="tsq-badge">not then</span> badge, and the timeline draws the selected statement\'s average per execution now (solid) and then (dashed).</li>'
+			+       '<li><b>Regressed</b>: at least 1.2x slower per execution than then (with at least 10 executions in both periods), ranked by the extra time: (avg now - avg then) * executions now.</li>'
+			+       '<li><b>New</b>: ran now but not at all then (a new release, a new report, or SQL that changed its text), ranked by elapsed time.</li>'
+			+       '<li><b>Gone</b>: the compare period\'s top 20 statements by elapsed time that did not run at all now (a job that did not run, removed code, or SQL that changed its text: then it is often one Gone and one New).</li>'
+			+       '<li><b>How statements are matched</b>: by the statement id: <code>query_hash</code> (SQL Server), <code>SQL_ID</code> (Oracle), <code>queryid</code> (Postgres), the digest (MySQL), <code>Hashkey</code> (ASE).</li>'
+			+       '<li><b>Watch out</b>: most statement CMs record only the top statements per sample, so a small statement that was in the top list in only one of the periods can show up as New or Gone. And if the compare period has no recording (the collector was down), everything looks New.</li>'
+			+     '</ul>'
+			+     '<h6>More views</h6>'
+			+     '<ul>'
 			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, Oracle, HANA).</li>'
 			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
 			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
@@ -927,11 +943,6 @@ var DbxTopSql = (function () {
 			+         '</span>'
 			+         '<span class="tsq-label" title="Time window to aggregate across PCS recording databases">Period:</span>'
 			+         '<select id="' + uid + '_period" class="tsq-select" title="Choose a relative time window (15m up to 30d), All Available Recordings, Today/Yesterday, or Custom Range... (URL also supports ?days=N or ?days=all)"></select>'
-			+         '<select id="' + uid + '_cmp" class="tsq-select" title="Compare with the same time window earlier: each statement gets its figures from then, and the Regressed / New / Gone tabs show what changed">'
-			+           '<option value="none">Compare: none</option>'
-			+           '<option value="1d">vs same time yesterday</option>'
-			+           '<option value="7d">vs same time last week</option>'
-			+         '</select>'
 			+         '<span id="' + uid + '_customWrap" class="tsq-custom-range-bar" style="display:none;" title="Custom start and end timestamp window">'
 			+           '<span class="tsq-label" style="font-size:11px;">From:</span>'
 			+           '<input type="datetime-local" id="' + uid + '_dtFrom" class="tsq-input" step="60" style="padding:2px 5px;height:25px;" title="Start date and time">'
@@ -1695,10 +1706,9 @@ var DbxTopSql = (function () {
 
 			var notes = Object.assign({}, (state.data && state.data.angleNotes) || {});
 			sup = sup.slice();
-			if (state.data && state.data.compare) sup.push('gone');
-			else notes.gone = 'Choose a Compare period (for example: same time yesterday)';
 			sup.push('chatty');
 			el('angles').innerHTML = ANGLES.filter(function (a) {
+				if (CMP_ANGLES.indexOf(a.id) >= 0) return false; // in the "What changed vs" group
 				return sup.indexOf(a.id) >= 0 || notes[a.id];
 			}).map(function (a) {
 				var lbl = a.id === 'share' ? a.label : getAngleLabel(a.id);
@@ -1706,14 +1716,45 @@ var DbxTopSql = (function () {
 					return '<button type="button" aria-disabled="true" title="' + esc(notes[a.id]) + '" class="tsq-angle-pill tsq-angle-na">' + esc(lbl) + '</button>';
 				return '<button type="button" data-angle="' + a.id + '" title="' + esc(getAngleTip(a)) + '" class="tsq-angle-pill' + (state.rankBy === a.id ? ' active' : '') + '">'
 					+ esc(lbl) + '</button>';
-			}).join('');
+			}).join('') + compareGroupHtml();
 
 			el('angles').querySelectorAll('button[data-angle]').forEach(function (btn) {
 				btn.addEventListener('click', function () {
 					state.rankBy = btn.getAttribute('data-angle');
+					// Regressed / New / Gone need a compare period: without one, compare with yesterday
+					if (CMP_ANGLES.indexOf(state.rankBy) >= 0 && state.compare === 'none')
+						state.compare = '1d';
 					fetchTopSql();
 				});
 			});
+
+			el('cmp').addEventListener('change', function () {
+				state.compare = el('cmp').value;
+				if (state.compare === 'none' && CMP_ANGLES.indexOf(state.rankBy) >= 0)
+					state.rankBy = 'share';
+				fetchTopSql();
+			});
+		}
+
+		/**
+		 * "What changed vs [none | yesterday | last week]: Regressed | New | Gone". The compare period applies to every tab
+		 * ("then" under Avg / Exec, the dashed line on the timeline), the three tabs list what changed.
+		 */
+		function compareGroupHtml() {
+			var c = state.compare;
+			var opt = function (v, l) { return '<option value="' + v + '"' + (c === v ? ' selected' : '') + '>' + l + '</option>'; };
+			var tabs = CMP_ANGLES.map(function (id) {
+				var a = ANGLES.find(function (x) { return x.id === id; });
+				return '<button type="button" data-angle="' + id + '" title="' + esc(a.tip + (c === 'none' ? ' (Click: compares with the same time yesterday.)' : '')) + '"'
+					+ ' class="tsq-angle-pill' + (state.rankBy === id ? ' active' : '') + '">' + esc(a.label) + '</button>';
+			}).join('');
+			return '<span class="tsq-cmp-group' + (c !== 'none' ? ' active' : '') + '" title="' + esc(CMP_TIP) + '">'
+				+   '<span class="tsq-label">What changed vs</span>'
+				+   '<select id="' + uid + '_cmp" class="tsq-select tsq-cmp-select" title="' + esc(CMP_TIP) + '">'
+				+     opt('none', 'none') + opt('1d', 'same time yesterday') + opt('7d', 'same time last week')
+				+   '</select>'
+				+   tabs
+				+ '</span>';
 		}
 
 		function initJquerySparklines(rows) {
@@ -1958,7 +1999,12 @@ var DbxTopSql = (function () {
 				return;
 			}
 			if (!rows.length) {
-				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">No SQL statements matched this time window and filter.</td></tr>';
+				var emptyMsg = {
+					regressed:  'Nothing is 1.2x or more slower per execution than in the compare period (statements with at least 10 executions in both periods).',
+					'new':      'Every statement that ran now also ran in the compare period.',
+					planchange: 'No statement got a new execution plan in this period.'
+				}[state.rankBy] || 'No SQL statements matched this time window and filter.';
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(emptyMsg) + '</td></tr>';
 				return;
 			}
 
@@ -3215,14 +3261,6 @@ var DbxTopSql = (function () {
 
 		el('active').addEventListener('change', function () {
 			state.includeActive = el('active').checked;
-			fetchTopSql();
-		});
-
-		el('cmp').value = state.compare;
-		el('cmp').addEventListener('change', function () {
-			state.compare = el('cmp').value;
-			if (state.compare === 'none' && (state.rankBy === 'regressed' || state.rankBy === 'new' || state.rankBy === 'gone'))
-				state.rankBy = 'share';
 			fetchTopSql();
 		});
 

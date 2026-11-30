@@ -273,6 +273,28 @@
 	color: var(--tsq-muted);
 }
 
+/* "What changed vs [period]: Regressed | New | Gone" at the end of the tab row (dashed until a compare period is chosen) */
+.tsq-cmp-group {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+	margin-left: 6px;
+	padding: 2px 4px 2px 8px;
+	border: 1px dashed var(--tsq-border);
+	border-radius: 7px;
+}
+.tsq-cmp-group.active {
+	border-style: solid;
+	border-color: var(--tsq-primary);
+}
+.tsq-cmp-select {
+	height: 26px;
+	font-size: 12px;
+	padding-top: 1px;
+	padding-bottom: 1px;
+}
+
 /* An angle the DBMS does not record: shown, the tooltip says why */
 .tsq-angle-pill.tsq-angle-na,
 .tsq-angle-pill.tsq-angle-na:hover {
