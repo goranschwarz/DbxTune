@@ -138,10 +138,12 @@ extends HttpServlet
 				"<body> \n" +
 				HtmlStatic.getHtmlNavbar(PageSection.Tools, "<li class='nav-item'><a class='nav-link' href='/showplan/'>All Showplan Viewers</a></li>", true) +
 
+				// The input is centred like on the other Showplan pages; the plan below it gets the whole width
 				"    <div class='container-fluid px-4 py-3'> \n" +
+				"      <div class='mx-auto' style='max-width: 1100px;'> \n" +
 				"      <h2>Db2 Execution Plan Viewer</h2> \n" +
 				"      <p class='text-muted'>Paste the output of <code>db2exfmt</code>, or the plan that Db2Tune recorded (the <code>EXEC_PLAN</code> column of the 'Active Statements' tab: the explain tables after <code>EXPLAIN_FROM_SECTION</code>, as JSON), and press <b>Show Plan</b>. The plan is drawn in your browser.</p> \n" +
-				"      <div class='card shadow-sm' style='max-width: 1100px;'> \n" +
+				"      <div class='card shadow-sm'> \n" +
 				"        <div class='card-body'> \n" +
 				"          <textarea class='form-control mb-3' id='plan' rows='10' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the output of db2exfmt (the whole file, or just the Access Plan tree), or the plan JSON of Db2Tune ({\"planFormat\":\"db2-explain-tables-1\", ...})'></textarea> \n" +
 				"          <details class='mb-3'> \n" +
@@ -152,6 +154,7 @@ extends HttpServlet
 				"          <button type='button' class='btn btn-primary' onclick='db2ShowplanShow()'>Show Plan</button> \n" +
 				"          <span id='db2-showplan-msg' style='margin-left:10px;font-size:0.85em;color:#b45309;'></span> \n" +
 				"        </div> \n" +
+				"      </div> \n" +
 				"      </div> \n" +
 
 				// The plan
@@ -191,7 +194,7 @@ extends HttpServlet
 				"      </div> \n" +
 
 				// How to get a plan
-				"      <div class='card shadow-sm mt-3' style='max-width: 1100px;'> \n" +
+				"      <div class='card shadow-sm mt-3 mx-auto' style='max-width: 1100px;'> \n" +
 				"        <div class='card-body' style='font-size:0.85em;'> \n" +
 				"          <h6>Where the plans come from</h6> \n" +
 				"          <p class='mb-1'>Db2Tune gets the plan of a statement that has run for a while (5 seconds, the tab 'Active Statements', column <code>EXEC_PLAN</code>) with <code>EXPLAIN_FROM_SECTION</code>: the plan Db2 really uses, from the package cache. "

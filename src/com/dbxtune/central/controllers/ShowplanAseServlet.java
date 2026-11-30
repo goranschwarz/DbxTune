@@ -227,6 +227,22 @@ extends HttpServlet
 				"          </form> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
+
+				// How to get a plan: the question of everyone who is not an ASE DBA
+				"      <div class='card shadow-sm mt-3'> \n" +
+				"        <div class='card-body' style='font-size:0.85em;'> \n" +
+				"          <h6>How to get the plan</h6> \n" +
+				"          <p class='mb-1'>The <b>XML plan</b> of a statement that is in the <b>statement cache</b> (ASE 15.7 and later). The SSQLID is in <code>monCachedStatement</code>, and in the Statement Cache Details of AseTune; <code>0</code> as plan id gives all its plans:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select show_cached_plan_in_xml(&lt;SSQLID&gt;, 0, 0)\ngo</pre> \n" +
+				"          <p class='mb-1'>The XML plan of a statement <b>you run</b> in this session, with what it really did (rows, logical/physical I/O per operator). <b>This runs the statement</b>; use <code>set noexec on</code> as well to only get the plan the optimizer would use:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>set plan for show_execio_xml to message on\ngo\n&lt;statement&gt;\ngo\nselect showplan_in_xml(-1)\ngo\nset plan for show_execio_xml off\ngo</pre> \n" +
+				"          <p class='mb-1'>The classic <b>text showplan</b> of the statement <b>you run</b>:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>set showplan on\ngo\n&lt;statement&gt;\ngo\nset showplan off\ngo</pre> \n" +
+				"          <p class='mb-1'>The text showplan of a statement that <b>is running</b> in another session (the spid is in <code>sp_who</code>, and in the Active Statements of AseTune). Needs <code>sa_role</code>:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>sp_showplan &lt;spid&gt;, null, null, null\ngo</pre> \n" +
+				"          <p class='mb-0'>AseTune records both for the running statements (the tab 'Active Statements', columns <code>ShowPlanText</code> and <code>CachedPlanInXml</code>), and the Daily Summary Report links its plans here ('View Execution Plan').</p> \n" +
+				"        </div> \n" +
+				"      </div> \n" +
 				"    </div> \n" +
 				" \n" +
 				"    <script> \n" +

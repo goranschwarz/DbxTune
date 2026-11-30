@@ -240,6 +240,27 @@ extends HttpServlet
 				"          </form> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
+
+				// How to get a plan: the question of everyone who is not a SQL Server DBA
+				"      <div class='card shadow-sm mt-3'> \n" +
+				"        <div class='card-body' style='font-size:0.85em;'> \n" +
+				"          <h6>How to get the plan</h6> \n" +
+				"          <p class='mb-1'>In <b>SSMS</b>: show the plan (Ctrl+L estimated, Ctrl+M actual), right-click it and choose <i>Show Execution Plan XML...</i> or <i>Save Execution Plan As...</i> (a <code>.sqlplan</code> file can be loaded here as it is).</p> \n" +
+				"          <p class='mb-1'>The plan the optimizer <b>would</b> use, without running the statement (needs the <code>SHOWPLAN</code> permission):</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>set showplan_xml on\ngo\n&lt;statement&gt;\ngo\nset showplan_xml off\ngo</pre> \n" +
+				"          <p class='mb-1'>The plan with what the statement really did (rows, executions, time per operator). <b>This runs the statement</b>:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>set statistics xml on\ngo\n&lt;statement&gt;\ngo\nset statistics xml off\ngo</pre> \n" +
+				"          <p class='mb-1'>The plan of a statement that <b>is running</b> (the session_id is in <code>sys.dm_exec_requests</code>, and in the Active Statements of SqlServerTune). Needs <code>VIEW SERVER STATE</code>:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select qp.query_plan\n  from sys.dm_exec_requests r\n cross apply sys.dm_exec_query_plan(r.plan_handle) qp\n where r.session_id = &lt;session_id&gt;</pre> \n" +
+				"          <p class='mb-1'>The same statement with the rows it has produced <b>so far</b> (SQL Server 2016 SP1 and later; with lightweight profiling, which is on by default from 2019):</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select query_plan from sys.dm_exec_query_statistics_xml(&lt;session_id&gt;)</pre> \n" +
+				"          <p class='mb-1'>The plan of a statement that <b>is in the plan cache</b> (it has run), for example the most expensive ones:</p> \n" +
+				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select top 20 qs.total_worker_time, qs.execution_count, qp.query_plan\n  from sys.dm_exec_query_stats qs\n cross apply sys.dm_exec_query_plan(qs.plan_handle) qp\n order by qs.total_worker_time desc</pre> \n" +
+				"          <p class='mb-1'>From SQL Server 2019 the <b>last actual plan</b> of a cached statement is in <code>sys.dm_exec_query_plan_stats(plan_handle)</code>, when the database has <code>ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON</code>. "
+				                     + "And when the database has <b>Query Store</b> on, its plans are in <code>sys.query_store_plan</code> (column <code>query_plan</code>, as text: <code>cast(query_plan as xml)</code>).</p> \n" +
+				"          <p class='mb-0'>SqlServerTune records the plan of the running statements (the tab 'Active Statements', column <code>query_plan</code>; the actual one from <code>dm_exec_query_plan_stats</code> when that option is on), and the Daily Summary Report links its plans here ('View Execution Plan').</p> \n" +
+				"        </div> \n" +
+				"      </div> \n" +
 				"    </div> \n" +
 				" \n" +
 				"    <script> \n" +
