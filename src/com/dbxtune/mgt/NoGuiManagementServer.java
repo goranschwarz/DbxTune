@@ -46,6 +46,7 @@ import com.dbxtune.mgt.controllers.CmNavSampleServlet;
 import com.dbxtune.mgt.controllers.DbmsConfigServlet;
 import com.dbxtune.mgt.controllers.DdlStorageServlet;
 import com.dbxtune.mgt.controllers.QueryStoreServlet;
+import com.dbxtune.mgt.controllers.TopSqlServlet;
 import com.dbxtune.mgt.controllers.TableInfoServlet;
 import com.dbxtune.mgt.controllers.RecordingDatabasesServlet;
 import com.dbxtune.mgt.controllers.DeadlockServlet;
@@ -287,6 +288,7 @@ public class NoGuiManagementServer
 				context.addServlet(new ServletHolder(new DbmsConfigServlet())        , "/mgt/dbms-config");
 				context.addServlet(new ServletHolder(new DdlStorageServlet())        , "/mgt/ddl-storage");
 				context.addServlet(new ServletHolder(new QueryStoreServlet())        , "/mgt/query-store");
+				context.addServlet(new ServletHolder(new TopSqlServlet())            , "/mgt/top-sql");
 				context.addServlet(new ServletHolder(new TableInfoServlet())         , "/mgt/table-info");
 				context.addServlet(new ServletHolder(new RecordingDatabasesServlet()), "/mgt/recording-databases");
 				context.addServlet(new ServletHolder(new DeadlockServlet())          , "/mgt/deadlock");
@@ -381,6 +383,7 @@ public class NoGuiManagementServer
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/dbms-config");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/ddl-storage");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/query-store");
+				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/top-sql");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/recording-databases");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/deadlock");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/job-scheduler");

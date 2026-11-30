@@ -254,14 +254,17 @@ public class McpHandler
 
 		// -- Query performance ------------------------------------------------
 		tools.add(buildTool("get_top_queries",
-				"Get the most expensive queries ranked by elapsed time, CPU, logical reads, or execution count. "
-				+ "Returns an aggregated summary by default (total/avg/max per query identifier). Set topN=0 for raw time-series.",
+				"Get the most expensive SQL statements across any DBMS vendor over a time window (including across midnight), "
+				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions). "
+				+ "Queries the collector's /api/mgt/top-sql endpoint when online (returning full SQL text, shares, per-exec averages, and plan counts), "
+				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series.",
 				buildSchema(
 					"serverName",  "string", "Name of the monitored server",                                                          true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                                                   false,
+					"startTime",   "string", "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
 					"endTime",     "string", "End of time range. Default: 'now'",                                                     false,
-					"rankBy",      "string", "Ranking metric: elapsed, cpu, reads, executions. Default: elapsed",                     false,
-					"topN",        "number", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
+					"rankBy",      "string", "Ranking angle: share, elapsed, cpu, wait, lio (reads), pio, write, sort, compile, execs. Default: elapsed", false,
+					"dbname",      "string", "Optional database/schema filter",                                                       false,
+					"topN",        "number", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false
 				)));
 
 		tools.add(buildTool("get_active_statements",
@@ -790,10 +793,43 @@ public class McpHandler
 		String startTime  = getOptionalString(args, "startTime", "-1h");
 		String endTime    = getOptionalString(args, "endTime",   "now");
 		String rankBy     = getOptionalString(args, "rankBy",    "elapsed");
+		String dbname     = getOptionalString(args, "dbname",    "");
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
 		validateTimeRange(startTime, endTime);
+
+		// Prefer the collector's cross-vendor /api/mgt/top-sql endpoint when topN > 0 and collector is online
+		if (topN > 0)
+		{
+			String mappedRank = "reads".equalsIgnoreCase(rankBy)          ? "lio"
+			                  : "physical_reads".equalsIgnoreCase(rankBy) ? "pio"
+			                  : "executions".equalsIgnoreCase(rankBy)     ? "execs"
+			                  : "duration".equalsIgnoreCase(rankBy)       ? "elapsed"
+			                  : "spills".equalsIgnoreCase(rankBy)         ? "sort"
+			                  : "sorts".equalsIgnoreCase(rankBy)          ? "sort"
+			                  : "compilations".equalsIgnoreCase(rankBy)   ? "compile"
+			                  : "writes".equalsIgnoreCase(rankBy)         ? "write"
+			                  : rankBy;
+			try
+			{
+				String ccJson = proxyCollector(serverName, "/api/mgt/top-sql",
+						"action",    "topSql",
+						"startTime", startTime,
+						"endTime",   endTime,
+						"rankBy",    mappedRank,
+						"dbname",    dbname,
+						"topN",      String.valueOf(topN));
+				JsonNode parsed = _om.readTree(ccJson);
+				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
+					return ccJson;
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("MCP get_top_queries: collector /api/mgt/top-sql unavailable for '{}', falling back to Central graph series: {}",
+						serverName, ex.getMessage());
+			}
+		}
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);

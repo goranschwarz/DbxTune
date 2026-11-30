@@ -183,6 +183,7 @@ public class HtmlStatic
 		writer.println("        <li class='nav-item dropdown" + toolsActive + "'> ");
 		writer.println("          <a class='nav-link dropdown-toggle' href='#' id='dbx-tools-menu' role='button' data-bs-toggle='dropdown' aria-haspopup='true' aria-expanded='false'>Tools" + toolsExtraSpan + "</a> ");
 		writer.println("          <div class='dropdown-menu' aria-labelledby='dbx-tools-menu'> ");
+		writer.println("            <a class='dropdown-item' href='/top-sql.html'>&#128293; Top SQL Explorer</a> ");
 		writer.println("            <div class='dbx-dropdown-submenu'> ");
 		writer.println("              <a class='dropdown-item' href='#'>&#128202; Showplan</a> ");
 		writer.println("              <div class='dropdown-menu'> ");

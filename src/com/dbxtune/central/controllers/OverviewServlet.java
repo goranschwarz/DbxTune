@@ -2612,6 +2612,7 @@ public class OverviewServlet extends HttpServlet
 						.append("</tr>\n");
 				}
 
+				String topSqlLink = "<a href='/top-sql.html?srv=" + srvName + "&hours=4' target='_blank' onclick='event.stopPropagation();'><i class='fa fa-fire'></i> Top SQL</a>";
 				String dsrLink = "<a href='javascript:void(0);' onclick='event.stopPropagation(); return dbxOpenDsrDialog(\"" + latestDsrUrl + "\");'><i class='fa fa-chart-column'></i> "
 					+ (hasToday ? "DSR on today's recording" : "DSR on the latest recording") + "</a>";
 
@@ -2621,7 +2622,7 @@ public class OverviewServlet extends HttpServlet
 					+ "<span class='meta'><b>" + files.size() + "</b> recordings, " + firstDay + " .. " + lastDay + "</span>"
 					+ "<span class='meta'><b>" + String.format("%.1f", totalBytes / 1024.0 / 1024.0 / 1024.0) + "</b> GB</span>"
 					+ "<span>" + (hasToday ? "<span class='badge text-bg-success'><i class='fa fa-circle-dot'></i> recording today</span>" : "") + "</span>"
-					+ "<span class='right'>" + dsrLink + "</span>"
+					+ "<span class='right'>" + topSqlLink + " &nbsp;&middot;&nbsp; " + dsrLink + "</span>"
 					+ "</summary>");
 				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 				out.println("<thead><tr>"

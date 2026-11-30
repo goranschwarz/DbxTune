@@ -1,0 +1,787 @@
+/*******************************************************************************
+ * Copyright (C) 2010-2027 Goran Schwarz
+ *
+ * This file is part of DbxTune
+ ******************************************************************************/
+package com.dbxtune.mgt.controllers;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.eclipse.jetty.servlet.ServletHolder;
+
+import com.dbxtune.central.llm.LlmServerContextBuilder;
+import com.dbxtune.mgt.controllers.TopSqlServlet.DayConnection;
+import com.dbxtune.mgt.controllers.TopSqlServlet.DayResolution;
+import com.dbxtune.mgt.controllers.TopSqlServlet.TopSqlRequest;
+import com.dbxtune.sql.conn.DbxConnection;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * Self-contained CLI verification suite for {@link TopSqlServlet}.
+ *
+ * Verifies:
+ *   1. Multi-day midnight stitching across two separate H2 databases (SqlServerTune)
+ *   2. Dictionary-compressed ($dcc$) SQL text resolution
+ *   3. Plan regression & multi-plan detection + MonDdlStorage plan & table DDL lookup
+ *   4. CmRowState newRowsMode ('auto' vs 'strict') safeguard
+ *   5. In-flight [CmActiveStatements_abs] merging
+ *   6. All 7 vendor adapters (SQL Server, Postgres PG17 + legacy PG11, ASE SqlCap + StmntCache,
+ *      Oracle, MySQL, Db2, SAP HANA) and all 10 ranking angles
+ */
+public class TopSqlServletTest
+{
+	private static int _passed = 0;
+
+	private static void assertTrue(boolean cond, String msg)
+	{
+		if (!cond)
+			throw new AssertionError("ASSERTION FAILED: " + msg);
+		_passed++;
+	}
+
+	private static void assertEquals(Object expected, Object actual, String msg)
+	{
+		if (expected == null ? actual != null : !expected.equals(actual))
+			throw new AssertionError("ASSERTION FAILED: " + msg + " | expected=<" + expected + "> actual=<" + actual + ">");
+		_passed++;
+	}
+
+	private static void assertNear(double expected, double actual, double eps, String msg)
+	{
+		if (Math.abs(expected - actual) > eps)
+			throw new AssertionError("ASSERTION FAILED: " + msg + " | expected=" + expected + " actual=" + actual);
+		_passed++;
+	}
+
+	private static DbxConnection openMemH2(String dbName) throws Exception
+	{
+		Class.forName("org.h2.Driver");
+		return DbxConnection.createDbxConnection(
+				DriverManager.getConnection("jdbc:h2:mem:" + dbName + ";DB_CLOSE_DELAY=-1", "sa", ""));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void testSqlServerMultiDayStitchingAndDetail() throws Exception
+	{
+		DbxConnection d1 = openMemH2("tsq_ss_day1");
+		DbxConnection d2 = openMemH2("tsq_ss_day2");
+
+		String ddlDiff = ""
+				+ "CREATE TABLE \"CmExecQueryStats_diff\" ("
+				+ "  \"SessionSampleTime\" TIMESTAMP,"
+				+ "  \"CmRowState\" INT,"
+				+ "  \"dbname\" VARCHAR(128),"
+				+ "  \"object_name\" VARCHAR(128),"
+				+ "  \"query_hash\" VARCHAR(64),"
+				+ "  \"query_plan_hash\" VARCHAR(64),"
+				+ "  \"plan_handle\" VARCHAR(64),"
+				+ "  \"creation_time\" TIMESTAMP,"
+				+ "  \"SqlText$dcc$\" VARCHAR(64),"
+				+ "  \"execution_count\" BIGINT,"
+				+ "  \"total_elapsed_time\" BIGINT,"
+				+ "  \"total_worker_time\" BIGINT,"
+				+ "  \"total_logical_reads\" BIGINT,"
+				+ "  \"total_physical_reads\" BIGINT,"
+				+ "  \"total_logical_writes\" BIGINT,"
+				+ "  \"total_spills\" BIGINT,"
+				+ "  \"plan_generation_num\" BIGINT,"
+				+ "  \"total_rows\" BIGINT,"
+				+ "  \"total_grant_kb\" BIGINT,"
+				+ "  \"total_used_grant_kb\" BIGINT,"
+				+ "  \"total_dop\" BIGINT"
+				+ ")";
+		String ddlDcc = "CREATE TABLE \"CmExecQueryStats$dcc$SqlText\" (\"hashId\" VARCHAR(64), \"colVal\" CLOB)";
+
+		for (DbxConnection c : Arrays.asList(d1, d2))
+		{
+			try (Statement st = c.createStatement())
+			{
+				st.execute(ddlDiff);
+				st.execute(ddlDcc);
+				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_q1', 'SELECT o.id, c.name FROM dbo.orders o JOIN dbo.customers c ON c.id = o.cust_id WHERE o.status = ?')");
+				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_q2', 'UPDATE dbo.inventory SET qty = qty - 1 WHERE sku = ?')");
+				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_old', 'SELECT * FROM dbo.legacy_cached_3_days_ago')");
+				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_dw', 'SELECT SUM(amount) FROM dbo.dw_fact_sales OPTION (RECOMPILE)')");
+			}
+		}
+
+		// Day 1 (2026-11-29 23:10): Query 1 uses fast Plan A (100 execs, 200ms total = 2.0ms avg)
+		try (Statement st = d1.createStatement())
+		{
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-29 23:10:00', 0, 'OrdersDB', 'usp_GetOrders', '0xAAA1', '0xP1', '0xHANDLE_P1', '2026-11-29 20:00:00', 'h_q1',"
+					+ "100, 200000, 150000, 5000, 100, 0, 0, 0, 1000, 2048, 1024, 100)");
+			// Old cached row seen for first time (CmRowState=1, creation_time 3 days earlier) -> must be skipped in auto & strict!
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-29 23:10:00', 1, 'OrdersDB', NULL, '0xOLD9', '0xP9', '0xHANDLE_P9', '2026-11-26 10:00:00', 'h_old',"
+					+ "999999, 999000000, 999000000, 999999, 999999, 0, 0, 0, 1, 0, 0, 1)");
+		}
+
+		// Day 2 (2026-11-30 00:20): Query 1 switches to regressed Plan B (50 execs, 1500ms total = 30.0ms avg, 800 spills!)
+		// Plus Query 2 (high executions) + DW Newly Compiled Query (CmRowState=1, compiled 1 min before sample!)
+		try (Statement st = d2.createStatement())
+		{
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-30 00:20:00', 0, 'OrdersDB', 'usp_GetOrders', '0xAAA1', '0xP2', '0xHANDLE_P2', '2026-11-30 00:15:00', 'h_q1',"
+					+ "50, 1500000, 300000, 45000, 9000, 0, 800, 1, 500, 8192, 8000, 50)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-30 00:25:00', 0, 'OrdersDB', NULL, '0xBBB2', '0xPB', '0xHANDLE_PB', '2026-11-29 12:00:00', 'h_q2',"
+					+ "10000, 400000, 350000, 20000, 0, 12000, 0, 237746, 10000, 0, 0, 10000)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-30 00:30:00', 1, 'OrdersDB', NULL, '0xDW01', '0xPDW', '0xHANDLE_DW', '2026-11-30 00:29:15', 'h_dw',"
+					+ "1, 600000, 500000, 30000, 15000, 0, 200, 1, 1, 16384, 16000, 4)");
+
+			// MonDdlStorage on Day 2: XML Showplan + Table DDL for orders
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(10),"
+					+ "\"source\" VARCHAR(128), \"sampleTime\" TIMESTAMP, \"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'statement_cache', 'OrdersDB', '0xHANDLE_P1', 'SS', 'CmExecQueryStats', '2026-11-30 00:20:00', '', '<ShowPlanXML><BatchSequence/></ShowPlanXML>')");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'OrdersDB', 'dbo', 'orders', 'U', 'DDL', '2026-11-30 00:20:00', 'CREATE TABLE dbo.orders (id INT PRIMARY KEY, cust_id INT, status VARCHAR(20))', 'CREATE INDEX ix_orders_status ON dbo.orders(status)')");
+
+			// Active In-Flight statement at 00:59:30 (30s before endTs 01:00:00)
+			st.execute("CREATE TABLE \"CmActiveStatements_abs\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"dbname\" VARCHAR(128), \"lastKnownSql\" CLOB,"
+					+ "\"exec_elapsed_time_ms\" BIGINT, \"exec_cpu_time\" BIGINT, \"exec_logical_reads\" BIGINT)");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ("
+					+ "'2026-11-30 00:59:30', 'OrdersDB', 'SELECT /* stuck_etl */ COUNT(*) FROM dbo.huge_archive', 45000, 12000, 88000)");
+		}
+
+		List<DayConnection> days = Arrays.asList(
+				new DayConnection("2026-11-29", d1, false),
+				new DayConnection("2026-11-30", d2, true)
+		);
+
+		TopSqlRequest req = new TopSqlRequest();
+		req.startTs       = Timestamp.valueOf("2026-11-29 22:00:00");
+		req.endTs         = Timestamp.valueOf("2026-11-30 01:00:00");
+		req.rankBy        = "elapsed";
+		req.aggMode       = "total";
+		req.includeActive = true;
+		req.newRowsMode   = "auto";
+
+		Map<String, Object> res = TopSqlServlet.executeTopSql(days, "SqlServerTune", req);
+		assertEquals("sqlserver", res.get("vendor"), "SQL Server vendor key");
+		assertEquals(1, res.get("inFlightMerged"), "One in-flight statement merged");
+
+		List<Map<String, Object>> stmts = (List<Map<String, Object>>) res.get("statements");
+		// Expect: 0xAAA1 (1700ms), active_... (45000ms! ranked #1 by elapsed!), 0xDW01 (600ms, newlyCompiled), 0xBBB2 (400ms); 0xOLD9 excluded!
+		assertEquals(4, stmts.size(), "4 statements matched (old un-diffed row 0xOLD9 excluded, newly compiled 0xDW01 & active included)");
+		assertTrue(stmts.stream().noneMatch(s -> "0xOLD9".equals(s.get("statementId"))), "0xOLD9 must be excluded");
+
+		Map<String, Object> q1 = stmts.stream().filter(s -> "0xAAA1".equals(s.get("statementId"))).findFirst().orElseThrow();
+		assertEquals(150L, q1.get("execs"), "0xAAA1 stitched execs (100 + 50)");
+		assertNear(1700.0, ((Number) q1.get("elapsedMs")).doubleValue(), 0.2, "0xAAA1 stitched elapsedMs (200 + 1500)");
+		assertNear(450.0,  ((Number) q1.get("cpuMs")).doubleValue(),     0.2, "0xAAA1 stitched cpuMs (150 + 300)");
+		assertNear(1250.0, ((Number) q1.get("waitMs")).doubleValue(),    0.2, "0xAAA1 stitched waitMs");
+		assertEquals(50000L, q1.get("lio"), "0xAAA1 stitched LIO");
+		assertEquals(9100L,  q1.get("pio"), "0xAAA1 stitched PIO");
+		assertNear(800.0, ((Number) q1.get("sortSpill")).doubleValue(), 0.1, "0xAAA1 spills");
+		assertEquals(1L, q1.get("compileCount"), "0xAAA1 mid-window plan switch counts 1 recompile");
+		assertEquals(2, q1.get("planCount"), "0xAAA1 saw 2 distinct plans across midnight");
+		assertEquals(Boolean.TRUE, q1.get("hasMultiplePlans"), "hasMultiplePlans true");
+		assertEquals(Boolean.TRUE, q1.get("planRegressed"), "planRegressed true (30ms vs 2ms)");
+		assertTrue(((String) q1.get("sqlText")).contains("FROM dbo.orders"), "$dcc$ SQL text decompressed");
+
+		// Verify Inspector per-metric sparkSeries (core angles + extras)
+		Map<String, List<Number>> spk = (Map<String, List<Number>>) q1.get("sparkSeries");
+		assertEquals(50000L, spk.get("lio").stream().mapToLong(Number::longValue).sum(), "sparkSeries.lio sums to 50000");
+		assertEquals(9100L,  spk.get("pio").stream().mapToLong(Number::longValue).sum(), "sparkSeries.pio sums to 9100");
+		assertNear(800.0,    spk.get("sort").stream().mapToDouble(Number::doubleValue).sum(), 0.1, "sparkSeries.sort sums to 800");
+		assertNear(10240.0,  spk.get("extra:grantKb").stream().mapToDouble(Number::doubleValue).sum(), 0.5, "sparkSeries.extra:grantKb sums to 10240");
+		assertNear(9024.0,   spk.get("extra:usedGrantKb").stream().mapToDouble(Number::doubleValue).sum(), 0.5, "sparkSeries.extra:usedGrantKb sums to 9024");
+		assertNear(150.0,    spk.get("extra:dopSum").stream().mapToDouble(Number::doubleValue).sum(), 0.5, "sparkSeries.extra:dopSum sums to 150");
+		assertTrue(spk.get("extra:avgDop").stream().anyMatch(v -> Math.abs(v.doubleValue() - 1.0) < 0.01), "sparkSeries.extra:avgDop contains 1.0");
+
+		// Verify high PK plan_generation_num (237746) on cached 0xBBB2 does NOT inflate compileCount
+		Map<String, Object> q2 = stmts.stream().filter(s -> "0xBBB2".equals(s.get("statementId"))).findFirst().orElseThrow();
+		assertEquals(0L, q2.get("compileCount"), "High PK plan_generation_num on existing cached plan does not inflate compileCount");
+
+		// Check rollover flag in timeline
+		List<Map<String, Object>> timeline = (List<Map<String, Object>>) res.get("timeline");
+		assertTrue(timeline.stream().anyMatch(b -> Boolean.TRUE.equals(b.get("rollover"))), "Timeline marks H2 day rollover");
+
+		// Test strict mode excludes 0xDW01
+		req.newRowsMode   = "strict";
+		req.includeActive = false;
+		req.rankBy        = "execs";
+		Map<String, Object> resStrict = TopSqlServlet.executeTopSql(days, "SqlServerTune", req);
+		List<Map<String, Object>> strictStmts = (List<Map<String, Object>>) resStrict.get("statements");
+		assertEquals(2, strictStmts.size(), "Strict mode excludes newly compiled 0xDW01");
+		assertEquals("0xBBB2", strictStmts.get(0).get("statementId"), "Ranked #1 by execs is 0xBBB2 (10,000 execs)");
+
+		// Test detail endpoint (MonDdlStorage plan + parsed table DDL)
+		TopSqlRequest detReq = new TopSqlRequest();
+		detReq.action      = "detail";
+		detReq.startTs     = req.startTs;
+		detReq.endTs       = req.endTs;
+		detReq.dbname      = "OrdersDB";
+		detReq.statementId = "0xAAA1";
+		detReq.planHandle  = (String) q1.get("planHandle");
+		detReq.sqlTextHint = (String) q1.get("sqlText");
+
+		Map<String, Object> det = TopSqlServlet.executeStatementDetail(days, "SqlServerTune", detReq);
+		List<Map<String, Object>> plans  = (List<Map<String, Object>>) det.get("plans");
+		List<Map<String, Object>> tables = (List<Map<String, Object>>) det.get("tables");
+		assertEquals(1, plans.size(), "Detail found stored XML plan in MonDdlStorage");
+		assertTrue(((String) plans.get(0).get("planText")).contains("<ShowPlanXML>"), "Plan XML text returned");
+		assertEquals(1, tables.size(), "Detail resolved dbo.orders DDL via SqlParserUtils");
+		assertTrue(((String) det.get("ddlContext")).contains("ix_orders_status"), "ddlContext includes index DDL");
+
+		d1.closeNoThrow();
+		d2.closeNoThrow();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void testAllOtherVendorsAndLegacySchemas() throws Exception
+	{
+		Timestamp tStart = Timestamp.valueOf("2026-11-30 08:00:00");
+		Timestamp tEnd   = Timestamp.valueOf("2026-11-30 12:00:00");
+
+		// 1. PostgreSQL 17 (full columns) + PostgreSQL 11 (legacy schema missing wal_bytes, plans, total_plan_time)
+		DbxConnection pg17 = openMemH2("tsq_pg17");
+		DbxConnection pg11 = openMemH2("tsq_pg11");
+		try (Statement st = pg17.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(64), \"usename\" VARCHAR(64), \"queryid\" BIGINT,"
+					+ "\"query\" CLOB, \"calls\" BIGINT, \"total_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT,"
+					+ "\"blk_read_time\" DOUBLE, \"blk_write_time\" DOUBLE, \"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT,"
+					+ "\"shared_blks_dirtied\" BIGINT, \"shared_blks_written\" BIGINT, \"temp_blks_written\" BIGINT, \"temp_blks_read\" BIGINT,"
+					+ "\"wal_bytes\" BIGINT, \"rows\" BIGINT)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ("
+					+ "'2026-11-30 09:00:00', 'payments', 'app_user', 123456789, 'SELECT * FROM ledger WHERE acct = $1',"
+					+ "500, 2500.0, 100.0, 5, 400.0, 0.0, 20000, 1200, 50, 10, 300, 100, 1048576, 5000)");
+		}
+		try (Statement st = pg11.createStatement())
+		{
+			// Legacy PG 11: no total_plan_time, no plans, no wal_bytes
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(64), \"usename\" VARCHAR(64), \"queryid\" BIGINT,"
+					+ "\"query\" CLOB, \"calls\" BIGINT, \"total_time\" DOUBLE,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"temp_blks_written\" BIGINT, \"rows\" BIGINT)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ("
+					+ "'2026-11-30 09:30:00', 'legacy_db', 'postgres', 98765, 'SELECT 1', 10, 50.0, 100, 5, 0, 10)");
+		}
+
+		TopSqlRequest req = new TopSqlRequest();
+		req.startTs = tStart;
+		req.endTs   = tEnd;
+		req.rankBy  = "sort";
+		Map<String, Object> pgRes = TopSqlServlet.executeTopSql(
+				Arrays.asList(new DayConnection("d1", pg11, false), new DayConnection("d2", pg17, true)),
+				"PostgresTune", req);
+		List<Map<String, Object>> pgStmts = (List<Map<String, Object>>) pgRes.get("statements");
+		assertEquals(1, pgStmts.size(), "Postgres sort ranking filters out 0-temp query and returns temp-writing query");
+		assertEquals("123456789", pgStmts.get(0).get("statementId"), "PG17 queryid");
+		pg17.closeNoThrow();
+		pg11.closeNoThrow();
+
+		// 2. Sybase ASE (MonSqlCapStatements$dcc$SQLText AND CmStmntCacheDetails$dcc$sqltext lowercase DCC + MonDdlStorage XML SQL)
+		DbxConnection ase = openMemH2("tsq_ase");
+		try (Statement st = ase.createStatement())
+		{
+			st.execute("CREATE TABLE \"MonSqlCapStatements\" ("
+					+ "\"StartTime\" TIMESTAMP, \"ErrorStatus\" INT, \"DBName\" VARCHAR(64), \"ProcName\" VARCHAR(64),"
+					+ "\"NormJavaSqlHashCode\" INT, \"JavaSqlHashCode\" INT, \"SSQLID\" INT, \"SQLText$dcc$\" VARCHAR(64),"
+					+ "\"Elapsed_ms\" BIGINT, \"CpuTime\" BIGINT, \"WaitTime\" BIGINT,"
+					+ "\"LogicalReads\" BIGINT, \"PhysicalReads\" BIGINT, \"PagesModified\" BIGINT,"
+					+ "\"SortCount\" BIGINT, \"WorkTables\" BIGINT, \"QueryOptimizationTime\" BIGINT, \"RowsAffected\" BIGINT)");
+			st.execute("CREATE TABLE \"MonSqlCapStatements$dcc$SQLText\" (\"hashId\" VARCHAR(64), \"colVal\" CLOB)");
+			st.execute("INSERT INTO \"MonSqlCapStatements$dcc$SQLText\" VALUES ('7a4fa9eef5a913a6aa373b630b866e94', 'exec sp_trade @id = 42')");
+			st.execute("INSERT INTO \"MonSqlCapStatements\" VALUES ("
+					+ "'2026-11-30 10:00:00', 0, 'trading', 'sp_trade', -1, 778899, 101, '7a4fa9eef5a913a6aa373b630b866e94', 800, 300, 500, 9000, 400, 50, 2, 1, 15, 10)");
+
+			// Note: CmStmntCacheDetails uses lowercase 'sqltext' -> 'sqltext$dcc$' and 'CmStmntCacheDetails$dcc$sqltext'
+			st.execute("CREATE TABLE \"CmStmntCacheDetails_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"DBName\" VARCHAR(64), \"ObjectName\" VARCHAR(64),"
+					+ "\"Hashkey\" INT, \"SSQLID\" INT, \"sqltext$dcc$\" VARCHAR(64), \"UseCountDiff\" BIGINT,"
+					+ "\"TotalElapsedTimeDiff\" BIGINT, \"TotalCpuTimeDiff\" BIGINT, \"TotalLioDiff\" BIGINT, \"TotalPioDiff\" BIGINT,"
+					+ "\"SortCountDiff\" BIGINT, \"SortSpilledCount\" BIGINT)");
+			st.execute("CREATE TABLE \"CmStmntCacheDetails$dcc$sqltext\" (\"hashId\" VARCHAR(64), \"colVal\" CLOB)");
+			st.execute("INSERT INTO \"CmStmntCacheDetails$dcc$sqltext\" VALUES ('7a4fa9eef5a913a6aa373b630b866e94', 'select * from positions where account_id = ?')");
+			st.execute("INSERT INTO \"CmStmntCacheDetails_diff\" VALUES ("
+					+ "'2026-11-30 10:05:00', 0, 'trading', '*ss0101', 554433, 101, '7a4fa9eef5a913a6aa373b630b866e94', 200, 600, 450, 12000, 20, 4, 0)");
+			// Second statement where sqltext was NOT sampled (NULL), resolved from MonDdlStorage ASE XML showplan CDATA!
+			st.execute("INSERT INTO \"CmStmntCacheDetails_diff\" VALUES ("
+					+ "'2026-11-30 10:06:00', 0, 'trading', '*ss0202', 665544, 202, NULL, 50, 400, 250, 5000, 10, 0, 0)");
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(10),"
+					+ "\"source\" VARCHAR(128), \"sampleTime\" TIMESTAMP, \"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'statement_cache', 'ssql', '*ss0202', 'SS', 'CmStmntCacheDetails', '2026-11-30 10:06:00', '', '<query><![CDATA[SQL Text: select * from trades where trade_dt >= ?]]></query>')");
+		}
+		req.rankBy = "share";
+		req.source = "auto";
+		Map<String, Object> aseCapRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", req);
+		assertEquals("MonSqlCapStatements", aseCapRes.get("sourceTable"), "ASE auto-selects MonSqlCapStatements when populated");
+		List<Map<String, Object>> aseCapStmts = (List<Map<String, Object>>) aseCapRes.get("statements");
+		assertEquals(1, aseCapStmts.size(), "ASE SqlCap row returned");
+		assertEquals("778899", aseCapStmts.get(0).get("statementId"), "ASE SqlCap falls back from NormJavaSqlHashCode=-1 to JavaSqlHashCode");
+		assertEquals("exec sp_trade @id = 42", aseCapStmts.get(0).get("sqlText"), "ASE MonSqlCapStatements$dcc$SQLText MD5 resolved");
+
+		req.source = "cache";
+		Map<String, Object> aseCacheRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", req);
+		assertEquals("CmStmntCacheDetails_diff", aseCacheRes.get("sourceTable"), "ASE source=cache switches to CmStmntCacheDetails_diff");
+		List<Map<String, Object>> aseCacheStmts = (List<Map<String, Object>>) aseCacheRes.get("statements");
+		assertEquals(2, aseCacheStmts.size(), "ASE StmntCache 2 rows returned");
+		Map<String, Object> aseS1 = aseCacheStmts.stream().filter(s -> "554433".equals(s.get("statementId"))).findFirst().orElseThrow();
+		Map<String, Object> aseS2 = aseCacheStmts.stream().filter(s -> "665544".equals(s.get("statementId"))).findFirst().orElseThrow();
+		assertEquals("select * from positions where account_id = ?", aseS1.get("sqlText"), "ASE lowercase CmStmntCacheDetails$dcc$sqltext MD5 resolved (not 7a4fa9eef5a913a6aa373b630b866e94)");
+		assertEquals("select * from trades where trade_dt >= ?", aseS2.get("sqlText"), "ASE null sqltext resolved from MonDdlStorage XML plan CDATA");
+		ase.closeNoThrow();
+
+		// 3. Oracle (CmSqlStats_diff)
+		DbxConnection ora = openMemH2("tsq_ora");
+		try (Statement st = ora.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmSqlStats_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"CON_NAME\" VARCHAR(64), \"SQL_ID\" VARCHAR(32),"
+					+ "\"PLAN_HASH_VALUE\" BIGINT, \"SQL_FULLTEXT\" CLOB, \"EXECUTIONS\" BIGINT,"
+					+ "\"ELAPSED_TIME\" BIGINT, \"CPU_TIME\" BIGINT, \"USER_IO_WAIT_TIME\" BIGINT, \"APPLICATION_WAIT_TIME\" BIGINT,"
+					+ "\"CONCURRENCY_WAIT_TIME\" BIGINT, \"CLUSTER_WAIT_TIME\" BIGINT,"
+					+ "\"BUFFER_GETS\" BIGINT, \"DISK_READS\" BIGINT, \"DIRECT_WRITES\" BIGINT, \"SORTS\" BIGINT, \"PARSE_CALLS\" BIGINT, \"ROWS_PROCESSED\" BIGINT)");
+			st.execute("INSERT INTO \"CmSqlStats_diff\" VALUES ("
+					+ "'2026-11-30 10:15:00', 0, 'PDB1', '8f3k9abc12345', 332211, 'SELECT * FROM hr.employees WHERE dept_id = :1',"
+					+ "40, 1200000, 400000, 600000, 200000, 0, 0, 18000, 2500, 0, 12, 4, 400)");
+		}
+		req.source = "auto";
+		req.rankBy = "wait";
+		Map<String, Object> oraRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", ora, true)), "OracleTune", req);
+		List<Map<String, Object>> oraStmts = (List<Map<String, Object>>) oraRes.get("statements");
+		assertEquals(1, oraStmts.size(), "Oracle statement returned");
+		assertNear(800.0, ((Number) oraStmts.get(0).get("waitMs")).doubleValue(), 0.2, "Oracle waitMs sums wait classes (600ms + 200ms)");
+		ora.closeNoThrow();
+
+		// 4. MySQL (CmStatements_diff)
+		DbxConnection my = openMemH2("tsq_mysql");
+		try (Statement st = my.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"SchemaName\" VARCHAR(64), \"Digest\" VARCHAR(64),"
+					+ "\"DigestText\" CLOB, \"ExecCount\" BIGINT, \"TotalTimeMs\" DOUBLE, \"LockTimeMs\" DOUBLE, \"CpuTimeMs\" DOUBLE,"
+					+ "\"RowsExamined\" BIGINT, \"RowsAffected\" BIGINT, \"RowsSent\" BIGINT, \"SortRows\" BIGINT, \"TmpDiskTables\" BIGINT, \"NoIndexUsed\" BIGINT)");
+			st.execute("INSERT INTO \"CmStatements_diff\" VALUES ("
+					+ "'2026-11-30 10:20:00', 0, 'shop', 'd123456789abcdef', 'SELECT * FROM products WHERE category = ?', "
+					+ "250, 950.0, 150.0, 800.0, 125000, 0, 2500, 5000, 3, 250)");
+		}
+		req.rankBy = "lio";
+		Map<String, Object> myRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", my, true)), "MySqlTune", req);
+		assertEquals(1, ((List<?>) myRes.get("statements")).size(), "MySQL statement returned");
+		my.closeNoThrow();
+
+		// 5. Db2 (CmStatements_diff)
+		DbxConnection db2 = openMemH2("tsq_db2");
+		try (Statement st = db2.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"PACKAGE_SCHEMA\" VARCHAR(64), \"PACKAGE_NAME\" VARCHAR(64),"
+					+ "\"EXECUTABLE_ID\" VARCHAR(64), \"STMT_TEXT\" CLOB, \"NUM_EXECUTIONS\" BIGINT,"
+					+ "\"STMT_EXEC_TIME_MS\" DOUBLE, \"TOTAL_CPU_TIME_MS\" DOUBLE, \"TOTAL_ACT_WAIT_TIME_MS\" DOUBLE,"
+					+ "\"LOGICAL_READS\" BIGINT, \"PHYSICAL_READS\" BIGINT, \"ROWS_MODIFIED\" BIGINT, \"TOTAL_SORTS\" BIGINT, \"SORT_OVERFLOWS\" BIGINT, \"NUM_COMPILATIONS\" BIGINT, \"ROWS_RETURNED\" BIGINT)");
+			st.execute("INSERT INTO \"CmStatements_diff\" VALUES ("
+					+ "'2026-11-30 10:30:00', 0, 'FIN', 'PKG1', 'x010000ABCD', 'SELECT * FROM GL_POSTINGS', 80, 1400.0, 900.0, 500.0, 44000, 1200, 0, 20, 3, 2, 800)");
+		}
+		req.rankBy = "pio";
+		Map<String, Object> db2Res = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", db2, true)), "Db2Tune", req);
+		assertEquals(1, ((List<?>) db2Res.get("statements")).size(), "Db2 statement returned");
+		db2.closeNoThrow();
+
+		// 6. SAP HANA (CmPlanCacheDetails_diff)
+		DbxConnection hana = openMemH2("tsq_hana");
+		try (Statement st = hana.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPlanCacheDetails_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"SCHEMA_NAME\" VARCHAR(64), \"USER_NAME\" VARCHAR(64),"
+					+ "\"STATEMENT_HASH\" VARCHAR(64), \"PLAN_ID\" BIGINT, \"STATEMENT_STRING\" CLOB,"
+					+ "\"EXECUTION_COUNT\" BIGINT, \"TOTAL_EXECUTION_TIME\" BIGINT, \"TOTAL_LOCK_WAIT_DURATION\" BIGINT,"
+					+ "\"PLAN_MEMORY_SIZE\" BIGINT, \"PREPARATION_COUNT\" BIGINT, \"TOTAL_PREPARATION_TIME\" BIGINT, \"TOTAL_RESULT_RECORD_COUNT\" BIGINT)");
+			st.execute("INSERT INTO \"CmPlanCacheDetails_diff\" VALUES ("
+					+ "'2026-11-30 10:45:00', 0, 'SAPABAP1', 'SAPUSER', '99887766aabbccdd', 42, 'SELECT * FROM VBAK WHERE MANDT = ?', "
+					+ "300, 3600000, 600000, 10485760, 5, 25000, 3000)");
+		}
+		req.rankBy = "compile";
+		Map<String, Object> hanaRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", hana, true)), "HanaTune", req);
+		List<Map<String, Object>> hanaStmts = (List<Map<String, Object>>) hanaRes.get("statements");
+		assertEquals(1, hanaStmts.size(), "HANA statement returned");
+		assertNear(3600.0, ((Number) hanaStmts.get(0).get("elapsedMs")).doubleValue(), 0.2, "HANA microsecond-to-ms conversion");
+		hana.closeNoThrow();
+	}
+
+	private static void testEmbeddedJettyHttpAndTimestampParsing() throws Exception
+	{
+		long anchor = Timestamp.valueOf("2026-11-30 12:00:00").getTime();
+		assertEquals(Timestamp.valueOf("2026-11-30 08:00:00"), TopSqlServlet.parseTimestampExpr("-4h", anchor), "-4h relative timestamp");
+		assertEquals(Timestamp.valueOf("2026-11-30 11:30:00"), TopSqlServlet.parseTimestampExpr("-30m", anchor), "-30m relative timestamp");
+		assertEquals(Timestamp.valueOf("2026-11-28 12:00:00"), TopSqlServlet.parseTimestampExpr("-2d", anchor), "-2d relative timestamp");
+		assertEquals(Timestamp.valueOf("2026-11-30 01:15:00"), TopSqlServlet.parseTimestampExpr("2026-11-30T01:15:00", anchor), "ISO timestamp");
+
+		Server server = new Server(0);
+		ServletContextHandler ctx = new ServletContextHandler();
+		ctx.setContextPath("/api");
+		ctx.addServlet(new ServletHolder(new TopSqlServlet()), "/mgt/top-sql");
+		server.setHandler(ctx);
+		server.start();
+		try
+		{
+			int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+			HttpClient client = HttpClient.newHttpClient();
+
+			// Bad hours parameter -> HTTP 400 JSON error
+			HttpResponse<String> badResp = client.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?hours=-5")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(400, badResp.statusCode(), "Negative hours returns HTTP 400");
+			assertTrue(badResp.body().contains("bad-param"), "HTTP 400 body contains bad-param error code");
+
+			// Bad days parameter -> HTTP 400 JSON error
+			HttpResponse<String> badDaysResp = client.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?days=-2")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(400, badDaysResp.statusCode(), "Negative days returns HTTP 400");
+
+			// Valid days parameter & days=all when PCS is not initialized -> HTTP 503 (validates days parsing succeeds!)
+			HttpResponse<String> validDaysResp = client.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?days=8&rankBy=share")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(503, validDaysResp.statusCode(), "Valid days=8 parses cleanly (503 no-pcs)");
+
+			HttpResponse<String> allDaysResp = client.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?days=all&rankBy=share")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(503, allDaysResp.statusCode(), "Valid days=all parses cleanly (503 no-pcs)");
+
+			// Valid params when PCS is not initialized -> HTTP 503 JSON error (clean UTF-8 JSON, no 500 stacktrace)
+			HttpResponse<String> noPcsResp = client.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?hours=4&rankBy=share")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(503, noPcsResp.statusCode(), "Missing PCS returns HTTP 503");
+			assertTrue(noPcsResp.body().contains("no-pcs"), "HTTP 503 body contains no-pcs error code");
+		}
+		finally
+		{
+			server.stop();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void testSqlServerQueryStoreAndCoverage() throws Exception
+	{
+		DbxConnection qsDay1 = openMemH2("tsq_qs_day1");
+		DbxConnection qsDay2 = openMemH2("tsq_qs_day2");
+		DbxConnection qsLive = openMemH2("tsq_qs_live_empty");
+
+		String[] qsDdls = {
+			"CREATE SCHEMA \"qs:SalesDB\"",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_query_text\" (\"query_text_id\" BIGINT, \"query_sql_text\" CLOB)",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_query\" ("
+				+ "\"query_id\" BIGINT, \"query_text_id\" BIGINT, \"schema_name\" VARCHAR(64), \"object_name\" VARCHAR(128),"
+				+ "\"query_hash\" VARBINARY(8), \"count_compiles\" BIGINT, \"avg_compile_duration\" DOUBLE)",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_plan\" ("
+				+ "\"plan_id\" BIGINT, \"query_id\" BIGINT, \"is_forced_plan\" BOOLEAN,"
+				+ "\"last_compile_start_time\" TIMESTAMP, \"query_plan\" CLOB)",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_runtime_stats_interval\" ("
+				+ "\"runtime_stats_interval_id\" BIGINT, \"start_time\" TIMESTAMP, \"end_time\" TIMESTAMP)",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_runtime_stats\" ("
+				+ "\"runtime_stats_id\" BIGINT, \"plan_id\" BIGINT, \"runtime_stats_interval_id\" BIGINT, \"execution_type\" INT,"
+				+ "\"count_executions\" BIGINT, \"avg_duration\" DOUBLE, \"avg_cpu_time\" DOUBLE,"
+				+ "\"avg_logical_io_reads\" DOUBLE, \"avg_physical_io_reads\" DOUBLE, \"avg_logical_io_writes\" DOUBLE,"
+				+ "\"avg_rowcount\" DOUBLE, \"avg_tempdb_space_used\" DOUBLE, \"avg_query_max_used_memory\" DOUBLE)",
+			"CREATE TABLE \"qs:SalesDB\".\"query_store_wait_stats\" ("
+				+ "\"wait_stats_id\" BIGINT, \"plan_id\" BIGINT, \"runtime_stats_interval_id\" BIGINT,"
+				+ "\"wait_category_desc\" VARCHAR(60), \"total_query_wait_time_ms\" BIGINT)"
+		};
+
+		for (DbxConnection c : Arrays.asList(qsDay1, qsDay2))
+		{
+			try (Statement st = c.createStatement())
+			{
+				for (String ddl : qsDdls) st.execute(ddl);
+				st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_query_text\" VALUES (501, 'SELECT s.region, SUM(s.total) FROM dbo.sales_orders s GROUP BY s.region')");
+				st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_query\" VALUES (101, 501, 'dbo', 'usp_SalesSummary', X'1122334455667788', 4, 15000.0)");
+				st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_plan\" VALUES (201, 101, TRUE,  '2026-11-28 20:00:00', '<ShowPlanXML><BatchSequence><Plan201/></BatchSequence></ShowPlanXML>')");
+				st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_plan\" VALUES (202, 101, FALSE, '2026-11-29 10:00:00', '<ShowPlanXML><BatchSequence><Plan202/></BatchSequence></ShowPlanXML>')");
+			}
+		}
+
+		// Day 1 (2026-11-28): Interval 10 (22:00-23:00), Plan 201: 20 execs * 5000 us = 100ms total (5ms avg), wait 30ms
+		try (Statement st = qsDay1.createStatement())
+		{
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats_interval\" VALUES (10, '2026-11-28 22:00:00', '2026-11-28 23:00:00')");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats\" VALUES (1, 201, 10, 0, 20, 5000.0, 3500.0, 100.0, 5.0, 2.0, 50.0, 0.0, 256.0)");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_wait_stats\" VALUES (1, 201, 10, 'Buffer IO', 30)");
+		}
+
+		// Day 2 (2026-11-29): ALSO contains Interval 10 (simulating daysToCopy > 1 -> must NOT double count!)
+		// PLUS Interval 20 (10:00-11:00), regressed Plan 202: 10 execs * 80000 us = 800ms total (80ms avg!), wait 600ms, tempdb 512 pages
+		try (Statement st = qsDay2.createStatement())
+		{
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats_interval\" VALUES (10, '2026-11-28 22:00:00', '2026-11-28 23:00:00')");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats\" VALUES (1, 201, 10, 0, 20, 5000.0, 3500.0, 100.0, 5.0, 2.0, 50.0, 0.0, 256.0)");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_wait_stats\" VALUES (1, 201, 10, 'Buffer IO', 30)");
+
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats_interval\" VALUES (20, '2026-11-29 10:00:00', '2026-11-29 11:00:00')");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_runtime_stats\" VALUES (2, 202, 20, 0, 10, 80000.0, 20000.0, 2000.0, 400.0, 10.0, 50.0, 512.0, 1024.0)");
+			st.execute("INSERT INTO \"qs:SalesDB\".\"query_store_wait_stats\" VALUES (2, 202, 20, 'Lock', 600)");
+
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(10),"
+					+ "\"source\" VARCHAR(128), \"sampleTime\" TIMESTAMP, \"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'SalesDB', 'dbo', 'sales_orders', 'U', 'DDL', '2026-11-29 11:00:00', 'CREATE TABLE dbo.sales_orders (id INT, region VARCHAR(20), total DECIMAL(12,2))', '')");
+		}
+
+		// Build DayResolution with 1 missing historical day (2026-11-27) + 2 QS days + 1 live day missing QS
+		DayResolution dr = new DayResolution();
+		dr.requestedDays.addAll(Arrays.asList("2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"));
+		dr.missingDays.add("2026-11-27");
+		dr.availableDays.addAll(Arrays.asList("2026-11-30", "2026-11-29", "2026-11-28"));
+		dr.dayConns.add(new DayConnection("2026-11-28", qsDay1, false));
+		dr.dayConns.add(new DayConnection("2026-11-29", qsDay2, false));
+		dr.dayConns.add(new DayConnection("2026-11-30", qsLive, true));
+
+		TopSqlRequest qsReq = new TopSqlRequest();
+		qsReq.startTs = Timestamp.valueOf("2026-11-27 12:00:00");
+		qsReq.endTs   = Timestamp.valueOf("2026-11-30 12:00:00");
+		qsReq.source  = "querystore";
+		qsReq.rankBy  = "elapsed";
+
+		Map<String, Object> qsRes = TopSqlServlet.executeTopSql(dr, "SqlServerTune", qsReq);
+		assertEquals("querystore", qsRes.get("selectedSource"), "Selected source is querystore");
+		assertEquals(Boolean.TRUE, qsRes.get("liveDayMissingQueryStore"), "Detects live PCS day has no Query Store extract yet");
+		assertEquals(Boolean.FALSE, qsRes.get("coverageComplete"), "Detects partial recording coverage (2026-11-27 missing)");
+		assertTrue(((String) qsRes.get("coverageNote")).contains("3 of 4"), "Coverage note reports 3 of 4 requested days available");
+
+		List<Map<String, Object>> qsTimeline = (List<Map<String, Object>>) qsRes.get("timeline");
+		assertTrue(qsTimeline.stream().anyMatch(b -> Boolean.TRUE.equals(b.get("unrecorded"))), "Missing day buckets flagged unrecorded=true");
+		long qsRolloverCnt = qsTimeline.stream().filter(b -> Boolean.TRUE.equals(b.get("rollover"))).count();
+		assertEquals(2L, qsRolloverCnt, "Query Store timeline marks both PCS day rollovers (2026-11-29 & live 2026-11-30)");
+
+		List<Map<String, Object>> qsStmts = (List<Map<String, Object>>) qsRes.get("statements");
+		assertEquals(1, qsStmts.size(), "Query Store query 101 aggregated cleanly across days");
+		Map<String, Object> q101 = qsStmts.get(0);
+		assertEquals("101", q101.get("statementId"), "Query Store statementId is query_id 101");
+		assertEquals(30L, q101.get("execs"), "Interval 10 deduplicated across days (20 + 10 = 30 execs, NOT 50)");
+		assertNear(900.0, ((Number) q101.get("elapsedMs")).doubleValue(), 0.5, "Query Store elapsed us->ms (100ms + 800ms)");
+		assertNear(630.0, ((Number) q101.get("waitMs")).doubleValue(),    0.5, "Query Store wait_stats ms (30ms + 600ms)");
+		assertEquals(2, q101.get("planCount"), "Query Store saw 2 plans (201 & 202)");
+		assertEquals(Boolean.TRUE, q101.get("planRegressed"), "Query Store plan regression flagged (80ms vs 5ms)");
+		assertTrue(((String) q101.get("sqlText")).contains("FROM dbo.sales_orders"), "Query Store SQL text joined");
+
+		// Verify per-bucket sparkExecs populated for Timeline Execution Markers
+		List<Number> sparkEx = (List<Number>) q101.get("sparkExecs");
+		long sparkExSum = sparkEx.stream().mapToLong(Number::longValue).sum();
+		assertEquals(30L, sparkExSum, "Per-bucket sparkExecs sums to exact total executions (30)");
+
+		// Verify detail endpoint pulls XML ShowPlan from [qs:SalesDB].[query_store_plan] + DDL from MonDdlStorage
+		TopSqlRequest qsDetReq = new TopSqlRequest();
+		qsDetReq.action      = "detail";
+		qsDetReq.source      = "querystore";
+		qsDetReq.dbname      = "SalesDB";
+		qsDetReq.statementId = "101";
+		qsDetReq.sqlTextHint = (String) q101.get("sqlText");
+		Map<String, Object> qsDet = TopSqlServlet.executeStatementDetail(dr.dayConns, "SqlServerTune", qsDetReq);
+		List<Map<String, Object>> qsPlans = (List<Map<String, Object>>) qsDet.get("plans");
+		assertEquals(2, qsPlans.size(), "Detail found both Query Store XML plans");
+		assertTrue(qsPlans.stream().anyMatch(p -> ((String) p.get("planKey")).contains("FORCED")), "Forced plan marked in planKey");
+		assertTrue(((String) qsDet.get("ddlContext")).contains("sales_orders"), "Detail also resolved SalesDB table DDL from MonDdlStorage");
+
+		// Verify zero-coverage custom range returns graceful empty response with availableDays note (no exception)
+		DayResolution emptyDr = new DayResolution();
+		emptyDr.requestedDays.addAll(Arrays.asList("2025-01-01", "2025-01-02"));
+		emptyDr.missingDays.addAll(Arrays.asList("2025-01-01", "2025-01-02"));
+		emptyDr.availableDays.addAll(Arrays.asList("2026-11-30", "2026-11-29", "2026-11-28"));
+		TopSqlRequest emptyReq = new TopSqlRequest();
+		emptyReq.startTs = Timestamp.valueOf("2025-01-01 00:00:00");
+		emptyReq.endTs   = Timestamp.valueOf("2025-01-02 00:00:00");
+		Map<String, Object> emptyRes = TopSqlServlet.executeTopSql(emptyDr, "SqlServerTune", emptyReq);
+		assertEquals(Boolean.TRUE, emptyRes.get("noRecordingForRange"), "noRecordingForRange=true when 0 PCS DBs match");
+		assertTrue(((String) emptyRes.get("coverageNote")).contains("2026-11-28 to 2026-11-30"), "Zero-coverage note lists available date range");
+
+		qsDay1.closeNoThrow();
+		qsDay2.closeNoThrow();
+		qsLive.closeNoThrow();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void testLlmDetailTableInfoAndServerContext() throws Exception
+	{
+		// 1. SQL Server: dbmsVersion from CmSummary_abs + cross-DB XML Showplan <Object> & stored procedure TableList extraction
+		DbxConnection ss = openMemH2("tsq_llm_ss");
+		try (Statement st = ss.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmSummary_abs\" (\"SessionSampleTime\" TIMESTAMP, \"srvVersion\" VARCHAR(256), \"StartDate\" TIMESTAMP, \"DaysRunning\" INT)");
+			st.execute("INSERT INTO \"CmSummary_abs\" VALUES ('2026-11-30 11:00:00', 'Microsoft SQL Server 2019 (RTM-CU28) - 15.0.4385.2', '2026-11-01 00:00:00', 29)");
+
+			st.execute("CREATE TABLE \"CmExecQueryStats_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"dbname\" VARCHAR(128), \"object_name\" VARCHAR(128),"
+					+ "\"query_hash\" VARCHAR(64), \"query_plan_hash\" VARCHAR(64), \"plan_handle\" VARCHAR(64),"
+					+ "\"creation_time\" TIMESTAMP, \"SqlText\" CLOB, \"execution_count\" BIGINT,"
+					+ "\"total_elapsed_time\" BIGINT, \"total_worker_time\" BIGINT, \"total_logical_reads\" BIGINT,"
+					+ "\"total_physical_reads\" BIGINT, \"total_logical_writes\" BIGINT, \"total_spills\" BIGINT,"
+					+ "\"plan_generation_num\" BIGINT, \"total_rows\" BIGINT)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ("
+					+ "'2026-11-30 11:05:00', 0, 'master', 'dbo.usp_rpt_ControversialPosts', '0xPROC1', '0xPLAN1', '0xHND_PROC1',"
+					+ "'2026-11-30 09:00:00', 'EXEC dbo.usp_rpt_ControversialPosts', 5, 290000000, 15000000, 500000, 10000, 0, 0, 1, 2500)");
+
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(32),"
+					+ "\"crdate\" TIMESTAMP, \"sampleTime\" TIMESTAMP, \"source\" VARCHAR(128), \"dependParent\" VARCHAR(128),"
+					+ "\"dependLevel\" INT, \"dependList\" CLOB, \"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			// Captured Showplan XML referencing [StackOverflow2013].[dbo].[Posts]
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'statement_cache', 'master', '0xHND_PROC1', 'SS', '2026-11-30 09:00:00', '2026-11-30 11:05:00', 'CmExecQueryStats', NULL, 0, '', '',"
+					+ "'<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple>"
+					+ "<QueryPlan><RelOp><IndexScan><Object Database=\"[StackOverflow2013]\" Schema=\"[dbo]\" Table=\"[Posts]\" Index=\"[PK_Posts_Id]\"/></IndexScan></RelOp></QueryPlan>"
+					+ "</StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>')");
+			// Stored procedure definition in StackOverflow2013 referencing Votes via TableList + body
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'StackOverflow2013', 'dbo', 'usp_rpt_ControversialPosts', 'P', '2026-01-01 00:00:00', '2026-11-30 11:05:00', 'DDL', NULL, 0, 'U:dbo.Comments',"
+					+ "'CREATE PROCEDURE dbo.usp_rpt_ControversialPosts AS SELECT p.Id FROM dbo.Posts p JOIN dbo.Votes v ON v.PostId = p.Id',"
+					+ "'TableList: Votes')");
+
+			// Posts stored with real SQL Server sp_help + dm_db_index_physical_stats ASCII tables
+			String postsSpHelp = ""
+					+ "+-----------+-------+--------+------+----+-----+--------+-----------------------------+\n"
+					+ "|Column_name|Type   |Computed|Length|Prec|Scale|Nullable|Collation                    |\n"
+					+ "+-----------+-------+--------+------+----+-----+--------+-----------------------------+\n"
+					+ "|Id         |int    |no      |     4|10  |0    |no      |(NULL)                       |\n"
+					+ "|Title      |varchar|no      |   250|    |     |yes     |SQL_Latin1_General_CP1_CI_AS |\n"
+					+ "+-----------+-------+--------+------+----+-----+--------+-----------------------------+\n"
+					+ "Rows 2\n\n"
+					+ "+-----------+------------------------------------------------+----------+\n"
+					+ "|index_name |index_description                               |index_keys|\n"
+					+ "+-----------+------------------------------------------------+----------+\n"
+					+ "|PK_Posts_Id|clustered, unique, primary key located on PRIMARY|Id        |\n"
+					+ "+-----------+------------------------------------------------+----------+\n"
+					+ "Rows 1\n";
+			String postsIdxExtra = ""
+					+ "+-----------------+-----------+-----------+-----------+--------+---------+-----------------------+--------------+---------+-----------+---------------+---------------+-----------------+-----------------------+-------------------+---------------------------+\n"
+					+ "|dbname           |schema_name|object_name|index_name |index_id|IndexType|StatsUpdated           |PartitionCount|row_count|RowsPerPage|TotalUsedSizeMB|InRowUsedSizeMB|used_page_count  |in_row_used_page_count |lob_used_page_count|row_overflow_used_page_count|\n"
+					+ "+-----------------+-----------+-----------+-----------+--------+---------+-----------------------+--------------+---------+-----------+---------------+---------------+-----------------+-----------------------+-------------------+---------------------------+\n"
+					+ "|StackOverflow2013|dbo        |Posts      |PK_Posts_Id|       1|CLUSTERED|2026-11-29 04:00:00.0  |             1|  3729195|       12.5|         2330.0|         2330.0|           298240|                 298240|                  0|                          0|\n"
+					+ "+-----------------+-----------+-----------+-----------+--------+---------+-----------------------+--------------+---------+-----------+---------------+---------------+-----------------+-----------------------+-------------------+---------------------------+\n"
+					+ "Rows 1\n";
+
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'StackOverflow2013', 'dbo', 'Posts', 'U', '2026-01-01 00:00:00', '2026-11-30 11:05:00', 'DDL', NULL, 0, '',"
+					+ "'" + postsSpHelp.replace("'", "''") + "', '" + postsIdxExtra.replace("'", "''") + "')");
+			// Votes & Comments stored with plain DDL (verifies mixed *Abstract + plain-DDL fallback)
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'StackOverflow2013', 'dbo', 'Votes', 'U', '2026-01-01 00:00:00', '2026-11-30 11:05:00', 'DDL', NULL, 0, '',"
+					+ "'CREATE TABLE dbo.Votes (Id INT NOT NULL PRIMARY KEY, PostId INT NOT NULL, VoteTypeId TINYINT)', '')");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'StackOverflow2013', 'dbo', 'Comments', 'U', '2026-01-01 00:00:00', '2026-11-30 11:05:00', 'DDL', NULL, 0, '',"
+					+ "'CREATE TABLE dbo.Comments (Id INT NOT NULL PRIMARY KEY, PostId INT NOT NULL)', '')");
+		}
+
+		List<DayConnection> ssDays = Collections.singletonList(new DayConnection("2026-11-30", ss, true));
+		TopSqlRequest topReq = new TopSqlRequest();
+		topReq.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		topReq.endTs   = Timestamp.valueOf("2026-11-30 12:00:00");
+		Map<String, Object> topRes = TopSqlServlet.executeTopSql(ssDays, "SqlServerTune", topReq);
+		assertTrue(((String) topRes.get("dbmsVersion")).contains("SQL Server 2019"), "executeTopSql resolves dbmsVersion from CmSummary_abs");
+
+		TopSqlRequest detReq = new TopSqlRequest();
+		detReq.action      = "detail";
+		detReq.dbname      = "master";
+		detReq.objectName  = "dbo.usp_rpt_ControversialPosts";
+		detReq.statementId = "0xPROC1";
+		detReq.planHandle  = "0xHND_PROC1";
+		detReq.sqlTextHint = "EXEC dbo.usp_rpt_ControversialPosts";
+
+		Map<String, Object> detRes = TopSqlServlet.executeStatementDetail(ssDays, "SqlServerTune", detReq);
+		assertTrue(((String) detRes.get("dbmsVersion")).contains("SQL Server 2019"), "executeStatementDetail resolves dbmsVersion");
+		List<String> parsed = (List<String>) detRes.get("parsedTables");
+		assertTrue(parsed.stream().anyMatch(t -> t.contains("Posts")), "Extracted Posts from XML Showplan <Object>");
+		assertTrue(parsed.stream().anyMatch(t -> t.contains("Votes")), "Extracted Votes from stored procedure MonDdlStorage");
+		assertTrue(parsed.stream().anyMatch(t -> t.contains("Comments")), "Extracted Comments from procedure dependList");
+
+		List<Map<String, Object>> foundTabs = (List<Map<String, Object>>) detRes.get("tables");
+		assertEquals(3, foundTabs.size(), "Resolved all 3 cross-DB StackOverflow2013 tables despite dbname=master");
+		String ddlCtx = (String) detRes.get("ddlContext");
+		String tiHtml = (String) detRes.get("tableInfoHtml");
+		assertTrue(ddlCtx.contains("StackOverflow2013.dbo.Posts") && ddlCtx.contains("PK_Posts_Id") && ddlCtx.contains("rows=3729195")
+				&& ddlCtx.contains("CREATE TABLE dbo.Votes") && ddlCtx.contains("CREATE TABLE dbo.Comments"),
+				"ddlContext combines SqlServerAbstract sp_help DDL/stats for Posts with fallback DDL for Votes & Comments");
+		assertTrue(tiHtml.contains("qs-tableinfo") && tiHtml.contains("PK_Posts_Id") && tiHtml.contains("Votes"),
+				"SqlServerAbstract.getTableInfoHtml rendered qs-tableinfo HTML plus fallback pre");
+		ss.closeNoThrow();
+
+		// 2. PostgreSQL relkind 'r' and Oracle 'TABLE' in MonDdlStorage resolve cleanly (not filtered out by legacy type='U')
+		DbxConnection pg = openMemH2("tsq_llm_pg");
+		try (Statement st = pg.createStatement())
+		{
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(32),"
+					+ "\"crdate\" TIMESTAMP, \"sampleTime\" TIMESTAMP, \"source\" VARCHAR(128), \"dependList\" CLOB,"
+					+ "\"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ("
+					+ "'payments', 'public', 'ledger', 'r', '2026-01-01 00:00:00', '2026-11-30 11:10:00', 'DDL', '',"
+					+ "'CREATE TABLE public.ledger (id BIGSERIAL PRIMARY KEY, acct VARCHAR(32), amount NUMERIC(14,2))', '')");
+		}
+		TopSqlRequest pgDetReq = new TopSqlRequest();
+		pgDetReq.action      = "detail";
+		pgDetReq.dbname      = "payments";
+		pgDetReq.statementId = "123456789";
+		pgDetReq.sqlTextHint = "SELECT * FROM public.ledger WHERE acct = $1";
+		Map<String, Object> pgDet = TopSqlServlet.executeStatementDetail(
+				Collections.singletonList(new DayConnection("2026-11-30", pg, true)), "PostgresTune", pgDetReq);
+		assertEquals(1, ((List<?>) pgDet.get("tables")).size(), "Postgres relkind='r' resolved in MonDdlStorage");
+		assertTrue(((String) pgDet.get("ddlContext")).contains("CREATE TABLE public.ledger"), "Postgres ddlContext populated");
+		pg.closeNoThrow();
+
+		// 3. LlmServerContextBuilder: appends active MonSessionDbmsConfigIssues (stripping HTML, excluding filesystem paths)
+		ObjectMapper om = new ObjectMapper();
+		JsonNode cfgJson = om.readTree("{"
+				+ "\"params\": {\"columns\": [\"ConfigName\", \"CfgValue\", \"RunValue\", \"NonDefault\"], \"rows\": [[\"cost threshold for parallelism\", 5, 5, true], [\"max degree of parallelism\", 8, 8, true]]},"
+				+ "\"texts\": [],"
+				+ "\"issues\": {"
+				+ "  \"columns\": [\"ConfigName\", \"Severity\", \"Description\"],"
+				+ "  \"rows\": ["
+				+ "    [\"cost threshold for parallelism\", \"WARNING\", \"Value <b>5</b> is too low for OLTP &amp; causes excessive parallelism.<br>Consider 50.\"],"
+				+ "    [\"backup directory\", \"WARNING\", \"Default backup path is C:\\\\Program Files\\\\Microsoft SQL Server\\\\Backup\"]"
+				+ "  ]"
+				+ "}"
+				+ "}");
+		String srvCtx = LlmServerContextBuilder.buildSqlServer(cfgJson, "StackOverflow2013");
+		assertTrue(srvCtx.contains("Detected DBMS configuration warnings"), "Server context includes config warnings section");
+		assertTrue(srvCtx.contains("- [WARNING] cost threshold for parallelism: Value 5 is too low for OLTP & causes excessive parallelism.; Consider 50."),
+				"HTML stripped & entities decoded in config warning");
+		assertTrue(!srvCtx.contains("Program Files"), "Filesystem path warning excluded from LLM server context");
+	}
+
+	public static void main(String[] args)
+	{
+		try
+		{
+			testSqlServerMultiDayStitchingAndDetail();
+			testAllOtherVendorsAndLegacySchemas();
+			testSqlServerQueryStoreAndCoverage();
+			testEmbeddedJettyHttpAndTimestampParsing();
+			testLlmDetailTableInfoAndServerContext();
+			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
+			System.exit(0);
+		}
+		catch (Throwable t)
+		{
+			t.printStackTrace(System.err);
+			System.exit(1);
+		}
+	}
+}

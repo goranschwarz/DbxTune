@@ -1221,6 +1221,8 @@ at pc:
 
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxGraphDbmsConfig.js"></script>
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxGraphQueryStore.js"></script>
+	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxTopSql.css">
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxTopSql.js"></script>
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxGraphSettings.js"></script>
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.graph.js"></script>
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxGraphPicker.js"></script>
@@ -1367,6 +1369,7 @@ at pc:
 					<div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
 						<a class="dropdown-item" href="#" onclick="DbxGraphSettings.openDialog(); return false;">&#9881; Graph Settings&hellip;</a>
 						<div class="dropdown-divider"></div>
+						<a class="dropdown-item" href="/top-sql.html" target="_blank" onclick="return openTopSqlFromGraphPage(event);">&#128293; Top SQL Explorer</a>
 						<div class="dbx-dropdown-submenu">
 							<a class="dropdown-item" href="#">&#128202; Showplan</a>
 							<div class="dropdown-menu">
@@ -1553,6 +1556,9 @@ at pc:
 
 	<!-- Toggle Query Store Panel (SQL Server only — shown by JS when SqlServerTune is detected) -->
 	<button id="query-store-btn" onclick="queryStoreToggle();" title="Query Store (SQL Server)" style="display:none;"><i class="fa fa-database"></i></button>
+
+	<!-- Toggle Cross-Vendor Top SQL Explorer Panel -->
+	<button id="top-sql-btn" onclick="topSqlToggle();" title="Top SQL Explorer (Last X Hours)"><i class="fa fa-fire"></i></button>
 
 	<!-- CM Detail Panel — fixed overlay, draggable & resizable like Active Statements -->
 	<div id="cm-detail-panel" class="cm-detail-class">
@@ -1916,6 +1922,18 @@ at pc:
 			<div id="query-store-loading" style="display:none;color:#6c757d;padding:15px;text-align:center;">Loading...</div>
 			<div id="query-store-content"></div>
 		</div>
+	</div>
+
+	<!-- Cross-Vendor Top SQL Explorer Panel -->
+	<div id="top-sql-panel" class="tsq-root">
+		<div id="top-sql-header">
+			<strong><i class="fa fa-fire"></i> Top SQL Explorer</strong>
+			<span style="font-size:0.85em;color:var(--tsq-muted);">Cross-Vendor Statement Activity (Last X Hours)</span>
+			<span style="font-size:0.85em;margin-left:8px;">Theme:&nbsp;<span id="top-sql-theme"></span></span>
+			<span style="margin-left:auto;"></span>
+			<button type="button" class="btn-close" aria-label="Close" onclick="topSqlClose();"></button>
+		</div>
+		<div id="top-sql-body"></div>
 	</div>
 
 <!--	<button id="active-statements-btn" class="active-statements-btn-class" onclick="openActiveStatementsWindow()">&lt;<span id="active-statements-btn-cnt" class="badge rounded-pill text-bg-warning">/</span>&gt;</button>-->
