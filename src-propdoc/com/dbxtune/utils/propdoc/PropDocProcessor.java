@@ -106,7 +106,12 @@ extends AbstractProcessor
 		}
 
 		if (roundEnv.processingOver())
+		{
+			if (_skippedNoTrees > 0)
+				processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE,
+						"PropDocProcessor: " + _skippedNoTrees + " @PropDoc key(s) built at runtime (like CM_NAME + \".x\") were skipped: this compiler has no javac Tree API. The ant build (javac) includes them.");
 			writeFile();
+		}
 
 		// Do not claim the annotations ("*"), other processors may want them
 		return false;
@@ -123,8 +128,13 @@ extends AbstractProcessor
 			String val = keyValue(field);
 			if (val == null)
 			{
-				processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
-						"@PropDoc on a field whose value can't be worked out at compile time, and no key(): skipped", field);
+				// Without javac's Tree API (Eclipse's compiler) a key built at runtime (CM_NAME + ".x") can't be worked out:
+				// expected, the ant build (javac) has them. With javac it is a real problem: warn.
+				if (trees() == null)
+					_skippedNoTrees++;
+				else
+					processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+							"@PropDoc on a field whose value can't be worked out at compile time, and no key(): skipped", field);
 				return null;
 			}
 			key = pd.prefix() + val;
@@ -169,6 +179,8 @@ extends AbstractProcessor
 	/** javac's Tree API (null in a compiler without it, Eclipse: then only constants are known) */
 	private com.sun.source.util.Trees _trees;
 	private boolean _treesTried;
+	/** @PropDoc keys skipped because the compiler has no Tree API (Eclipse): one NOTE at the end, not a warning per field */
+	private int _skippedNoTrees;
 
 	private com.sun.source.util.Trees trees()
 	{
