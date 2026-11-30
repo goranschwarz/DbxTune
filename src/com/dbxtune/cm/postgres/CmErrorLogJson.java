@@ -323,11 +323,11 @@ extends CountersModelAppend
 			+ "    ,cast(''                          as varchar(60)                ) AS state_code_desc \n"
 //			+ "    ,cast(entry->>'message'           as varchar(4000)              ) AS message \n" // ADD in localCalculation()
 			+ "    ,cast(entry->>'message'           as text                       ) AS message \n" // ADD in localCalculation()
-			+ "    ,cast(entry->>'detail'            as varchar(512)               ) AS detail \n"
+			+ "    ,cast(entry->>'detail'            as text                       ) AS detail \n"
 			+ "    ,cast(entry->>'hint'              as varchar(512)               ) AS hint \n"
 			+ "    ,cast(entry->>'internal_query'    as varchar(4000)              ) AS internal_query \n"
 			+ "    ,cast(entry->>'internal_position' as int                        ) AS internal_position \n"
-			+ "    ,cast(entry->>'context'           as varchar(128)               ) AS context \n"
+			+ "    ,cast(entry->>'context'           as varchar(4000)              ) AS context \n"
 			+ "    ,cast(entry->>'statement'         as varchar(4000)              ) AS statement \n"
 			+ "    ,cast(entry->>'cursor_position'   as bigint                     ) AS cursor_position \n"
 			+ "    ,cast(entry->>'func_name'         as varchar(128)               ) AS func_name \n"
@@ -492,6 +492,11 @@ extends CountersModelAppend
 			{
 				return PostgresErrorCodeDictionary.getInstance().getDescriptionHtml(cellValue + "");
 			}
+		}
+
+		if (cellValue != null && StringUtil.equalsAny(colName, "message", "detail", "hint", "context", "statement"))
+		{
+			return "<html><pre>" + StringEscapeUtils.escapeHtml4(cellValue + "") + "</pre></html>";
 		}
 		
 		return super.getToolTipTextOnTableCell(e, colName, cellValue, modelRow, modelCol);
@@ -659,7 +664,9 @@ extends CountersModelAppend
 						detail = (String) row.get(findColumn("detail"));
 					
 					String extendedDescText = "";
-					String extendedDescHtml = StringUtil.toHtmlTable(row, this.getColumnNames());
+					String extendedDescHtml = CmErrorLog.buildDeadlockAlarmHtml(this, row, lastRefreshRows, timestamp, message, detail,
+							"pid", "user", "dbname", "application_name", "remote_host", "statement", "error_severity")
+							+ StringUtil.toHtmlTable(row, this.getColumnNames());
 
 					AlarmEvent ae = new AlarmEventPgDeadlock(this, state_code, stateCodeDesc, detail, timestamp);
 					ae.setExtendedDescription(extendedDescText, extendedDescHtml);

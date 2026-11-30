@@ -44,6 +44,7 @@ import com.dbxtune.pcs.report.content.postgres.PostgresChattyStatements;
 import com.dbxtune.pcs.report.content.postgres.PostgresConfig;
 import com.dbxtune.pcs.report.content.postgres.PostgresConfiguration;
 import com.dbxtune.pcs.report.content.postgres.PostgresDbSize;
+import com.dbxtune.pcs.report.content.postgres.PostgresDeadlocks;
 import com.dbxtune.pcs.report.content.postgres.PostgresErrorLog;
 import com.dbxtune.pcs.report.content.postgres.PostgresLoadOverview;
 import com.dbxtune.pcs.report.content.postgres.PostgresLongRunningStmnts;
@@ -82,7 +83,8 @@ extends DailySummaryReportDefault
 
 		// Statements
 		addReportEntry( new PostgresLongRunningStmnts(this) );
-		addReportEntry( new PostgresErrorLog      (this) );   // errors and warnings in the server log (CmErrorLog)
+		addReportEntry( new PostgresDeadlocks        (this) );   // deadlocks from CmPgDatabase and CmErrorLog (timeline pictures, lookup SQL)
+		addReportEntry( new PostgresErrorLog         (this) );   // errors and warnings in the server log (CmErrorLog)
 
 		// SQL
 		addReportEntry( new PostgresStatementsPerDb(this) );

@@ -48,6 +48,8 @@ import com.dbxtune.alarm.events.postgres.AlarmEventPgDeadlock;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgInsufficientResources;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgInternalError;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgSystemError;
+import com.dbxtune.cache.DbmsObjectIdCache;
+import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
 import com.dbxtune.cache.XmlPlanCache;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cloud.CloudLogEntry;
@@ -615,11 +617,11 @@ extends CountersModelAppend
 				+ "    ,cast(NULL as varchar(15)                ) AS sql_state_code \n"
 				+ "    ,cast(NULL as varchar(60)                ) AS sql_state_code_desc \n"
 				+ "    ,cast(NULL as text                       ) AS message \n"
-				+ "    ,cast(NULL as varchar(512)               ) AS detail \n"
+				+ "    ,cast(NULL as text                       ) AS detail \n"
 				+ "    ,cast(NULL as varchar(512)               ) AS hint \n"
 				+ "    ,cast(NULL as varchar(4000)              ) AS internal_query \n"
 				+ "    ,cast(NULL as int                        ) AS internal_query_pos \n"
-				+ "    ,cast(NULL as varchar(512)               ) AS context \n"
+				+ "    ,cast(NULL as varchar(4000)              ) AS context \n"
 				+ "    ,cast(NULL as varchar(4000)              ) AS query \n"
 				+ "    ,cast(NULL as bigint                     ) AS query_pos \n"
 				+ "    ,cast(NULL as varchar(128)               ) AS location \n"
@@ -746,11 +748,11 @@ extends CountersModelAppend
 			    + "    ,cast(sql_state_code         as varchar(15 ) ) AS sql_state_code \n"
 			    + "    ,cast(''                     as varchar(60)  ) AS sql_state_code_desc \n"
 			    + "    ,                                                 message \n"
-			    + "    ,cast(detail                 as varchar(512) ) AS detail \n"
+			    + "    ,                                                 detail \n"
 			    + "    ,cast(hint                   as varchar(512) ) AS hint \n"
 			    + "    ,cast(internal_query         as varchar(4000)) AS internal_query \n"
 			    + "    ,                                                 internal_query_pos \n"
-			    + "    ,cast(context                as varchar(512) ) AS context \n"
+			    + "    ,cast(context                as varchar(4000)) AS context \n"
 			    + "    ,cast(query                  as varchar(4000)) AS query \n"
 			    + "    ,                                                 query_pos \n"
 			    + "    ,cast(location               as varchar(128) ) AS location \n"
@@ -790,11 +792,11 @@ extends CountersModelAppend
 				+ "    ,cast(''                          as varchar(60)                ) AS sql_state_code_desc \n"
 //				+ "    ,cast(entry->>'message'           as varchar(4000)              ) AS message \n" // ADD in localCalculation()
 				+ "    ,cast(entry->>'message'           as text                       ) AS message \n" // ADD in localCalculation()
-				+ "    ,cast(entry->>'detail'            as varchar(512)               ) AS detail \n"
+				+ "    ,cast(entry->>'detail'            as text                       ) AS detail \n"
 				+ "    ,cast(entry->>'hint'              as varchar(512)               ) AS hint \n"
 				+ "    ,cast(entry->>'internal_query'    as varchar(4000)              ) AS internal_query \n"
 				+ "    ,cast(entry->>'internal_position' as int                        ) AS internal_query_pos \n"
-				+ "    ,cast(entry->>'context'           as varchar(512)               ) AS context \n"
+				+ "    ,cast(entry->>'context'           as varchar(4000)              ) AS context \n"
 				+ "    ,cast(entry->>'statement'         as varchar(4000)              ) AS query \n"
 				+ "    ,cast(entry->>'cursor_position'   as bigint                     ) AS query_pos \n"
 				+ "    ,cast(cast(entry->>'func_name' as varchar(128)) || ' ' || cast(entry->>'file_name' as varchar(128)) || ':' || cast(entry->>'file_line_num' as int) as varchar(128)) AS location  \n"
@@ -1596,7 +1598,7 @@ extends CountersModelAppend
 			}
 		}
 		
-		if (cellValue != null && StringUtil.equalsAny(colName, "message", "hint", "context", "query"))
+		if (cellValue != null && StringUtil.equalsAny(colName, "message", "detail", "hint", "context", "query"))
 		{
 			return "<html><pre>" + StringEscapeUtils.escapeHtml4(cellValue + "") + "</pre></html>";
 		}
@@ -1764,9 +1766,10 @@ extends CountersModelAppend
 					String detail = message;
 					if (findColumn("detail") != -1)
 						detail = (String) row.get(findColumn("detail"));
-					
+
 					String extendedDescText = "";
-					String extendedDescHtml = StringUtil.toHtmlTable(row, this.getColumnNames());
+					String extendedDescHtml = buildDeadlockAlarmHtml(row, lastRefreshRows, log_time, message, detail)
+							+ StringUtil.toHtmlTable(row, this.getColumnNames());
 
 					AlarmEvent ae = new AlarmEventPgDeadlock(this, sql_state_code, stateCodeDesc, detail, log_time);
 					ae.setExtendedDescription(extendedDescText, extendedDescHtml);
@@ -1859,6 +1862,135 @@ extends CountersModelAppend
 		} // end: loop rows
 
 	} // end: method
+
+	/**
+	 * Build the deadlock timeline PNG (plus lookup SQL, if any) for a <code>40P01</code> row so
+	 * <code>AlarmEventPgDeadlock</code> shows the visual deadlock timeline above the raw row table.
+	 */
+	static String buildDeadlockAlarmHtml(CountersModel cm, List<Object> row, List<List<Object>> sampleRows,
+			Timestamp logTime, String message, String detail,
+			String pidCol, String userCol, String dbCol, String appCol, String hostCol, String queryCol, String sevCol)
+	{
+		if (StringUtil.isNullOrBlank(detail))
+			return "";
+
+		try
+		{
+			Integer pid  = getRowInt   (cm, row, pidCol);
+			String  user = getRowString(cm, row, userCol);
+			String  db   = getRowString(cm, row, dbCol);
+			String  app  = getRowString(cm, row, appCol);
+			String  host = getRowString(cm, row, hostCol);
+			String  ctx  = getRowString(cm, row, "context");
+			String  hint = getRowString(cm, row, "hint");
+			String  qry  = getRowString(cm, row, queryCol);
+
+			PostgresDeadlock dl = PostgresDeadlock.parseRow(logTime, pid, user, db, app, host, message, detail, ctx, hint, qry, PostgresDeadlock.DEFAULT_DEADLOCK_TIMEOUT_MS);
+
+			// Attach any log_lock_waits durations seen in the same refresh batch
+			int sevPos = cm.findColumn(sevCol);
+			int msgPos = cm.findColumn("message");
+			if (sampleRows != null && sevPos != -1 && msgPos != -1)
+			{
+				java.util.regex.Pattern lwPat = java.util.regex.Pattern.compile(
+						"^process\\s+(\\d+)\\s+(still\\s+waiting\\s+for|acquired|avoided\\s+deadlock\\s+for)\\s+\\S+\\s+on\\s+.+?\\s+after\\s+([0-9.]+)\\s*ms",
+						java.util.regex.Pattern.CASE_INSENSITIVE);
+				for (List<Object> sr : sampleRows)
+				{
+					Object sevObj = sr.get(sevPos);
+					Object msgObj = sr.get(msgPos);
+					if (sevObj != null && "LOG".equalsIgnoreCase(sevObj.toString()) && msgObj != null)
+					{
+						java.util.regex.Matcher m = lwPat.matcher(msgObj.toString().trim());
+						if (m.find())
+						{
+							int    lwPid      = StringUtil.parseInt(m.group(1), 0);
+							boolean isAcq     = m.group(2).toLowerCase().startsWith("acquired");
+							double waitMs     = Double.parseDouble(m.group(3));
+							dl.applyMeasuredLockWait(lwPid, waitMs, isAcq);
+						}
+					}
+				}
+			}
+
+			// Resolve numeric relation/database OIDs from DbmsObjectIdCache if active
+			if (DbmsObjectIdCache.hasInstance())
+			{
+				final DbmsObjectIdCache cache = DbmsObjectIdCache.getInstance();
+				dl.resolveObjects(new PostgresDeadlock.OidResolver()
+				{
+					@Override
+					public String resolveDbName(long dbOid)
+					{
+						try { return cache.getDBName(dbOid); }
+						catch (Throwable ignore) { return null; }
+					}
+
+					@Override
+					public String resolveRelationName(long dbOid, long relOid)
+					{
+						try
+						{
+							ObjectInfo info = cache.getByObjectId(dbOid, relOid);
+							if (info == null || StringUtil.isNullOrBlank(info.getObjectName()))
+								return null;
+							return StringUtil.hasValue(info.getSchemaName())
+									? info.getSchemaName() + "." + info.getObjectName()
+									: info.getObjectName();
+						}
+						catch (Throwable ignore) { return null; }
+					}
+				});
+			}
+
+			StringBuilder sb = new StringBuilder();
+			sb.append(PostgresDeadlockTimelinePainter.toHtmlImg(dl, 1)).append("<br>\n");
+			String lookupSql = dl.getWaitResourceSql();
+			if (lookupSql != null)
+			{
+				sb.append("<b>SQL to look up what the sessions waited for</b> (as it is now):\n")
+				  .append("<pre style='font-size:11px; margin:2px 0 8px 0;'>")
+				  .append(StringEscapeUtils.escapeHtml4(lookupSql))
+				  .append("</pre>\n");
+			}
+			else
+			{
+				sb.append("<br>\n");
+			}
+			return sb.toString();
+		}
+		catch (Throwable ex)
+		{
+			_logger.debug("Could not render Postgres deadlock timeline image for alarm: " + ex);
+			return "";
+		}
+	}
+
+	private String buildDeadlockAlarmHtml(List<Object> row, List<List<Object>> sampleRows, Timestamp logTime, String message, String detail)
+	{
+		return buildDeadlockAlarmHtml(this, row, sampleRows, logTime, message, detail,
+				"process_id", "user_name", "database_name", "application_name", "connection_from", "query", "error_severity");
+	}
+
+	private static String getRowString(CountersModel cm, List<Object> row, String colName)
+	{
+		int pos = cm.findColumn(colName);
+		if (pos == -1 || pos >= row.size())
+			return null;
+		Object v = row.get(pos);
+		return v == null ? null : v.toString();
+	}
+
+	private static Integer getRowInt(CountersModel cm, List<Object> row, String colName)
+	{
+		int pos = cm.findColumn(colName);
+		if (pos == -1 || pos >= row.size())
+			return null;
+		Object v = row.get(pos);
+		if (v instanceof Number)
+			return ((Number) v).intValue();
+		return v == null ? null : StringUtil.parseInt(v.toString(), 0);
+	}
 
 	public static final String  PROPKEY_alarm_InternalErrors        = CM_NAME + ".alarm.system.on.InternalErrors";
 	public static final boolean DEFAULT_alarm_InternalErrors        = true;

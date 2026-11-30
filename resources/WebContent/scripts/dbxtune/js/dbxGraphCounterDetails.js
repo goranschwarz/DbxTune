@@ -2545,14 +2545,38 @@ function cmDetailRowShowModal(columns, row, tooltips)
 	var sqlColIdx  = columns.findIndex(function(c) { return /sqltext/i.test(c); });
 	var planColIdx = columns.findIndex(function(c) { return /showplan/i.test(c); });
 
-	// SQL Server CmDeadlocks: the deadlock picture (dbxDeadlockSqlServer.js) above the columns
-	var dlXmlIdx  = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockXml') : -1;
-	if (dlXmlIdx >= 0 && row[dlXmlIdx])
+	// SQL Server CmDeadlocks or Postgres CmErrorLog (40P01): the deadlock picture above the columns
+	var dlXmlIdx = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockXml') : -1;
+	var pgDlRow  = null;
+	if ((_cmName === 'CmErrorLog' || _cmName === 'CmErrorLogJson') && typeof postgresDeadlockRender === 'function') {
+		var pgStateIdx  = columns.indexOf('sql_state_code') >= 0 ? columns.indexOf('sql_state_code') : columns.indexOf('state_code');
+		var pgDetailIdx = columns.indexOf('detail');
+		if (pgStateIdx >= 0 && pgDetailIdx >= 0 && row[pgStateIdx] === '40P01' && row[pgDetailIdx]) {
+			var colVal = function(n1, n2) { var idx = columns.indexOf(n1); if (idx < 0 && n2) idx = columns.indexOf(n2); return idx >= 0 ? (row[idx] || '') : ''; };
+			pgDlRow = {
+				eventTime: colVal('log_time', 'timestamp'),
+				pid:       colVal('process_id', 'pid'),
+				user:      colVal('user_name', 'user'),
+				db:        colVal('database_name', 'dbname'),
+				app:       colVal('application_name'),
+				host:      colVal('connection_from', 'remote_host'),
+				message:   colVal('message'),
+				detail:    row[pgDetailIdx],
+				hint:      colVal('hint'),
+				context:   colVal('context'),
+				query:     colVal('query', 'statement')
+			};
+		}
+	}
+	if ((dlXmlIdx >= 0 && row[dlXmlIdx]) || pgDlRow)
 		html = '<div id="dbx-view-alarmView-deadlock-pic" class="mb-2" style="overflow:auto;"></div>' + html;
 
 	$('#dbx-view-alarmView-content').html(html);
 	if (dlXmlIdx >= 0 && row[dlXmlIdx])
 		sqlServerDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[dlXmlIdx], row[columns.indexOf('EventTime')] || '',
+			{ isDark: $modal.find('.modal-content').hasClass('dbx-modal-dark'), $modal: $modal });
+	else if (pgDlRow)
+		postgresDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), pgDlRow, pgDlRow.eventTime,
 			{ isDark: $modal.find('.modal-content').hasClass('dbx-modal-dark'), $modal: $modal });
 	if (typeof Prism !== 'undefined')
 		$('#dbx-view-alarmView-content code.language-xml').each(function() { Prism.highlightElement(this); });
