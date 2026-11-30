@@ -485,8 +485,15 @@
 	font-family: Consolas, "SFMono-Regular", Menlo, Monaco, monospace;
 }
 
+/* The Statement cell takes the width the other columns leave, so the SQL preview follows a resize ("..." where it ends).
+   max-width: 0 lets the cell shrink below its text; width: 100% gives it the rest of the row. */
+.tsq-table td:has(> .tsq-sql-preview) {
+	max-width: 0;
+	width: 100%;
+}
+
 .tsq-sql-preview {
-	max-width: 310px;
+	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
