@@ -50,6 +50,26 @@ var DbxTopSql = (function () {
 		{
 			id: 'execs', label: 'Executions', short: 'Execs', isTime: false,
 			tip: 'Total number of executions / calls in the window (useful for spotting chatty N+1 query patterns).'
+		},
+		{
+			id: 'regressed', label: 'Regressed', short: 'Regressed', isTime: true,
+			tip: 'Slower per execution than in the Compare period, ranked by the extra time: (avg now - avg then) * executions now. Only statements with enough executions in both periods.'
+		},
+		{
+			id: 'new', label: 'New', short: 'New', isTime: true,
+			tip: 'Statements that did not run in the Compare period, ranked by elapsed time.'
+		},
+		{
+			id: 'gone', label: 'Gone', short: 'Gone', isTime: true,
+			tip: 'The Compare period\'s top statements (by elapsed time) that did not run in this period.'
+		},
+		{
+			id: 'planchange', label: 'Plan Changes', short: 'Plan chg', isTime: true,
+			tip: 'Statements that got a new execution plan during the period, ranked by how much slower the new plan is: (avg after - avg before) * executions after. The change is marked on the timeline.'
+		},
+		{
+			id: 'chatty', label: 'Chatty / N+1', short: 'Chatty', isTime: false,
+			tip: 'Cheap statements that run very often (one network round trip each), ranked by executions. N+1: a statement that runs once per row another statement returns (the parent), as in the Daily Summary Report.'
 		}
 	];
 
@@ -91,6 +111,14 @@ var DbxTopSql = (function () {
 	];
 
 	function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+	/** A remembered setting of this browser (localStorage can be missing or throw: then the default) */
+	function loadPref(key, def) {
+		try { var v = window.localStorage.getItem(key); return v === null ? def : v; } catch (e) { return def; }
+	}
+	function savePref(key, val) {
+		try { window.localStorage.setItem(key, val); } catch (e) { /* not remembered */ }
+	}
 
 	function fmtLocalTs(d) {
 		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
@@ -163,6 +191,16 @@ var DbxTopSql = (function () {
 	}
 
 	function fmtAngleCell(row, angleId, aggMode) {
+		if (angleId === 'regressed') {
+			return '+' + fmtDurationMs(row.extraTimeMs) + (row.deltaAvgX ? ' (' + Number(row.deltaAvgX).toFixed(1) + 'x / exec)' : '');
+		}
+		if (angleId === 'new' || angleId === 'gone') return fmtDurationMs(row.elapsedMs);
+		if (angleId === 'planchange') {
+			var pcs = Array.isArray(row.planChanges) ? row.planChanges : [];
+			var w = null;
+			pcs.forEach(function (c) { if (!w || (c.avgAfterMs - c.avgBeforeMs) * c.execsAfter > (w.avgAfterMs - w.avgBeforeMs) * w.execsAfter) w = c; });
+			return w ? fmtDurationMs(w.avgBeforeMs) + ' \u2192 ' + fmtDurationMs(w.avgAfterMs) : '';
+		}
 		if (angleId === 'share') {
 			return (Number(row.maxSharePct) || 0).toFixed(1) + '% (' + (row.maxShareAngle || 'elapsed') + ')';
 		}
@@ -199,6 +237,13 @@ var DbxTopSql = (function () {
 
 	function rawSortMetric(row, angleId, aggMode) {
 		if (angleId === 'share') return Number(row.maxSharePct) || 0;
+		if (angleId === 'regressed') return Number(row.extraTimeMs) || 0;
+		if (angleId === 'new' || angleId === 'gone') return Number(row.elapsedMs) || 0;
+		if (angleId === 'planchange') {
+			var best = -Infinity;
+			(row.planChanges || []).forEach(function (c) { best = Math.max(best, (Number(c.avgAfterMs) - Number(c.avgBeforeMs)) * (Number(c.execsAfter) || 0)); });
+			return best === -Infinity ? 0 : best;
+		}
 		if (aggMode === 'share') {
 			var map = {
 				elapsed: row.pctElapsed, cpu: row.pctCpu, wait: row.pctWait,
@@ -749,6 +794,15 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
+			+       '<li><b>Hide DbxTune SQL</b> (on by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
+			+     '</ul>'
+			+     '<h6>What changed: Compare, Regressed / New / Gone, Plan Changes</h6>'
+			+     '<ul>'
+			+       '<li><b>Compare</b> (next to Period): the same window yesterday or last week. Each statement shows its average per execution then (under <i>Avg / Exec</i>), and the timeline draws the selected statement\'s average now (solid) and then (dashed).</li>'
+			+       '<li><b>Regressed</b>: at least 1.2x slower per execution than then, ranked by the extra time: (avg now - avg then) * executions now. <b>New</b>: did not run then. <b>Gone</b>: ran then, not now.</li>'
+			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, Oracle, HANA).</li>'
+			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
+			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
 			+     '</ul>'
 			+     '<h6>5. Per-Vendor PCS Data Sources</h6>'
 			+     '<ul>'
@@ -805,6 +859,11 @@ var DbxTopSql = (function () {
 			topN:              opts.topN        || 50,
 			includeActive:     opts.includeActive !== false,
 			newRowsMode:       opts.newRowsMode || 'auto',
+			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'true') !== 'false', // DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out
+			compare:           opts.compare || 'none', // none | 1d | 7d: compare with the same window 1 or 7 days back
+			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
+			confirmLong:       '',     // the window (start|end) the user OK'd reading although it is over 7 days
+			busyRetries:       0,      // retries after "busy" (another Top SQL request runs on the collector)
 			highlightSelected: true,
 			qsExtracting:      false,
 			qsExtractMsg:      '',
@@ -848,6 +907,11 @@ var DbxTopSql = (function () {
 			+         '</span>'
 			+         '<span class="tsq-label" title="Time window to aggregate across PCS recording databases">Period:</span>'
 			+         '<select id="' + uid + '_period" class="tsq-select" title="Choose a relative time window (15m up to 30d), All Available Recordings, Today/Yesterday, or Custom Range... (URL also supports ?days=N or ?days=all)"></select>'
+			+         '<select id="' + uid + '_cmp" class="tsq-select" title="Compare with the same time window earlier: each statement gets its figures from then, and the Regressed / New / Gone tabs show what changed">'
+			+           '<option value="none">Compare: none</option>'
+			+           '<option value="1d">vs same time yesterday</option>'
+			+           '<option value="7d">vs same time last week</option>'
+			+         '</select>'
 			+         '<span id="' + uid + '_customWrap" class="tsq-custom-range-bar" style="display:none;" title="Custom start and end timestamp window">'
 			+           '<span class="tsq-label" style="font-size:11px;">From:</span>'
 			+           '<input type="datetime-local" id="' + uid + '_dtFrom" class="tsq-input" step="60" style="padding:2px 5px;height:25px;" title="Start date and time">'
@@ -871,6 +935,9 @@ var DbxTopSql = (function () {
 			+         '<label class="tsq-btn" title="Include currently running (unfinished) SQL statements from CmActiveStatements so long-running queries that have not entered the plan-cache diff stats yet are visible with an IN-FLIGHT badge">'
 			+           '<input type="checkbox" id="' + uid + '_active" checked> + Active SQL'
 			+         '</label>'
+			+         '<label class="tsq-btn" title="Leave out the SQL that DbxTune itself runs to monitor the server (statements with a comment like /* SqlServerTune:CmDatabases */)">'
+			+           '<input type="checkbox" id="' + uid + '_ownSql"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide DbxTune SQL'
+			+         '</label>'
 			+         '<select id="' + uid + '_newrows" class="tsq-select" title="Controls how first-seen rows in PCS _diff tables are handled:\n- Auto (Recommended): Skips old cached statements seen for the first time, but INCLUDES statements compiled inside this window (needed for ad-hoc / DW / RECOMPILE queries).\n- Strict Diff: Skips all first-seen rows (only counts deltas between 2+ samples).\n- Include All: Includes every row in _diff tables.">'
 			+           '<option value="auto" title="Include first-seen rows only if newly compiled inside the window; skip old cached plans">New Rows: Auto</option>'
 			+           '<option value="strict" title="Only include rows diffed across at least two samples (CmRowState diff flag = 0)">New Rows: Strict Diff</option>'
@@ -891,6 +958,7 @@ var DbxTopSql = (function () {
 			+         '<span id="' + uid + '_rangeBadge" class="tsq-badge tsq-mono" title="Active start and end timestamp window"></span>'
 			+         '<button type="button" id="' + uid + '_resetZoom" class="tsq-btn tsq-btn-primary" style="display:none;height:24px;padding:1px 9px;" title="Clear custom time zoom and return to the preset Last X Hours window"><i class="fa fa-search-minus"></i> Reset Zoom</button>'
 			+         '<span id="' + uid + '_selMark" style="display:none;"></span>'
+			+         '<a id="' + uid + '_tlGraphs" class="tsq-btn" target="_blank" rel="noopener" style="height:24px;padding:1px 9px;" title="Open the graphs (graph.html) for this period (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs</a>'
 			+       '</div>'
 			+       '<div class="tsq-ctrl-group" style="font-size:11.5px;color:var(--tsq-muted);">'
 			+         '<span title="Active CPU time in bucket"><span class="tsq-legend-dot tsq-dot-cpu"></span>CPU</span>'
@@ -1100,6 +1168,7 @@ var DbxTopSql = (function () {
 			if (state.viewMode !== 'workbench') params.set('view', state.viewMode);
 			if (state.dbname) params.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') params.set('source', state.source);
+			if (state.compare !== 'none') params.set('compare', state.compare);
 			window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
 		}
 
@@ -1164,6 +1233,10 @@ var DbxTopSql = (function () {
 				renderBody();
 				return;
 			}
+			if (state.rankBy === 'chatty') {
+				fetchChatty();
+				return;
+			}
 			syncUrlIfPage();
 			var mySeq = ++state.fetchSeq;
 			state.loading = true;
@@ -1188,11 +1261,13 @@ var DbxTopSql = (function () {
 			var qs = new URLSearchParams();
 			qs.set('srv',           state.srv);
 			qs.set('action',        'topSql');
-			qs.set('rankBy',        state.rankBy);
+			qs.set('rankBy',        state.rankBy === 'gone' ? 'elapsed' : state.rankBy); // 'gone' is a list in the response
 			qs.set('aggMode',       state.aggMode);
+			if (state.compare !== 'none') qs.set('compare', state.compare);
 			qs.set('topN',          String(state.topN));
 			qs.set('includeActive', String(state.includeActive));
 			qs.set('newRowsMode',   state.newRowsMode);
+			qs.set('excludeOwnSql', String(state.excludeOwnSql));
 			if (state.dbname) qs.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			if (state.periodKey === 'all' && !state.customStart) {
@@ -1205,6 +1280,8 @@ var DbxTopSql = (function () {
 			} else {
 				qs.set('hours', String(state.hours));
 			}
+			var windowKey = (qs.get('startTime') || '') + '|' + (qs.get('endTime') || '') + '|' + (qs.get('hours') || '') + '|' + (qs.get('days') || '');
+			if (state.confirmLong === windowKey) qs.set('confirmLong', 'true');
 
 			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
 				.then(function (r) { return r.json(); })
@@ -1230,6 +1307,21 @@ var DbxTopSql = (function () {
 							}
 						}
 					}
+					// Over 7 days: read it only when the user says so (it can take a while on the collector)
+					if (json && json.error === 'confirm-long') {
+						if (window.confirm('The period is longer than 7 days.' + '\n' + 'Reading it can take a while on the collector.' + '\n\n' + 'Read it anyway?')) {
+							state.confirmLong = windowKey;
+							fetchTopSql();
+							return;
+						}
+					}
+					// Another Top SQL request runs on the collector: try again a few times
+					if (json && json.error === 'busy' && state.busyRetries < 5) {
+						state.busyRetries++;
+						setTimeout(function () { if (mySeq === state.fetchSeq) fetchTopSql(); }, 3000);
+						return;
+					}
+					state.busyRetries = 0;
 					state.loading = false;
 					setBusyUI(false);
 					if (json && json.error) {
@@ -1248,6 +1340,83 @@ var DbxTopSql = (function () {
 					state.error   = 'Request failed: ' + err.message;
 					renderBody();
 				});
+		}
+
+		/** The Chatty / N+1 tab: action=chatty (CmChattyStatements, as the DSR's Chatty Statements section) */
+		function fetchChatty() {
+			syncUrlIfPage();
+			var mySeq = ++state.fetchSeq;
+			state.loading = true;
+			state.error   = null;
+			setBusyUI(true);
+			var qs = new URLSearchParams();
+			qs.set('srv',           state.srv);
+			qs.set('action',        'chatty');
+			qs.set('topN',          String(state.topN));
+			qs.set('excludeOwnSql', String(state.excludeOwnSql));
+			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (json) {
+					if (mySeq !== state.fetchSeq) return;
+					if (json && json.error === 'busy' && state.busyRetries < 5) {
+						state.busyRetries++;
+						setTimeout(function () { if (mySeq === state.fetchSeq) fetchChatty(); }, 3000);
+						return;
+					}
+					state.busyRetries = 0;
+					state.loading = false;
+					setBusyUI(false);
+					state.chatty = (json && json.error) ? null : json;
+					if (json && json.error) state.error = json.message || json.error;
+					renderBody();
+				})
+				.catch(function (err) {
+					if (mySeq !== state.fetchSeq) return;
+					state.loading = false;
+					setBusyUI(false);
+					state.error = 'Request failed: ' + err.message;
+					renderBody();
+				});
+		}
+
+		/** graph.html for a period, padded 15 minutes on each side, the period itself marked (as the alarm links) */
+		function graphsUrl(startTs, endTs) {
+			var s0 = new Date(String(startTs).replace(' ', 'T'));
+			var e0 = new Date(String(endTs).replace(' ', 'T'));
+			if (isNaN(s0.getTime()) || isNaN(e0.getTime())) return '';
+			var pad = 15 * 60 * 1000;
+			var q = new URLSearchParams();
+			q.set('subscribe',     'false');
+			q.set('sessionName',   state.srv);
+			q.set('startTime',     fmtLocalTs(new Date(s0.getTime() - pad)));
+			q.set('endTime',       fmtLocalTs(new Date(e0.getTime() + pad)));
+			q.set('markStartTime', fmtLocalTs(s0));
+			q.set('markEndTime',   fmtLocalTs(e0));
+			return '/graph.html?' + q.toString();
+		}
+
+		/** The worst plan change of a statement (the most extra time), null if none */
+		function worstPlanChange(row) {
+			var list = Array.isArray(row.planChanges) ? row.planChanges : [];
+			var worst = null, worstScore = -Infinity;
+			list.forEach(function (c) {
+				var sc = (Number(c.avgAfterMs) - Number(c.avgBeforeMs)) * (Number(c.execsAfter) || 0);
+				if (sc > worstScore) { worstScore = sc; worst = c; }
+			});
+			return worst ? { change: worst, score: worstScore } : null;
+		}
+
+		/** The table header labels (the Chatty and Gone tabs show other columns) */
+		function setTableHeaders(labels) {
+			var ths = el('tbody').parentNode.querySelectorAll('thead th');
+			labels.forEach(function (l, i) { if (ths[i] && l !== null) ths[i].textContent = l; });
 		}
 
 		function populateDynamicDropdowns(data) {
@@ -1327,7 +1496,9 @@ var DbxTopSql = (function () {
 			var daySummary = days.map(function (x) {
 				return x.dateKey + (x.live ? ' (live)' : '') + ' [' + fmtCount(x.rowsScanned || 0) + ' rows]';
 			}).join(' + ');
-			el('rangeBadge').textContent = (d.startTime || '') + ' -> ' + (d.endTime || '');
+			el('rangeBadge').textContent = (d.startTime || '') + ' -> ' + (d.endTime || '')
+				+ (d.compare ? '  vs  ' + d.compare.startTime + ' -> ' + d.compare.endTime : '');
+			if (el('tlGraphs')) el('tlGraphs').href = graphsUrl(d.startTime, d.endTime);
 
 			var fullPageParams = new URLSearchParams();
 			fullPageParams.set('srv', state.srv);
@@ -1485,20 +1656,32 @@ var DbxTopSql = (function () {
 				});
 		}
 
+		/** "plans", or for ASE's statement cache "cached copies" (SSQLID is not a plan hash) */
+		function planLabel() {
+			return (state.data && state.data.planLabel) || 'plans';
+		}
+
 		function renderAngles() {
 			var sup = (state.data && Array.isArray(state.data.supportedAngles))
 				? state.data.supportedAngles
 				: ANGLES.map(function (a) { return a.id; });
 
+			var notes = Object.assign({}, (state.data && state.data.angleNotes) || {});
+			sup = sup.slice();
+			if (state.data && state.data.compare) sup.push('gone');
+			else notes.gone = 'Choose a Compare period (for example: same time yesterday)';
+			sup.push('chatty');
 			el('angles').innerHTML = ANGLES.filter(function (a) {
-				return sup.indexOf(a.id) >= 0;
+				return sup.indexOf(a.id) >= 0 || notes[a.id];
 			}).map(function (a) {
 				var lbl = a.id === 'share' ? a.label : getAngleLabel(a.id);
+				if (sup.indexOf(a.id) < 0) // not recorded for this DBMS: shown, with the reason
+					return '<button type="button" aria-disabled="true" title="' + esc(notes[a.id]) + '" class="tsq-angle-pill tsq-angle-na">' + esc(lbl) + '</button>';
 				return '<button type="button" data-angle="' + a.id + '" title="' + esc(getAngleTip(a)) + '" class="tsq-angle-pill' + (state.rankBy === a.id ? ' active' : '') + '">'
 					+ esc(lbl) + '</button>';
 			}).join('');
 
-			el('angles').querySelectorAll('button').forEach(function (btn) {
+			el('angles').querySelectorAll('button[data-angle]').forEach(function (btn) {
 				btn.addEventListener('click', function () {
 					state.rankBy = btn.getAttribute('data-angle');
 					fetchTopSql();
@@ -1625,12 +1808,117 @@ var DbxTopSql = (function () {
 			renderTimelineSelectionBadge();
 			drawTimeline();
 
+			if (state.rankBy === 'chatty' || state.rankBy === 'gone') {
+				el('wbView').style.display  = '';
+				el('matView').style.display = 'none';
+				if (state.rankBy === 'chatty') renderChattyTable(); else renderGoneTable();
+				return;
+			}
+			setTableHeaders(['#', 'Statement', null, 'Execs', 'Avg / Exec', 'Trend (Avg)']);
+
 			if (state.viewMode === 'workbench') {
 				renderWorkbenchTable(rows);
 				renderInspector();
 			} else {
 				renderMatrix(rows);
 			}
+		}
+
+		/** The Chatty / N+1 tab: ranked by executions, the N+1 parent in the Statement cell; the inspector shows both SQL texts */
+		function renderChattyTable() {
+			var c = state.chatty;
+			setTableHeaders(['#', 'Statement', 'Est. Round Trips', 'Execs', 'Avg / Exec', 'Rows / Exec']);
+			el('tblTitle').textContent = 'Chatty Statements (' + (c && c.statements ? c.statements.length : 0) + ')'
+				+ (c && c.nPlusOneCount ? ' \u00b7 ' + c.nPlusOneCount + ' N+1' : '');
+			if (state.error || !c) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || (state.loading ? 'Reading chatty statements...' : 'No data')) + '</td></tr>';
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!c.supported) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(c.note || 'Not recorded for this DBMS') + '</td></tr>';
+				el('inspector').innerHTML = '';
+				return;
+			}
+			var rows = c.statements || [];
+			if (!rows.length) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">No chatty statements in this period.</td></tr>';
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!rows.some(function (r) { return r.key === state.selectedKey; })) state.selectedKey = rows[0].key;
+			var maxRt = 0.0001;
+			rows.forEach(function (r) { maxRt = Math.max(maxRt, Number(r.estRoundTripMs) || 0); });
+			el('tbody').innerHTML = rows.map(function (r, i) {
+				var np = r.nPlusOne;
+				var wPct = Math.max(3, Math.round((Number(r.estRoundTripMs) || 0) / maxRt * 100));
+				return '<tr data-rk="' + esc(r.key) + '" class="' + (r.key === state.selectedKey ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
+					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
+					+ '<td>'
+					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
+					+     '<span class="tsq-mono" style="font-weight:600;">' + esc(r.statementId) + '</span>'
+					+     (r.dbname ? '<span class="tsq-badge">' + esc(r.dbname) + '</span>' : '')
+					+     (np ? '<span class="tsq-badge tsq-badge-warn" title="Runs once per row the parent returns: ' + esc(np.execPerParentRow) + ' executions per parent row, ' + esc(np.execPerParentExec) + ' per parent execution (correlation ' + esc(np.correlation) + ')">N+1 of ' + esc(np.parentStatementId) + '</span>' : '')
+					+   '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
+					+ '</td>'
+					+ '<td class="tsq-tabular"><div style="font-weight:600;" title="Executions * the round trip time of one call">' + fmtDurationMs(r.estRoundTripMs) + '</div>'
+					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div></td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;" title="Max ' + esc(r.execPerSecMax) + ' executions per second">' + fmtCount(r.execs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(Number(r.avgElapsedUs).toFixed(0)) + ' \u00b5s</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(r.rowsPerExec) + '</td>'
+					+ '</tr>';
+			}).join('');
+			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
+				tr.addEventListener('click', function () { state.selectedKey = tr.getAttribute('data-rk'); renderChattyTable(); });
+			});
+			var sel = rows.find(function (r) { return r.key === state.selectedKey; });
+			var np = sel.nPlusOne;
+			el('inspector').innerHTML = ''
+				+ '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;">' + esc(sel.statementId) + '</div>'
+				+ '<div style="color:var(--tsq-muted);font-size:11.5px;margin-bottom:8px;">' + (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
+				+   fmtCount(sel.execs) + ' executions (max ' + esc(sel.execPerSecMax) + ' / sec) &middot; ' + esc(sel.rowsPerExec) + ' rows / exec &middot; seen ' + esc((sel.firstSeen || '').slice(5, 16)) + ' - ' + esc((sel.lastSeen || '').slice(5, 16)) + '</div>'
+				+ (np
+					? '<div class="tsq-banner tsq-banner-warn" style="margin-bottom:8px;"><strong>N+1:</strong> runs once per row that <code>' + esc(np.parentStatementId) + '</code> returns ('
+						+ esc(np.execPerParentRow) + ' executions per parent row, ' + esc(np.execPerParentExec) + ' per parent execution, correlation ' + esc(np.correlation) + ').'
+						+ ' Fetch the rows in one statement instead: a JOIN with the parent, a <code>WHERE key IN (...)</code> list, or the ORM\'s eager / batch fetching.</div>'
+					: '')
+				+ '<strong style="color:var(--tsq-muted);">SQL Text</strong><pre class="tsq-sql-box"><code>' + esc(sel.sqlText || sel.sqlTextPreview || '-- No SQL text recorded --') + '</code></pre>'
+				+ (np ? '<strong style="color:var(--tsq-muted);">Parent SQL Text (' + esc(np.parentStatementId) + ')</strong><pre class="tsq-sql-box"><code>' + esc(np.parentSqlText || '-- No SQL text recorded --') + '</code></pre>' : '');
+		}
+
+		/** The Gone tab: the compare period's top statements that did not run in this period */
+		function renderGoneTable() {
+			var d = state.data;
+			var rows = (d && Array.isArray(d.gone)) ? d.gone : [];
+			setTableHeaders(['#', 'Statement', 'Elapsed (then)', 'Execs (then)', 'Avg / Exec', 'Last Seen']);
+			el('tblTitle').textContent = 'Gone: in the Compare period, not now (' + rows.length + ')';
+			if (!rows.length) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || 'No statement of the Compare period is missing now.') + '</td></tr>';
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!rows.some(function (r) { return r.key === state.selectedKey; })) state.selectedKey = rows[0].key;
+			el('tbody').innerHTML = rows.map(function (r, i) {
+				return '<tr data-rk="' + esc(r.key) + '" class="' + (r.key === state.selectedKey ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
+					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
+					+ '<td><div class="tsq-mono" style="font-weight:600;">' + esc(r.statementId) + (r.dbname ? ' <span class="tsq-badge">' + esc(r.dbname) + '</span>' : '') + '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div></td>'
+					+ '<td class="tsq-tabular" style="font-weight:600;">' + fmtDurationMs(r.elapsedMs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtDurationMs(r.avgElapsedMs) + '</td>'
+					+ '<td class="tsq-mono">' + esc(r.lastSeen || '') + '</td>'
+					+ '</tr>';
+			}).join('');
+			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
+				tr.addEventListener('click', function () { state.selectedKey = tr.getAttribute('data-rk'); renderGoneTable(); });
+			});
+			var sel = rows.find(function (r) { return r.key === state.selectedKey; });
+			el('inspector').innerHTML = ''
+				+ '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;">' + esc(sel.statementId) + '</div>'
+				+ '<div style="color:var(--tsq-muted);font-size:11.5px;margin-bottom:8px;">Ran ' + fmtCount(sel.execs) + ' times for ' + fmtDurationMs(sel.elapsedMs)
+				+   ' in the Compare period (' + esc(d.compare.startTime) + ' - ' + esc(d.compare.endTime) + '), last seen ' + esc(sel.lastSeen) + ', not at all now.</div>'
+				+ '<strong style="color:var(--tsq-muted);">SQL Text</strong><pre class="tsq-sql-box"><code>' + esc(sel.sqlTextPreview || '-- No SQL text recorded --') + '</code></pre>';
 		}
 
 		function renderWorkbenchTable(rows) {
@@ -1668,9 +1956,14 @@ var DbxTopSql = (function () {
 					+     '<span class="tsq-mono" style="font-weight:600;" title="Statement ID / Hash">' + esc(r.statementId) + '</span>'
 					+     (r.dbname ? '<span class="tsq-badge" title="Database / Container / Schema">' + esc(r.dbname) + '</span>' : '')
 					+     (r.objectName ? '<span class="tsq-badge tsq-mono" title="Procedure / Package / Cached Object Name">' + esc(r.objectName) + '</span>' : '')
-					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct execution plans seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + '">' + r.planCount + ' plans' + (r.planRegressed ? '!' : '') + '</span>' : '')
+					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct execution plans seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (r.inFlight ? '<span class="tsq-badge tsq-badge-err" title="Statement is actively executing right now (captured from CmActiveStatements)">IN-FLIGHT</span>' : '')
 					+     (r.newlyCompiled && !r.inFlight ? '<span class="tsq-badge" title="First-seen statement compiled inside this time window">new</span>' : '')
+					+     (Array.isArray(r.planChanges) && r.planChanges.length ? (function () {
+							var w = worstPlanChange(r).change;
+							return '<span class="tsq-badge ' + (w.slower ? 'tsq-badge-err' : 'tsq-badge-warn') + '" title="New plan ' + esc(w.toPlan) + ' at ' + esc(fmtLocalTs(new Date(w.epochMs)).slice(11, 16)) + ': avg ' + esc(fmtDurationMs(w.avgBeforeMs)) + ' \u2192 ' + esc(fmtDurationMs(w.avgAfterMs)) + ' per execution">plan changed' + (w.slower ? ' \u2191' : '') + '</span>';
+						})() : '')
+					+     (state.data && state.data.compare && r.cmpFound === false && !r.inFlight ? '<span class="tsq-badge" title="Did not run in the Compare period">not then</span>' : '')
 					+   '</div>'
 					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
 					+ '</td>'
@@ -1679,7 +1972,9 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
-					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtDurationMs(r.avgElapsedMs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtDurationMs(r.avgElapsedMs)
+					+   (r.cmp ? '<div class="tsq-then' + (Number(r.deltaAvgX) >= 2 ? ' tsq-then-worse' : '') + '" title="Avg per execution in the Compare period, and now vs then">then ' + fmtDurationMs(r.cmp.avgElapsedMs) + (r.deltaAvgX ? ' \u00b7 ' + Number(r.deltaAvgX).toFixed(1) + 'x' : '') + '</div>' : '')
+					+ '</td>'
 					+ '<td><span class="tsq-jq-spark" data-rk="' + esc(r.key) + '">' + (hasJqSpark ? '' : sparkFallbackSvg(sparkVals)) + '</span></td>'
 					+ '</tr>';
 			}).join('');
@@ -1841,7 +2136,7 @@ var DbxTopSql = (function () {
 					+     (sel.planRegressed ? ' <span class="tsq-badge tsq-badge-warn" title="Slowest plan average latency is at least 2x slower than fastest plan">Plan Regression Detected</span>' : '')
 					+   '</div>'
 					+   '<table class="tsq-table">'
-					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;">Execs</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>Last Seen</th></tr></thead>'
+					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;">Execs</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th></tr></thead>'
 					+     '<tbody>'
 					+       sel.plans.map(function (p) {
 								var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
@@ -1850,6 +2145,7 @@ var DbxTopSql = (function () {
 									+ '<td style="text-align:right;">' + fmtCount(p.execs) + '</td>'
 									+ '<td style="text-align:right;font-weight:600;">' + fmtDurationMs(p.avgElapsedMs) + '</td>'
 									+ '<td style="text-align:right;">' + avgL + '</td>'
+									+ '<td class="tsq-mono">' + esc((p.firstSeen || '').slice(11)) + '</td>'
 									+ '<td class="tsq-mono">' + esc((p.lastSeen || '').slice(11)) + '</td>'
 									+ '</tr>';
 							}).join('')
@@ -1890,7 +2186,9 @@ var DbxTopSql = (function () {
 				+       'Seen: <span class="tsq-mono">' + esc((sel.firstSeen || '').slice(11)) + ' - ' + esc((sel.lastSeen || '').slice(11)) + '</span>'
 				+     '</div>'
 				+   '</div>'
-				+   '<div class="tsq-ctrl-group">' + planActionsHtml + llmBtnsHtml + '</div>'
+				+   '<div class="tsq-ctrl-group">' + planActionsHtml + llmBtnsHtml
+				+     (sel.firstSeen && sel.lastSeen ? '<a class="tsq-btn" target="_blank" rel="noopener" href="' + esc(graphsUrl(sel.firstSeen, sel.lastSeen)) + '" title="Open the graphs (graph.html) for when this statement ran (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs</a>' : '')
+				+   '</div>'
 				+ '</div>'
 				+ '<div style="margin-top:8px;" title="CPU: ' + fmtDurationMs(sel.cpuMs) + ' (' + cpuPct + '%) | Wait/Lock: ' + fmtDurationMs(sel.waitMs) + ' (' + waitPct + '%)">'
 				+   '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">'
@@ -1902,6 +2200,19 @@ var DbxTopSql = (function () {
 				+     '<div class="tsq-split-wait" style="width:' + waitPct + '%;"></div>'
 				+   '</div>'
 				+ '</div>'
+				+ (sel.cmp
+					? '<div class="tsq-then-line" title="The same statement in the Compare period">Then (' + esc(state.data.compare.startTime.slice(5, 16)) + ' - ' + esc(state.data.compare.endTime.slice(11, 16)) + '): '
+						+ fmtCount(sel.cmp.execs) + ' execs, avg ' + fmtDurationMs(sel.cmp.avgElapsedMs) + ', ' + fmtCount(sel.cmp.avgLio) + ' ' + esc(getAngleLabel('lio')) + ' / exec'
+						+ (sel.deltaAvgX ? ' &middot; now <strong class="' + (Number(sel.deltaAvgX) >= 2 ? 'tsq-then-worse' : '') + '">' + Number(sel.deltaAvgX).toFixed(1) + 'x</strong> per exec' : '')
+						+ (Number(sel.extraTimeMs) > 0 ? ', <strong>+' + fmtDurationMs(sel.extraTimeMs) + '</strong> extra time' : '')
+						+ '</div>'
+					: (state.data && state.data.compare && !sel.inFlight ? '<div class="tsq-then-line">Did not run in the Compare period.</div>' : ''))
+				+ ((sel.planChanges || []).length
+					? '<div class="tsq-then-line">' + sel.planChanges.map(function (c) {
+						return '<div><i class="fa fa-random"></i> ' + esc(fmtLocalTs(new Date(c.epochMs)).slice(5, 16)) + ': plan <code>' + esc(c.fromPlan) + '</code> \u2192 <code>' + esc(c.toPlan) + '</code>, avg '
+							+ fmtDurationMs(c.avgBeforeMs) + ' \u2192 <strong class="' + (c.slower ? 'tsq-then-worse' : '') + '">' + fmtDurationMs(c.avgAfterMs) + '</strong> (' + fmtCount(c.execsAfter) + ' execs after)</div>';
+					}).join('') + '</div>'
+					: '')
 				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
 				+   kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window', 'execs', false, seriesMap.execs || sel.sparkExecs)
 				+   kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution', 'avgElapsed', true, seriesMap.avgElapsed || sel.sparkAvgMs)
@@ -2387,12 +2698,55 @@ var DbxTopSql = (function () {
 					ctx.stroke();
 					ctx.restore();
 				}
+				// The selected statement got a new plan in this bucket: a solid marker (red when the new plan is slower)
+				var pcHere = selRow && Array.isArray(selRow.planChanges) ? selRow.planChanges.filter(function (c) { return c.bucketIdx === i; }) : [];
+				if (pcHere.length) {
+					var slower = pcHere.some(function (c) { return c.slower; });
+					ctx.save();
+					ctx.strokeStyle = slower ? '#e5534b' : '#d29922';
+					ctx.lineWidth = 2;
+					ctx.beginPath();
+					ctx.moveTo(i * slotW + 1, padT);
+					ctx.lineTo(i * slotW + 1, H - padB);
+					ctx.stroke();
+					ctx.fillStyle = ctx.strokeStyle;
+					ctx.font = 'bold 10px Consolas, monospace';
+					ctx.fillText('plan', i * slotW + 4, padT + 22);
+					ctx.restore();
+				}
 				if (i % labelEvery === 0) {
 					ctx.fillStyle = colMute;
 					ctx.font = '10px Consolas, monospace';
 					ctx.fillText(b.label || '', x, H - 4);
 				}
 			});
+
+			// 1b. The selected statement's avg per execution now (solid) and in the Compare period (dashed), on their own scale
+			if (selRow && Array.isArray(selRow.cmpSparkAvgMs) && Array.isArray(selRow.sparkAvgMs)) {
+				var nowA = selRow.sparkAvgMs, thenA = selRow.cmpSparkAvgMs, mx = 0;
+				nowA .forEach(function (v) { mx = Math.max(mx, Number(v) || 0); });
+				thenA.forEach(function (v) { mx = Math.max(mx, Number(v) || 0); });
+				if (mx > 0) {
+					var drawAvg = function (arr, dash, color) {
+						ctx.save();
+						ctx.strokeStyle = color;
+						ctx.lineWidth = 1.5;
+						ctx.setLineDash(dash);
+						ctx.beginPath();
+						var started = false;
+						arr.forEach(function (v, j) {
+							var val = Number(v) || 0;
+							if (val <= 0) { started = false; return; }
+							var px = j * slotW + slotW / 2, py = padT + plotH - (val / mx) * (plotH * 0.8);
+							if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+						});
+						ctx.stroke();
+						ctx.restore();
+					};
+					drawAvg(thenA, [4, 3], colMute);
+					drawAvg(nowA,  [],     '#a371f7');
+				}
+			}
 
 			// 2. Dedicated bottom mini Execution Strip + top Pillow Badges on peaks / bursts / hover
 			if (selRow && selActiveCnt > 0 && !state.brushDrag) {
@@ -2532,6 +2886,13 @@ var DbxTopSql = (function () {
 				var sAvg = sEx > 0 ? (sEl / sEx) : sEl;
 				var bShare = totMs > 0 && sEl > 0 ? Math.min(100, (sEl / totMs) * 100).toFixed(1) : '0.0';
 				var totStmtEx = Number(selRow.execs) || 0;
+				(selRow.planChanges || []).filter(function (c) { return c.bucketIdx === idx; }).forEach(function (c) {
+					selHtml += '<div style="color:' + (c.slower ? '#ff7b72' : '#e3b341') + ';">New plan ' + esc(c.toPlan) + ' (was ' + esc(c.fromPlan) + '): avg ' + esc(fmtDurationMs(c.avgBeforeMs)) + ' \u2192 ' + esc(fmtDurationMs(c.avgAfterMs)) + '</div>';
+				});
+				if (Array.isArray(selRow.cmpSparkAvgMs)) {
+					var tEx = Array.isArray(selRow.cmpSparkExecs) ? Number(selRow.cmpSparkExecs[idx]) || 0 : 0;
+					selHtml += '<div style="color:#8b949e;">Same bucket in the Compare period: ' + (tEx > 0 ? 'avg ' + esc(fmtDurationMs(selRow.cmpSparkAvgMs[idx])) + ' (' + esc(fmtCount(tEx)) + ' execs)' : 'did not run') + '</div>';
+				}
 				var exShare = (totStmtEx > 0 && sEx > 0) ? (' (' + ((sEx / totStmtEx) * 100).toFixed(1) + '% of SQL\'s ' + Math.round(totStmtEx).toLocaleString() + ' execs)') : '';
 				selHtml = '<div style="' + (hoveringExecStrip ? 'margin-bottom:5px;padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,0.18);' : 'margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);') + '">'
 					+ '<div style="color:#c4b5fd;font-weight:700;"><span class="tsq-legend-dot tsq-dot-sel"></span>Selected SQL: ' + esc(selRow.statementId) + '</div>'
@@ -2799,6 +3160,20 @@ var DbxTopSql = (function () {
 			fetchTopSql();
 		});
 
+		el('cmp').value = state.compare;
+		el('cmp').addEventListener('change', function () {
+			state.compare = el('cmp').value;
+			if (state.compare === 'none' && (state.rankBy === 'regressed' || state.rankBy === 'new' || state.rankBy === 'gone'))
+				state.rankBy = 'share';
+			fetchTopSql();
+		});
+
+		el('ownSql').addEventListener('change', function () {
+			state.excludeOwnSql = el('ownSql').checked;
+			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
+			fetchTopSql();
+		});
+
 		el('newrows').addEventListener('change', function () {
 			state.newRowsMode = el('newrows').value;
 			fetchTopSql();
@@ -2929,7 +3304,8 @@ var DbxTopSql = (function () {
 			aggMode:      sp.get('aggMode')   || 'total',
 			viewMode:     sp.get('view')      || 'workbench',
 			dbname:       sp.get('dbname')    || '',
-			source:       sp.get('source')    || 'auto'
+			source:       sp.get('source')    || 'auto',
+			compare:      sp.get('compare')   || 'none'
 		});
 	}
 

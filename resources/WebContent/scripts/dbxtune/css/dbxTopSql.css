@@ -257,6 +257,32 @@
 	font-weight: 600;
 }
 
+/* Compare period: the "then" figure under Avg / Exec, and the "Then: ..." line in the inspector */
+.tsq-then {
+	font-size: 10.5px;
+	color: var(--tsq-muted);
+	white-space: nowrap;
+}
+.tsq-then-worse {
+	color: var(--tsq-err-fg);
+	font-weight: 600;
+}
+.tsq-then-line {
+	margin-top: 6px;
+	font-size: 11.5px;
+	color: var(--tsq-muted);
+}
+
+/* An angle the DBMS does not record: shown, the tooltip says why */
+.tsq-angle-pill.tsq-angle-na,
+.tsq-angle-pill.tsq-angle-na:hover {
+	border-style: dashed;
+	border-color: var(--tsq-border);
+	color: var(--tsq-muted);
+	opacity: 0.6;
+	cursor: help;
+}
+
 /* Timeline canvas + floating bucket hover tooltip */
 .tsq-timeline-wrap {
 	position: relative;

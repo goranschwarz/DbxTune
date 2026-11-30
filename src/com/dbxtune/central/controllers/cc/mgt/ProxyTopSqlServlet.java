@@ -46,7 +46,7 @@ import com.dbxtune.utils.HtmlQueryString;
  *                           [&amp;hours=4][&amp;startTime=...][&amp;endTime=now]
  *                           [&amp;rankBy=share|elapsed|cpu|wait|lio|pio|write|sort|compile|execs]
  *                           [&amp;aggMode=total|avg|share][&amp;dbname=...][&amp;source=auto]
- *                           [&amp;search=...][&amp;topN=50][&amp;includeActive=true][&amp;newRowsMode=auto]</pre>
+ *                           [&amp;search=...][&amp;topN=50][&amp;includeActive=true][&amp;newRowsMode=auto] ... (all parameters are forwarded)</pre>
  */
 public class ProxyTopSqlServlet
 extends ProxyHelper
@@ -79,23 +79,14 @@ extends ProxyHelper
 		}
 
 		HtmlQueryString qs = new HtmlQueryString(collectorBaseUrl + "/api/mgt/top-sql");
-		qs.add          ("action",        Helper.getParameter(req, "action",        "topSql"));
-		qs.addIfNotEmpty("hours",         Helper.getParameter(req, "hours",         ""));
-		qs.addIfNotEmpty("lastHours",     Helper.getParameter(req, "lastHours",     ""));
-		qs.addIfNotEmpty("startTime",     Helper.getParameter(req, "startTime",     ""));
-		qs.addIfNotEmpty("endTime",       Helper.getParameter(req, "endTime",       ""));
-		qs.addIfNotEmpty("rankBy",        Helper.getParameter(req, "rankBy",        ""));
-		qs.addIfNotEmpty("aggMode",       Helper.getParameter(req, "aggMode",       ""));
-		qs.addIfNotEmpty("dbname",        Helper.getParameter(req, "dbname",        ""));
-		qs.addIfNotEmpty("source",        Helper.getParameter(req, "source",        ""));
-		qs.addIfNotEmpty("search",        Helper.getParameter(req, "search",        ""));
-		qs.addIfNotEmpty("topN",          Helper.getParameter(req, "topN",          ""));
-		qs.addIfNotEmpty("minExecs",      Helper.getParameter(req, "minExecs",      ""));
-		qs.addIfNotEmpty("includeActive", Helper.getParameter(req, "includeActive", ""));
-		qs.addIfNotEmpty("newRowsMode",   Helper.getParameter(req, "newRowsMode",   ""));
-		qs.addIfNotEmpty("statementId",   Helper.getParameter(req, "statementId",   ""));
-		qs.addIfNotEmpty("planHandle",    Helper.getParameter(req, "planHandle",    ""));
-		qs.addIfNotEmpty("sqlText",       Helper.getParameter(req, "sqlText",       ""));
+		// Forward every parameter except 'srv' (the collector's TopSqlServlet documents them), so a new one needs no change here
+		qs.add("action", Helper.getParameter(req, "action", "topSql"));
+		for (String name : java.util.Collections.list(req.getParameterNames()))
+		{
+			if ("srv".equals(name) || "action".equals(name))
+				continue;
+			qs.addIfNotEmpty(name, req.getParameter(name));
+		}
 
 		String url = qs.toString();
 

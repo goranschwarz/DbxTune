@@ -41,6 +41,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   5. In-flight [CmActiveStatements_abs] merging
  *   6. All 7 vendor adapters (SQL Server, Postgres PG17 + legacy PG11, ASE SqlCap + StmntCache,
  *      Oracle, MySQL, Db2, SAP HANA) and all 10 ranking angles
+ *   7. Compare period (regressed / new / gone), plan changes, DbxTune's own SQL left out, 429 when busy
  */
 public class TopSqlServletTest
 {
@@ -766,6 +767,180 @@ public class TopSqlServletTest
 		assertTrue(!srvCtx.contains("Program Files"), "Filesystem path warning excluded from LLM server context");
 	}
 
+	/**
+	 * Compare period (regressed / new / gone), plan changes, DbxTune's own SQL left out, and 429 when busy.
+	 * Two in-memory "day files": the compare period (yesterday 10:00-11:00) and this period (today 10:00-11:00).
+	 */
+	@SuppressWarnings("unchecked")
+	private static void testCompareRegressedPlanChangesOwnSql() throws Exception
+	{
+		DbxConnection yday  = openMemH2("tsq_cmp_yday");
+		DbxConnection today = openMemH2("tsq_cmp_today");
+		String ddl = "CREATE TABLE \"CmExecQueryStats_diff\" (\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"dbname\" VARCHAR(30),"
+				+ " \"object_name\" VARCHAR(30), \"query_hash\" VARCHAR(30), \"query_plan_hash\" VARCHAR(30), \"plan_handle\" VARCHAR(30),"
+				+ " \"plan_generation_num\" BIGINT, \"creation_time\" TIMESTAMP, \"SqlText$dcc$\" VARCHAR(30),"
+				+ " \"execution_count\" BIGINT, \"total_elapsed_time\" BIGINT, \"total_worker_time\" BIGINT, \"total_logical_reads\" BIGINT)";
+		for (DbxConnection c : Arrays.asList(yday, today))
+		{
+			try (Statement st = c.createStatement())
+			{
+				st.execute(ddl);
+				st.execute("CREATE TABLE \"CmExecQueryStats$dcc$SqlText\" (\"hashId\" VARCHAR(30), \"colVal\" CLOB)");
+				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_reg', 'SELECT * FROM dbo.orders WHERE id = ?'), ('h_new', 'SELECT * FROM dbo.new_feature'),"
+						+ " ('h_gone', 'SELECT * FROM dbo.retired_report'), ('h_plan', 'SELECT * FROM dbo.customers WHERE region = ?'),"
+						+ " ('h_own', 'SELECT /* SqlServerTune:CmDatabases */ name FROM sys.databases')");
+			}
+		}
+		// columns: time, rowstate, db, obj, query_hash, plan_hash, handle, pgn, creation, text, execs, elapsed(us), cpu(us), lio
+		String ins = "INSERT INTO \"CmExecQueryStats_diff\" VALUES ";
+		try (Statement st = yday.createStatement())
+		{
+			st.execute(ins + "('2026-11-29 10:10:00', 0, 'db1', NULL, '0xREG', '0xPR', 'hR', 1, '2026-11-01 00:00:00', 'h_reg',  100,  100000,  90000, 1000)");  // 1 ms avg
+			st.execute(ins + "('2026-11-29 10:10:00', 0, 'db1', NULL, '0xGONE','0xPG', 'hG', 1, '2026-11-01 00:00:00', 'h_gone',  20, 4000000, 100000, 9000)");
+			st.execute(ins + "('2026-11-29 10:10:00', 0, 'db1', NULL, '0xPLAN','0xPA', 'hA', 1, '2026-11-01 00:00:00', 'h_plan',  50,   50000,  40000,  500)");
+		}
+		try (Statement st = today.createStatement())
+		{
+			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xREG', '0xPR', 'hR', 1, '2026-11-01 00:00:00', 'h_reg',  100, 1000000, 900000, 9000)");  // 10 ms avg: regressed
+			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xNEW', '0xPN', 'hN', 1, '2026-11-01 00:00:00', 'h_new',   30,  300000, 200000, 3000)");
+			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xPLAN','0xPA', 'hA', 1, '2026-11-01 00:00:00', 'h_plan',  50,   50000,  40000,  500)");  // plan A: 1 ms
+			st.execute(ins + "('2026-11-30 10:40:00', 0, 'db1', NULL, '0xPLAN','0xPB', 'hB', 1, '2026-11-30 10:35:00', 'h_plan',  50,  500000, 400000, 5000)");  // plan B: 10 ms
+			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xOWN', '0xPO', 'hO', 1, '2026-11-01 00:00:00', 'h_own',   10, 9000000, 900000, 100)");  // DbxTune's own SQL
+		}
+
+		TopSqlRequest req = new TopSqlRequest();
+		req.startTs    = Timestamp.valueOf("2026-11-30 10:00:00");
+		req.endTs      = Timestamp.valueOf("2026-11-30 11:00:00");
+		req.cmpStartTs = Timestamp.valueOf("2026-11-29 10:00:00");
+		req.cmpEndTs   = Timestamp.valueOf("2026-11-29 11:00:00");
+		req.compare    = "1d";
+		req.includeActive = false;
+		List<DayConnection> now  = Collections.singletonList(new DayConnection("2026-11-30", today, true));
+		List<DayConnection> then = Collections.singletonList(new DayConnection("2026-11-29", yday,  false));
+
+		// Own SQL is left out by default (in SQL), and in with excludeOwnSql=false
+		req.rankBy = "elapsed";
+		Map<String, Object> res = TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req);
+		List<Map<String, Object>> stmts = (List<Map<String, Object>>) res.get("statements");
+		assertTrue(stmts.stream().noneMatch(x -> "0xOWN".equals(x.get("statementId"))), "DbxTune's own SQL is left out by default");
+		req.excludeOwnSql = false;
+		List<Map<String, Object>> withOwn = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
+		assertEquals("0xOWN", withOwn.get(0).get("statementId"), "excludeOwnSql=false: DbxTune's own SQL is there (and largest)");
+		req.excludeOwnSql = true;
+
+		// The compare figures per statement
+		Map<String, Object> reg = stmts.stream().filter(x -> "0xREG".equals(x.get("statementId"))).findFirst().orElseThrow();
+		assertEquals(Boolean.TRUE, reg.get("cmpFound"), "0xREG is in the compare period");
+		assertNear(10.0,  ((Number) reg.get("deltaAvgX")).doubleValue(),   0.01, "0xREG is 10x slower per execution");
+		assertNear(900.0, ((Number) reg.get("extraTimeMs")).doubleValue(), 0.1,  "0xREG extra time = (10 - 1) ms * 100 execs");
+		assertTrue(((List<String>) res.get("supportedAngles")).containsAll(Arrays.asList("regressed", "new", "planchange")), "regressed/new/planchange offered with a compare period");
+
+		// regressed: 0xREG (9 ms * 100 = 900 ms extra), then 0xPLAN (avg 5.5 ms now vs 1 ms then: 4.5 ms * 100 = 450 ms extra)
+		req.rankBy = "regressed";
+		List<Map<String, Object>> regs = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
+		assertEquals(2, regs.size(), "regressed: 2 statements");
+		assertEquals("0xREG",  regs.get(0).get("statementId"), "regressed: 0xREG first (900 ms extra)");
+		assertEquals("0xPLAN", regs.get(1).get("statementId"), "regressed: 0xPLAN second (450 ms extra)");
+
+		// new: only 0xNEW
+		req.rankBy = "new";
+		List<Map<String, Object>> news = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
+		assertEquals(1, news.size(), "new: 1 statement");
+		assertEquals("0xNEW", news.get(0).get("statementId"), "new: 0xNEW");
+
+		// gone: 0xGONE, with its SQL text
+		List<Map<String, Object>> gone = (List<Map<String, Object>>) res.get("gone");
+		assertEquals(1, gone.size(), "gone: 1 statement");
+		assertEquals("0xGONE", gone.get(0).get("statementId"), "gone: 0xGONE");
+		assertTrue(((String) gone.get(0).get("sqlTextPreview")).contains("retired_report"), "gone: its SQL text");
+
+		// Plan change: 0xPLAN went from plan A (1 ms) to plan B (10 ms) at 10:40
+		req.rankBy = "planchange";
+		List<Map<String, Object>> pcs = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
+		assertEquals(1, pcs.size(), "planchange: 1 statement");
+		List<Map<String, Object>> changes = (List<Map<String, Object>>) pcs.get(0).get("planChanges");
+		assertEquals(1, changes.size(), "0xPLAN: 1 plan change");
+		assertEquals("0xPA", changes.get(0).get("fromPlan"), "plan change from 0xPA");
+		assertEquals("0xPB", changes.get(0).get("toPlan"),   "plan change to 0xPB");
+		assertNear(1.0,  ((Number) changes.get(0).get("avgBeforeMs")).doubleValue(), 0.01, "avg before 1 ms");
+		assertNear(10.0, ((Number) changes.get(0).get("avgAfterMs")).doubleValue(),  0.01, "avg after 10 ms");
+		assertEquals(Boolean.TRUE, changes.get(0).get("slower"), "the change made it slower");
+		assertEquals(Timestamp.valueOf("2026-11-30 10:40:00").getTime(), changes.get(0).get("epochMs"), "the change was first seen at 10:40");
+
+		// Without a compare period regressed/new are not offered (with a reason)
+		req.cmpStartTs = null;
+		req.rankBy     = "elapsed";
+		Map<String, Object> noCmp = TopSqlServlet.executeTopSql(now, "SqlServerTune", req);
+		assertTrue(!((List<String>) noCmp.get("supportedAngles")).contains("regressed"), "no compare period: regressed not offered");
+		assertTrue(((Map<String, String>) noCmp.get("angleNotes")).get("regressed").contains("Compare period"), "no compare period: the reason");
+
+		// 429 when another request runs on the collector
+		Server server = new Server(0);
+		ServletContextHandler ctx = new ServletContextHandler();
+		ctx.setContextPath("/api");
+		ctx.addServlet(new ServletHolder(new TopSqlServlet()), "/mgt/top-sql");
+		server.setHandler(ctx);
+		server.start();
+		TopSqlServlet.BUSY.acquire();
+		try
+		{
+			int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+			HttpResponse<String> busy = HttpClient.newHttpClient().send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?hours=4")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(429, busy.statusCode(), "Another request running: HTTP 429");
+			assertTrue(busy.body().contains("\"busy\""), "429 body: error 'busy'");
+		}
+		finally
+		{
+			TopSqlServlet.BUSY.release();
+			server.stop();
+		}
+
+		yday.closeNoThrow();
+		today.closeNoThrow();
+	}
+
+	/** action=chatty: ranked by executions, the N+1 parent found (the child runs once per row the parent returns) */
+	@SuppressWarnings("unchecked")
+	private static void testChattyNPlusOne() throws Exception
+	{
+		DbxConnection c = openMemH2("tsq_chatty");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmChattyStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"dbname\" VARCHAR(30), \"query_hash\" VARCHAR(30),"
+					+ " \"ExecCount\" BIGINT, \"RowCount\" BIGINT, \"ExecPerSec\" NUMERIC(12,1), \"ElapsedMs\" NUMERIC(16,3), \"EstRoundTripMs\" NUMERIC(16,1), \"SqlText$dcc$\" VARCHAR(30))");
+			st.execute("CREATE TABLE \"CmChattyStatements$dcc$SqlText\" (\"hashId\" VARCHAR(30), \"colVal\" CLOB)");
+			st.execute("INSERT INTO \"CmChattyStatements$dcc$SqlText\" VALUES ('h_parent', 'SELECT id FROM dbo.orders WHERE cust = ?'), ('h_child', 'SELECT * FROM dbo.order_lines WHERE order_id = ?')");
+			// 6 samples: the parent runs 10..60 times returning 50..300 rows, the child runs once per parent row
+			for (int i = 1; i <= 6; i++)
+			{
+				String ts = "'2026-11-30 10:0" + i + ":00'";
+				int parentExecs = 10 * i, parentRows = 50 * i + (i % 2) * 7;
+				st.execute("INSERT INTO \"CmChattyStatements_abs\" VALUES (" + ts + ", 'db1', '0xPARENT', " + parentExecs + ", " + parentRows + ", 1.0, 5.0, 3.0, 'h_parent')");
+				st.execute("INSERT INTO \"CmChattyStatements_abs\" VALUES (" + ts + ", 'db1', '0xCHILD', "  + parentRows  + ", " + parentRows + ", 9.0, 2.0, 15.0, 'h_child')");
+			}
+		}
+		TopSqlRequest req = new TopSqlRequest();
+		req.action  = "chatty";
+		req.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		req.endTs   = Timestamp.valueOf("2026-11-30 11:00:00");
+		Map<String, Object> res = TopSqlServlet.executeChatty(Collections.singletonList(new DayConnection("2026-11-30", c, true)), "SqlServerTune", req);
+		List<Map<String, Object>> stmts = (List<Map<String, Object>>) res.get("statements");
+		assertEquals(Boolean.TRUE, res.get("supported"), "chatty: supported for SQL Server");
+		assertEquals("0xCHILD", stmts.get(0).get("statementId"), "chatty: ranked by executions (the child first)");
+		Map<String, Object> np = (Map<String, Object>) stmts.get(0).get("nPlusOne");
+		assertTrue(np != null, "chatty: the child has an N+1 parent");
+		assertEquals("0xPARENT", np.get("parentStatementId"), "chatty: the parent is 0xPARENT");
+		assertTrue(((String) np.get("parentSqlText")).contains("dbo.orders"), "chatty: the parent's SQL text");
+		assertTrue(((String) stmts.get(0).get("sqlText")).contains("order_lines"), "chatty: the child's SQL text");
+		assertEquals(1, res.get("nPlusOneCount"), "chatty: 1 N+1 statement");
+
+		Map<String, Object> hana = TopSqlServlet.executeChatty(Collections.emptyList(), "HanaTune", req);
+		assertEquals(Boolean.FALSE, hana.get("supported"), "chatty: not recorded for HANA");
+		c.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -775,6 +950,8 @@ public class TopSqlServletTest
 			testSqlServerQueryStoreAndCoverage();
 			testEmbeddedJettyHttpAndTimestampParsing();
 			testLlmDetailTableInfoAndServerContext();
+			testCompareRegressedPlanChangesOwnSql();
+			testChattyNPlusOne();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}
