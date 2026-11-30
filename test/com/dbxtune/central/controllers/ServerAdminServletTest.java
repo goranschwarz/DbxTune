@@ -34,6 +34,7 @@ import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.central.pcs.objects.ServerListFile;
 import com.dbxtune.central.pcs.objects.ServerListFile.Problem;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -296,7 +297,7 @@ public class ServerAdminServletTest
 		{
 			// (a) existing wrapper + -A
 			JsonNode r = json(e.servlet.opBuildRow(spec("{'name':'GS-1-WIN\\\\SS_2025','description':'Win; test','group':'Production Servers','dbmsType':'sqlserver','scriptChoice':'existing','script':'start_sqlservertune.sh','switches':[{'opt':'-A','value':'GS-1-WIN__SS_2025'}]}")));
-			assertEquals("GS-1-WIN\\SS_2025 ; 1 ; Win\\; test ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME> -A GS-1-WIN__SS_2025", r.get("row").asText());
+			assertEquals("GS-1-WIN\\SS_2025 ; 1 ; Win\\; test ; ${DBXTUNE_CENTRAL_BASE}/bin/start_sqlservertune.sh <SRVNAME> --serverAlias GS-1-WIN__SS_2025", r.get("row").asText());
 			assertEquals(false, r.get("hasErrors").asBoolean());
 			assertEquals("GS-1-WIN__SS_2025", r.get("passwordKey").asText());
 			assertEquals("dbxtune", r.get("dbmsUser").asText()); // from the wrapper's dbmsUser=
@@ -313,8 +314,22 @@ public class ServerAdminServletTest
 
 			// (c) direct
 			r = json(e.servlet.opBuildRow(spec("{'name':'pg2:5433','dbmsType':'postgres','scriptChoice':'direct','confFile':'postgres.GENERIC.SMALL.conf','dbmsUser':'dbxtune','sshUser':'gorans','switches':[{'opt':'-A','value':'pg2'}]}")));
-			assertEquals("pg2:5433 ; 1 ;  ; ${DBXTUNE_HOME}/bin/postgrestune.sh -n ${DBXTUNE_CENTRAL_BASE}/conf/postgres.GENERIC.SMALL.conf -Udbxtune -S<SRVNAME> -ugorans -L ${DBXTUNE_CENTRAL_BASE}/log --savedir ${DBXTUNE_CENTRAL_BASE}/data -A pg2", r.get("row").asText());
+			assertEquals("pg2:5433 ; 1 ;  ; ${DBXTUNE_HOME}/bin/postgrestune.sh --noGui ${DBXTUNE_CENTRAL_BASE}/conf/postgres.GENERIC.SMALL.conf --user dbxtune --server <SRVNAME> --sshUser gorans --logfile ${DBXTUNE_CENTRAL_BASE}/log --savedir ${DBXTUNE_CENTRAL_BASE}/data --serverAlias pg2", r.get("row").asText());
 			assertEquals("pg2", r.get("passwordKey").asText());
+			// The long forms are what the collector takes, and what the other readers of the row find (alias, collector name)
+			String[] args = StringUtil.translateCommandline(r.get("row").asText().split(" ; ")[3].replace("${DBXTUNE_HOME}/bin/postgrestune.sh ", "").replace("<SRVNAME>", "pg2:5433"), false);
+			org.apache.commons.cli.CommandLine cl = new org.apache.commons.cli.DefaultParser().parse(com.dbxtune.DbxTune.buildCommandLineOptions(), args);
+			assertEquals("postgres.GENERIC.SMALL.conf", new File(cl.getOptionValue("n")).getName());
+			assertEquals("dbxtune",  cl.getOptionValue("U"));
+			assertEquals("pg2:5433", cl.getOptionValue("S"));
+			assertEquals("gorans",   cl.getOptionValue("u"));
+			assertEquals("pg2",      cl.getOptionValue("A"));
+			ServerListFile.Line built = ServerListFile.parse(r.get("row").asText() + "\n").findServer("pg2:5433");
+			assertEquals("pg2", built.aliasName);
+			assertEquals("pg2", ServerAdminServlet.collectorName(built));
+			// a switch with a value written as -name, and one without a long name kept: -D
+			assertEquals(" --serverAlias a --displayName \"x y\" --localHostMon -D k=v", ServerAdminServlet.switchesToString(java.util.Arrays.asList(
+					new String[] { "-A", "a" }, new String[] { "-N", "x y" }, new String[] { "--localHostMon", "" }, new String[] { "-D", "k=v" })));
 
 			// bad input
 			r = json(e.servlet.opBuildRow(spec("{'name':'x;y','dbmsType':'postgres','scriptChoice':'existing','script':'start_postgrestune.sh'}")));

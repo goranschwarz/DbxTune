@@ -453,7 +453,7 @@ var dbxServerAdmin = (function()
 				+ '</div>'
 
 				// --- switches
-				+ '<div class="border rounded p-2 mb-2 dbx-sd-switches-box"><div class="fw-semibold mb-1">Collector switches <span class="text-muted fw-normal">(added after <code>&lt;SRVNAME&gt;</code>, short form in the row)</span></div>'
+				+ '<div class="border rounded p-2 mb-2 dbx-sd-switches-box"><div class="fw-semibold mb-1">Collector switches <span class="text-muted fw-normal">(added after <code>&lt;SRVNAME&gt;</code>, long form in the row)</span></div>'
 				+   '<table class="table table-sm mb-1 align-middle"><tbody>' + swRows.common + '</tbody></table>'
 				+   '<details><summary class="text-muted">More switches</summary><table class="table table-sm mb-0 align-middle"><tbody>' + swRows.other + '</tbody></table></details>'
 				+ '</div>'

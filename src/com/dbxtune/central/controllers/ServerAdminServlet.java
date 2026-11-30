@@ -956,13 +956,27 @@ extends HttpServlet
 		return val.matches(".*\\s.*") ? "\"" + val.replace("\"", "") + "\"" : val;
 	}
 
-	/** The extra switches, short form, as in all SERVER_LIST rows: '-A alias' */
+	/**
+	 * The long form of a switch, as written in a built row (readable): -A -> --serverAlias. The switch itself if it has no long name.
+	 * Not -D: written as java's own -D (--javaSystemProp is the same, but nobody writes it so).
+	 */
+	static String longSwitch(String sw)
+	{
+		if ("-D".equals(sw))
+			return sw;
+		for (Option o : DbxTune.buildCommandLineOptions().getOptions())
+			if (o.getLongOpt() != null && sw.equals(switchKey(o)))
+				return "--" + o.getLongOpt();
+		return sw;
+	}
+
+	/** The extra switches, long form when the switch has one: ' --serverAlias alias' */
 	static String switchesToString(List<String[]> switches)
 	{
 		StringBuilder sb = new StringBuilder();
 		for (String[] sw : switches)
 		{
-			sb.append(' ').append(sw[0]);
+			sb.append(' ').append(longSwitch(sw[0]));
 			if (StringUtil.hasValue(sw[1]))
 				sb.append(' ').append(quote(sw[1]));
 		}
@@ -998,12 +1012,13 @@ extends HttpServlet
 
 			StringBuilder sb = new StringBuilder();
 			sb.append("${DBXTUNE_HOME}").append(sep).append("bin").append(sep).append(t.collectorScript()).append(getScriptExt());
-			sb.append(" -n ${DBXTUNE_CENTRAL_BASE}").append(sep).append("conf").append(sep).append(s.confFile);
-			sb.append(" -U").append(s.dbmsUser);
-			sb.append(" -S<SRVNAME>");
+			// long switch names: readable in SERVER_LIST
+			sb.append(" --noGui ${DBXTUNE_CENTRAL_BASE}").append(sep).append("conf").append(sep).append(s.confFile);
+			sb.append(" --user ").append(s.dbmsUser);
+			sb.append(" --server <SRVNAME>");
 			if (StringUtil.hasValue(s.sshUser))
-				sb.append(" -u").append(s.sshUser);
-			sb.append(" -L ${DBXTUNE_CENTRAL_BASE}").append(sep).append("log");
+				sb.append(" --sshUser ").append(s.sshUser);
+			sb.append(" --logfile ${DBXTUNE_CENTRAL_BASE}").append(sep).append("log");
 			sb.append(" --savedir ${DBXTUNE_CENTRAL_BASE}").append(sep).append("data");
 			if ("ase".equals(t.key))
 				sb.append(" --reconfigure");
