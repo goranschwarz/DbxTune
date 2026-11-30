@@ -929,10 +929,11 @@ var dbxServerAdmin = (function()
 				return '<div class="mb-2 p-2 border rounded bg-body-tertiary small font-monospace ' + (cls || '') + '" style="word-break:break-all;">' + html + '</div>';
 			}
 
-			var ONE_LINE_KEY = 'dbxServerAdmin.cmdOneLine';
-			function oneLine() { return $m.find('.dbx-sc-oneline').is(':checked'); }
-			var oneLineSaved = false;
-			try { oneLineSaved = localStorage.getItem(ONE_LINE_KEY) === 'true'; } catch (e) {}
+			// "Show one switch per line" (default on), remembered in the browser
+			var PER_LINE_KEY = 'dbxServerAdmin.cmdSwitchPerLine';
+			var perLine = true;
+			try { perLine = localStorage.getItem(PER_LINE_KEY) !== 'false'; } catch (e) {}
+			function oneLine() { return ! perLine; }
 
 			var $m = $('<div class="modal fade" tabindex="-1" aria-hidden="true">'
 				+ '<div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">'
@@ -943,10 +944,7 @@ var dbxServerAdmin = (function()
 				+   '<div class="fw-semibold">Runs</div>' + pre('', 'dbx-sc-expanded')
 				+   '<div class="dbx-sc-result"><i class="fa fa-spinner fa-spin"></i> Running the start command in dry-run mode (<code>DBXTUNE_DRYRUN=1</code>: nothing is started)...</div>'
 				+ '</div>'
-				+ '<div class="modal-footer py-2">'
-				+   '<div class="form-check me-auto"><input class="form-check-input dbx-sc-oneline" type="checkbox" id="dbx-sc-oneline"' + (oneLineSaved ? ' checked' : '') + '>'
-				+     '<label class="form-check-label small" for="dbx-sc-oneline">Java command lines as one line <span class="text-muted">(else one switch per line)</span></label></div>'
-				+   '<button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
+				+ '<div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button></div>'
 				+ '</div></div></div>');
 			$('body').append($m);
 			$m.on('hidden.bs.modal', function() { $m.remove(); if (onClose) onClose(); });
@@ -955,9 +953,10 @@ var dbxServerAdmin = (function()
 				var txt = raw[$(this).attr('data-copy')];
 				if (txt && navigator.clipboard) navigator.clipboard.writeText(txt);
 			});
-			$m.on('change', '.dbx-sc-oneline', function()
+			$m.on('change', '.dbx-sc-perline', function()
 			{
-				try { localStorage.setItem(ONE_LINE_KEY, oneLine() ? 'true' : 'false'); } catch (e) {}
+				perLine = $(this).is(':checked');
+				try { localStorage.setItem(PER_LINE_KEY, perLine ? 'true' : 'false'); } catch (e) {}
 				renderCmds();
 			});
 			function renderCmds()
@@ -982,6 +981,9 @@ var dbxServerAdmin = (function()
 					raw.java    = res.javaCmd    || null;
 					raw.running = res.runningCmd || null;
 					var both = raw.java && raw.running;
+					if (raw.java || raw.running)
+						h += '<div class="form-check mb-1"><input class="form-check-input dbx-sc-perline" type="checkbox" id="dbx-sc-perline"' + (perLine ? ' checked' : '') + '>'
+							+ '<label class="form-check-label" for="dbx-sc-perline">Show one switch per line <span class="text-muted">(else: as executed)</span></label></div>';
 					if (raw.java)
 						h += '<div class="fw-semibold">Java command line the start scripts would run now' + copyBtn('java') + '</div>' + cmdBox(raw.java, raw.running, 'dbx-sc-java');
 
@@ -997,7 +999,7 @@ var dbxServerAdmin = (function()
 								h += '<div class="alert alert-warning py-1 px-2 mb-2"><i class="fa fa-exclamation-triangle"></i> '
 									+ (edited ? 'The running collector uses another command line: save, and restart it, to use this one.'
 									          : 'The start scripts (or the files they read) changed after the collector was started: restart it to use the new command line.')
-									+ ' <span class="text-muted">(The lines that differ are highlighted, when not shown as one line.)</span></div>';
+									+ ' <span class="text-muted">(The lines that differ are highlighted, with "Show one switch per line".)</span></div>';
 						}
 					}
 					else if (s.running)
