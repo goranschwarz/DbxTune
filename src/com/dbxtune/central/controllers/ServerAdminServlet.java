@@ -589,9 +589,11 @@ extends HttpServlet
 		Map<String, Object[]> opts = new LinkedHashMap<>();
 		for (Option o : DbxTune.buildCommandLineOptions().getOptions())
 		{
-			Object[] v = new Object[] { "-" + o.getOpt(), o.hasArg() || o.hasArgs() };
+			Object[] v = new Object[] { switchKey(o), o.hasArg() || o.hasArgs() };
 			if (o.getOpt()     != null) opts.put("-"  + o.getOpt(),     v);
 			if (o.getLongOpt() != null) opts.put("--" + o.getLongOpt(), v);
+			// A long name after ONE dash (-displayName, -localHostMon): DefaultParser takes it as the long option (before -d + "isplayName")
+			if (o.getLongOpt() != null) opts.putIfAbsent("-" + o.getLongOpt(), v);
 		}
 
 		List<Map<String, String>> switches = new ArrayList<>();
@@ -733,25 +735,27 @@ extends HttpServlet
 
 		if (wi.collectorLine != null)
 		{
-			Map<String, String> longToShort = new LinkedHashMap<>();
+			// long name -> the dialog's key (-X, or --name for a long name only)
+			Map<String, String> longToKey = new LinkedHashMap<>();
 			for (Option o : DbxTune.buildCommandLineOptions().getOptions())
-				if (o.getLongOpt() != null && o.getOpt() != null)
-					longToShort.put(o.getLongOpt().toLowerCase(Locale.ROOT), o.getOpt());
+				if (o.getLongOpt() != null)
+					longToKey.put(o.getLongOpt().toLowerCase(Locale.ROOT), switchKey(o));
 
 			String[] tokens = wi.collectorLine.split("\\s+");
 			for (int i = 1; i < tokens.length; i++)
 			{
 				String tok = tokens[i];
 				String sw  = null;
+				// a long name after one dash too (-displayName, -localHostMon), as DefaultParser takes it
+				String lng = tok.startsWith("-") ? tok.replaceFirst("^--?", "").split("[^A-Za-z0-9]")[0].toLowerCase(Locale.ROOT) : "";
 				if (tok.contains("osUserSwitch"))
 					sw = "-u";
+				else if (longToKey.containsKey(lng) && (tok.startsWith("--") || lng.length() == tok.length() - 1 || tok.charAt(lng.length() + 1) == '='))
+					sw = longToKey.get(lng);
 				else if (tok.startsWith("--"))
-				{
-					String lng = tok.substring(2).split("=")[0].toLowerCase(Locale.ROOT);
-					sw = longToShort.containsKey(lng) ? "-" + longToShort.get(lng) : tok.split("=")[0];
-				}
+					sw = tok.split("=")[0];
 				else if (tok.startsWith("-") && tok.length() >= 2)
-					sw = tok.startsWith("-localHostMon") ? tok.split("[^A-Za-z-]")[0] : tok.substring(0, 2);
+					sw = tok.substring(0, 2);
 
 				if (sw != null && ! wi.switches.contains(sw))
 					wi.switches.add(sw);
@@ -857,6 +861,15 @@ extends HttpServlet
 			{ "H", "Home directory",                                                                                   "direct" },
 	};
 
+	/**
+	 * How a switch is written in SERVER_LIST and named in the dialog: -X, or --name for an option with only a long name (localHostMon).
+	 * Older rows and start scripts have -localHostMon (one dash): read as the same switch (DefaultParser accepts both).
+	 */
+	static String switchKey(Option o)
+	{
+		return o.getOpt() != null ? "-" + o.getOpt() : "--" + o.getLongOpt();
+	}
+
 	Map<String, Object> opSwitches()
 	{
 		Map<String, Option> byName = new LinkedHashMap<>();
@@ -869,13 +882,10 @@ extends HttpServlet
 			Option o = byName.get(sd[0]);
 			if (o == null)
 				continue;
-			// A single dash "long" name (-localHostMon) is an Option with only 'opt' set and more than one char
-			boolean singleDashLong = o.getOpt() != null && o.getOpt().length() > 1;
-
 			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("short",  singleDashLong ? null : "-" + o.getOpt());
-			m.put("long",   singleDashLong ? "-" + o.getOpt() : (o.getLongOpt() != null ? "--" + o.getLongOpt() : null));
-			m.put("key",    singleDashLong ? "-" + o.getOpt() : "-" + o.getOpt());
+			m.put("short",  o.getOpt()     != null ? "-"  + o.getOpt()     : null);
+			m.put("long",   o.getLongOpt() != null ? "--" + o.getLongOpt() : null);
+			m.put("key",    switchKey(o));
 			m.put("hasArg", o.hasArg() || o.hasArgs());
 			m.put("desc",   sd[1]);
 			m.put("group",  sd[2]);

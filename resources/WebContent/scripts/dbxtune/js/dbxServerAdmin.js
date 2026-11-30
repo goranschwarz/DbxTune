@@ -887,6 +887,7 @@ var dbxServerAdmin = (function()
 				{
 					if (sw.short) known[sw.short] = sw.hasArg;
 					if (sw.long)  known[sw.long]  = sw.hasArg;
+					if (sw.long && !sw.short) known[sw.long.substring(1)] = sw.hasArg; // -localHostMon (older rows: a long name with one dash)
 				});
 				var lines = [], i = 0;
 				if (tokens.length && /(^|[\\\/])java(\.exe)?"?$/i.test(tokens[0]))

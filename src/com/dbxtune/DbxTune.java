@@ -2235,8 +2235,9 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		options.addOption( Option.builder("p").longOpt("sshPasswd"     ).hasArg(true ).build() );
 		options.addOption( Option.builder("k").longOpt("sshKeyFile"    ).hasArg(true ).build() );
 		options.addOption( Option.builder("s").longOpt("sshServer"     ).hasArg(true ).build() );
-		options.addOption( Option.builder("localHostMon"               ).hasArg(false).build() );
-		options.addOption( Option.builder("localHostMonWrapperCmd"     ).hasArg(true ).build() );
+		// Long names only: both -localHostMon (DefaultParser accepts a long name after one dash, as written in older start scripts) and --localHostMon work
+		options.addOption( Option.builder().longOpt("localHostMon"          ).hasArg(false).build() );
+		options.addOption( Option.builder().longOpt("localHostMonWrapperCmd").hasArg(true ).build() );
 
 		options.addOption( Option.builder("L").longOpt("logfile"       ).hasArg(true ).build() );
 		options.addOption( Option.builder("H").longOpt("homedir"       ).hasArg(true ).build() );

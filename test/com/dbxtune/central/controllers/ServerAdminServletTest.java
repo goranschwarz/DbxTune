@@ -243,12 +243,45 @@ public class ServerAdminServletTest
 			for (JsonNode s : switches)
 			{
 				if ("-A".equals(s.path("short").asText()) && "--serverAlias".equals(s.path("long").asText())) foundA = true;
-				if ("-localHostMon".equals(s.path("long").asText()) && s.get("short").isNull())          foundLocal = true;
+				if ("--localHostMon".equals(s.path("long").asText()) && s.get("short").isNull() && "--localHostMon".equals(s.path("key").asText())) foundLocal = true;
 				if ("-P".equals(s.path("short").asText()))                                                 foundP = true;
 			}
 			assertTrue(foundA,     "-A / --serverAlias");
-			assertTrue(foundLocal, "-localHostMon (single dash long name)");
+			assertTrue(foundLocal, "--localHostMon (long name only)");
 			assertTrue( ! foundP,  "no -P (passwords go to the password file)");
+
+			// The collector takes both -localHostMon (older rows and scripts) and --localHostMon; the edit dialog reads both as --localHostMon
+			for (String form : new String[] { "-localHostMon", "--localHostMon" })
+			{
+				org.apache.commons.cli.CommandLine cl = new org.apache.commons.cli.DefaultParser().parse(com.dbxtune.DbxTune.buildCommandLineOptions(), new String[] { form, "-localHostMonWrapperCmd", "ssh x" });
+				assertTrue(cl.hasOption("localHostMon"), "collector parses " + form);
+				assertEquals("ssh x", cl.getOptionValue("localHostMonWrapperCmd"));
+
+				ServerListFile.Line l = ServerListFile.parse("X ; 1 ; d ; ${DBXTUNE_CENTRAL_BASE}/bin/start_postgrestune.sh <SRVNAME> " + form + " -A x\n").findServer("X");
+				JsonNode ed = json(e.servlet.parseCommandForEdit(l, new File(e.servlet.getBinDir(), "start_postgrestune.sh")));
+				assertEquals("existing",       ed.get("scriptChoice").asText());
+				assertEquals("--localHostMon", ed.get("switches").get(0).get("opt").asText());
+			}
+
+			// A long name after one dash, as the collector accepts it (a row on gorans.org): not read as -d + "isplayName"
+			ServerListFile.Line my = ServerListFile.parse("my:3306 ; 1 ; d ; ${DBXTUNE_CENTRAL_BASE}/bin/start_postgrestune.sh <SRVNAME>  --serverAlias my-a -displayName _My_Test_\n").findServer("my:3306");
+			JsonNode myEd = json(e.servlet.parseCommandForEdit(my, new File(e.servlet.getBinDir(), "start_postgrestune.sh")));
+			assertEquals("existing",  myEd.get("scriptChoice").asText());
+			assertEquals("-A",        myEd.get("switches").get(0).get("opt").asText());
+			assertEquals("my-a",      myEd.get("switches").get(0).get("value").asText());
+			assertEquals("-N",        myEd.get("switches").get(1).get("opt").asText());
+			assertEquals("_My_Test_", myEd.get("switches").get(1).get("value").asText());
+			org.apache.commons.cli.CommandLine myCl = new org.apache.commons.cli.DefaultParser().parse(com.dbxtune.DbxTune.buildCommandLineOptions(), new String[] { "-displayName", "_My_Test_" });
+			assertEquals("_My_Test_", myCl.getOptionValue("displayName")); // the collector reads it the same way
+
+			// The same in a start script: what it "sets" (-N, --localHostMon), not -d / -l
+			File pgScript = new File(e.servlet.getBinDir(), "start_postgrestune.sh");
+			String text = new String(Files.readAllBytes(pgScript.toPath()), StandardCharsets.ISO_8859_1);
+			File longScript = new File(e.servlet.getBinDir(), "start_postgrestune_long.sh");
+			Files.write(longScript.toPath(), text.replace("${extraParams}", "-displayName _x_ -localHostMon ${extraParams}").getBytes(StandardCharsets.ISO_8859_1));
+			List<String> set = ServerAdminServlet.parseWrapper(longScript).switches;
+			assertTrue(text.contains("${extraParams}"), "the template has ${extraParams}");
+			assertTrue(set.contains("-N") && set.contains("--localHostMon") && ! set.contains("-d") && ! set.contains("-l"), "script sets: " + set);
 		}
 		finally
 		{
