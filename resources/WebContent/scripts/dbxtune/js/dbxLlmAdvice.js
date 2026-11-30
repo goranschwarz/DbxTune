@@ -1632,11 +1632,14 @@ var dbxLlmAdvice = (function () {
 	 */
 	function fetchDdlContextBySrv(opts)
 	{
-		var isAse = (opts.dbVendor === 'Adaptive Server Enterprise');
-		var isMs  = (opts.dbVendor === 'Microsoft SQL Server');
-		var isOra = (opts.dbVendor === 'Oracle');   // as ASE: /api/cc/mgt/table-info. 'dbname' is the container (PDB) and can be empty
-		var isDb2 = (opts.dbVendor === 'DB2/');     // as Oracle. 'dbname' is the schema and can be empty (then a table without a schema is looked for in all schemas)
-		if (!isAse && !isMs && !isOra && !isDb2)
+		var vendor = String(opts.dbVendor || '');
+		var isAse = (vendor === 'Adaptive Server Enterprise');
+		var isMs  = (vendor === 'Microsoft SQL Server');
+		var isPg  = (vendor === 'PostgreSQL');
+		var isOra = (vendor === 'Oracle');
+		var isMy  = (vendor === 'MySQL' || vendor === 'MariaDB');
+		var isDb2 = (vendor.indexOf('DB2/') === 0 || vendor === 'DB2');
+		if (!isAse && !isMs && !isPg && !isOra && !isMy && !isDb2)
 			return Promise.resolve('');
 
 		if (typeof DbxSqlTableNames === 'undefined' || !DbxSqlTableNames.extractTablesAsync)
@@ -1646,33 +1649,24 @@ var dbxLlmAdvice = (function () {
 		{
 			DbxSqlTableNames.extractTablesAsync(opts.sql, function (tables)
 			{
-				if (!tables || !tables.length)
+				if ((!tables || !tables.length) && !isMy)
 				{
 					resolve('');
 					return;
 				}
 
 				var qs = new URLSearchParams();
-				var url;
-				if (isAse || isOra || isDb2)
-				{
-					url = '/api/cc/mgt/table-info';
-					qs.set('srv', opts.srv);
-					qs.set('dbVendor', opts.dbVendor);
-					qs.set('format', 'text');
-					qs.set('dbname', opts.dbname || '');
-					qs.set('tables', tables.join(','));
-				}
-				else
-				{
-					url = '/api/cc/mgt/query-store';
-					qs.set('srv', opts.srv);
-					qs.set('action', 'tableInfo');
-					qs.set('format', 'text');
-					qs.set('dbname', opts.dbname);
-					qs.set('tables', tables.join(','));
-					qs.set('ts', opts.ts || '');
-				}
+				var url = '/api/cc/mgt/table-info';
+				qs.set('srv', opts.srv);
+				qs.set('dbVendor', isMy ? 'MySQL' : vendor);
+				qs.set('format', 'text');
+				qs.set('dbname', opts.dbname || '');
+				qs.set('tables', (tables || []).join(','));
+				var ts = opts.sampleTime || opts.ts || '';
+				if (ts)
+					qs.set('ts', ts);
+				if (isMy && opts.sql)
+					qs.set('sql', String(opts.sql).slice(0, 4000));
 
 				fetchJson(url + '?' + qs.toString())
 					.then(function (data) { resolve((data && data.text) || ''); })
@@ -1690,8 +1684,7 @@ var dbxLlmAdvice = (function () {
 		if (opts.jdbcUrl)
 			return fetchDdlContextByJdbcUrl(opts);
 
-		// (Oracle has no "database name" to give: the container name is optional. Db2: the schema is optional)
-		if (opts.srv && (opts.dbname || opts.dbVendor === 'Oracle' || opts.dbVendor === 'DB2/'))
+		if (opts.srv)
 			return fetchDdlContextBySrv(opts);
 
 		return Promise.resolve('');
@@ -1804,11 +1797,17 @@ var dbxLlmAdvice = (function () {
 			.then(function (data)
 			{
 				if (data && data.message)
+				{
+					opts._serverContextNote = data.message;
 					console.info('dbxLlmAdvice: no server configuration for srv=' + opts.srv + ': ' + data.message);
+				}
 				return (data && data.serverContext) || '';
 			})
 			.catch(function (err)
 			{
+				opts._serverContextNote = (err && err.status === 401)
+					? 'Log in to DbxCentral to include DBMS configuration and hardware context.'
+					: ((err && err.message) || '');
 				console.warn('dbxLlmAdvice: /api/llm/server-context failed, continuing without the server configuration: ' + err.message);
 				return '';
 			});
@@ -1818,7 +1817,7 @@ var dbxLlmAdvice = (function () {
 	 * opts.preview true: render the exact prompt text that would be sent, via /api/llm/optimize-sql's
 	 * preview mode - no provider is called, so this works even when the LLM feature itself is off.
 	 */
-	function renderPromptPreview(container, promptSent)
+	function renderPromptPreview(container, promptSent, opts, ddlContext)
 	{
 		if (!promptSent)
 		{
@@ -1826,9 +1825,35 @@ var dbxLlmAdvice = (function () {
 			return;
 		}
 
-		container.innerHTML = ''
-			+ '<div class="dbx-llm-section-title">Prompt that would be sent' + makeCopyButtonHtml(promptSent) + '</div>'
+		var ctxHtml = opts ? renderInputContextWithNotes(opts, ddlContext) : '';
+		container.innerHTML = ctxHtml
+			+ '<div class="dbx-llm-section-title" style="margin-top:' + (ctxHtml ? '10px' : '0') + ';">Prompt that would be sent' + makeCopyButtonHtml(promptSent) + '</div>'
 			+ '<pre class="dbx-llm-pre">' + escapeHtml(promptSent) + '</pre>';
+		initCodeBlocks(container);
+	}
+
+	/**
+	 * Same as renderInputContext(), plus a compact status note when Table DDL or Server Configuration
+	 * could not be included (for example: no user tables in DDL Storage, or login needed for server-context),
+	 * so the user can immediately see every context section in both Prompt Preview and LLM Advice.
+	 */
+	function renderInputContextWithNotes(opts, ddlContext)
+	{
+		var html = renderInputContext(opts, ddlContext);
+		var notes = [];
+		if (!ddlContext)
+		{
+			notes.push('<b>Table Information:</b> ' + escapeHtml(opts._ddlContextNote || 'No user table DDL/index entries found in DDL Storage for this SQL statement.'));
+		}
+		if (!opts.serverContext && opts.srv)
+		{
+			notes.push('<b>DBMS Configuration:</b> ' + escapeHtml(opts._serverContextNote || 'No DBMS configuration stored on the collector for this period.'));
+		}
+		if (notes.length)
+		{
+			html += '<div class="dbx-llm-status" style="font-style:normal;font-size:12px;margin:4px 0 6px 0;">' + notes.join('<br>') + '</div>';
+		}
+		return html;
 	}
 
 	/**
@@ -1955,7 +1980,7 @@ var dbxLlmAdvice = (function () {
 		.then(function (data)
 		{
 			clearInterval(clockTimer);
-			if (opts.preview) renderPromptPreview(container, data && data.promptSent);
+			if (opts.preview) renderPromptPreview(container, data && data.promptSent, opts, ddlContext);
 			else if (isDsr)   renderDsrAnalysis(container, data, opts);
 			else              renderResult(container, data, opts, ddlContext);
 			return data;
@@ -2359,12 +2384,27 @@ var dbxLlmAdvice = (function () {
 			+ '<span class="dbx-llm-format-note"></span>')
 			+ '<span class="dbx-llm-picker-hint">Nothing is sent to the LLM before you press the button.</span>'
 			+ '</div>'
+			+ (isDsr ? '' : '<div class="dbx-llm-precontext"><div class="dbx-llm-status">Loading SQL, Table Information, Workload, and DBMS Configuration context...</div></div>')
 			+ '<div class="dbx-llm-results"></div>';
 
 		var select  = container.querySelector('.dbx-llm-model-select');
 		var askBtn  = container.querySelector('.dbx-llm-ask-btn');
 		var hint    = container.querySelector('.dbx-llm-picker-hint');
+		var preCtx  = container.querySelector('.dbx-llm-precontext');
 		var results = container.querySelector('.dbx-llm-results');
+
+		// Pre-resolve and display the input context (SQL, Execution Plan, Table Information, Workload Profile,
+		// DBMS Version & Configuration) right away so the user can inspect what will be sent before pressing Get Advice.
+		if (preCtx && !isDsr)
+		{
+			lookupContext(preCtx, opts).then(function (ddlContext)
+			{
+				if (!preCtx.isConnected || results.children.length > 0)
+					return;
+				preCtx.innerHTML = renderInputContextWithNotes(opts, ddlContext);
+				initCodeBlocks(preCtx);
+			});
+		}
 
 		// Say it BEFORE anything is sent when the SQL cannot be parsed (cut off, for example)
 		var formatNote = container.querySelector('.dbx-llm-format-note');
@@ -2405,6 +2445,8 @@ var dbxLlmAdvice = (function () {
 			// One request at a time: a double click must not pay twice
 			askBtn.disabled = true;
 			hint.textContent = '';
+			if (preCtx)
+				preCtx.style.display = 'none';
 
 			// A <details>: click the header to fold/unfold this answer (handy with several answers)
 			var run = document.createElement('details');

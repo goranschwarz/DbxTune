@@ -295,6 +295,8 @@ public class LlmServerContextBuilder
 		if (StringUtil.hasValue(dbname))
 			appendDatabaseRow(sb, "Database '" + dbname + "' (sp_helpdb)", texts.get("AseHelpDb"), dbname, ASE_HELPDB_COLUMNS);
 
+		appendConfigIssues(sb, dbmsConfig);
+
 		return sb.toString().trim();
 	}
 
@@ -380,6 +382,8 @@ public class LlmServerContextBuilder
 		if (StringUtil.hasValue(dbname))
 			appendDatabaseRow(sb, "Database '" + dbname + "' (pg_database)", texts.get("PostgresDbInfo"), "datname", dbname, PG_DATABASE_COLUMNS);
 
+		appendConfigIssues(sb, dbmsConfig);
+
 		return sb.toString().trim();
 	}
 
@@ -444,6 +448,8 @@ public class LlmServerContextBuilder
 			sb.append("\n");
 		}
 
+		appendConfigIssues(sb, dbmsConfig);
+
 		return sb.toString().trim();
 	}
 
@@ -507,6 +513,8 @@ public class LlmServerContextBuilder
 
 		if (StringUtil.hasValue(dbname))
 			appendDatabaseRow(sb, "Schema '" + dbname + "', its InnoDB tables", texts.get("HelpDb"), "SCHEMA_NAME", dbname, MY_SCHEMA_COLUMNS);
+
+		appendConfigIssues(sb, dbmsConfig);
 
 		return sb.toString().trim();
 	}
@@ -590,6 +598,8 @@ public class LlmServerContextBuilder
 
 		appendAllRows(sb, "Buffer pools now (MON_GET_BUFFERPOOL), in pages", texts.get("Db2BufferPools"), "PAGES_NOW", DB2_BUFFERPOOL_COLUMNS);
 		appendAllRows(sb, "Table spaces (MON_GET_TABLESPACE)",               texts.get("Db2TableSpaces"), "TBSP_NAME", DB2_TABLESPACE_COLUMNS);
+
+		appendConfigIssues(sb, dbmsConfig);
 
 		return sb.toString().trim();
 	}
@@ -899,7 +909,62 @@ public class LlmServerContextBuilder
 			appendScopedConfig(sb, texts.get("SqlServerSysDatabases"), dbname);
 		}
 
+		appendConfigIssues(sb, dbmsConfig);
+
 		return sb.toString().trim();
+	}
+
+	/**
+	 * Active non-discarded configuration warnings/errors detected by the Collector at session start
+	 * (MonSessionDbmsConfigIssues, returned in 'issues' of /api/mgt/dbms-config). HTML tags and paths are stripped.
+	 */
+	private static void appendConfigIssues(StringBuilder sb, JsonNode dbmsConfig)
+	{
+		if (dbmsConfig == null)
+			return;
+		JsonNode issues = dbmsConfig.path("issues");
+		JsonNode rows   = issues.path("rows");
+		if (!rows.isArray() || rows.size() == 0)
+			return;
+
+		List<String> cols = new ArrayList<>();
+		for (JsonNode c : issues.path("columns"))
+			cols.add(c.asText("").toLowerCase(Locale.ROOT));
+
+		int cfgIdx  = cols.indexOf("configname");
+		int sevIdx  = cols.indexOf("severity");
+		int descIdx = cols.indexOf("description");
+		if (cfgIdx < 0 || descIdx < 0)
+			return;
+
+		StringBuilder out = new StringBuilder();
+		int count = 0;
+		for (JsonNode row : rows)
+		{
+			String cfgName = row.path(cfgIdx).asText("").trim();
+			String sev     = sevIdx >= 0 ? row.path(sevIdx).asText("").trim() : "";
+			String desc    = row.path(descIdx).asText("")
+					.replaceAll("(?i)<br\\s*/?>", "; ")
+					.replaceAll("<[^>]+>", " ")
+					.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&nbsp;", " ")
+					.replaceAll("\\s+", " ")
+					.trim();
+			if (cfgName.isEmpty() || desc.isEmpty())
+				continue;
+			// Leave out any issue text containing filesystem paths
+			if (desc.matches(".*(\\s|^)(/|\\\\\\\\|[A-Za-z]:[\\\\/]).*"))
+				continue;
+			if (++count > 15)
+				break;
+			if (desc.length() > 260)
+				desc = desc.substring(0, 257) + "...";
+			out.append("- ").append(StringUtil.hasValue(sev) ? "[" + sev + "] " : "").append(cfgName).append(": ").append(desc).append("\n");
+		}
+		if (out.length() > 0)
+		{
+			sb.append("Detected DBMS configuration warnings (from collector inspection):\n");
+			sb.append(out).append("\n");
+		}
 	}
 
 	/** One line "label: col=value, col=value" from the first row of the first table in the text */
