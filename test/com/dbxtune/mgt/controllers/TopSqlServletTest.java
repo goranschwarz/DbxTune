@@ -834,6 +834,13 @@ public class TopSqlServletTest
 		assertNear(10.0,  ((Number) reg.get("deltaAvgX")).doubleValue(),   0.01, "0xREG is 10x slower per execution");
 		assertNear(900.0, ((Number) reg.get("extraTimeMs")).doubleValue(), 0.1,  "0xREG extra time = (10 - 1) ms * 100 execs");
 		assertTrue(((List<String>) res.get("supportedAngles")).containsAll(Arrays.asList("regressed", "new", "planchange")), "regressed/new/planchange offered with a compare period");
+		assertEquals(8192, res.get("pageSizeBytes"), "SQL Server: 8 KB pages (the page shows MB)");
+		assertTrue(((List<String>) res.get("pageAngles")).containsAll(Arrays.asList("lio", "pio", "write", "sort")), "SQL Server: lio/pio/write/sort are pages");
+		int[] mysqlPs = new int[1];
+		TopSqlServlet.VendorSpec mySpec = new TopSqlServlet.VendorSpec();
+		mySpec.vendorKey = "mysql";
+		TopSqlServlet.resolvePageSize(mySpec, now, mysqlPs);
+		assertEquals(0, mysqlPs[0], "MySQL: rows examined are rows, no page size");
 
 		// regressed: 0xREG (9 ms * 100 = 900 ms extra), then 0xPLAN (avg 5.5 ms now vs 1 ms then: 4.5 ms * 100 = 450 ms extra)
 		req.rankBy = "regressed";

@@ -184,13 +184,33 @@ var DbxTopSql = (function () {
 		return Math.round(n).toLocaleString();
 	}
 
+	/** A size in bytes: "512 KB", "964 MB", "1.24 GB" */
+	function fmtBytes(bytes) {
+		var b = Number(bytes) || 0;
+		if (Math.abs(b) >= 1073741824 * 1024) return (b / (1073741824 * 1024)).toFixed(2) + ' TB';
+		if (Math.abs(b) >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+		if (Math.abs(b) >= 1048576 * 10) return Math.round(b / 1048576).toLocaleString() + ' MB';
+		if (Math.abs(b) >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+		if (Math.abs(b) >= 1024) return (b / 1024).toFixed(1) + ' KB';
+		return Math.round(b) + ' B';
+	}
+
+	/** "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...] } from the response), else just the text */
+	function withMb(text, pages, angleId, pg) {
+		if (!pg || !pg.bytes || !Array.isArray(pg.angles) || pg.angles.indexOf(angleId) < 0) return text;
+		return text + ' (' + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
+	}
+
+	/** Vendor extras that are sizes: the unit they are in (bytes = 1) */
+	var SIZE_EXTRAS = { walBytes: 1, grantKb: 1024, usedGrantKb: 1024, maxPlanMemoryKb: 1024, tempdbMb: 1048576, grantMb: 1048576, logMb: 1048576 };
+
 	function fmtEpochEnd(epochMs, bucketSec) {
 		var d = new Date((Number(epochMs) || 0) + (Number(bucketSec) || 300) * 1000);
 		var pad = function (x) { return x < 10 ? '0' + x : String(x); };
 		return pad(d.getHours()) + ':' + pad(d.getMinutes());
 	}
 
-	function fmtAngleCell(row, angleId, aggMode) {
+	function fmtAngleCell(row, angleId, aggMode, pg) {
 		if (angleId === 'regressed') {
 			return '+' + fmtDurationMs(row.extraTimeMs) + (row.deltaAvgX ? ' (' + Number(row.deltaAvgX).toFixed(1) + 'x / exec)' : '');
 		}
@@ -214,18 +234,18 @@ var DbxTopSql = (function () {
 			if (angleId === 'elapsed') return fmtDurationMs(row.avgElapsedMs);
 			if (angleId === 'cpu')     return fmtDurationMs(row.avgCpuMs);
 			if (angleId === 'wait')    return fmtDurationMs(row.avgWaitMs);
-			if (angleId === 'lio')     return fmtCount(row.avgLio);
-			if (angleId === 'pio')     return fmtCount(row.avgPio);
-			if (angleId === 'write')   return fmtCount(row.avgWrites);
-			if (angleId === 'sort')    return Number(row.avgSortSpill || 0).toFixed(1);
+			if (angleId === 'lio')     return withMb(fmtCount(row.avgLio),    row.avgLio,    'lio',   pg);
+			if (angleId === 'pio')     return withMb(fmtCount(row.avgPio),    row.avgPio,    'pio',   pg);
+			if (angleId === 'write')   return withMb(fmtCount(row.avgWrites), row.avgWrites, 'write', pg);
+			if (angleId === 'sort')    return withMb(Number(row.avgSortSpill || 0).toFixed(1), row.avgSortSpill, 'sort', pg);
 		}
 		if (angleId === 'elapsed') return fmtDurationMs(row.elapsedMs);
 		if (angleId === 'cpu')     return fmtDurationMs(row.cpuMs);
 		if (angleId === 'wait')    return fmtDurationMs(row.waitMs);
-		if (angleId === 'lio')     return fmtCount(row.lio);
-		if (angleId === 'pio')     return fmtCount(row.pio);
-		if (angleId === 'write')   return fmtCount(row.writes);
-		if (angleId === 'sort')    return fmtCount(row.sortSpill);
+		if (angleId === 'lio')     return withMb(fmtCount(row.lio),       row.lio,       'lio',   pg);
+		if (angleId === 'pio')     return withMb(fmtCount(row.pio),       row.pio,       'pio',   pg);
+		if (angleId === 'write')   return withMb(fmtCount(row.writes),    row.writes,    'write', pg);
+		if (angleId === 'sort')    return withMb(fmtCount(row.sortSpill), row.sortSpill, 'sort',  pg);
 		if (angleId === 'compile') {
 			return (row.compileCount > 0)
 				? fmtCount(row.compileCount)
@@ -1510,6 +1530,7 @@ var DbxTopSql = (function () {
 				+   (daySummary ? ' &middot; <strong title="Daily PCS recording files scanned and stitched across the time range">PCS DBs:</strong> <span class="tsq-mono">' + esc(daySummary) + '</span>' : '')
 				+ '</div>'
 				+ '<div><strong title="Total distinct SQL statements with activity in the window">Matched:</strong> ' + fmtCount(d.totalMatched || 0)
+				+   (d.pageSizeBytes ? ' &middot; <span title="' + esc(d.pageSizeNote || '') + '"><strong>Page size:</strong> ' + esc(fmtBytes(d.pageSizeBytes)) + '</span>' : '')
 				+   (d.inFlightMerged ? ' &middot; <span class="tsq-badge tsq-badge-err" title="Currently executing statements merged from CmActiveStatements">' + d.inFlightMerged + ' in-flight</span>' : '')
 				+   (isPanel ? ' &middot; <a href="/top-sql.html?' + esc(fullPageParams.toString()) + '" target="_blank" style="color:var(--tsq-link);" title="Open this server and time range in the standalone Top SQL Explorer page">Open Full Page &#x2197;</a>' : '')
 				+ '</div>';
@@ -1654,6 +1675,12 @@ var DbxTopSql = (function () {
 					state.qsExtractMsg = '';
 					fetchTopSql();
 				});
+		}
+
+		/** The page size of the IO counters ({ bytes, angles, note }), null when they are not pages (MySQL rows, HANA) */
+		function pageInfo() {
+			var d = state.data;
+			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], note: d.pageSizeNote || '' } : null;
 		}
 
 		/** "plans", or for ASE's statement cache "cached copies" (SSQLID is not a plan hash) */
@@ -1968,7 +1995,7 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular">'
-					+   '<div style="font-weight:600;">' + esc(fmtAngleCell(r, state.rankBy, state.aggMode)) + '</div>'
+					+   '<div style="font-weight:600;">' + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
 					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
@@ -1990,6 +2017,26 @@ var DbxTopSql = (function () {
 					drawTimeline();
 				});
 			});
+		}
+
+		/**
+		 * The angles counted in pages, also as MB cards (their sparklines are the page series * page size, key "mb:<angle>").
+		 * Writes only when the DBMS records them (the page cards above have no Writes card).
+		 */
+		function mbCardsHtml(sel, seriesMap) {
+			var pg = pageInfo();
+			if (!pg) return '';
+			var sup = (state.data && state.data.supportedAngles) || [];
+			var totals = { lio: sel.lio, pio: sel.pio, write: sel.writes, sort: sel.sortSpill };
+			var avgs   = { lio: sel.avgLio, pio: sel.avgPio, write: sel.avgWrites, sort: sel.avgSortSpill };
+			return ['lio', 'pio', 'write', 'sort'].filter(function (a) {
+				return pg.angles.indexOf(a) >= 0 && sup.indexOf(a) >= 0;
+			}).map(function (a) {
+				var bytes = (Number(totals[a]) || 0) * pg.bytes;
+				var tip = getAngleLabel(a) + ' in bytes: ' + fmtCount(totals[a]) + ' pages * ' + fmtBytes(pg.bytes)
+					+ ' (' + fmtBytes((Number(avgs[a]) || 0) * pg.bytes) + ' / exec). ' + pg.note;
+				return kvCardHtml(getAngleLabel(a) + ' MB', fmtBytes(bytes), tip, 'mb:' + a, false, seriesMap[a]);
+			}).join('');
 		}
 
 		function kvCardHtml(label, valStr, tip, sparkKey, isDur, seriesVals) {
@@ -2027,6 +2074,12 @@ var DbxTopSql = (function () {
 				var sLabel = node.getAttribute('data-slabel') || sKey;
 				var isDur  = node.getAttribute('data-sdur') === '1';
 				var vals   = seriesMap[sKey];
+				var isMb = sKey.indexOf('mb:') === 0;
+				var pgI  = pageInfo();
+				if (isMb && pgI) {
+					var pagesArr = seriesMap[sKey.slice(3)] || [];
+					vals = pagesArr.map(function (pv) { return (Number(pv) || 0) * pgI.bytes / 1048576; });
+				}
 				if (!Array.isArray(vals)) {
 					if (sKey === 'execs')      vals = sel.sparkExecs;
 					if (sKey === 'avgElapsed') vals = sel.sparkAvgMs;
@@ -2060,9 +2113,13 @@ var DbxTopSql = (function () {
 						var exV = Number(execArr[idx]) || 0;
 						var fmtV = isDur
 							? fmtDurationMs(v)
-							: ((Math.abs(v) < 100 && Math.floor(v) !== v) ? v.toFixed(2) : Math.round(v).toLocaleString());
+							: isMb
+								? fmtBytes(v * 1048576)
+								: ((Math.abs(v) < 100 && Math.floor(v) !== v) ? v.toFixed(2) : Math.round(v).toLocaleString());
 						var perExecStr = '';
-						if (!isDur && sKey !== 'execs' && sKey !== 'extra:avgDop' && exV > 0 && v > 0) {
+						if (isMb && exV > 0 && v > 0) {
+							perExecStr = ' <span style="opacity:0.8;">(' + esc(fmtBytes(v * 1048576 / exV)) + '/exec)</span>';
+						} else if (!isDur && sKey !== 'execs' && sKey !== 'extra:avgDop' && exV > 0 && v > 0) {
 							var pe = v / exV;
 							perExecStr = ' <span style="opacity:0.8;">(' + (pe < 10 ? pe.toFixed(1) : Math.round(pe).toLocaleString()) + '/exec)</span>';
 						}
@@ -2121,7 +2178,7 @@ var DbxTopSql = (function () {
 					var isDurEx = !!durExtraKeys[k];
 					var sKey = isNum ? ('extra:' + k) : '';
 					var valDisp = isNum
-						? (isDurEx ? fmtDurationMs(v) : ((k === 'avgDop' && Math.floor(v) !== v) ? v.toFixed(2) : fmtCount(v)))
+						? (isDurEx ? fmtDurationMs(v) : SIZE_EXTRAS[k] ? fmtBytes(v * SIZE_EXTRAS[k]) : ((k === 'avgDop' && Math.floor(v) !== v) ? v.toFixed(2) : fmtCount(v)))
 						: String(v);
 					extrasHtml += kvCardHtml(k, valDisp, 'Vendor-specific metric: ' + k, sKey, isDurEx, seriesMap[sKey]);
 				});
@@ -2216,9 +2273,10 @@ var DbxTopSql = (function () {
 				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
 				+   kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window', 'execs', false, seriesMap.execs || sel.sparkExecs)
 				+   kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution', 'avgElapsed', true, seriesMap.avgElapsed || sel.sparkAvgMs)
-				+   kvCardHtml(getAngleLabel('lio'), fmtCount(sel.lio), 'Total ' + getAngleLabel('lio') + ' (' + fmtCount(sel.avgLio) + ' / exec)', 'lio', false, seriesMap.lio)
-				+   kvCardHtml(getAngleLabel('pio'), fmtCount(sel.pio), 'Total ' + getAngleLabel('pio') + ' (' + fmtCount(sel.avgPio) + ' / exec)', 'pio', false, seriesMap.pio)
+				+   kvCardHtml(getAngleLabel('lio'), fmtCount(sel.lio), 'Total ' + getAngleLabel('lio') + ' (' + withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pageInfo()) + ' / exec)', 'lio', false, seriesMap.lio)
+				+   kvCardHtml(getAngleLabel('pio'), fmtCount(sel.pio), 'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pageInfo()) + ' / exec)', 'pio', false, seriesMap.pio)
 				+   kvCardHtml(getAngleLabel('sort'), fmtCount(sel.sortSpill), 'Total ' + getAngleLabel('sort'), 'sort', false, seriesMap.sort)
+				+   mbCardsHtml(sel, seriesMap)
 				+   kvCardHtml(getAngleLabel('compile'), (sel.compileCount > 0 ? fmtCount(sel.compileCount) : fmtDurationMs(sel.compileMs)), 'Total ' + getAngleLabel('compile'), 'compile', sel.compileCount <= 0 && sel.compileMs > 0, seriesMap.compile)
 				+   extrasHtml
 				+ '</div>'
@@ -2514,7 +2572,7 @@ var DbxTopSql = (function () {
 					+ dimCols.map(function (c) {
 						var p = Number(r[pctField[c.id]] || 0);
 						var isTop = Math.abs(p - Number(r.maxSharePct || 0)) < 0.06 && p > 0;
-						return '<td class="' + heatClass(p) + '" style="text-align:right;' + (isTop ? 'font-weight:700;' : '') + '" title="' + esc(getAngleLabel(c.id)) + ': ' + esc(fmtAngleCell(r, c.id, 'total')) + ' (' + p.toFixed(1) + '% of window total)">'
+						return '<td class="' + heatClass(p) + '" style="text-align:right;' + (isTop ? 'font-weight:700;' : '') + '" title="' + esc(getAngleLabel(c.id)) + ': ' + esc(fmtAngleCell(r, c.id, 'total', pageInfo())) + ' (' + p.toFixed(1) + '% of window total)">'
 							+ p.toFixed(1) + '%'
 							+ '</td>';
 					}).join('')
@@ -2876,7 +2934,7 @@ var DbxTopSql = (function () {
 				+ '<div>Total SQL Time: <b>' + esc(fmtDurationMs(totMs)) + '</b></div>'
 				+ '<div><span class="tsq-legend-dot tsq-dot-cpu"></span>CPU Time: <b>' + esc(fmtDurationMs(cpuMs)) + '</b> (' + cpuPct + '%)</div>'
 				+ '<div><span class="tsq-legend-dot tsq-dot-wait"></span>Wait / Lock: <b>' + esc(fmtDurationMs(waitMs)) + '</b> (' + wtPct + '%)</div>'
-				+ '<div><span class="tsq-legend-dot tsq-dot-io"></span>Phys IO: <b>' + esc(fmtCount(b.pio || 0)) + '</b> &middot; LIO: <b>' + esc(fmtCount(b.lio || 0)) + '</b></div>'
+				+ '<div><span class="tsq-legend-dot tsq-dot-io"></span>Phys IO: <b>' + esc(withMb(fmtCount(b.pio || 0), b.pio, 'pio', pageInfo())) + '</b> &middot; LIO: <b>' + esc(withMb(fmtCount(b.lio || 0), b.lio, 'lio', pageInfo())) + '</b></div>'
 				+ '<div>Bucket Executions: <b>' + esc(Math.round(Number(b.execs) || 0).toLocaleString()) + '</b></div>';
 
 			var selHtml = '';
@@ -3001,7 +3059,7 @@ var DbxTopSql = (function () {
 				+ '<div class="card"><table><thead><tr><th>#</th><th>Statement ID</th><th>DB</th><th>' + esc(getAngleLabel(state.rankBy)) + '</th><th>Execs</th><th>Avg Elapsed</th><th>Max Share</th></tr></thead><tbody>'
 				+ rows.map(function (r, idx) {
 					return '<tr><td>' + (idx + 1) + '</td><td><code>' + esc(r.statementId) + '</code></td><td>' + esc(r.dbname) + '</td>'
-						+ '<td><b>' + esc(fmtAngleCell(r, state.rankBy, state.aggMode)) + '</b></td>'
+						+ '<td><b>' + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</b></td>'
 						+ '<td>' + fmtCount(r.execs) + '</td><td>' + fmtDurationMs(r.avgElapsedMs) + '</td>'
 						+ '<td>' + Number(r.maxSharePct || 0).toFixed(1) + '% (' + esc(r.maxShareAngle) + ')</td></tr>';
 				}).join('')

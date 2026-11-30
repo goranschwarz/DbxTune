@@ -76,6 +76,9 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.pcs.report.content.NPlusOneParent;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.CounterController;
+import com.dbxtune.config.dbms.DbmsConfigManager;
+import com.dbxtune.config.dbms.IDbmsConfigEntry;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -1481,6 +1484,14 @@ extends HttpServlet
 		resp.put("angleNotes",               spec.angleNotes);
 		resp.put("planLabel",                spec.planLabel);
 		resp.put("planChangeSupported",      spec.planChangeSupported);
+		int[] pageSize = new int[1];
+		String pageSizeNote = resolvePageSize(spec, dayConns, pageSize);
+		if (pageSize[0] > 0)
+		{
+			resp.put("pageSizeBytes", pageSize[0]);  // lio/pio/write/sort (the 'pageAngles') are pages of this size: the page shows MB too
+			resp.put("pageSizeNote",  pageSizeNote);
+			resp.put("pageAngles",    spec.pageAngles);
+		}
 		resp.put("sampleIntervalSec",        sampleIntervalSec);
 		resp.put("excludeOwnSql",            req.excludeOwnSql);
 		resp.put("timingsMs",                timingsMs);
@@ -1560,7 +1571,7 @@ extends HttpServlet
 	// Vendor Specification & Column Adapters
 	// =========================================================================
 
-	private static class VendorSpec
+	static class VendorSpec
 	{
 		String              vendorKey;
 		String              dbVendorName;
@@ -1577,6 +1588,7 @@ extends HttpServlet
 		String              planLabel        = "plans";               // ASE statement cache: "cached copies" (SSQLID is not a plan hash)
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
 		Set<String>         recordedAngles   = new LinkedHashSet<>();     // the angles some day file records (buildDaySql)
+		List<String>        pageAngles       = new ArrayList<>();         // the angles counted in pages (or blocks) of the DBMS page size: shown in MB too
 	}
 
 	private static VendorSpec resolveVendorSpec(String appName, String requestedSource, List<DayConnection> dayConns)
@@ -3600,6 +3612,107 @@ extends HttpServlet
 		}
 		m.put("cmpSparkAvgMs", cmpAvg);
 		m.put("cmpSparkExecs", cmpExecs);
+	}
+
+	/**
+	 * The page (block) size the IO counters of the vendor's statement table count in, so the page can show them in MB.
+	 * The live configuration of this collector is used (the same server as the recording), else the DBMS default.
+	 * Also sets spec.pageAngles: the angles that are pages (MySQL's "rows examined" and Db2's "rows modified" are rows).
+	 * @param out out[0] = the page size in bytes, 0 = the counters are not pages
+	 * @return where the size comes from (shown as the tooltip)
+	 */
+	static String resolvePageSize(VendorSpec spec, List<DayConnection> dayConns, int[] out)
+	{
+		out[0] = 0;
+		spec.pageAngles.clear();
+		switch (spec.vendorKey)
+		{
+			case "sqlserver":
+				out[0] = 8192;
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort"));
+				return "SQL Server pages are 8 KB";
+			case "postgres":
+			{
+				int bs = dbmsConfigInt("block_size");
+				out[0] = bs > 0 ? bs : 8192;
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort"));
+				return bs > 0 ? "block_size = " + bs + " (pg_settings)" : "block_size not known: the default 8 KB is used";
+			}
+			case "oracle":
+			{
+				int bs = dbmsConfigInt("db_block_size");
+				out[0] = bs > 0 ? bs : 8192;
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write"));
+				return (bs > 0 ? "db_block_size = " + bs : "db_block_size not known: the default 8 KB is used")
+						+ " (a table space with another block size counts in its own size)";
+			}
+			case "ase":
+			{
+				int ps = asePageSize(dayConns);
+				out[0] = ps > 0 ? ps : 2048;
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio"));
+				return ps > 0 ? "@@maxpagesize = " + ps : "@@maxpagesize not known: 2 KB is used";
+			}
+			case "db2":
+			{
+				int ps = dbmsConfigInt("pagesize");
+				out[0] = ps > 0 ? ps : 4096;
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio"));
+				return "approx: the database's default page size " + (ps > 0 ? "(pagesize = " + ps + ")" : "is not known, 4 KB is used")
+						+ "; table spaces with another page size count in their own size";
+			}
+			default:
+				return ""; // MySQL: rows examined / rows affected are rows, HANA: no IO counters
+		}
+	}
+
+	/** An integer setting of the DBMS configuration this collector read (pg_settings, V$PARAMETER, Db2 db cfg), -1 if not known */
+	private static int dbmsConfigInt(String name)
+	{
+		try
+		{
+			if (!DbmsConfigManager.hasInstance())
+				return -1;
+			IDbmsConfigEntry e = DbmsConfigManager.getInstance().getDbmsConfigEntry(name);
+			if (e == null || e.getConfigValue() == null)
+				return -1;
+			return Integer.parseInt(e.getConfigValue().trim());
+		}
+		catch (RuntimeException ex)
+		{
+			return -1;
+		}
+	}
+
+	/** ASE's page size: CmSummary's asePageSize (@@maxpagesize) of the running collector, else from the recording; -1 if not known */
+	private static int asePageSize(List<DayConnection> dayConns)
+	{
+		try
+		{
+			if (CounterController.hasInstance())
+			{
+				CountersModel cm = CounterController.getInstance().getCmByName("CmSummary");
+				Integer ps = cm == null ? null : cm.getAbsValueAsInteger(0, "asePageSize");
+				if (ps != null && ps > 0)
+					return ps;
+			}
+		}
+		catch (RuntimeException ignored) {}
+
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DayConnection dc = dayConns.get(i);
+			if (dc.conn == null || !hasTable(dc.conn, "CmSummary_abs"))
+				continue;
+			try (PreparedStatement ps = prepare(dc.conn, "SELECT MAX([asePageSize]) FROM [CmSummary_abs]");
+			     ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next() && rs.getInt(1) > 0)
+					return rs.getInt(1);
+			}
+			catch (SQLException ignored) {}
+		}
+		return -1;
 	}
 
 	// =========================================================================
