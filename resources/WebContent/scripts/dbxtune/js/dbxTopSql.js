@@ -821,7 +821,7 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
-			+       '<li><b>Hide DbxTune SQL</b> (on by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
+			+       '<li><b>Hide DbxTune SQL</b> (off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
 			+     '<h6>What changed: compare with an earlier period</h6>'
 			+     '<ul>'
@@ -895,7 +895,7 @@ var DbxTopSql = (function () {
 			topN:              opts.topN        || 50,
 			includeActive:     opts.includeActive !== false,
 			newRowsMode:       opts.newRowsMode || 'auto',
-			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'true') !== 'false', // DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out
+			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
 			compare:           opts.compare || 'none', // none | 1d | 7d: compare with the same window 1 or 7 days back
 			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
 			confirmLong:       '',     // the window (start|end) the user OK'd reading although it is over 7 days

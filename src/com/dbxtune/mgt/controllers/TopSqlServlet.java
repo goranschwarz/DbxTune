@@ -181,7 +181,7 @@ extends HttpServlet
 		public String    sqlTextHint   = "";
 		public boolean   allAvailable  = false;
 		public boolean   confirmLong   = false;  // a period over 7 days is only read when the page confirmed it
-		public boolean   excludeOwnSql = true;   // leave out DbxTune's own monitoring SQL (see ownSqlCond)
+		public boolean   excludeOwnSql = false;  // true: leave out DbxTune's own monitoring SQL (see ownSqlCond); shown by default: what the tool itself does on the server
 		public String    compare       = "none"; // none | 1d | 7d | custom: the period to compare with (the same window 1 or 7 days back, or cmpStartTime/cmpEndTime)
 		public Timestamp cmpStartTs;             // null = no compare period
 		public Timestamp cmpEndTs;
@@ -632,7 +632,7 @@ extends HttpServlet
 		r.sqlTextHint   = Helper.getParameter(req, "sqlText",       "").trim();
 		r.includeActive = !"false".equalsIgnoreCase(Helper.getParameter(req, "includeActive", "true").trim());
 		r.confirmLong   =  "true" .equalsIgnoreCase(Helper.getParameter(req, "confirmLong",   "false").trim());
-		r.excludeOwnSql = !"false".equalsIgnoreCase(Helper.getParameter(req, "excludeOwnSql", "true").trim());
+		r.excludeOwnSql =  "true" .equalsIgnoreCase(Helper.getParameter(req, "excludeOwnSql", "false").trim());
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";

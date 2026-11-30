@@ -818,15 +818,15 @@ public class TopSqlServletTest
 		List<DayConnection> now  = Collections.singletonList(new DayConnection("2026-11-30", today, true));
 		List<DayConnection> then = Collections.singletonList(new DayConnection("2026-11-29", yday,  false));
 
-		// Own SQL is left out by default (in SQL), and in with excludeOwnSql=false
+		// Own SQL is shown by default, and left out (in SQL) with excludeOwnSql=true
 		req.rankBy = "elapsed";
+		assertEquals(false, req.excludeOwnSql, "DbxTune's own SQL is shown by default");
+		List<Map<String, Object>> withOwn = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
+		assertEquals("0xOWN", withOwn.get(0).get("statementId"), "by default: DbxTune's own SQL is there (and largest)");
+		req.excludeOwnSql = true;
 		Map<String, Object> res = TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req);
 		List<Map<String, Object>> stmts = (List<Map<String, Object>>) res.get("statements");
-		assertTrue(stmts.stream().noneMatch(x -> "0xOWN".equals(x.get("statementId"))), "DbxTune's own SQL is left out by default");
-		req.excludeOwnSql = false;
-		List<Map<String, Object>> withOwn = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
-		assertEquals("0xOWN", withOwn.get(0).get("statementId"), "excludeOwnSql=false: DbxTune's own SQL is there (and largest)");
-		req.excludeOwnSql = true;
+		assertTrue(stmts.stream().noneMatch(x -> "0xOWN".equals(x.get("statementId"))), "excludeOwnSql=true: DbxTune's own SQL is left out");
 
 		// The compare figures per statement
 		Map<String, Object> reg = stmts.stream().filter(x -> "0xREG".equals(x.get("statementId"))).findFirst().orElseThrow();
