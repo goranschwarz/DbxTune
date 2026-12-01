@@ -290,6 +290,9 @@ public class TopSqlServletTest
 		List<Map<String, Object>> pgStmts = (List<Map<String, Object>>) pgRes.get("statements");
 		assertEquals(1, pgStmts.size(), "Postgres sort ranking filters out 0-temp query and returns temp-writing query");
 		assertEquals("123456789", pgStmts.get(0).get("statementId"), "PG17 queryid");
+		assertNear(300.0, ((Number) pgStmts.get(0).get("sortSpill")).doubleValue(), 0.01, "Postgres temp = temp_blks_written only (a spill read back is not counted again)");
+		assertEquals(50L, pgStmts.get(0).get("writes"), "Postgres writes = shared_blks_dirtied only (not + shared_blks_written)");
+		assertEquals("Temp Blocks Written", ((Map<String, String>) pgRes.get("angleLabels")).get("sort"), "Postgres sort label");
 		pg17.closeNoThrow();
 		pg11.closeNoThrow();
 
@@ -850,6 +853,11 @@ public class TopSqlServletTest
 		mySpec.vendorKey = "mysql";
 		TopSqlServlet.resolvePageSize(mySpec, now, mysqlPs);
 		assertEquals(0, mysqlPs[0], "MySQL: rows examined are rows, no page size");
+		TopSqlServlet.VendorSpec aseSpec = new TopSqlServlet.VendorSpec();
+		aseSpec.vendorKey      = "ase";
+		aseSpec.selectedSource = "cache";
+		TopSqlServlet.resolvePageSize(aseSpec, now, new int[1]);
+		assertEquals(Arrays.asList("lio"), aseSpec.pageAngles, "ASE: only logical IO gets a size (physical IO counts I/Os, not pages)");
 
 		// regressed: 0xREG (9 ms * 100 = 900 ms extra), then 0xPLAN (avg 5.5 ms now vs 1 ms then: 4.5 ms * 100 = 450 ms extra)
 		req.rankBy = "regressed";

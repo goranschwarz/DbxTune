@@ -1954,6 +1954,102 @@ var DbxTopSql = (function () {
 			}
 		}
 
+		/**
+		 * One SQL text box of an inspector (Workbench, Chatty, Gone): title, "Format SQL" (one setting for all boxes), Copy, and the SQL.
+		 * fmt is formatSqlForDisplay()'s result. Wire it with wireSqlBox(key, ...) once the HTML is in the page.
+		 */
+		function sqlBoxHtml(key, title, fmt, withFormat) {
+			return '<div style="margin-top:8px;">'
+				+   '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
+				+     '<strong style="color:var(--tsq-muted);">' + esc(title) + '</strong>'
+				+     '<div class="tsq-ctrl-group">'
+				+       (withFormat ? '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_' + key + 'Fmt" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>' : '')
+				+       '<button type="button" id="' + uid + '_' + key + 'Copy" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
+				+     '</div>'
+				+   '</div>'
+				+   (fmt.warning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(fmt.warning) + '</div>' : '')
+				+   '<pre class="tsq-sql-box"><code id="' + uid + '_' + key + 'Code" class="language-sql">' + esc(fmt.text) + '</code></pre>'
+				+ '</div>';
+		}
+
+		/** A sqlBoxHtml() box: Prism highlighting, the Format SQL checkbox (calls rerender) and the Copy button */
+		function wireSqlBox(key, fmt, rerender) {
+			var code = el(key + 'Code');
+			if (code && typeof Prism !== 'undefined') {
+				try { Prism.highlightElement(code); } catch (ignored) {}
+			}
+			var chk = el(key + 'Fmt');
+			if (chk) {
+				chk.addEventListener('change', function () {
+					state.formatSql = chk.checked;
+					rerender();
+				});
+			}
+			wireCopy(el(key + 'Copy'), fmt.text);
+		}
+
+		/** A Copy button: copies the text to the clipboard and says "Copied!" for a moment */
+		function wireCopy(btn, text) {
+			if (!btn) return;
+			var label = btn.textContent;
+			btn.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				if (!navigator.clipboard) return;
+				navigator.clipboard.writeText(text);
+				btn.textContent = 'Copied!';
+				setTimeout(function () { btn.textContent = label; }, 1200);
+			});
+		}
+
+		/** An inspector with buildTableInfoSectionHtml() in the page: the hover tips, Prism on the DDL, and Copy DDL */
+		function wireTableInfo(detail) {
+			ensureTableInfoHoverTip();
+			var tiWrap = el('tiWrap');
+			if (tiWrap && typeof Prism !== 'undefined' && typeof Prism.highlightAllUnder === 'function') {
+				try { Prism.highlightAllUnder(tiWrap); } catch (ignored) {}
+			}
+			if (detail && detail.ddlContext)
+				wireCopy(el('copyDdl'), detail.ddlContext);
+		}
+
+		/**
+		 * LLM Advice / Prompt for a statement (Workbench and Chatty): waits for its detail (plans + table DDL), then opens dbxLlmAdvice.
+		 * extra: { workloadData, workloadProfile, dbVendor, dbmsVersion, sampleTime, origin }
+		 */
+		function openLlmAdvice(sel, detailKey, detail, extra, isPreview) {
+			if (typeof dbxLlmAdvice === 'undefined') return;
+			var ready = detail ? Promise.resolve(detail) : (state.detailPromises[detailKey] || fetchDetail(sel, detailKey));
+			ready.then(function (resolved) {
+				var d       = resolved || {};
+				var dPlans  = Array.isArray(d.plans)        ? d.plans        : [];
+				var dParsed = Array.isArray(d.parsedTables) ? d.parsedTables : [];
+				var ddlNote = '';
+				if (!d.ddlContext) {
+					ddlNote = dParsed.length === 0
+						? 'No user tables were parsed from this SQL statement (system views and #temp tables are excluded from DDL Storage).'
+						: ('Referenced table(s) [' + dParsed.join(', ') + '] were not found in MonDdlStorage for this recording.');
+				}
+				var sampTs = extra.sampleTime || '';
+				dbxLlmAdvice.open({
+					sql:             sel.sqlText || sel.sqlTextPreview || '',
+					plan:            dPlans.length > 0 ? dPlans[0].planText : '',
+					ddlContext:      d.ddlContext ? d.ddlContext : undefined,
+					_ddlContextNote: ddlNote,
+					workloadData:    extra.workloadData || undefined,
+					workloadProfile: extra.workloadProfile,
+					dbVendor:        extra.dbVendor || '',
+					dbmsVersion:     d.dbmsVersion || extra.dbmsVersion || undefined,
+					srv:             state.srv,
+					dbname:          sel.dbname || '',
+					sampleTime:      sampTs || undefined,
+					ts:              sampTs || undefined,
+					origin:          extra.origin,
+					preview:         !!isPreview
+				});
+			});
+		}
+
 		/** The Chatty / N+1 tab: ranked by executions, the N+1 parent in the Statement cell; the inspector shows both SQL texts + DDL + LLM Advice */
 		function renderChattyTable() {
 			var c = state.chatty;
@@ -2059,129 +2155,47 @@ var DbxTopSql = (function () {
 						+ esc(np.execPerParentRow) + ' executions per parent row, ' + esc(np.execPerParentExec) + ' per parent execution, correlation ' + esc(np.correlation) + ').'
 						+ ' Fetch the rows in one statement instead: a JOIN with the parent, a <code>WHERE key IN (...)</code> list, or the ORM\'s eager / batch fetching.</div></div>'
 					: '')
-				+ '<div style="margin-top:8px;">'
-				+   '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
-				+     '<strong style="color:var(--tsq-muted);">SQL Text</strong>'
-				+     '<div class="tsq-ctrl-group">'
-				+       '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_chattyFmtChk" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>'
-				+       '<button type="button" id="' + uid + '_chattyCopySql" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
-				+     '</div>'
-				+   '</div>'
-				+   (childFmt.warning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(childFmt.warning) + '</div>' : '')
-				+   '<pre class="tsq-sql-box"><code id="' + uid + '_chattySqlCode" class="language-sql">' + esc(childFmt.text) + '</code></pre>'
-				+ '</div>'
-				+ (np
-					? '<div style="margin-top:8px;">'
-						+ '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
-						+   '<strong style="color:var(--tsq-muted);">Parent SQL Text (' + esc(np.parentStatementId) + ')</strong>'
-						+   '<button type="button" id="' + uid + '_chattyCopyParent" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy parent SQL text to clipboard">Copy Parent</button>'
-						+ '</div>'
-						+ '<pre class="tsq-sql-box"><code id="' + uid + '_chattyParentCode" class="language-sql">' + esc(parentFmt.text) + '</code></pre>'
-						+ '</div>'
-					: '')
+				+ sqlBoxHtml('chattySql', 'SQL Text', childFmt, true)
+				+ (np ? sqlBoxHtml('chattyParent', 'Parent SQL Text (' + np.parentStatementId + ')', parentFmt, false) : '')
 				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
 
-			ensureTableInfoHoverTip();
-			if (typeof Prism !== 'undefined') {
-				['chattySqlCode', 'chattyParentCode'].forEach(function (cid) {
-					if (el(cid)) { try { Prism.highlightElement(el(cid)); } catch (ignored) {} }
-				});
-				var tiWrapC = el('tiWrap');
-				if (tiWrapC && typeof Prism.highlightAllUnder === 'function') {
-					try { Prism.highlightAllUnder(tiWrapC); } catch (ignored2) {}
-				}
-			}
+			wireSqlBox('chattySql', childFmt, renderChattyTable);
+			if (np) wireSqlBox('chattyParent', parentFmt, renderChattyTable);
+			wireTableInfo(detail);
 
-			if (el('chattyFmtChk')) {
-				el('chattyFmtChk').addEventListener('change', function () {
-					state.formatSql = el('chattyFmtChk').checked;
-					renderChattyTable();
-				});
-			}
-			if (el('chattyCopySql')) {
-				el('chattyCopySql').addEventListener('click', function () {
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(childFmt.text);
-						el('chattyCopySql').textContent = 'Copied!';
-						setTimeout(function () { if (el('chattyCopySql')) el('chattyCopySql').textContent = 'Copy'; }, 1200);
+			/** The workload profile of a chatty statement (and its N+1 parent) for the LLM */
+			function chattyProfile() {
+				var lines   = [];
+				lines.push('### Chatty / N+1 Statement Profile (Top SQL Explorer)');
+				lines.push('- Time Window: `' + (c.startTime || '') + '` -> `' + (c.endTime || '') + '`');
+				lines.push('- Child Statement ID: `' + (sel.statementId || '') + '`' + (sel.dbname ? (' (Database: `' + sel.dbname + '`)') : ''));
+				lines.push('- Executions: **' + fmtCount(sel.execs) + '** (Peak rate: **' + (sel.execPerSecMax || 0) + ' execs/sec**)');
+				lines.push('- Avg Latency / Call: **' + Number(sel.avgElapsedUs || 0).toFixed(0) + ' us** | Rows / Exec: **' + (sel.rowsPerExec || 0) + '**');
+				lines.push('- Estimated Client Round-Trip Overhead: **' + fmtDurationMs(sel.estRoundTripMs) + '**');
+				if (np) {
+					lines.push('');
+					lines.push('### Detected N+1 Parent Correlation');
+					lines.push('- Parent Statement ID: `' + (np.parentStatementId || '') + '`');
+					lines.push('- Correlation: `' + (np.correlation || '') + '` (**' + (np.execPerParentRow || '') + ' child execs per parent row**, **' + (np.execPerParentExec || '') + ' per parent execution**)');
+					if (np.parentSqlText) {
+						lines.push('- Parent SQL Text:');
+						lines.push('```sql');
+						lines.push(np.parentSqlText);
+						lines.push('```');
 					}
-				});
-			}
-			if (el('chattyCopyParent') && parentFmt) {
-				el('chattyCopyParent').addEventListener('click', function () {
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(parentFmt.text);
-						el('chattyCopyParent').textContent = 'Copied!';
-						setTimeout(function () { if (el('chattyCopyParent')) el('chattyCopyParent').textContent = 'Copy Parent'; }, 1200);
-					}
-				});
-			}
-			if (el('copyDdl') && detail && detail.ddlContext) {
-				el('copyDdl').addEventListener('click', function (ev) {
-					ev.preventDefault();
-					ev.stopPropagation();
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(detail.ddlContext);
-						el('copyDdl').textContent = 'Copied!';
-						setTimeout(function () { if (el('copyDdl')) el('copyDdl').textContent = 'Copy DDL'; }, 1200);
-					}
-				});
+					lines.push('- Optimization Goal: Eliminate the N+1 round-trip loop (e.g. rewrite into a single `JOIN`, `WHERE key IN (...)` batch, TVP/array parameter, or ORM eager/batch fetch) and verify supporting indexes.');
+				}
+				return lines.join('\n');
 			}
 
 			function launchChattyLlm(isPreview) {
-				if (typeof dbxLlmAdvice === 'undefined') return;
-				var readyPromise = detail
-					? Promise.resolve(detail)
-					: (state.detailPromises[detailKey] || fetchDetail(sel, detailKey));
-
-				readyPromise.then(function (resolvedDetail) {
-					var d       = resolvedDetail || {};
-					var dPlans  = Array.isArray(d.plans) ? d.plans : [];
-					var dParsed = Array.isArray(d.parsedTables) ? d.parsedTables : [];
-					var dbmsVer = d.dbmsVersion || (c && c.dbmsVersion) || (state.data && state.data.dbmsVersion) || '';
-					var sampTs  = (c && c.endTime) || (state.data && (state.data.coverageEndTime || state.data.endTime)) || '';
-					var lines   = [];
-					lines.push('### Chatty / N+1 Statement Profile (Top SQL Explorer)');
-					lines.push('- Time Window: `' + (c.startTime || '') + '` -> `' + (c.endTime || '') + '`');
-					lines.push('- Child Statement ID: `' + (sel.statementId || '') + '`' + (sel.dbname ? (' (Database: `' + sel.dbname + '`)') : ''));
-					lines.push('- Executions: **' + fmtCount(sel.execs) + '** (Peak rate: **' + (sel.execPerSecMax || 0) + ' execs/sec**)');
-					lines.push('- Avg Latency / Call: **' + Number(sel.avgElapsedUs || 0).toFixed(0) + ' us** | Rows / Exec: **' + (sel.rowsPerExec || 0) + '**');
-					lines.push('- Estimated Client Round-Trip Overhead: **' + fmtDurationMs(sel.estRoundTripMs) + '**');
-					if (np) {
-						lines.push('');
-						lines.push('### Detected N+1 Parent Correlation');
-						lines.push('- Parent Statement ID: `' + (np.parentStatementId || '') + '`');
-						lines.push('- Correlation: `' + (np.correlation || '') + '` (**' + (np.execPerParentRow || '') + ' child execs per parent row**, **' + (np.execPerParentExec || '') + ' per parent execution**)');
-						if (np.parentSqlText) {
-							lines.push('- Parent SQL Text:');
-							lines.push('```sql');
-							lines.push(np.parentSqlText);
-							lines.push('```');
-						}
-						lines.push('- Optimization Goal: Eliminate the N+1 round-trip loop (e.g. rewrite into a single `JOIN`, `WHERE key IN (...)` batch, TVP/array parameter, or ORM eager/batch fetch) and verify supporting indexes.');
-					}
-					var ddlNote = '';
-					if (!d.ddlContext) {
-						ddlNote = dParsed.length === 0
-							? 'No user tables were parsed from this SQL statement.'
-							: ('Referenced table(s) [' + dParsed.join(', ') + '] were not found in MonDdlStorage for this recording.');
-					}
-					dbxLlmAdvice.open({
-						sql:             sel.sqlText || sel.sqlTextPreview || '',
-						plan:            dPlans.length > 0 ? dPlans[0].planText : '',
-						ddlContext:      d.ddlContext ? d.ddlContext : undefined,
-						_ddlContextNote: ddlNote,
-						workloadProfile: lines.join('\n'),
-						dbVendor:        (c && c.dbVendor) || (state.data && state.data.dbVendor) || '',
-						dbmsVersion:     dbmsVer || undefined,
-						srv:             state.srv,
-						dbname:          sel.dbname || '',
-						sampleTime:      sampTs || undefined,
-						ts:              sampTs || undefined,
-						origin:          'Top SQL Explorer (Chatty / N+1)',
-						preview:         !!isPreview
-					});
-				});
+				openLlmAdvice(sel, detailKey, detail, {
+					workloadProfile: chattyProfile(),
+					dbVendor:        (c && c.dbVendor) || (state.data && state.data.dbVendor) || '',
+					dbmsVersion:     (c && c.dbmsVersion) || (state.data && state.data.dbmsVersion) || '',
+					sampleTime:      (c && c.endTime) || (state.data && (state.data.coverageEndTime || state.data.endTime)) || '',
+					origin:          'Top SQL Explorer (Chatty / N+1)'
+				}, isPreview);
 			}
 
 			if (el('chattyLlmAdv'))  el('chattyLlmAdv').addEventListener('click',  function () { launchChattyLlm(false); });
@@ -2235,36 +2249,9 @@ var DbxTopSql = (function () {
 				+   '</div>'
 				+   (cmpGraphsHref ? '<a class="tsq-btn" target="_blank" rel="noopener" href="' + esc(cmpGraphsHref) + '" title="Open the graphs (graph.html) for the Compare period"><i class="fa fa-line-chart"></i> Graphs (then)</a>' : '')
 				+ '</div>'
-				+ '<div style="margin-top:10px;">'
-				+   '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
-				+     '<strong style="color:var(--tsq-muted);">SQL Text</strong>'
-				+     '<div class="tsq-ctrl-group">'
-				+       '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_goneFmtChk" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>'
-				+       '<button type="button" id="' + uid + '_goneCopySql" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
-				+     '</div>'
-				+   '</div>'
-				+   (goneFmt.warning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(goneFmt.warning) + '</div>' : '')
-				+   '<pre class="tsq-sql-box"><code id="' + uid + '_goneSqlCode" class="language-sql">' + esc(goneFmt.text) + '</code></pre>'
-				+ '</div>';
+				+ sqlBoxHtml('goneSql', 'SQL Text', goneFmt, true);
 
-			if (typeof Prism !== 'undefined' && el('goneSqlCode')) {
-				try { Prism.highlightElement(el('goneSqlCode')); } catch (ignored) {}
-			}
-			if (el('goneFmtChk')) {
-				el('goneFmtChk').addEventListener('change', function () {
-					state.formatSql = el('goneFmtChk').checked;
-					renderGoneTable();
-				});
-			}
-			if (el('goneCopySql')) {
-				el('goneCopySql').addEventListener('click', function () {
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(goneFmt.text);
-						el('goneCopySql').textContent = 'Copied!';
-						setTimeout(function () { if (el('goneCopySql')) el('goneCopySql').textContent = 'Copy'; }, 1200);
-					}
-				});
-			}
+			wireSqlBox('goneSql', goneFmt, renderGoneTable);
 		}
 
 		function renderWorkbenchTable(rows) {
@@ -2470,8 +2457,6 @@ var DbxTopSql = (function () {
 			var waitPct = Math.max(0, 100 - cpuPct);
 
 			var sqlFmtObj    = formatSqlForDisplay(sel.sqlText || sel.sqlTextPreview || '-- No SQL text recorded --', state.data ? state.data.vendor : 'sql');
-			var displayedSql = sqlFmtObj.text;
-			var fmtWarning   = sqlFmtObj.warning;
 
 			var seriesMap = (sel.sparkSeries && typeof sel.sparkSeries === 'object') ? sel.sparkSeries : {};
 			var durExtraKeys = { clrMs: 1, lockWaitMs: 1, sortTimeMs: 1, userIoWaitMs: 1, appWaitMs: 1, concWaitMs: 1, clusterWaitMs: 1, plsqlMs: 1, poolReadMs: 1, cursorMs: 1 };
@@ -2580,7 +2565,8 @@ var DbxTopSql = (function () {
 				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
 				+   kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window', 'execs', false, seriesMap.execs || sel.sparkExecs)
 				+   kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution', 'avgElapsed', true, seriesMap.avgElapsed || sel.sparkAvgMs)
-				+   kvCardHtml(getAngleLabel('lio'), withMb(fmtCount(sel.lio), sel.lio, 'lio', pageInfo()), 'Total ' + getAngleLabel('lio') + ' (' + withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pageInfo()) + ' / exec)', 'lio', false, seriesMap.lio)
+				+   kvCardHtml(getAngleLabel('lio'), withMb(fmtCount(sel.lio), sel.lio, 'lio', pageInfo()), 'Total ' + getAngleLabel('lio') + ' (' + withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pageInfo()) + ' / exec)'
+					+ (pageInfo() && pageInfo().angles.indexOf('lio') >= 0 ? '. A logical read is one page access in the cache: the same page read again counts again, so the size is page accesses * page size (the volume the statement scanned), not the size of its data.' : ''), 'lio', false, seriesMap.lio)
 				+   kvCardHtml(getAngleLabel('pio'), withMb(fmtCount(sel.pio), sel.pio, 'pio', pageInfo()), 'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pageInfo()) + ' / exec)', 'pio', false, seriesMap.pio)
 				+   writeCardHtml(sel, seriesMap)
 				+   kvCardHtml(getAngleLabel('sort'), withMb(fmtCount(sel.sortSpill), sel.sortSpill, 'sort', pageInfo()), 'Total ' + getAngleLabel('sort') + ' (' + withMb(fmtCount(sel.avgSortSpill), sel.avgSortSpill, 'sort', pageInfo()) + ' / exec)', 'sort', false, seriesMap.sort)
@@ -2588,63 +2574,12 @@ var DbxTopSql = (function () {
 				+   extrasHtml
 				+ '</div>'
 				+ plansTableHtml
-				+ '<div style="margin-top:10px;">'
-				+   '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
-				+     '<strong style="color:var(--tsq-muted);">SQL Text</strong>'
-				+     '<div class="tsq-ctrl-group">'
-				+       '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_fmtChk" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>'
-				+       '<button type="button" id="' + uid + '_copySql" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
-				+     '</div>'
-				+   '</div>'
-				+   (fmtWarning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(fmtWarning) + '</div>' : '')
-				+   '<pre class="tsq-sql-box"><code id="' + uid + '_sqlCode" class="language-sql">' + esc(displayedSql) + '</code></pre>'
-				+ '</div>'
+				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true)
 				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
 
-			ensureTableInfoHoverTip();
-			if (typeof Prism !== 'undefined') {
-				if (el('sqlCode')) {
-					try { Prism.highlightElement(el('sqlCode')); } catch (ignored) {}
-				}
-				var tiWrap = el('tiWrap');
-				if (tiWrap && typeof Prism.highlightAllUnder === 'function') {
-					try { Prism.highlightAllUnder(tiWrap); } catch (ignored2) {}
-				}
-			}
-
+			wireSqlBox('mainSql', sqlFmtObj, renderInspector);
+			wireTableInfo(detail);
 			initInspectorSparklines(sel);
-
-			var fmtChk = el('fmtChk');
-			if (fmtChk) {
-				fmtChk.addEventListener('change', function () {
-					state.formatSql = fmtChk.checked;
-					renderInspector();
-				});
-			}
-
-			var copyBtn = el('copySql');
-			if (copyBtn) {
-				copyBtn.addEventListener('click', function () {
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(displayedSql);
-						copyBtn.textContent = 'Copied!';
-						setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1200);
-					}
-				});
-			}
-
-			var copyDdlBtn = el('copyDdl');
-			if (copyDdlBtn && detail && detail.ddlContext) {
-				copyDdlBtn.addEventListener('click', function (ev) {
-					ev.preventDefault();
-					ev.stopPropagation();
-					if (navigator.clipboard) {
-						navigator.clipboard.writeText(detail.ddlContext);
-						copyDdlBtn.textContent = 'Copied!';
-						setTimeout(function () { copyDdlBtn.textContent = 'Copy DDL'; }, 1200);
-					}
-				});
-			}
 
 			function currentViewContext() {
 				var idx = rows.indexOf(sel);
@@ -2685,44 +2620,14 @@ var DbxTopSql = (function () {
 			}
 
 			function launchLlm(isPreview) {
-				if (typeof dbxLlmAdvice === 'undefined') return;
-				var readyPromise = detail
-					? Promise.resolve(detail)
-					: (state.detailPromises[detailKey] || fetchDetail(sel, detailKey));
-
-				readyPromise.then(function (resolvedDetail) {
-					var d       = resolvedDetail || {};
-					var dPlans  = Array.isArray(d.plans) ? d.plans : [];
-					var dParsed = Array.isArray(d.parsedTables) ? d.parsedTables : [];
-					var wlObj   = buildWorkloadDataObject(state.data || {}, sel, currentViewContext());
-					var wlText  = buildWorkloadProfileText(state.data || {}, sel, currentViewContext());
-					var dbmsVer = d.dbmsVersion || (state.data && state.data.dbmsVersion) || '';
-					var sampTs  = resolveSampleTime();
-
-					var ddlNote = '';
-					if (!d.ddlContext) {
-						ddlNote = dParsed.length === 0
-							? 'No user tables were parsed from this SQL statement (system views and #temp tables are excluded from DDL Storage).'
-							: ('Referenced table(s) [' + dParsed.join(', ') + '] were not found in MonDdlStorage for this recording.');
-					}
-
-					dbxLlmAdvice.open({
-						sql:             sel.sqlText || sel.sqlTextPreview || '',
-						plan:            dPlans.length > 0 ? dPlans[0].planText : '',
-						ddlContext:      d.ddlContext ? d.ddlContext : undefined,
-						_ddlContextNote: ddlNote,
-						workloadData:    wlObj || undefined,
-						workloadProfile: wlText,
-						dbVendor:        state.data ? state.data.dbVendor : '',
-						dbmsVersion:     dbmsVer || undefined,
-						srv:             state.srv,
-						dbname:          sel.dbname || '',
-						sampleTime:      sampTs || undefined,
-						ts:              sampTs || undefined,
-						origin:          'Top SQL Explorer',
-						preview:         !!isPreview
-					});
-				});
+				openLlmAdvice(sel, detailKey, detail, {
+					workloadData:    buildWorkloadDataObject(state.data || {}, sel, currentViewContext()),
+					workloadProfile: buildWorkloadProfileText(state.data || {}, sel, currentViewContext()),
+					dbVendor:        state.data ? state.data.dbVendor : '',
+					dbmsVersion:     state.data ? state.data.dbmsVersion : '',
+					sampleTime:      resolveSampleTime(),
+					origin:          'Top SQL Explorer'
+				}, isPreview);
 			}
 
 			var advBtn  = el('llmAdv');

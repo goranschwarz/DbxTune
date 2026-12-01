@@ -53,6 +53,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.alarm.AlarmMuteManager;
 import com.dbxtune.central.controllers.OverviewServlet;
 import com.dbxtune.central.pcs.CentralPersistReader;
+import com.dbxtune.mgt.controllers.TopSqlServlet;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlQueryString;
 import com.dbxtune.central.pcs.CentralPersistReader.SampleType;
@@ -3567,6 +3568,28 @@ public class McpHandler
 			if (hours > _maxTimeRangeHours)
 				throw new McpInvalidParamsException(
 					"Requested time range " + hours + "h exceeds DbxTuneCentral.mcp.maxTimeRangeHours=" + _maxTimeRangeHours + "h.");
+		}
+
+		// The other forms too ('-30d', '-90m', absolute timestamps): the span between start and end.
+		// This limit is also what keeps get_top_queries from reading weeks of recordings on a collector (it sends confirmLong=true).
+		try
+		{
+			long nowMs = System.currentTimeMillis();
+			long endMs = (endTime == null || endTime.isBlank() || "now".equalsIgnoreCase(endTime.trim()))
+					? nowMs
+					: TopSqlServlet.parseTimestampExpr(endTime, nowMs).getTime();
+			if (startTime != null && !startTime.isBlank())
+			{
+				long startMs = TopSqlServlet.parseTimestampExpr(startTime, endMs).getTime();
+				double hours = (endMs - startMs) / 3_600_000.0;
+				if (hours > _maxTimeRangeHours)
+					throw new McpInvalidParamsException(
+						"Requested time range " + Math.round(hours) + "h exceeds DbxTuneCentral.mcp.maxTimeRangeHours=" + _maxTimeRangeHours + "h.");
+			}
+		}
+		catch (IllegalArgumentException ex)
+		{
+			// a form parseTimestampExpr does not know: the tool reading the data validates it
 		}
 	}
 

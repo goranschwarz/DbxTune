@@ -1653,9 +1653,10 @@ extends HttpServlet
 				v.idLabel        = "object_name";
 				v.angleLabels.put("wait", "Est. Wait Time");
 				v.angleLabels.put("sort", "Tempdb Spills");
-				v.unitNotes.put("lio",  "8 KB pages");
-				v.unitNotes.put("pio",  "8 KB pages");
-				v.unitNotes.put("sort", "8 KB pages spilled");
+				v.unitNotes.put("lio",   "8 KB pages read in the buffer pool; a page read again counts again");
+				v.unitNotes.put("pio",   "8 KB pages read from disk");
+				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
+				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
 			}
 			else
 			{
@@ -1664,9 +1665,10 @@ extends HttpServlet
 				v.dccBaseTable   = "CmExecQueryStats";
 				v.angleLabels.put("wait", "Est. Wait Time");
 				v.angleLabels.put("sort", "Tempdb Spills");
-				v.unitNotes.put("lio",  "8 KB pages");
-				v.unitNotes.put("pio",  "8 KB pages");
-				v.unitNotes.put("sort", "8 KB pages spilled");
+				v.unitNotes.put("lio",   "8 KB pages read in the buffer pool; a page read again counts again");
+				v.unitNotes.put("pio",   "8 KB pages read from disk");
+				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
+				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
 			}
 		}
 		else if ("PostgresTune".equalsIgnoreCase(app))
@@ -1679,11 +1681,13 @@ extends HttpServlet
 			v.dccBaseTable   = "CmPgStatements";
 			v.availableSources.add(srcItem("pgss", "pg_stat_statements (CmPgStatements_diff)"));
 			v.angleLabels.put("wait",    "Block I/O Wait");
-			v.angleLabels.put("sort",    "Temp Blocks R/W");
+			v.angleLabels.put("sort",    "Temp Blocks Written");
+			v.angleLabels.put("write",   "Blocks Dirtied");
 			v.angleLabels.put("compile", "Plans / Plan Time");
-			v.unitNotes.put("lio",  "8 KB shared blocks hit");
-			v.unitNotes.put("pio",  "8 KB shared blocks read");
-			v.unitNotes.put("sort", "8 KB temp blocks");
+			v.unitNotes.put("lio",   "shared blocks hit in shared_buffers; a block read again counts again");
+			v.unitNotes.put("pio",   "blocks read from outside shared_buffers: from disk or from the OS cache");
+			v.unitNotes.put("write", "shared blocks dirtied (changed) by the statement");
+			v.unitNotes.put("sort",  "temp blocks written (spilled to disk)");
 		}
 		else if ("AseTune".equalsIgnoreCase(app))
 		{
@@ -1710,6 +1714,10 @@ extends HttpServlet
 				v.idLabel        = "Hashkey";
 			}
 			v.angleLabels.put("sort", "Sorts / Worktables");
+			v.unitNotes.put("lio", "pages read in the data cache; a page read again counts again");
+			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so no size is shown");
+			if ("sqlcap".equals(v.selectedSource))
+				v.unitNotes.put("write", "pages modified");
 		}
 		else if ("OracleTune".equalsIgnoreCase(app))
 		{
@@ -1722,6 +1730,9 @@ extends HttpServlet
 			v.availableSources.add(srcItem("sqlstats", "V$SQLSTATS (CmSqlStats_diff)"));
 			v.angleLabels.put("lio",     "Buffer Gets");
 			v.angleLabels.put("pio",     "Disk Reads");
+			v.unitNotes.put("lio",   "blocks read in the buffer cache; a block read again counts again");
+			v.unitNotes.put("pio",   "blocks read from disk");
+			v.unitNotes.put("write", "blocks written by direct path writes");
 			v.angleLabels.put("compile", "Parse Calls");
 		}
 		else if ("MySqlTune".equalsIgnoreCase(app) || "MariaDbTune".equalsIgnoreCase(app))
@@ -2391,8 +2402,8 @@ extends HttpServlet
 				                      col(cols, "temp_blk_read_time"), col(cols, "temp_blk_write_time"));
 				d.m[M_LIO]     = col(cols, "shared_blks_hit");
 				d.m[M_PIO]     = col(cols, "shared_blks_read");
-				d.m[M_WRITE]   = plus(col(cols, "shared_blks_dirtied"), col(cols, "shared_blks_written"));
-				d.m[M_SORT]    = plus(col(cols, "temp_blks_written"), col(cols, "temp_blks_read"));
+				d.m[M_WRITE]   = col(cols, "shared_blks_dirtied");   // not + shared_blks_written: a block dirtied and then written by the backend would count twice
+				d.m[M_SORT]    = col(cols, "temp_blks_written");     // not + temp_blks_read: a spill written and read back would count twice (the DSR's "temp" is written too)
 				d.m[M_COMPCNT] = col(cols, "plans");
 				d.m[M_COMPMS]  = planMs;
 				d.m[M_ROWS]    = col(cols, "rows");
@@ -3031,7 +3042,7 @@ extends HttpServlet
 			top.values().removeIf(sa -> usableText(sample ? sa.sampleText : sa.sqlText));
 			if (top.isEmpty())
 				return;
-			String sql = "SELECT " + dbSel(d) + " AS [k_db], " + d.keyExpr + " AS [k_key], MAX(CAST(" + plainCol + " AS VARCHAR)) AS [k_text]"
+			String sql = "SELECT " + dbSel(d) + " AS [k_db], " + d.keyExpr + " AS [k_key], MAX(CAST(LEFT(" + plainCol + ", " + SQL_FULL_MAX_LEN + ") AS VARCHAR(" + SQL_FULL_MAX_LEN + "))) AS [k_text]"
 					+ " FROM " + d.table
 					+ " WHERE " + d.tsCol + " >= ? AND " + d.tsCol + " <= ? AND " + plainCol + " IS NOT NULL"
 					+ " AND " + d.keyExpr + " IN (" + String.join(",", Collections.nCopies(top.size(), "?")) + ")"
@@ -3732,7 +3743,9 @@ extends HttpServlet
 			{
 				int ps = asePageSize(dayConns);
 				out[0] = ps > 0 ? ps : 2048;
-				spec.pageAngles.addAll(Arrays.asList("lio", "pio"));
+				spec.pageAngles.add("lio"); // not "pio": the physical I/O counters are I/Os, and a large I/O reads up to 8 pages
+				if ("sqlcap".equals(spec.selectedSource))
+					spec.pageAngles.add("write"); // SQL Capture's PagesModified
 				return ps > 0 ? "@@maxpagesize = " + ps : "@@maxpagesize not known: 2 KB is used";
 			}
 			case "db2":
