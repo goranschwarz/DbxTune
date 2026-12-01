@@ -33,6 +33,7 @@ import java.util.Set;
 
 import org.apache.commons.text.StringEscapeUtils;
 
+import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.PersistWriterBase;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
@@ -61,7 +62,7 @@ extends ReportEntryAbstract
 	private static final int SHORT_LIST_SHOW_MAX_ROWS = 30;
 	private boolean             _hasCancelDescription = false; // column 'cancelDescription' does not exist in older recordings
 	private boolean             _hasAlarmAction       = false; // column 'alarmAction' does not exist in older recordings
-	private int[]               _raiseCountByLevel    = new int[3]; // [0] = ERROR, [1] = WARNING, [2] = FYI, see countByIssueLevel()
+	private int[]               _raiseCountByLevel    = new int[4]; // [0] = ERROR, [1] = WARNING, [2] = FYI, [3] = ACCEPTED, see countByIssueLevel()
 //	private Exception           _problem = null;
 	
 
@@ -174,6 +175,20 @@ extends ReportEntryAbstract
 
 		if (_raiseCountByLevel[0] > 0) return IssueLevel.ERROR;
 		if (_raiseCountByLevel[1] > 0) return IssueLevel.WARNING;
+		if (_raiseCountByLevel[2] > 0) return IssueLevel.FYI;
+
+		// Only alarms with action ACCEPTED (property '<AlarmEventClass>.action'): listed, but not flagged
+		boolean allAccepted = true;
+		for (int r = 0; r < _shortRstm.getRowCount(); r++)
+		{
+			if ( ! AlarmEvent.Action.ACCEPTED.name().equalsIgnoreCase(_shortRstm.getValueAsString(r, "alarmAction", false, "")) )
+			{
+				allAccepted = false;
+				break;
+			}
+		}
+		if (allAccepted)
+			return IssueLevel.NONE;
 
 		// Only CANCEL rows (raised before the period) is also FYI
 		return IssueLevel.FYI;
@@ -190,12 +205,15 @@ extends ReportEntryAbstract
 	{
 		int error   = _raiseCountByLevel[0];
 		int warning = _raiseCountByLevel[1];
-		int fyi     = _raiseCountByLevel[2];
+		int fyi      = _raiseCountByLevel[2];
+		int accepted = _raiseCountByLevel[3];
 		String detail = error > 0 && warning > 0 ? error + " ERROR, " + warning + " WARNING"
 		              : error > 0                ? error + " ERROR"
 		              : warning > 0              ? warning + " WARNING"
 		              :                            "0 WARNING/ERROR";
-		return java.util.Map.of("Alarms raised", "<b>" + (error + warning + fyi) + "</b> <span style='color:#5d6878;'>(" + detail + ")</span>");
+		if (accepted > 0)
+			detail += ", " + accepted + " ACCEPTED";
+		return java.util.Map.of("Alarms raised", "<b>" + (error + warning + fyi + accepted) + "</b> <span style='color:#5d6878;'>(" + detail + ")</span>");
 	}
 
 	@Override
@@ -211,11 +229,12 @@ extends ReportEntryAbstract
 	 *   <li>[0] ERROR:   ERROR alarms that were sent to the alarm writers (alarmAction ALARM, or NULL/missing in older recordings)</li>
 	 *   <li>[1] WARNING: WARNING (or other non-INFO/non-ERROR) alarms that were sent to the alarm writers (alarmAction ALARM, or NULL/missing)</li>
 	 *   <li>[2] FYI:     INFO alarms, or alarms that were only recorded (alarmAction REPORT)</li>
+	 *   <li>[3] ACCEPTED: alarms with alarmAction ACCEPTED (any severity): listed, but not counted for the Issue Level</li>
 	 * </ul>
 	 */
 	static int[] countByIssueLevel(ResultSetTableModel rstm)
 	{
-		int[] count = new int[3];
+		int[] count = new int[4];
 		if (rstm == null)
 			return count;
 
@@ -226,7 +245,9 @@ extends ReportEntryAbstract
 			int    cnt      = rstm.getValueAsInteger(r, "cnt",         false, 0);
 
 			boolean isFyi = "INFO".equalsIgnoreCase(severity) || "REPORT".equalsIgnoreCase(action);
-			if (isFyi)
+			if (AlarmEvent.Action.ACCEPTED.name().equalsIgnoreCase(action))
+				count[3] += cnt;
+			else if (isFyi)
 				count[2] += cnt;
 			else if ("ERROR".equalsIgnoreCase(severity))
 				count[0] += cnt;
@@ -236,11 +257,18 @@ extends ReportEntryAbstract
 		return count;
 	}
 
-	/** eg: "1 ERROR + 2 WARNING alarm(s) raised, 5 FYI alarm(s) (INFO, or action REPORT)" */
+	/** eg: "1 ERROR + 2 WARNING alarm(s) raised, 5 FYI alarm(s) (INFO, or action REPORT), 3 ACCEPTED alarm(s) (not counted)" */
 	static String issueReason(int[] countByLevel, String verb, int rowCount)
 	{
+		String accepted = countByLevel[3] > 0 ? countByLevel[3] + " ACCEPTED alarm(s) (not counted)" : "";
+
 		if (countByLevel[0] == 0 && countByLevel[1] == 0 && countByLevel[2] == 0)
-			return rowCount + " alarm cancel(s), of alarms raised before the report period";
+		{
+			int cancelCount = rowCount - countByLevel[3];
+			if (cancelCount <= 0)
+				return accepted;
+			return cancelCount + " alarm cancel(s), of alarms raised before the report period" + (accepted.isEmpty() ? "" : ", " + accepted);
+		}
 
 		String reason = "";
 		if (countByLevel[0] > 0 && countByLevel[1] > 0)
@@ -252,6 +280,8 @@ extends ReportEntryAbstract
 
 		if (countByLevel[2] > 0)
 			reason += (reason.isEmpty() ? "" : ", ") + countByLevel[2] + " FYI alarm(s) (INFO, or action REPORT)";
+		if ( ! accepted.isEmpty() )
+			reason += ", " + accepted;
 		return reason;
 	}
 

@@ -122,7 +122,10 @@ extends ReportEntryAbstract
 
 		if (_activeCountByLevel[0] > 0) return IssueLevel.ERROR;
 		if (_activeCountByLevel[1] > 0) return IssueLevel.WARNING;
-		return IssueLevel.FYI;
+		if (_activeCountByLevel[2] > 0) return IssueLevel.FYI;
+
+		// Only alarms with action ACCEPTED (property '<AlarmEventClass>.action'): listed, but not flagged (the counts are from the same rows as the list)
+		return _activeCountByLevel[3] > 0 ? IssueLevel.NONE : IssueLevel.FYI;
 	}
 
 	@Override
@@ -130,7 +133,7 @@ extends ReportEntryAbstract
 	{
 		return AlarmsHistory.issueReason(_activeCountByLevel, "still active", _shortRstm == null ? 0 : _shortRstm.getRowCount());
 	}
-	private int[] _activeCountByLevel = new int[3]; // [0] = ERROR, [1] = WARNING, [2] = FYI, see AlarmsHistory.countByIssueLevel()
+	private int[] _activeCountByLevel = new int[4]; // [0] = ERROR, [1] = WARNING, [2] = FYI, [3] = ACCEPTED, see AlarmsHistory.countByIssueLevel()
 
 	@Override
 	public java.util.Map<String, String> getKeyFacts()

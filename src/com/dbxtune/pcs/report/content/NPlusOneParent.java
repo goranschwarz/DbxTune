@@ -36,6 +36,10 @@ import com.dbxtune.utils.propdoc.PropDoc.Level;
  */
 public class NPlusOneParent
 {
+	@PropDoc(level = Level.PUBLIC, desc = "Chatty Statements (all DBMS): N+1 statements set the section's Issue Level to FYI. false = they are still marked and listed, but not flagged (a known pattern you live with).")
+	public static final String  PROPKEY_fyi            = "DailySummaryReport.NPlusOne.fyi";
+	public static final boolean DEFAULT_fyi            = true;
+
 	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the minimum Pearson correlation between the child's executions per sample and a candidate parent's rows per sample (0.0 - 1.0).")
 	public static final String  PROPKEY_minCorrelation = "DailySummaryReport.NPlusOne.parent.minCorrelation";
 	public static final double  DEFAULT_minCorrelation = 0.9;

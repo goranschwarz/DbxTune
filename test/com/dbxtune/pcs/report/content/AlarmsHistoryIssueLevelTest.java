@@ -63,7 +63,39 @@ public class AlarmsHistoryIssueLevelTest
 		);
 
 		int[] counts = AlarmsHistory.countByIssueLevel(rstm);
-		assertArrayEquals(new int[] { 2, 6, 14 }, counts);
+		assertArrayEquals(new int[] { 2, 6, 14, 0 }, counts);
+	}
+
+	@Test
+	public void testCountByIssueLevel_acceptedIsNotCounted()
+	throws SQLException
+	{
+		ResultSetTableModel rstm = createAlarmCountRstm(
+				new Object[] { "INFO",    "ACCEPTED", 9 }, // accepted INFO -> ACCEPTED, not FYI
+				new Object[] { "WARNING", "ACCEPTED", 2 }, // accepted WARNING -> ACCEPTED, not WARNING
+				new Object[] { "WARNING", "REPORT",   1 }  // REPORT -> FYI (as before)
+		);
+		assertArrayEquals(new int[] { 0, 0, 1, 11 }, AlarmsHistory.countByIssueLevel(rstm));
+
+		// Only accepted
+		rstm = createAlarmCountRstm(new Object[] { "INFO", "ACCEPTED", 3 });
+		assertArrayEquals(new int[] { 0, 0, 0, 3 }, AlarmsHistory.countByIssueLevel(rstm));
+	}
+
+	@Test
+	public void testIssueReason_accepted()
+	{
+		assertEquals(
+				"3 ACCEPTED alarm(s) (not counted)",
+				AlarmsHistory.issueReason(new int[] { 0, 0, 0, 3 }, "raised", 3));
+
+		assertEquals(
+				"1 WARNING alarm(s) raised, 2 FYI alarm(s) (INFO, or action REPORT), 3 ACCEPTED alarm(s) (not counted)",
+				AlarmsHistory.issueReason(new int[] { 0, 1, 2, 3 }, "raised", 6));
+
+		assertEquals(
+				"2 alarm cancel(s), of alarms raised before the report period, 3 ACCEPTED alarm(s) (not counted)",
+				AlarmsHistory.issueReason(new int[] { 0, 0, 0, 3 }, "raised", 5));
 	}
 
 	@Test
@@ -71,15 +103,15 @@ public class AlarmsHistoryIssueLevelTest
 	{
 		assertEquals(
 				"3 WARNING alarm(s) raised",
-				AlarmsHistory.issueReason(new int[] { 0, 3, 0 }, "raised", 3));
+				AlarmsHistory.issueReason(new int[] { 0, 3, 0, 0 }, "raised", 3));
 
 		assertEquals(
 				"1 ERROR + 2 WARNING alarm(s) raised, 5 FYI alarm(s) (INFO, or action REPORT)",
-				AlarmsHistory.issueReason(new int[] { 1, 2, 5 }, "raised", 8));
+				AlarmsHistory.issueReason(new int[] { 1, 2, 5, 0 }, "raised", 8));
 
 		assertEquals(
 				"4 alarm cancel(s), of alarms raised before the report period",
-				AlarmsHistory.issueReason(new int[] { 0, 0, 0 }, "raised", 4));
+				AlarmsHistory.issueReason(new int[] { 0, 0, 0, 0 }, "raised", 4));
 	}
 
 	@Test
