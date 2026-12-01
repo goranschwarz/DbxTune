@@ -896,6 +896,8 @@ var DbxTopSql = (function () {
 			topN:              opts.topN        || 50,
 			includeActive:     opts.includeActive !== false,
 			newRowsMode:       opts.newRowsMode || 'auto',
+			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
+			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
 			compare:           opts.compare || 'none', // none | 1d | 7d: compare with the same window 1 or 7 days back
 			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
@@ -1968,7 +1970,8 @@ var DbxTopSql = (function () {
 				+     '</div>'
 				+   '</div>'
 				+   (fmt.warning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(fmt.warning) + '</div>' : '')
-				+   '<pre class="tsq-sql-box"><code id="' + uid + '_' + key + 'Code" class="language-sql">' + esc(fmt.text) + '</code></pre>'
+				+   '<pre class="tsq-sql-box" id="' + uid + '_' + key + 'Box"><code id="' + uid + '_' + key + 'Code" class="language-sql">' + esc(fmt.text) + '</code></pre>'
+				+   '<div class="tsq-size-bar"><button type="button" id="' + uid + '_' + key + 'Size" class="tsq-size-btn" style="display:none;"></button></div>'
 				+ '</div>';
 		}
 
@@ -1986,6 +1989,22 @@ var DbxTopSql = (function () {
 				});
 			}
 			wireCopy(el(key + 'Copy'), fmt.text);
+
+			// Expand: the whole SQL text instead of 260px with a scroll bar (one setting for all the SQL boxes, remembered)
+			var box = el(key + 'Box'), sizeBtn = el(key + 'Size');
+			if (box && sizeBtn) {
+				var refreshSize = function () {
+					box.style.maxHeight = state.sqlExpanded ? 'none' : '';
+					sizeBtn.textContent = state.sqlExpanded ? 'Collapse' : 'Expand';
+					sizeBtn.style.display = (state.sqlExpanded || box.scrollHeight > box.clientHeight + 2) ? '' : 'none';
+				};
+				sizeBtn.addEventListener('click', function () {
+					state.sqlExpanded = !state.sqlExpanded;
+					savePref('tsq.sqlExpanded', String(state.sqlExpanded));
+					rerender();
+				});
+				refreshSize();
+			}
 		}
 
 		/** A Copy button: copies the text to the clipboard and says "Copied!" for a moment */
@@ -2011,6 +2030,14 @@ var DbxTopSql = (function () {
 			}
 			if (detail && detail.ddlContext)
 				wireCopy(el('copyDdl'), detail.ddlContext);
+
+			var ti = el('inspector').querySelector('details.tsq-ti-details');
+			if (ti) {
+				ti.addEventListener('toggle', function () {
+					state.tableInfoOpen = ti.open;
+					savePref('tsq.tableInfoOpen', String(ti.open));
+				});
+			}
 		}
 
 		/**
@@ -2638,7 +2665,7 @@ var DbxTopSql = (function () {
 
 		function buildTableInfoSectionHtml(prefixUid, detail, isLoading) {
 			if (isLoading) {
-				return '<details class="tsq-ti-details" open>'
+				return '<details class="tsq-ti-details"' + (state.tableInfoOpen ? ' open' : '') + '>'
 					+ '<summary class="tsq-ti-summary" title="Table, index, rowcount, size, and statistics captured in MonDdlStorage">'
 					+   '<i class="fa fa-table" style="color:var(--tsq-muted);"></i> Table Information '
 					+   '<span style="font-weight:400;color:var(--tsq-muted);"><i class="fa fa-spinner fa-spin"></i> loading...</span>'
@@ -2684,7 +2711,7 @@ var DbxTopSql = (function () {
 				bodyHtml = '<div style="color:var(--tsq-muted);font-style:italic;">No user tables were referenced in this SQL text (system catalog views and <code>#temp</code> tables are excluded from DDL Storage).</div>';
 			}
 
-			return '<details class="tsq-ti-details"' + (hasInfo ? ' open' : '') + '>'
+			return '<details class="tsq-ti-details"' + (state.tableInfoOpen ? ' open' : '') + '>'
 				+ '<summary class="tsq-ti-summary" title="Table, index, rowcount, size, and statistics captured in MonDdlStorage (also sent to Prompt and LLM Advice)">'
 				+   '<i class="fa fa-table" style="color:var(--tsq-link);"></i> Table Information '
 				+   '<span class="tsq-badge">' + esc(badgeText) + '</span>'
