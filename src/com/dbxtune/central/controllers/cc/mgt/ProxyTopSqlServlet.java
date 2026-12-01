@@ -25,8 +25,13 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.net.ConnectException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
@@ -41,12 +46,9 @@ import com.dbxtune.utils.HtmlQueryString;
 
 /**
  * Central-side proxy for the cross-vendor Top SQL Explorer endpoint on the collector.
- *
- * <pre>GET /api/cc/mgt/top-sql?srv=SRVNAME[&amp;action=topSql|detail]
- *                           [&amp;hours=4][&amp;startTime=...][&amp;endTime=now]
- *                           [&amp;rankBy=share|elapsed|cpu|wait|lio|pio|write|sort|compile|execs]
- *                           [&amp;aggMode=total|avg|share][&amp;dbname=...][&amp;source=auto]
- *                           [&amp;search=...][&amp;topN=50][&amp;includeActive=true][&amp;newRowsMode=auto] ... (all parameters are forwarded)</pre>
+ * Supports both {@code GET} and {@code POST} ({@code application/x-www-form-urlencoded}) so
+ * {@code action=detail} can send large {@code sqlText} hints without hitting Jetty's 8 KB
+ * HTTP request-header limit (HTTP 431).
  */
 public class ProxyTopSqlServlet
 extends ProxyHelper
@@ -57,6 +59,21 @@ extends ProxyHelper
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp)
 	throws ServletException, IOException
+	{
+		proxyRequest(req, resp, false);
+	}
+
+	@Override
+	protected void doPost(HttpServletRequest req, HttpServletResponse resp)
+	throws ServletException, IOException
+	{
+		if (req.getCharacterEncoding() == null)
+			req.setCharacterEncoding("UTF-8");
+		proxyRequest(req, resp, true);
+	}
+
+	private void proxyRequest(HttpServletRequest req, HttpServletResponse resp, boolean preferPost)
+	throws IOException
 	{
 		try
 		{
@@ -78,26 +95,47 @@ extends ProxyHelper
 			return;
 		}
 
-		HtmlQueryString qs = new HtmlQueryString(collectorBaseUrl + "/api/mgt/top-sql");
-		// Forward every parameter except 'srv' (the collector's TopSqlServlet documents them), so a new one needs no change here
-		qs.add("action", Helper.getParameter(req, "action", "topSql"));
-		for (String name : java.util.Collections.list(req.getParameterNames()))
+		// Collect every parameter except 'srv' so new parameters need no change here
+		Map<String, String> params = new LinkedHashMap<>();
+		params.put("action", Helper.getParameter(req, "action", "topSql"));
+		for (String name : Collections.list(req.getParameterNames()))
 		{
 			if ("srv".equals(name) || "action".equals(name))
 				continue;
-			qs.addIfNotEmpty(name, req.getParameter(name));
+			String val = req.getParameter(name);
+			if (val != null && !val.isEmpty())
+				params.put(name, val);
 		}
 
-		String url = qs.toString();
-
-		HttpRequest.Builder requestBuilder = HttpRequest.newBuilder().uri(URI.create(url)).GET();
+		String endpointUrl = collectorBaseUrl + "/api/mgt/top-sql";
 		String auth = getMgtAuthentication();
-		if (auth != null && !auth.isEmpty())
-			requestBuilder.header("Authorization", auth);
 
 		try
 		{
-			HttpResponse<byte[]> httpResponse = _httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+			HttpResponse<byte[]> httpResponse;
+			if (preferPost)
+			{
+				String formBody = buildFormBody(params);
+				HttpRequest.Builder postBuilder = HttpRequest.newBuilder()
+						.uri(URI.create(endpointUrl))
+						.header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+						.POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8));
+				if (auth != null && !auth.isEmpty())
+					postBuilder.header("Authorization", auth);
+
+				httpResponse = _httpClient.send(postBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+
+				// Rolling-upgrade fallback: if an older collector does not implement POST yet (HTTP 405), retry as safe-length GET
+				if (httpResponse.statusCode() == HttpServletResponse.SC_METHOD_NOT_ALLOWED)
+				{
+					httpResponse = sendGetFallback(endpointUrl, params, auth, 1500);
+				}
+			}
+			else
+			{
+				httpResponse = sendGetFallback(endpointUrl, params, auth, -1);
+			}
+
 			sendResult(httpResponse, resp, APPLICATION_JSON);
 		}
 		catch (ConnectException ex)
@@ -109,7 +147,38 @@ extends ProxyHelper
 		catch (InterruptedException ex)
 		{
 			Thread.currentThread().interrupt();
-			throw new IOException("HTTP request was interrupted for URL: " + url, ex);
+			throw new IOException("HTTP request was interrupted for URL: " + endpointUrl, ex);
 		}
+	}
+
+	private HttpResponse<byte[]> sendGetFallback(String endpointUrl, Map<String, String> params, String auth, int maxSqlTextChars)
+	throws IOException, InterruptedException
+	{
+		HtmlQueryString qs = new HtmlQueryString(endpointUrl);
+		for (Map.Entry<String, String> e : params.entrySet())
+		{
+			String val = e.getValue();
+			if (maxSqlTextChars > 0 && "sqlText".equals(e.getKey()) && val != null && val.length() > maxSqlTextChars)
+				val = val.substring(0, maxSqlTextChars);
+			qs.addIfNotEmpty(e.getKey(), val);
+		}
+		HttpRequest.Builder getBuilder = HttpRequest.newBuilder().uri(URI.create(qs.toString())).GET();
+		if (auth != null && !auth.isEmpty())
+			getBuilder.header("Authorization", auth);
+		return _httpClient.send(getBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+	}
+
+	private static String buildFormBody(Map<String, String> params)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (Map.Entry<String, String> e : params.entrySet())
+		{
+			if (sb.length() > 0)
+				sb.append('&');
+			sb.append(URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8));
+			sb.append('=');
+			sb.append(URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
+		}
+		return sb.toString();
 	}
 }

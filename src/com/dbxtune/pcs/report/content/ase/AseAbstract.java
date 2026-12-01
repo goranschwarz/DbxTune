@@ -4356,7 +4356,7 @@ extends ReportEntryAbstract
 	 * @param classId
 	 * @return A description. NULL if not found
 	 */
-	private String getWaitClassDescription(int classId)
+	public static String getWaitClassDescription(int classId)
 	{
 		switch (classId)
 		{
@@ -4381,7 +4381,7 @@ extends ReportEntryAbstract
 	 * @param eventId
 	 * @return A description. NULL if not found
 	 */
-	private String getWaitEventDescription(int eventId)
+	public static String getWaitEventDescription(int eventId)
 	{
 		switch (eventId)
 		{

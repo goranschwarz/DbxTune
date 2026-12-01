@@ -291,7 +291,7 @@
 	color: var(--tsq-muted);
 }
 
-/* "What changed vs [period]: Regressed | New | Gone" at the end of the tab row (dashed until a compare period is chosen) */
+/* "Compare to [period]: Regressed | New | Gone" at the end of the tab row (dashed until a compare period is chosen) */
 .tsq-cmp-group {
 	display: inline-flex;
 	flex-wrap: wrap;
@@ -311,6 +311,38 @@
 	font-size: 12px;
 	padding-top: 1px;
 	padding-bottom: 1px;
+}
+.tsq-cmp-custom {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	padding: 0 2px;
+}
+.tsq-cmp-dt {
+	height: 25px;
+	padding: 1px 5px;
+	font-size: 11.5px;
+}
+.tsq-cmp-span {
+	font-size: 11px;
+	color: var(--tsq-muted);
+	white-space: nowrap;
+}
+.tsq-cmp-apply {
+	height: 25px;
+	padding: 1px 8px;
+	font-size: 11.5px;
+}
+.tsq-plan-select {
+	max-width: 260px;
+	height: 27px;
+	font-size: 11.5px;
+}
+.tsq-btn-xs {
+	height: 21px;
+	padding: 0 7px;
+	font-size: 11px;
 }
 
 /* An angle the DBMS does not record: shown, the tooltip says why */
@@ -577,7 +609,105 @@
 }
 
 .tsq-split-cpu  { background-color: var(--tsq-cpu); }
-.tsq-split-wait { background-color: var(--tsq-wait); }
+.tsq-split-wait    { background-color: var(--tsq-wait); }
+.tsq-split-elapsed { background-color: var(--tsq-io); opacity: 0.45; }
+
+/* Per-statement Wait Statistics breakdown panel (light & dark mode safe) */
+.tsq-wait-section {
+	margin-top: 9px;
+	border: 1px solid var(--tsq-border);
+	border-radius: 5px;
+	background-color: var(--tsq-card);
+	overflow: hidden;
+}
+
+.tsq-wait-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 5px 9px;
+	background-color: var(--tsq-card-sub);
+	border-bottom: 1px solid var(--tsq-border);
+	color: var(--tsq-fg);
+	font-size: 12px;
+}
+
+.tsq-wait-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 11.5px;
+	background-color: var(--tsq-card);
+	color: var(--tsq-fg);
+}
+
+.tsq-wait-table thead th {
+	background-color: var(--tsq-card-sub);
+	color: var(--tsq-muted);
+	font-weight: 600;
+	font-size: 11px;
+	padding: 4px 7px;
+	border-bottom: 1px solid var(--tsq-border);
+	text-align: left;
+	white-space: nowrap;
+}
+
+.tsq-wait-table tbody td {
+	padding: 4px 7px;
+	border-bottom: 1px solid var(--tsq-border);
+	background-color: var(--tsq-card);
+	color: var(--tsq-fg);
+	vertical-align: middle;
+}
+
+.tsq-wait-table tbody tr:nth-child(even) td {
+	background-color: var(--tsq-card-sub);
+	color: var(--tsq-fg);
+}
+
+.tsq-wait-table tbody tr:last-child td {
+	border-bottom: none;
+}
+
+.tsq-wait-bar-wrap {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 92px;
+}
+
+.tsq-wait-bar-track {
+	flex: 1 1 54px;
+	height: 7px;
+	background-color: var(--tsq-border);
+	border-radius: 3px;
+	overflow: hidden;
+}
+
+.tsq-wait-bar-fill {
+	height: 100%;
+	background-color: var(--tsq-wait);
+	border-radius: 3px;
+}
+
+.tsq-wait-bar-fill.tsq-wait-bar-par {
+	background-color: var(--tsq-sel);
+}
+
+.tsq-wait-class {
+	display: block;
+	font-size: 10.5px;
+	color: var(--tsq-muted);
+}
+
+.tsq-wait-note {
+	padding: 5px 9px;
+	font-size: 11px;
+	color: var(--tsq-muted);
+	background-color: var(--tsq-card-sub);
+	border-top: 1px solid var(--tsq-border);
+}
 
 /* Heatmap levels for Multi-Angle Share Matrix (classes instead of inline style="background...") */
 .tsq-table tbody tr td.tsq-heat-1 { background-color: var(--tsq-heat-1); }
