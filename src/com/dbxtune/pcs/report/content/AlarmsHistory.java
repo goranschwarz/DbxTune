@@ -39,6 +39,8 @@ import com.dbxtune.pcs.PersistWriterBase;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class AlarmsHistory
 extends ReportEntryAbstract
@@ -62,6 +64,11 @@ extends ReportEntryAbstract
 	private static final int SHORT_LIST_SHOW_MAX_ROWS = 30;
 	private boolean             _hasCancelDescription = false; // column 'cancelDescription' does not exist in older recordings
 	private boolean             _hasAlarmAction       = false; // column 'alarmAction' does not exist in older recordings
+	@PropDoc(level = Level.PUBLIC, desc = "Alarm History: list ACCEPTED alarms (property '<AlarmEventClass>.action=accepted') one row per raise. false = only in the Summary table and the counts.")
+	public static final String  PROPKEY_acceptedListEachRaise = "DailySummaryReport.AlarmHistory.accepted.listEachRaise";
+	public static final boolean DEFAULT_acceptedListEachRaise = false;
+
+	private int                 _acceptedFolded       = 0; // ACCEPTED raises left out of the per-raise list
 	private int[]               _raiseCountByLevel    = new int[4]; // [0] = ERROR, [1] = WARNING, [2] = FYI, [3] = ACCEPTED, see countByIssueLevel()
 //	private Exception           _problem = null;
 	
@@ -101,7 +108,7 @@ extends ReportEntryAbstract
 	public void writeMessageText(Writer sb, MessageType messageType)
 	throws IOException
 	{
-		if (_shortRstm.getRowCount() == 0)
+		if (_shortRstm.getRowCount() == 0 && _acceptedFolded == 0)
 		{
 			sb.append("No Alarms has been reported <br> \n");
 		}
@@ -114,7 +121,8 @@ extends ReportEntryAbstract
 			if (_summaryRstm != null && _summaryRstm.getRowCount() > 0)
 			{
 				sb.append("<b>Summary:</b> one row per alarm and object (" + _summaryRstm.getRowCount() + " rows). "
-						+ "Column 'alarmAction': <code>ALARM</code> = sent to the alarm writers (mail, Teams...), <code>REPORT</code> = only recorded here (property '&lt;AlarmEventClass&gt;.action').<br>\n");
+						+ "Column 'alarmAction': <code>ALARM</code> = sent to the alarm writers (mail, Teams...), <code>REPORT</code> = only recorded here, "
+						+ "<code>ACCEPTED</code> = only recorded here and not flagged (property '&lt;AlarmEventClass&gt;.action').<br>\n");
 				sb.append(_summaryRstm.toHtmlTableString("sortable", true, true, null, new AlarmBadgeTableStringRenderer()));
 				sb.append("<br>\n");
 			}
@@ -127,7 +135,14 @@ extends ReportEntryAbstract
 					+ (_alarmRaisedBefore > 0 ? ". Cancelled in period, raised before it: <b>" + _alarmRaisedBefore + "</b>" : "");
 			sb.append(countLine + "<br>\n");
 			sb.append("One row per alarm: the RAISE, with Duration and Cancel Description from its CANCEL.<br>\n");
-			if (_shortRstm.getRowCount() <= SHORT_LIST_SHOW_MAX_ROWS)
+			if (_acceptedFolded > 0)
+				sb.append(_acceptedFolded + " ACCEPTED raise(s) are not listed one by one: see the Summary above. "
+						+ "To list them, set property <code>" + PROPKEY_acceptedListEachRaise + "=true</code>.<br>\n");
+			if (_shortRstm.getRowCount() == 0)
+			{
+				// all raises were ACCEPTED (folded): nothing to list
+			}
+			else if (_shortRstm.getRowCount() <= SHORT_LIST_SHOW_MAX_ROWS)
 				sb.append(_shortRstm.toHtmlTableString("sortable", true, true, null, new AlarmBadgeTableStringRenderer(true)));
 			else
 				sb.append( msOutlookAlternateText(createShowHideDiv("alarmHistoryShort", false, "Show/Hide all " + _shortRstm.getRowCount() + " Alarms...", _shortRstm.toHtmlTableString("sortable", true, true, null, new AlarmBadgeTableStringRenderer(true))), "Alarm History", null) );
@@ -197,7 +212,7 @@ extends ReportEntryAbstract
 	@Override
 	public String getIssueReason()
 	{
-		return issueReason(_raiseCountByLevel, "raised", _shortRstm == null ? 0 : _shortRstm.getRowCount());
+		return issueReason(_raiseCountByLevel, "raised", (_shortRstm == null ? 0 : _shortRstm.getRowCount()) + _acceptedFolded);
 	}
 
 	@Override
@@ -411,6 +426,11 @@ extends ReportEntryAbstract
 		_shortRstm.removeColumnNoCase("serviceType");
 		_shortRstm.removeColumnNoCase("serviceName");
 
+		// ACCEPTED alarms (property '<AlarmEventClass>.action'): only in the Summary and the counts, not one row per raise
+		_acceptedFolded = 0;
+		if (_hasAlarmAction && ! Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_acceptedListEachRaise, DEFAULT_acceptedListEachRaise))
+			_acceptedFolded = _shortRstm.removeRows("alarmAction", List.of(AlarmEvent.Action.ACCEPTED.name())).size();
+
 		// Describe the table
 		setSectionDescription(_shortRstm);
 	}
@@ -457,6 +477,10 @@ extends ReportEntryAbstract
 
 		_fullRstm = executeQuery(conn, sql, true, "Alarm History Full", truncateLongCells);
 		pairRaiseWithCancel(_fullRstm);
+
+		// ACCEPTED: not in the details either (as the short list)
+		if (_hasAlarmAction && ! Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_acceptedListEachRaise, DEFAULT_acceptedListEachRaise))
+			_fullRstm.removeRows("alarmAction", List.of(AlarmEvent.Action.ACCEPTED.name()));
 
 		// Highlight sort column
 		_shortRstm.setHighlightSortColumns("eventTime");
