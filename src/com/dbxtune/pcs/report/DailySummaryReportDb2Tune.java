@@ -23,6 +23,7 @@ package com.dbxtune.pcs.report;
 import com.dbxtune.pcs.report.content.DbmsConfigIssues;
 import com.dbxtune.pcs.report.content.db2.Db2Backups;
 import com.dbxtune.pcs.report.content.db2.Db2ChattyStatements;
+import com.dbxtune.pcs.report.content.db2.Db2Deadlocks;
 import com.dbxtune.pcs.report.content.db2.Db2ErrorLog;
 import com.dbxtune.pcs.report.content.db2.Db2Hadr;
 import com.dbxtune.pcs.report.content.db2.Db2LoadOverview;
@@ -66,8 +67,9 @@ extends DailySummaryReportDefault
 		addReportEntry( new Db2TopTableAccess(this)    );
 		addReportEntry( new Db2LongRunningStmnts(this) );
 
-		// Transaction Log, Error Log, HADR and Backups
+		// Transaction Log, Deadlocks, Error Log, HADR and Backups
 		addReportEntry( new Db2TransactionLog(this)    );
+		addReportEntry( new Db2Deadlocks(this)         );
 		addReportEntry( new Db2ErrorLog(this)          );
 		addReportEntry( new Db2Hadr(this)              );
 		addReportEntry( new Db2Backups(this)           );

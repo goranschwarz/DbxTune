@@ -25,6 +25,7 @@ import com.dbxtune.pcs.report.content.oracle.OracleAlertLogErrors;
 import com.dbxtune.pcs.report.content.oracle.OracleBackups;
 import com.dbxtune.pcs.report.content.oracle.OracleChattyStatements;
 import com.dbxtune.pcs.report.content.oracle.OracleDataGuard;
+import com.dbxtune.pcs.report.content.oracle.OracleDeadlocks;
 import com.dbxtune.pcs.report.content.oracle.OracleJobScheduler;
 import com.dbxtune.pcs.report.content.oracle.OracleLoadOverview;
 import com.dbxtune.pcs.report.content.oracle.OracleSegmentSize;
@@ -62,7 +63,8 @@ extends DailySummaryReportDefault
 		addReportEntry( new OracleChattyStatements(this) );
 		addReportEntry( new OracleTopSegments(this)    );
 
-		// Alert Log, Backups, Jobs and Data Guard
+		// Deadlocks, Alert Log, Backups, Jobs and Data Guard
+		addReportEntry( new OracleDeadlocks(this)      );
 		addReportEntry( new OracleAlertLogErrors(this) );
 		addReportEntry( new OracleBackups(this)        );
 		addReportEntry( new OracleJobScheduler(this)   );  // (a recording without the log of the Scheduler gets 'OracleJobFailures' from it)

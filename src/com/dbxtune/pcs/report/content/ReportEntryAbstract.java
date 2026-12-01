@@ -859,6 +859,25 @@ implements IReportEntry
 	}
 
 	/**
+	 * Case-insensitive set of column names of a recorded PCS table, or an empty set if the table does not exist.
+	 */
+	public static Set<String> getRecordedColumns(DbxConnection conn, String tabName)
+	{
+		Set<String> cols = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(conn.quotifySqlString("select * from [" + tabName + "] where 1 = 2")))
+		{
+			java.sql.ResultSetMetaData md = rs.getMetaData();
+			for (int c = 1; c <= md.getColumnCount(); c++)
+				cols.add(md.getColumnLabel(c).toLowerCase());
+		}
+		catch (SQLException ex)
+		{
+			_logger.debug("getRecordedColumns(): table '" + tabName + "' was not found. Caught: " + ex);
+		}
+		return cols;
+	}
+
+	/**
 	 * Create a description of this report section<br>
 	 * Column names should be described in a list.
 	 * @return

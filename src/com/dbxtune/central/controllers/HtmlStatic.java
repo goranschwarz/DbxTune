@@ -199,7 +199,11 @@ public class HtmlStatic
 		writer.println("              <a class='dropdown-item' href='#'>&#128274; Deadlock</a> ");
 		writer.println("              <div class='dropdown-menu'> ");
 		writer.println("                <a class='dropdown-item' href='/deadlock/sqlserver'>SQL Server</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/ase'>SAP ASE (Sybase)</a> ");
 		writer.println("                <a class='dropdown-item' href='/deadlock/postgres'>Postgres</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/oracle'>Oracle</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/mysql'>MySQL</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/db2'>Db2</a> ");
 		writer.println("              </div> ");
 		writer.println("            </div> ");
 		writer.println("            <a class='dropdown-item' href='/llm-ai-advice.html'>&#129302; LLM/AI Advice</a> ");

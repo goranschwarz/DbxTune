@@ -35,6 +35,7 @@ import com.dbxtune.cm.oracle.CmArchiveDest;
 import com.dbxtune.cm.oracle.CmBufferPool;
 import com.dbxtune.cm.oracle.CmDataFiles;
 import com.dbxtune.cm.oracle.CmDataGuard;
+import com.dbxtune.cm.oracle.CmDeadlocks;
 import com.dbxtune.cm.oracle.CmIndexUsage;
 import com.dbxtune.cm.oracle.CmInvalidObjects;
 import com.dbxtune.cm.oracle.CmLatch;
@@ -142,6 +143,7 @@ extends CounterControllerAbstract
 		CmResourceLimit     .create(counterController, guiController);
 		CmRmanBackup        .create(counterController, guiController);
 		CmErrorLog          .create(counterController, guiController);
+		CmDeadlocks         .create(counterController, guiController);
 		CmUserAccounts      .create(counterController, guiController);
 		CmPdbs              .create(counterController, guiController);
 		CmSchedulerJobs     .create(counterController, guiController);

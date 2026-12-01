@@ -2545,9 +2545,32 @@ function cmDetailRowShowModal(columns, row, tooltips)
 	var sqlColIdx  = columns.findIndex(function(c) { return /sqltext/i.test(c); });
 	var planColIdx = columns.findIndex(function(c) { return /showplan/i.test(c); });
 
-	// SQL Server CmDeadlocks or Postgres CmErrorLog (40P01): the deadlock picture above the columns
-	var dlXmlIdx = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockXml') : -1;
-	var pgDlRow  = null;
+	// Deadlock timeline picture above the columns for SQL Server, SAP ASE, Postgres, Oracle, MySQL/MariaDB, and Db2
+	var dlXmlIdx    = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockXml')      : -1;
+	var myDlTxtIdx  = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockText')     : -1;
+	var oraDlTrcIdx = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockTrace')    : -1;
+	var db2DlXmlIdx = _cmName === 'CmDeadlocks' ? columns.indexOf('DeadlockEventXml') : -1;
+	var aseDlInput  = null;
+	if (_cmName === 'CmDeadlock' && typeof aseDeadlockRender === 'function') {
+		var aseTxtIdx = columns.indexOf('DeadlockGraphText');
+		if (aseTxtIdx >= 0 && row[aseTxtIdx]) {
+			aseDlInput = row[aseTxtIdx];
+		} else {
+			// Legacy CmDeadlock recording without DeadlockGraphText: gather all rows sharing this DeadlockID
+			var dlIdIdx = columns.indexOf('DeadlockID');
+			if (dlIdIdx >= 0 && row[dlIdIdx] !== null && _cmCurrentData && _cmCurrentData.rows) {
+				var targetId = row[dlIdIdx];
+				var sibRows = _cmCurrentData.rows.filter(function(r) { return r[dlIdIdx] === targetId; }).map(function(r) {
+					var obj = {};
+					columns.forEach(function(c, ci) { obj[c] = r[ci]; });
+					return obj;
+				});
+				if (sibRows.length > 0)
+					aseDlInput = { rowsJson: JSON.stringify(sibRows) };
+			}
+		}
+	}
+	var pgDlRow = null;
 	if ((_cmName === 'CmErrorLog' || _cmName === 'CmErrorLogJson') && typeof postgresDeadlockRender === 'function') {
 		var pgStateIdx  = columns.indexOf('sql_state_code') >= 0 ? columns.indexOf('sql_state_code') : columns.indexOf('state_code');
 		var pgDetailIdx = columns.indexOf('detail');
@@ -2568,16 +2591,30 @@ function cmDetailRowShowModal(columns, row, tooltips)
 			};
 		}
 	}
-	if ((dlXmlIdx >= 0 && row[dlXmlIdx]) || pgDlRow)
+	var hasDlPic = (dlXmlIdx >= 0 && row[dlXmlIdx])
+		|| (myDlTxtIdx >= 0 && row[myDlTxtIdx])
+		|| (oraDlTrcIdx >= 0 && row[oraDlTrcIdx])
+		|| (db2DlXmlIdx >= 0 && row[db2DlXmlIdx])
+		|| aseDlInput || pgDlRow;
+	if (hasDlPic)
 		html = '<div id="dbx-view-alarmView-deadlock-pic" class="mb-2" style="overflow:auto;"></div>' + html;
 
 	$('#dbx-view-alarmView-content').html(html);
-	if (dlXmlIdx >= 0 && row[dlXmlIdx])
-		sqlServerDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[dlXmlIdx], row[columns.indexOf('EventTime')] || '',
-			{ isDark: $modal.find('.modal-content').hasClass('dbx-modal-dark'), $modal: $modal });
-	else if (pgDlRow)
-		postgresDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), pgDlRow, pgDlRow.eventTime,
-			{ isDark: $modal.find('.modal-content').hasClass('dbx-modal-dark'), $modal: $modal });
+	var dlOpts = { isDark: $modal.find('.modal-content').hasClass('dbx-modal-dark'), $modal: $modal };
+	var evTimeVal = columns.indexOf('EventTime') >= 0 ? (row[columns.indexOf('EventTime')] || '')
+		: (columns.indexOf('ResolveTime') >= 0 ? (row[columns.indexOf('ResolveTime')] || '') : '');
+	if (dlXmlIdx >= 0 && row[dlXmlIdx] && typeof sqlServerDeadlockRender === 'function')
+		sqlServerDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[dlXmlIdx], evTimeVal, dlOpts);
+	else if (aseDlInput && typeof aseDeadlockRender === 'function')
+		aseDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), aseDlInput, evTimeVal, dlOpts);
+	else if (pgDlRow && typeof postgresDeadlockRender === 'function')
+		postgresDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), pgDlRow, pgDlRow.eventTime, dlOpts);
+	else if (myDlTxtIdx >= 0 && row[myDlTxtIdx] && typeof mysqlDeadlockRender === 'function')
+		mysqlDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[myDlTxtIdx], evTimeVal, dlOpts);
+	else if (oraDlTrcIdx >= 0 && row[oraDlTrcIdx] && typeof oracleDeadlockRender === 'function')
+		oracleDeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[oraDlTrcIdx], evTimeVal, dlOpts);
+	else if (db2DlXmlIdx >= 0 && row[db2DlXmlIdx] && typeof db2DeadlockRender === 'function')
+		db2DeadlockRender($('#dbx-view-alarmView-deadlock-pic'), row[db2DlXmlIdx], evTimeVal, dlOpts);
 	if (typeof Prism !== 'undefined')
 		$('#dbx-view-alarmView-content code.language-xml').each(function() { Prism.highlightElement(this); });
 

@@ -38,6 +38,7 @@ import com.dbxtune.alarm.AlarmHandler;
 import com.dbxtune.alarm.events.AlarmDescriptionProviderBase;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventBlockingLockAlarm;
+import com.dbxtune.alarm.events.AlarmEventDeadlock;
 import com.dbxtune.alarm.events.AlarmEventLongRunningTransaction;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cm.CmSettingsHelper;
@@ -793,6 +794,28 @@ extends CmSummaryAbstract
 				}
 			}
 		}
+
+		//-------------------------------------------------------
+		// DeadlockCount (fallback counter alarm when CmDeadlocks is not active; when CmDeadlocks is active, CmDeadlocks sends the rich timeline alarm)
+		//-------------------------------------------------------
+		if (hasDiffData() && isSystemAlarmsForColumnEnabledAndInTimeRange("DeadlockCount"))
+		{
+			CountersModel cmDl = getCounterController() == null ? null : getCounterController().getCmByName(CmDeadlocks.CM_NAME);
+			boolean cmDlActive = cmDl != null && cmDl.isActive();
+			if (!cmDlActive)
+			{
+				Integer deadlocksDiff = cm.getDiffValueAsInteger(0, "DEADLOCKS");
+				int threshold = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_DeadlockCount, DEFAULT_alarm_DeadlockCount);
+				if (deadlocksDiff != null && deadlocksDiff > threshold)
+				{
+					AlarmEvent ae = new AlarmEventDeadlock(cm, threshold, 0, deadlocksDiff, deadlocksDiff);
+					String hint = "Deadlocks in sample: " + deadlocksDiff + ". To capture full Db2 deadlock timelines and statements in CmDeadlocks, create an active FOR LOCKING unformatted event table.";
+					ae.setExtendedDescription(hint, "<p>" + hint + "</p>");
+					ae.createAlarmOptionsMessage(this, "DeadlockCount");
+					AlarmHandler.getInstance().addAlarm(ae);
+				}
+			}
+		}
 	}
 
 	public static final String  PROPKEY_alarm_BlockingLockCount                = CM_NAME + ".alarm.system.if.blocking_lock_count.gt";
@@ -803,6 +826,9 @@ extends CmSummaryAbstract
 
 	public static final String  PROPKEY_alarm_oldestOpenTranInSec              = CM_NAME + ".alarm.system.if.oldestOpenTranInSec.gt";
 	public static final int     DEFAULT_alarm_oldestOpenTranInSec              = 60 * 30; // 30 minutes
+
+	public static final String  PROPKEY_alarm_DeadlockCount                    = CM_NAME + ".alarm.system.if.DeadlockCount.gt";
+	public static final int     DEFAULT_alarm_DeadlockCount                    = 0;
 
 	@Override
 	public List<CmSettingsHelper> getLocalAlarmSettings()
@@ -817,6 +843,7 @@ extends CmSummaryAbstract
 		list.add(new CmSettingsHelper("BlockingLockCount",             isAlarmSwitch, PROPKEY_alarm_BlockingLockCount               , Integer.class, conf.getIntProperty   (PROPKEY_alarm_BlockingLockCount               , DEFAULT_alarm_BlockingLockCount               ), DEFAULT_alarm_BlockingLockCount               , "If 'LOCK_WAITERS' (number of applications that waits for a lock) is greater than ## then send 'AlarmEventBlockingLockAlarm'." ));
 		list.add(new CmSettingsHelper("BlockingLockCount MinWaitTime",                PROPKEY_alarm_BlockingLockCount_minWaitTimeSec, Double .class, conf.getDoubleProperty(PROPKEY_alarm_BlockingLockCount_minWaitTimeSec, DEFAULT_alarm_BlockingLockCount_minWaitTimeSec), DEFAULT_alarm_BlockingLockCount_minWaitTimeSec, "If 'BlockingLockCount' is true; then 'MAX_LOCK_WAIT_SEC' (the application that has waited the longest) must also be greater than ## seconds." ));
 		list.add(new CmSettingsHelper("oldestOpenTranInSec",           isAlarmSwitch, PROPKEY_alarm_oldestOpenTranInSec             , Integer.class, conf.getIntProperty   (PROPKEY_alarm_oldestOpenTranInSec             , DEFAULT_alarm_oldestOpenTranInSec             ), DEFAULT_alarm_oldestOpenTranInSec             , "If 'OLDEST_OPEN_TRAN_IN_SEC' is greater than ## seconds then send 'AlarmEventLongRunningTransaction'." ));
+		list.add(new CmSettingsHelper("DeadlockCount",                 isAlarmSwitch, PROPKEY_alarm_DeadlockCount                   , Integer.class, conf.getIntProperty   (PROPKEY_alarm_DeadlockCount                   , DEFAULT_alarm_DeadlockCount                   ), DEFAULT_alarm_DeadlockCount                   , "If 'DEADLOCKS' in a sample is greater than ## (and CmDeadlocks is not active), send 'AlarmEventDeadlock'." ));
 
 		return list;
 	}

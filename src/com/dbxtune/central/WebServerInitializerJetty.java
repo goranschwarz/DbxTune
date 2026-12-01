@@ -264,7 +264,11 @@ public class WebServerInitializerJetty
 		webapp.addServlet(ShowplanMySqlServlet.class,                 "/showplan/mysql");                   // Local MySQL graphical Execution Plan Implementation (the JSON of EXPLAIN FORMAT=JSON)
 		webapp.addServlet(ShowplanDb2Servlet.class,                   "/showplan/db2");                     // Local Db2 graphical Execution Plan Implementation (the explain tables, as Db2Tune records them)
 		webapp.addServlet(DeadlockSqlServerServlet.class,             "/deadlock/sqlserver");               // SQL Server Deadlock Viewer: paste a deadlock report (Tools menu, and the 'view' link in the DSR)
+		webapp.addServlet(DeadlockAseServlet.class,                   "/deadlock/ase");                     // SAP ASE Deadlock Viewer: paste an ASE deadlock log or monDeadLock output
 		webapp.addServlet(DeadlockPostgresServlet.class,              "/deadlock/postgres");                // Postgres Deadlock Viewer: paste a 40P01 deadlock log (Tools menu, and the 'view' link in the DSR)
+		webapp.addServlet(DeadlockOracleServlet.class,                "/deadlock/oracle");                  // Oracle Deadlock Viewer: paste an ORA-00060 .trc deadlock dump
+		webapp.addServlet(DeadlockMySqlServlet.class,                 "/deadlock/mysql");                   // MySQL / MariaDB Deadlock Viewer: paste SHOW ENGINE INNODB STATUS or error_log deadlock lines
+		webapp.addServlet(DeadlockDb2Servlet.class,                   "/deadlock/db2");                     // IBM Db2 Deadlock Viewer: paste <db2_lock_event> XML or db2evmonfmt text
 		webapp.addServlet(LoadPageProgress.class,                     "/lpp/*");                            // Load Page Progress
 		webapp.addServlet(LetsEncryptAcmeChallengeServlet.class,      "/.well-known/acme-challenge/*");
 
@@ -302,7 +306,11 @@ public class WebServerInitializerJetty
 		webapp.addServlet(UserDefinedActionServlet.class,             "/api/udaction");                     // User defined Actions in -- NavBar: Servers
 		webapp.addServlet(SpaceForecastServlet.class,                 "/api/space/forecast");               // Get a Space Forecast (for example: used by Daily Summary Reports)
 		webapp.addServlet(SqlServerDeadlockParseServlet.class,        "/api/sqlserver/deadlock-parse");     // SQL Server: a CmDeadlocks row's DeadlockXml as JSON (Counter Details: Row Detail draws it)
+		webapp.addServlet(AseDeadlockParseServlet.class,              "/api/ase/deadlock-parse");           // SAP ASE: monDeadLock / errorlog deadlock as JSON (Deadlock Viewer & Row Detail draw it)
 		webapp.addServlet(PostgresDeadlockParseServlet.class,         "/api/postgres/deadlock-parse");      // Postgres: a 40P01 deadlock log / CmErrorLog row as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(OracleDeadlockParseServlet.class,           "/api/oracle/deadlock-parse");        // Oracle: an ORA-00060 trace dump as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(MySqlDeadlockParseServlet.class,            "/api/mysql/deadlock-parse");         // MySQL/MariaDB: InnoDB deadlock dump as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(Db2DeadlockParseServlet.class,              "/api/db2/deadlock-parse");           // IBM Db2: locking event XML / db2evmonfmt text as JSON (Deadlock Viewer & Row Detail draw it)
 		webapp.addServlet(NoGuiShutdownServlet.class,                 "/api/mgt/shutdown");                 // Shutdown DbxCentral or a Collector -- Needs: TokenAuthentication
 		webapp.addServlet(NoGuiRestartServlet.class,                  "/api/mgt/restart");                  // Restart  DbxCentral or a Collector -- Needs: TokenAuthentication
 

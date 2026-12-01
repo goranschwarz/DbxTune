@@ -74,18 +74,7 @@ extends ReportEntryAbstract
 	 */
 	public static Set<String> getRecordedColumns(DbxConnection conn, String tabName)
 	{
-		Set<String> cols = new HashSet<>();
-		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(conn.quotifySqlString("select * from [" + tabName + "] where 1 = 2")))
-		{
-			java.sql.ResultSetMetaData md = rs.getMetaData();
-			for (int c = 1; c <= md.getColumnCount(); c++)
-				cols.add(md.getColumnLabel(c).toLowerCase());
-		}
-		catch (SQLException ex)
-		{
-			_logger.debug("getRecordedColumns(): table '" + tabName + "' was not found. Caught: " + ex);
-		}
-		return cols;
+		return ReportEntryAbstract.getRecordedColumns(conn, tabName);
 	}
 
 	/**
