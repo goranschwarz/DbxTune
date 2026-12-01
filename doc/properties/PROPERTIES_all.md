@@ -495,71 +495,71 @@ ${activeAlarmsSummaryHtml}
 <#else>
          ,{ "type": "TextBlock", "text": "Raised ${crTimeShort}", "isSubtle": true, "size": "Small", "wrap": true, "spacing": "Small" }
 </#if>
-
-<#if type != 'CANCEL'>
-         ,{
-            "type": "Container", "id": "details", "isVisible": false, "separator": true, "spacing": "Medium",
-            "items": [
-              {
-                "type": "FactSet",
-                "facts": [
-                  { "title": "Type",         "value": "${type}" },
-                  { "title": "Server",       "value": "${serviceName}" },
-                  { "title": "Alarm",        "value": "${alarmClassAbriviated}" },
-                  { "title": "Collector",    "value": "${serviceInfo}" },
-                  { "title": "Category",     "value": "${category}" },
-                  { "title": "Severity",     "value": "${severity}" },
-                  { "title": "State",        "value": "${state}" }
-<#if hasExtraInfo>
-                 ,{ "title": "Info",         "value": "${extraInfo}" }
-</#if>
-                 ,{ "title": "Raise Time",   "value": "${crTimeStr}" }
-<#if type == 'RE-RAISE'>
-                 ,{ "title": "ReRaise Time", "value": "${reRaiseTimeStr}" }
-</#if>
-                 ,{ "title": "Active Cnt",   "value": "${activeAlarmCount}" }
-                ]
-              }
-<#if hasExtendedDescription && extendedDescriptionLength < 1024>
-             ,{ "type": "TextBlock", "text": "${extendedDescription}", "wrap": true, "isSubtle": true, "fontType": "Monospace", "spacing": "Small" }
-<#elseif hasExtendedDescription>
-             ,{ "type": "TextBlock", "text": "Extended description left out (${extendedDescriptionLength} characters)<#if hasDbxCentralUrl> - see DbxCentral</#if>", "wrap": true, "isSubtle": true, "size": "Small", "spacing": "Small" }
-</#if>
-            ]
-          }
-</#if>
-
-<#if (activeAlarmsSummaryCount > 0)>
-         ,{ "type": "Container", "id": "activeAlarms", "isVisible": false, "separator": true, "spacing": "Medium", "items": [ ${activeAlarmsSummaryTeamsItems} ] }
-<#elseif hasActiveAlarmsSummary>
+<#if hasActiveAlarmsSummary && (activeAlarmsSummaryCount == 0)>
          ,{ "type": "TextBlock", "text": "No other active alarms", "isSubtle": true, "size": "Small", "wrap": true, "spacing": "Medium" }
 </#if>
-
+        ]
 <#if type != 'CANCEL' \|\| (activeAlarmsSummaryCount > 0) \|\| hasDbxCentralUrl>
-         ,{
-            "type": "ActionSet", "spacing": "Medium",
-            "actions": [
+       ,"actions": [
 <#assign sep = ''>
 <#if type != 'CANCEL'>
-              ${sep}{ "type": "Action.ToggleVisibility", "title": "Details", "targetElements": [ "details" ] }
+          ${sep}{
+            "type": "Action.ShowCard",
+            "title": "Details",
+            "card": {
+              "type": "AdaptiveCard",
+              "body": [
+                {
+                  "type": "FactSet",
+                  "facts": [
+                    { "title": "Type",         "value": "${type}" },
+                    { "title": "Server",       "value": "${serviceName}" },
+                    { "title": "Alarm",        "value": "${alarmClassAbriviated}" },
+                    { "title": "Collector",    "value": "${serviceInfo}" },
+                    { "title": "Category",     "value": "${category}" },
+                    { "title": "Severity",     "value": "${severity}" },
+                    { "title": "State",        "value": "${state}" }
+<#if hasExtraInfo>
+                   ,{ "title": "Info",         "value": "${extraInfo}" }
+</#if>
+                   ,{ "title": "Raise Time",   "value": "${crTimeStr}" }
+<#if type == 'RE-RAISE'>
+                   ,{ "title": "ReRaise Time", "value": "${reRaiseTimeStr}" }
+</#if>
+                   ,{ "title": "Active Cnt",   "value": "${activeAlarmCount}" }
+                  ]
+                }
+<#if hasExtendedDescription && extendedDescriptionLength < 1024>
+               ,{ "type": "TextBlock", "text": "${extendedDescription}", "wrap": true, "isSubtle": true, "fontType": "Monospace", "spacing": "Small" }
+<#elseif hasExtendedDescription>
+               ,{ "type": "TextBlock", "text": "Extended description left out (${extendedDescriptionLength} characters)<#if hasDbxCentralUrl> - see DbxCentral</#if>", "wrap": true, "isSubtle": true, "size": "Small", "spacing": "Small" }
+</#if>
+              ]
+            }
+          }
 <#assign sep = ','>
 </#if>
 <#if (activeAlarmsSummaryCount > 0)>
-              ${sep}{ "type": "Action.ToggleVisibility", "title": "Active alarms (${activeAlarmsSummaryCount})", "targetElements": [ "activeAlarms" ] }
+          ${sep}{
+            "type": "Action.ShowCard",
+            "title": "Active alarms (${activeAlarmsSummaryCount})",
+            "card": {
+              "type": "AdaptiveCard",
+              "body": [ ${activeAlarmsSummaryTeamsItems} ]
+            }
+          }
 <#assign sep = ','>
 </#if>
 <#if hasDbxCentralUrl>
-              ${sep}{ "type": "Action.OpenUrl", "title": "View in DbxCentral", "url": "${dbxCentralUrl}" }
-</#if>
-            ]
-          }
+          ${sep}{ "type": "Action.OpenUrl", "title": "View in DbxCentral", "url": "${dbxCentralUrl}" }
 </#if>
         ]
+</#if>
       }
     }
   ]
 }
-` | FreeMarker template producing the complete Teams message: a `{"type":"message", "attachments":[...]}` envelope holding an Adaptive Card. Change it to change the layout of the card. Tip: design the card at `https://adaptivecards.io/designer` (host app: Microsoft Teams) and paste it in.<br>Escaping: all the standard variables (`${description}`, `${serviceName}`, ...) are already JSON escaped, so just write `"text": "${description}"`. If you loop over raw objects (`activeAlarmList`, `activeAlarmsSummaryServers`) use `${Json.str(value)}`.<br>Card specific variables: `${cardTitle}` and `${cardDescription}` (the results of 'title-template' and 'desc-template'), `${cardStyle}` (good/attention/warning/accent), `${statusIcon}`, `${statusText}` and `${statusColor}` (an emoji, eg 'ERROR - NEW ALARM' / 'STILL ACTIVE - WARNING' / 'RESOLVED', and a TextBlock colour), `${crTimeShort}`, `${reRaiseTimeShort}` and `${cancelTimeShort}` (just 'HH:mm' when it happened today, else 'yyyy-MM-dd HH:mm', empty when not set; the full times are still in `${crTimeStr}` etc), `hasCardDescription`, `hasExtendedDescription`, `hasExtraInfo`, `hasDbxCentralUrl`, `hasCancelDescription` (booleans for `<#if>`), `extendedDescriptionLength` (the length of the extended description BEFORE escaping; when it is 1024 characters or more the built-in card shows a short 'left out' line instead), `${activeAlarmsSummaryTeams}` (the Active Alarms Summary as ready made body elements, WITH a leading comma), `${activeAlarmsSummaryTeamsItems}` (the same WITHOUT the leading comma, for the items of a Container), `hasActiveAlarmsSummary` and `activeAlarmsSummaryCount`, and `activeAlarmsSummaryServers` (the same summary as objects: `srvName`, `alarms`, `severities` (one per alarm line), `more`).<br>Safety: if the template fails or produces invalid JSON, the built-in default card is sent instead and an ERROR is written to the log - an alarm is never lost because of the template.<br>NOTE: this is rendered by FreeMarker inside DbxTune, so the designer's own templating expressions (`${$root.xxx}`) are not supported: FreeMarker reads them as its own `${...}`, and the template does not parse. Use the variables above.<br>*since 2026-09-15* |
+` | FreeMarker template producing the complete Teams message: a `{"type":"message", "attachments":[...]}` envelope holding an Adaptive Card. Change it to change the layout of the card. Tip: design the card at `https://adaptivecards.io/designer` (host app: Microsoft Teams) and paste it in.<br>Escaping: all the standard variables (`${description}`, `${serviceName}`, ...) are already JSON escaped, so just write `"text": "${description}"`. If you loop over raw objects (`activeAlarmList`, `activeAlarmsSummaryServers`) use `${Json.str(value)}`.<br>Card specific variables: `${cardTitle}` and `${cardDescription}` (the results of 'title-template' and 'desc-template'), `${cardStyle}` (good/attention/warning/accent), `${statusIcon}`, `${statusText}` and `${statusColor}` (an emoji, eg 'ERROR - NEW ALARM' / 'STILL ACTIVE - WARNING' / 'RESOLVED', and a TextBlock colour), `${crTimeShort}`, `${reRaiseTimeShort}` and `${cancelTimeShort}` (just 'HH:mm' when it happened today, else 'yyyy-MM-dd HH:mm', empty when not set; the full times are still in `${crTimeStr}` etc), `hasCardDescription`, `hasExtendedDescription`, `hasExtraInfo`, `hasDbxCentralUrl`, `hasCancelDescription` (booleans for `<#if>`), `extendedDescriptionLength` (the length of the extended description BEFORE escaping; when it is 1024 characters or more the built-in card shows a short 'left out' line instead), `${activeAlarmsSummaryTeams}` (the Active Alarms Summary as ready made body elements, WITH a leading comma), `${activeAlarmsSummaryTeamsItems}` (the same WITHOUT the leading comma, for the body of an Action.ShowCard or the items of a Container), `hasActiveAlarmsSummary` and `activeAlarmsSummaryCount`, and `activeAlarmsSummaryServers` (the same summary as objects: `srvName`, `alarms`, `severities` (one per alarm line), `more`).<br>Safety: if the template fails or produces invalid JSON, the built-in default card is sent instead and an ERROR is written to the log - an alarm is never lost because of the template.<br>NOTE: this is rendered by FreeMarker inside DbxTune, so the designer's own templating expressions (`${$root.xxx}`) are not supported: FreeMarker reads them as its own `${...}`, and the template does not parse. Use the variables above.<br>*since 2026-09-15* |
 | `AlarmWriterToTeams.desc.template` | `${description}` | Description Template used in the body of the Card. Note: all ${somValue} will be replaced with runtime values.<br>*since 2026-09-04* |
 | `AlarmWriterToTeams.filter.alwaysSendAlarmOnErrorsThatAffectsUpTime` | `false` | Always Send Alarm On Errors That Affects UpTime. which is if the AlarmEvent has: Severity=ERROR and ServiceState=AFFECTED<br>*since 2019-10-06* |
 | `AlarmWriterToTeams.filter.keep.alarmClass` |  | Only for the 'AlarmClass' listed (regexp is used, blank=not-used). After this rule the 'skip' rule is evaluated. Regexp test page: http://www.regexplanet.com/advanced/java/index.html<br>*since 2018-07-05* |
