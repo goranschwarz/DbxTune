@@ -31,11 +31,11 @@ public class Version
 {
 	public static       String PRODUCT_STRING     = "DbxTune";      // Do not have spaces etc in this one
 //	public static final String VERSION_STRING     = "4.6.0";        // Use this for public releases
-	public static final String VERSION_STRING     = "4.6.0.154.dev"; // Use this for early releases
-	public static final String BUILD_STRING       = "2026-12-01/build 704";
+	public static final String VERSION_STRING     = "4.6.0.155.dev"; // Use this for early releases
+	public static final String BUILD_STRING       = "2026-12-02/build 705";
 
-	public static final String GIT_DATE_STRING    = "2026-12-01";  // try to update this
-	public static final String GIT_REVISION_STR   = "654";     // used by CheckForUpdates --- update this on every check-in (emulates Subversion "Revision:" tag)
+	public static final String GIT_DATE_STRING    = "2026-12-02";  // try to update this
+	public static final String GIT_REVISION_STR   = "655";     // used by CheckForUpdates --- update this on every check-in (emulates Subversion "Revision:" tag)
 
 	public static final boolean IS_DEVELOPMENT_VERSION  = true; // if true: date expiration will be checked on startup
 	public static final String  DEV_VERSION_EXPIRE_STR  = "2028-11-30";  // "YYYY-MM-DD" 
