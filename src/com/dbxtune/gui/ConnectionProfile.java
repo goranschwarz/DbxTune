@@ -966,6 +966,20 @@ public class ConnectionProfile
 			cp.setSqlInit      (_tdsSqlInit);
 			cp.setUrl          (_tdsUseUrl       ? _tdsUseUrlStr     : null);
 			cp.setUrlOptions   (_tdsUrlOptions);
+			if (_tdsLoginTimout > 0)
+				cp.setLoginTimeout(_tdsLoginTimout);
+			if (_tdsNwEncryptPasswd)
+			{
+				if (cp.getUrlOptions() == null)
+					cp.setUrlOptions(new java.util.Properties());
+				cp.getUrlOptions().putIfAbsent("ENCRYPT_PASSWORD", "true");
+			}
+			if (StringUtil.hasValue(_tdsClientCharset))
+			{
+				if (cp.getUrlOptions() == null)
+					cp.setUrlOptions(new java.util.Properties());
+				cp.getUrlOptions().putIfAbsent("CHARSET", _tdsClientCharset);
+			}
 
 			// If no RAW URL was specified, then compose one
 			if (StringUtil.isNullOrBlank(cp.getUrl()))

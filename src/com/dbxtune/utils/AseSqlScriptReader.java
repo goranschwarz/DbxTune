@@ -199,7 +199,7 @@ public class AseSqlScriptReader
 	throws FileNotFoundException
 	{
 		_file = null;
-		if (file.exists())
+		if ( ! file.exists() )
 			throw new FileNotFoundException("The input file '" + file.toString() + "' doesn't exists.");
 		_file = file;
 

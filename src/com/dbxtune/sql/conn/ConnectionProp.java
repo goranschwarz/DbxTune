@@ -81,6 +81,7 @@ implements Cloneable
 		_appVersion    = cp._appVersion;
 		
 		_sshTunnelInfo = cp._sshTunnelInfo;
+		_sqlInit       = cp._sqlInit;
 	}
 
 	@Override

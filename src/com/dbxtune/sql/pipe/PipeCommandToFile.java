@@ -178,16 +178,19 @@ extends PipeCommandAbstract
 			_params._fieldTermReadable = StringUtil.escapeControlChars(_params._fieldTerm);
 			_params._rowTermReadable   = StringUtil.escapeControlChars(_params._rowTerm);
 
-			System.out.println("TOFILE Param: _append        = '" + _params._append            + "'.");
-			System.out.println("TOFILE Param: _overwrite     = '" + _params._overwrite         + "'.");
-			System.out.println("TOFILE Param: _fieldTerm     = '" + _params._fieldTermReadable + "'.");
-			System.out.println("TOFILE Param: _rowTerm       = '" + _params._rowTermReadable   + "'.");
-			System.out.println("TOFILE Param: _nullValue     = '" + _params._nullValue         + "'.");
-			System.out.println("TOFILE Param: _charset       = '" + _params._charset           + "'.");
-			System.out.println("TOFILE Param: _trimValues    = '" + _params._trimValues        + "'.");
-			System.out.println("TOFILE Param: _queryInfo     = '" + _params._queryInfo         + "'.");
-			System.out.println("TOFILE Param: _rsInfo        = '" + _params._rsInfo            + "'.");
-			System.out.println("TOFILE Param: _noGuiQuestion = '" + _params._noGuiQuestion     + "'.");
+			if (_logger.isDebugEnabled())
+			{
+				_logger.debug("TOFILE Param: _append        = '" + _params._append            + "'.");
+				_logger.debug("TOFILE Param: _overwrite     = '" + _params._overwrite         + "'.");
+				_logger.debug("TOFILE Param: _fieldTerm     = '" + _params._fieldTermReadable + "'.");
+				_logger.debug("TOFILE Param: _rowTerm       = '" + _params._rowTermReadable   + "'.");
+				_logger.debug("TOFILE Param: _nullValue     = '" + _params._nullValue         + "'.");
+				_logger.debug("TOFILE Param: _charset       = '" + _params._charset           + "'.");
+				_logger.debug("TOFILE Param: _trimValues    = '" + _params._trimValues        + "'.");
+				_logger.debug("TOFILE Param: _queryInfo     = '" + _params._queryInfo         + "'.");
+				_logger.debug("TOFILE Param: _rsInfo        = '" + _params._rsInfo            + "'.");
+				_logger.debug("TOFILE Param: _noGuiQuestion = '" + _params._noGuiQuestion     + "'.");
+			}
 		}
 		else
 		{
@@ -347,7 +350,7 @@ extends PipeCommandAbstract
 			_outfile = new File(_cmdParams._outfile);
 
 			// If file exists, we may want to save it as another file
-			if (_outfile.exists()  &&  ! _cmdParams._append  &&  ! _cmdParams._overwrite  &&  ! _cmdParams._noGuiQuestion)
+			if (_outfile.exists()  &&  ! _cmdParams._append  &&  ! _cmdParams._overwrite  &&  ! _cmdParams._noGuiQuestion  &&  ! java.awt.GraphicsEnvironment.isHeadless())
 //			if (_outfile.exists()  &&  ! _cmdParams._append  &&  ! _cmdParams._overwrite)
 			{
 				String htmlMsg = "<html>"

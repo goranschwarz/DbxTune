@@ -20,11 +20,15 @@
  ******************************************************************************/
 package com.dbxtune.sql.pipe;
 
+import java.lang.invoke.MethodHandles;
+
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
@@ -49,6 +53,7 @@ import com.dbxtune.utils.StringUtil;
 public class PipeCommandGrep
 extends PipeCommandAbstract
 {
+	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 //	public enum Types {All, ResultSet, Message}
 	public static final int TYPE_RESULTSET  = 1;
 	public static final int TYPE_MSG        = 2;
@@ -154,7 +159,8 @@ extends PipeCommandAbstract
 			throw new PipeCommandException("PipeCommand, cmd='" + input + "' is unknown. Available commands is: grep, egrep");
 		}
 		
-		System.out.println("PipeCommandGrep: _optV='" + _optV + "', _optX='" + _optX + "', _type='" + _type + "', _grepStr='" + _grepStr + "'.");
+		if (_logger.isDebugEnabled())
+			_logger.debug("PipeCommandGrep: _optV='" + _optV + "', _optX='" + _optX + "', _type='" + _type + "', _grepStr='" + _grepStr + "'.");
 	}
 
 	@Override

@@ -85,8 +85,10 @@ import com.dbxtune.sql.ddl.DbmsDdlResolverSqlServer;
 import com.dbxtune.sql.ddl.IDbmsDataTypeResolver;
 import com.dbxtune.sql.ddl.IDbmsDdlResolver;
 import com.dbxtune.ssh.SshTunnelInfo;
+import com.dbxtune.ssh.SshTunnelManager;
 import com.dbxtune.ui.autocomplete.completions.TableExtraInfo;
 import com.dbxtune.utils.AseConnectionUtils;
+import com.dbxtune.utils.AseUrlHelper;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.DbxEnvironment;
@@ -119,6 +121,7 @@ implements Connection, AutoCloseable
 
 	protected ConnectionProp _connProp = null;
 	protected static ConnectionProp _defaultConnProp = null;
+	private   String _sshTunnelHostPort = null;
 	
 	private   long   _connectTime = 0;
 	
@@ -385,24 +388,63 @@ implements Connection, AutoCloseable
 //        Or if we do that in the ConnectionProgressDialog... we will think about that?
 
 			Connection conn;
+			String sshTunnelHostPort = null;
 			if (guiOwner == null)
 			{
 //System.out.println("DbxConnection.connect(Window, ConnectionProp): guiOwner=FALSE. url="+url);
+				String connectUrl = url;
 				if (sshTunnelInfo != null)
 				{
-					String msg = "SSH Tunnel is NOT-YET-IMPLEMENTED when guiOwner is null, for now: Please pass GUI Owner for this to work.";
-					System.out.println("WARNING: " + msg);
-					_logger.warn(msg, new Exception(msg));
+					String hostPortStr = null;
+					if (url.startsWith("jdbc:sybase:Tds:"))
+					{
+						AseUrlHelper urlHelper = AseUrlHelper.parseUrl(url);
+						hostPortStr = urlHelper.getHostPortStr();
+					}
+					else
+					{
+						JdbcUrlParser jdbcUrlParser = JdbcUrlParser.parse(url);
+						hostPortStr = jdbcUrlParser.getHostPortStr();
+					}
+
+					if (StringUtil.isNullOrBlank(hostPortStr))
+						throw new SQLException("SSH Tunnel: Unable to extract host:port from JDBC URL '" + url + "'.");
+
+					SshTunnelManager tm = SshTunnelManager.getInstance();
+					tm.guessPort(hostPortStr, sshTunnelInfo);
+					try
+					{
+						tm.setupTunnel(hostPortStr, sshTunnelInfo);
+						sshTunnelHostPort = hostPortStr;
+					}
+					catch (Exception ex)
+					{
+						tm.releaseTunnel(hostPortStr);
+						throw new SQLException("SSH Tunnel setup failed for '" + hostPortStr + "' via '" + sshTunnelInfo.getSshHost() + "': " + ex.getMessage(), ex);
+					}
+
+					String localHostPort = sshTunnelInfo.getLocalHost() + ":" + sshTunnelInfo.getLocalPort();
+					connectUrl = connectUrl.replace(hostPortStr, localHostPort);
+					_logger.info("SSH Tunnel established for '" + hostPortStr + "' -> local '" + localHostPort + "'.");
 				}
 
 				if (System.getProperty(DbxEnvironment.DBXCONNECTION_NOGUI_PRINT, "false").equalsIgnoreCase("true"))
-					System.out.println("#### DEBUG ####: no-gui: DbxConnection.connect(): url='" + url + "', props[" + StringUtil.toCommaStr(props) + "], connProp=[" + connProp + "].");
+					System.out.println("#### DEBUG ####: no-gui: DbxConnection.connect(): url='" + connectUrl + "', props[" + StringUtil.toCommaStr(props) + "], connProp=[" + connProp + "].");
 				
 //System.out.println("DEBUG: DbxConnection.connect(): props="+props);
 //(new Exception("DEBUG: DbxConnection.connect(): props="+props)).printStackTrace();
 
 				// Make the connection
-				conn = DriverManager.getConnection(url, props);
+				try
+				{
+					conn = DriverManager.getConnection(connectUrl, props);
+				}
+				catch (SQLException ex)
+				{
+					if (sshTunnelHostPort != null)
+						SshTunnelManager.getInstance().releaseTunnel(sshTunnelHostPort);
+					throw ex;
+				}
 			}
 			else
 			{
@@ -490,6 +532,30 @@ implements Connection, AutoCloseable
 			// Set the connection properties used, so we can reconnect if we lost the connection.
 //System.out.println("DbxConnection.connect(): setConnProp: "+connProp);
 			dbxConn.setConnProp(connProp);
+			dbxConn._sshTunnelHostPort = sshTunnelHostPort;
+
+			// Execute any SQL Init in headless mode (GUI mode executes sqlInit inside ConnectionProgressDialog)
+			String sqlInit = connProp.getSqlInit();
+			if (guiOwner == null && StringUtil.hasValue(sqlInit))
+			{
+				try
+				{
+					String[] sa = sqlInit.split(";");
+					for (String initSql : sa)
+					{
+						initSql = initSql.trim();
+						if (initSql.isEmpty())
+							continue;
+						_logger.info("Sending SQL Initialization str: " + initSql);
+						DbUtils.exec(dbxConn, initSql, -1);
+					}
+				}
+				catch (SQLException ex)
+				{
+					try { dbxConn.close(); } catch (SQLException ignore) {}
+					throw new SQLException("SQL Initialization failed for '" + sqlInit + "': " + ex.getMessage(), ex.getSQLState(), ex.getErrorCode(), ex);
+				}
+			}
 
 			// Set time when the connection was made
 			dbxConn._connectTime = System.currentTimeMillis();
@@ -2447,7 +2513,19 @@ System.out.println(" ---- i=" + i + ", c='" + c + "', cc='" + cc + "', inDbmsQic
 	public void close() throws SQLException
 	{
 		clearCachedValues();
-		_conn.close();
+		try
+		{
+			_conn.close();
+		}
+		finally
+		{
+			if (_sshTunnelHostPort != null)
+			{
+				String hp = _sshTunnelHostPort;
+				_sshTunnelHostPort = null;
+				SshTunnelManager.getInstance().releaseTunnel(hp);
+			}
+		}
 	}
 
 	@Override

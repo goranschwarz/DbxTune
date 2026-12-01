@@ -271,6 +271,8 @@
 
 		<copy file="bin/sqlw.bat"                                       toFile="${dist}/bin/sqlw.bat"/>
 		<copy file="bin/sqlw.sh"                                        toFile="${dist}/bin/sqlw.sh"/>
+		<copy file="bin/sqlwc.bat"                                      toFile="${dist}/bin/sqlwc.bat"/>
+		<copy file="bin/sqlwc.sh"                                       toFile="${dist}/bin/sqlwc.sh"/>
 
 		<copy file="bin/tailw.bat"                                      toFile="${dist}/bin/tailw.bat"/>
 		<copy file="bin/tailw.sh"                                       toFile="${dist}/bin/tailw.sh"/>

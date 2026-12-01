@@ -1,1413 +1,1195 @@
 /*******************************************************************************
  * Copyright (C) 2010-2027 Goran Schwarz
- * 
+ *
  * This file is part of DbxTune
  * DbxTune is a family of sub-products *Tune, hence the Dbx
- * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune, 
+ * Here are some of the tools: AseTune, IqTune, RsTune, RaxTune, HanaTune,
  *          SqlServerTune, PostgresTune, MySqlTune, MariaDbTune, Db2Tune, ...
- * 
+ *
  * DbxTune is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, version 3 of the License.
- * 
+ *
  * DbxTune is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
- * 
+ *
  * You should have received a copy of the GNU General Public License
  * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
  ******************************************************************************/
-
-/**
- * @author <a href="mailto:goran_schwarz@hotmail.com">Goran Schwarz</a>
- */
 package com.dbxtune.sql;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.StringReader;
 import java.lang.invoke.MethodHandles;
-import java.net.URL;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Scanner;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.apache.logging.log4j.core.config.Configurator;
 
-import com.dbxtune.AppDir;
-import com.dbxtune.gui.ResultSetTableModel;
-import com.dbxtune.sql.conn.ConnectionProp;
+import com.dbxtune.sql.SqlScriptExecutorCallback.MessageKind;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.conn.SqlServerConnection;
 import com.dbxtune.sql.conn.TdsConnection;
+import com.dbxtune.sql.pipe.IPipeCommand;
+import com.dbxtune.sql.pipe.PipeCommand;
+import com.dbxtune.sql.pipe.PipeCommandBcp;
+import com.dbxtune.sql.pipe.PipeCommandDiff;
+import com.dbxtune.sql.pipe.PipeCommandException;
+import com.dbxtune.sql.pipe.PipeCommandGraph;
+import com.dbxtune.sql.pipe.PipeCommandGrep;
+import com.dbxtune.sql.pipe.PipeCommandToFile;
+import com.dbxtune.tools.sqlw.SqlStatementCmdSet;
+import com.dbxtune.tools.sqlw.SqlStatementInfo;
+import com.dbxtune.tools.sqlw.msg.Message;
 import com.dbxtune.utils.AseConnectionUtils;
-import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.AseSqlScriptReader;
+import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.GoSyntaxException;
+import com.dbxtune.utils.SqlUtils;
 import com.dbxtune.utils.StringUtil;
+import com.microsoft.sqlserver.jdbc.ISQLServerMessage;
+import com.microsoft.sqlserver.jdbc.ISQLServerMessageHandler;
 import com.microsoft.sqlserver.jdbc.SQLServerError;
-import com.microsoft.sqlserver.jdbc.SQLServerException;
-import com.sybase.jdbcx.EedInfo;
 import com.sybase.jdbcx.SybConnection;
 import com.sybase.jdbcx.SybMessageHandler;
 
 /**
- * NOTE: THIS IS NOT YET IMPLEMENTED AS IT SHOULD BE
+ * Headless, callback-driven SQL script execution engine built on top of {@link AseSqlScriptReader}.
  * <p>
- * Right now it's just a copy of AseScript...<br>
- * So A LOT of work is needed here...
+ * Splits SQL scripts into batches ({@code go}, vendor alternative {@code /}, optional {@code ;}),
+ * handles vendor-specific server messages (Sybase TDS, SQL Server, Oracle/DB2 {@code DBMS_OUTPUT}
+ * and {@code ALL_ERRORS}), {@code go} modifiers ({@code go N}, {@code wait}, {@code top},
+ * {@code bottom}, {@code nodata}, {@code foreachdb}, {@code keeprs}, {@code skiprs}, {@code rfqi},
+ * {@code rnl}, {@code | pipe}), {@code \set} variable substitution, {@code \exec}/\code{\call}/\code{\prep},
+ * and thread-safe {@link #cancel()}.
+ * <p>
+ * All output is delivered via {@link SqlScriptExecutorCallback} without any Swing/AWT dependencies.
  */
 public class SqlScriptExecutor
-implements SybMessageHandler, AutoCloseable
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	private Connection         _conn;
-	private String             _dbmsProductName;
+	private static final String REGEXP_MLC_SLC = "(?:/\\*(?:[^*]|(?:\\*+[^*/]))*\\*+/)|(?:--.*)";
+	private static final int    DEFAULT_DBMS_OUTPUT_BUF_SIZE = 1_000_000;
 
-	@SuppressWarnings("unused")
-	private String             _sqlMessage                 = null;
-
-	private SybMessageHandler  _saveMsgHandler             = null;
-	private boolean            _saveAutoCommit             = false;
-	private String             _dbnameBeforeScript         = null;
-	private String             _msgPrefix                  = "";
-	private int                _queryTimeout               = 0;
-	private boolean            _rememberStates             = true;
-	private List<Integer>      _discardDbmsErrorNumList    = null;
-	private List<String>       _discardDbmsErrorTextList   = null; // NOTE: Not yet implemented *everywhere*
-	private boolean            _sybMessageNumberDebug      = false;
-	private boolean            _useGlobalMsgHandler        = false;
-	private boolean            _printSqlInGlobalMsgHandler = true;
-	
-	private String             _currentSqlStatement        = null;
-	private boolean            _rsAsAsciiTable             = false;
-	private boolean            _rsAsJson                   = false;
-
-	public boolean            getRsAsAsciiTable()          { return _rsAsAsciiTable; }
-	public SqlScriptExecutor  setRsAsAsciiTable(boolean b) { _rsAsAsciiTable = b; return this; }
-
-	public boolean            getRsAsJson()                { return _rsAsJson; }
-	public SqlScriptExecutor  setRsAsJson(boolean b)       { _rsAsJson = b; return this; }
-
-	public SqlScriptExecutor  setDiscardDbmsErrorNumbers(List<Integer> list) { _discardDbmsErrorNumList  = list; return this; }
-	public SqlScriptExecutor  setDiscardDbmsErrorText   (List<String> list)  { _discardDbmsErrorTextList = list; return this; }
-	
-	/** 
-	 * On open current database and message handler are saved, which is restored by close()
-	 * @param conn The Connection 
-	 * @param queryTimeout Query timeout in seconds, 0 = no timeout
-	 */
-	public SqlScriptExecutor(Connection conn, int queryTimeout)
+	public enum SemiColonMode
 	{
-		this(conn, queryTimeout, true, null);
+		OFF,
+		ON,
+		AUTO
 	}
 
-	/** 
-	 * On open current database and message handler are saved, which is restored by close()
-	 * @param conn The Connection 
-	 * @param queryTimeout Query timeout in seconds, 0 = no timeout
-	 * @param rememberStates If we should remember in what database we are in, and the status of auto-commit etc...
+	/**
+	 * Optional hook for {@code go foreachdb} so callers (such as {@code SqlCliSession})
+	 * can switch databases across DBMSs that require reconnecting (Postgres, DB2) as well as
+	 * those supporting {@code setCatalog}.
 	 */
-	public SqlScriptExecutor(Connection conn, int queryTimeout, boolean rememberStates)
+	public interface DbContextSwitcher
 	{
-		this(conn, queryTimeout, rememberStates, null);
+		String getCurrentDb() throws SQLException;
+		List<String> listDatabases() throws SQLException;
+		DbxConnection switchDb(String dbName) throws SQLException;
 	}
 
-	public SqlScriptExecutor(Connection conn, int queryTimeout, boolean rememberStates, List<Integer> discardDbmsErrorList)
+	/**
+	 * Summary returned by {@link #execute(String)} / {@link #executeFile(File, Charset)}.
+	 */
+	public static class ExecutionResult
 	{
+		private final int     _batchCount;
+		private final int     _errorCount;
+		private final boolean _cancelled;
+		private final long    _totalTimeMs;
+
+		public ExecutionResult(int batchCount, int errorCount, boolean cancelled, long totalTimeMs)
+		{
+			_batchCount  = batchCount;
+			_errorCount  = errorCount;
+			_cancelled   = cancelled;
+			_totalTimeMs = totalTimeMs;
+		}
+
+		public int     getBatchCount()  { return _batchCount; }
+		public int     getErrorCount()  { return _errorCount; }
+		public boolean isCancelled()    { return _cancelled; }
+		public long    getTotalTimeMs() { return _totalTimeMs; }
+	}
+
+	private DbxConnection             _conn;
+	private String                    _dbmsProductName = "";
+	private SqlScriptExecutorCallback _callback = new SqlScriptExecutorCallback() {};
+	private ConnectionProvider        _connProvider;
+	private DbContextSwitcher         _dbContextSwitcher;
+
+	private String        _goTerminator            = AseSqlScriptReader.DEFAULT_sqlBatchTerminator;
+	private String        _alternativeGoTerminator = null; // null = auto per vendor
+	private SemiColonMode _semiColonMode           = SemiColonMode.AUTO;
+	private boolean       _execWithoutGoAtTheEnd   = true;
+	private boolean       _abortOnError            = false;
+	private int           _queryTimeout            = 0;
+	private int           _maxRows                 = 0;
+	private int           _fetchSize               = 0;
+	private boolean       _sendCommentsOnly        = false;
+	private boolean       _enableDbmsOutput        = true;
+	private boolean       _dbmsOutputEnabledOnConn = false;
+	private boolean       _substituteVariables     = true;
+	private boolean       _postgresAutoRollback    = false;
+
+	private final AtomicBoolean _cancelled = new AtomicBoolean(false);
+	private volatile Statement  _activeStatement = null;
+
+	public SqlScriptExecutor(DbxConnection conn)
+	{
+		setConnection(conn);
+	}
+
+	public SqlScriptExecutor(DbxConnection conn, SqlScriptExecutorCallback callback)
+	{
+		setConnection(conn);
+		setCallback(callback);
+	}
+
+	public SqlScriptExecutor setConnection(DbxConnection conn)
+	{
+		if (_conn != conn)
+			_dbmsOutputEnabledOnConn = false;
+
 		_conn = conn;
-		_queryTimeout = queryTimeout;
-		_rememberStates = rememberStates;
-		_discardDbmsErrorNumList = discardDbmsErrorList;
-		
-		// Get DBMS Product Name
-		try { _dbmsProductName = _conn.getMetaData().getDatabaseProductName(); }
-		catch (SQLException ex) {}
-		if (_dbmsProductName == null)
-			_dbmsProductName = "";
-
-		if (conn instanceof SybConnection)
-		{
-    		_saveMsgHandler = ((SybConnection)_conn).getSybMessageHandler();
-    		((SybConnection)_conn).setSybMessageHandler(this);
-		}
-		// Set a TDS Message Handler
-		if (conn instanceof TdsConnection)
-			((TdsConnection)conn).setSybMessageHandler(this);
-
-		try
-		{
-			if (_rememberStates)
-			{
-    			_saveAutoCommit = _conn.getAutoCommit();
-    			if (_saveAutoCommit != true)
-    				_conn.setAutoCommit(true);
-    
-//    			_dbnameBeforeScript = AseConnectionUtils.getCurrentDbname(_conn);
-    			_dbnameBeforeScript = _conn.getCatalog();
-
-			}
-		}
-		catch(SQLException e)
-		{
-			_logger.warn("Problems when doing set|getAutoCommit on the connection.", e);
-		}
-
-	}
-
-	/** SQL Timeout in seconds, 0 = no timeout */
-	public SqlScriptExecutor setQueryTimeout(int queryTimeout)
-	{
-		_queryTimeout = queryTimeout;
+		_dbmsProductName = (conn == null) ? "" : conn.getDatabaseProductNameNoThhrow("");
 		return this;
 	}
+	public DbxConnection getConnection() { return _conn; }
 
-	/** SQL Timeout in seconds, 0 = no timeout */
-	public int getQueryTimeout()
+	public SqlScriptExecutor setCallback(SqlScriptExecutorCallback callback)
 	{
-		return _queryTimeout;
+		_callback = (callback != null) ? callback : new SqlScriptExecutorCallback() {};
+		return this;
 	}
+	public SqlScriptExecutorCallback getCallback() { return _callback; }
 
-	public void setSybMessageNumberDebug(boolean debug)
-	{
-		_sybMessageNumberDebug = debug;
-	}
-	
-	public void setUseGlobalMsgHandler(boolean b)
-	{
-		_useGlobalMsgHandler = b;
-	}
-	
-	public void setPrintSqlInGlobalMsgHandler(boolean b)
-	{
-		_printSqlInGlobalMsgHandler = b;
-	}
-	
+	public SqlScriptExecutor setConnectionProvider(ConnectionProvider provider) { _connProvider = provider; return this; }
+	public SqlScriptExecutor setDbContextSwitcher(DbContextSwitcher switcher)   { _dbContextSwitcher = switcher; return this; }
+
+	public SqlScriptExecutor setGoTerminator(String term)                  { _goTerminator = StringUtil.hasValue(term) ? term : AseSqlScriptReader.DEFAULT_sqlBatchTerminator; return this; }
+	public String            getGoTerminator()                             { return _goTerminator; }
+	public SqlScriptExecutor setAlternativeGoTerminator(String term)       { _alternativeGoTerminator = term; return this; }
+	public SqlScriptExecutor setSemiColonMode(SemiColonMode mode)          { _semiColonMode = (mode != null) ? mode : SemiColonMode.AUTO; return this; }
+	public SemiColonMode     getSemiColonMode()                            { return _semiColonMode; }
+	public SqlScriptExecutor setExecWithoutGoAtTheEnd(boolean b)           { _execWithoutGoAtTheEnd = b; return this; }
+	public SqlScriptExecutor setAbortOnError(boolean b)                    { _abortOnError = b; return this; }
+	public boolean           isAbortOnError()                              { return _abortOnError; }
+	public SqlScriptExecutor setQueryTimeout(int seconds)                  { _queryTimeout = Math.max(0, seconds); return this; }
+	public int               getQueryTimeout()                             { return _queryTimeout; }
+	public SqlScriptExecutor setMaxRows(int maxRows)                       { _maxRows = Math.max(0, maxRows); return this; }
+	public int               getMaxRows()                                  { return _maxRows; }
+	public SqlScriptExecutor setFetchSize(int fetchSize)                   { _fetchSize = Math.max(0, fetchSize); return this; }
+	public SqlScriptExecutor setSendCommentsOnly(boolean b)                { _sendCommentsOnly = b; return this; }
+	public SqlScriptExecutor setEnableDbmsOutput(boolean b)                { _enableDbmsOutput = b; return this; }
+	public SqlScriptExecutor setSubstituteVariables(boolean b)             { _substituteVariables = b; return this; }
+	public SqlScriptExecutor setPostgresAutoRollbackOnError(boolean b)     { _postgresAutoRollback = b; return this; }
+
 	/**
-	 * This just restores the Message Handler, and dbname to what it was previously.<br>
-	 * This does NOT close the database connection.
+	 * Thread-safe cancel of the currently executing SQL statement and remaining batches.
 	 */
-	public void close()
+	public void cancel()
 	{
-		// Restore autoCommit
+		_cancelled.set(true);
+		DbxConnection conn = _conn;
+		Statement stmt = _activeStatement;
+
 		try
 		{
-			if (_rememberStates)
+			if (conn instanceof SybConnection)
 			{
-    			_conn.setAutoCommit(_saveAutoCommit);
-    			
-    			if (StringUtil.hasValue(_dbnameBeforeScript))
-    				_conn.setCatalog(_dbnameBeforeScript);
-//    			AseConnectionUtils.useDbname(_conn, _dbnameBeforeScript);
+				((SybConnection) conn).cancel();
+				return;
+			}
+			if (conn instanceof TdsConnection)
+			{
+				((TdsConnection) conn).cancel();
+				return;
 			}
 		}
-		catch(SQLException e)
+		catch (Throwable ex)
 		{
-			// JZ0C0 = Connection is already closed
-			if ( "JZ0C0".equals(e.getSQLState()) )
-				_logger.info("Problems when doing close() on AseSqlScript object (restore autoCommit and database context). SQL State 'JZ0C0', Connection is Already closed. JDBC Message: " + e.getMessage());
-			else
-				_logger.warn("Problems when doing set|getAutoCommit on the connection.", e);
+			_logger.debug("Connection-level cancel failed: " + ex);
 		}
 
-		// Restore message handler
-		if (_conn instanceof SybConnection)
-			((SybConnection)_conn).setSybMessageHandler(_saveMsgHandler);
-
-		// Restore old message handler
-		if (_conn instanceof TdsConnection)
-			((TdsConnection)_conn).restoreSybMessageHandler();
-	}
-
-	public void   setMsgPrefix(String prefix) { _msgPrefix = prefix; }
-	public String getMsgPrefix()              { return _msgPrefix; }
-
-	
-	/**
-	 * 
-	 * @param className using full package name spec "com.dbxtune.utils.ClassName"
-	 * @param filename
-	 * @throws SQLException
-	 */
-	public void execute(String className, String filename)
-	throws SQLException
-	{
-		try
+		if (stmt != null)
 		{
-			Class<?> clazz = Class.forName(className);
-			execute(clazz, filename);
-		}
-		catch(ClassNotFoundException e)
-		{
-			//return null;
-			_logger.error("Problems reading file '" + filename + "'. at class '" + className + "'. Caught: " + e, e);
-		}
-	}
-
-	public void execute(Class<?> clazz, String filename)
-	throws SQLException
-	{
-		//StringBuffer sb = new StringBuffer("");
-		try
-		{
-			URL url = clazz.getResource(filename);
-			if(url != null)
-			{
-				BufferedReader br = new BufferedReader(new InputStreamReader(url.openStream()));
-				br = new BufferedReader(new InputStreamReader(url.openStream()));
-				execute(br);
-				br.close();
-			}
-			else
-			{
-				_logger.error("Problems reading file '" + filename + "'. at class '" + clazz + "'. The URL was null, returned from clazz.getResource(filename)");
-			}
-		}
-		catch(IOException e)
-		{
-//			return null;
-			_logger.error("Problems reading file '" + filename + "'. at class '" + clazz + "'. Caught: " + e, e);
-		}
-	}
-
-	public void execute(String filename)
-	throws SQLException
-	{
-		try
-		{
-			File file = new File(filename);
-			if(file != null)
-			{
-//				if(!file.exists())
-//					throw new SQLException(BundleManager.getString("ProviderRes", "ERR_SCRIPT_NOT_FND", file.getAbsolutePath()), "_RSM_", 5);
-//				if(!file.canRead())
-//					throw new SQLException(BundleManager.getString("ProviderRes", "ERR_READ_PERMISSIONS", file.getAbsolutePath()), "_RSM_", 4);
-
-				FileReader fr = new FileReader(file);
-				BufferedReader br = new BufferedReader(fr);
-				execute(br);
-				br.close();
-				fr.close();
-			}
-		}
-		catch(IOException e)
-		{
-			throw new SQLException("Problems loading the file '" + filename + "'. Caught: " + e.getMessage(), e);
-		}
-	}
-
-	public void executeStr(String sql)
-	throws SQLException
-	{
-		try
-		{
-			StringReader sr = new StringReader(sql);
-			BufferedReader br = new BufferedReader(sr);
-			execute(br);
-			br.close();
-			sr.close();
-		}
-		catch(IOException e)
-		{
-		}
-	}
-
-	public void execute(BufferedReader br)
-	throws SQLException, IOException
-	{
-//		Dbg.wassert(conn != null, "Null SQL connection parameter.");
-//		Dbg.wassert(filename != null && filename.length() > 0, "Null or empty SQL script name.");
-
-		for(String sql=readCommand(br); sql!=null; sql=readCommand(br))
-		{
-			_currentSqlStatement = sql;
-
-			// This can't be part of the for loop, then it just stops if empty row
-			if ( StringUtil.isNullOrBlank(sql) )
-				continue;
-
 			try
 			{
-				SQLWarning sqlw  = null;
-				Statement stmnt  = _conn.createStatement();
-				ResultSet  rs    = null;
-				int rowsAffected = 0;
-
-				if (_queryTimeout > 0)
-					stmnt.setQueryTimeout(_queryTimeout);
-
-				if (_logger.isDebugEnabled()) 
-					_logger.debug("EXECUTING: " + sql);
-//System.out.println("EXECUTING: -------------------------------------------------------------\n"+sql);
-//				stmnt.executeUpdate(sql);
-				boolean hasRs = stmnt.execute(sql);
-
-				// iterate through each result set
-				do
-				{
-					if(hasRs)
-					{
-						// Get next resultset to work with
-						rs = stmnt.getResultSet();
-
-						// Convert the ResultSet into a TableModel, which fits on a JTable
-						ResultSetTableModel tm = new ResultSetTableModel(rs, true, sql, sql);
-
-						// Write ResultSet Content as a "string table"
-						_logger.info(getMsgPrefix() + ": produced a ResultSet\n" + tm.toTableString());
-//						_resultCompList.add(tm);
-
-						// Check for warnings
-						// If warnings found, add them to the LIST
-						for (sqlw = rs.getWarnings(); sqlw != null; sqlw = sqlw.getNextWarning())
-						{
-							_logger.trace("--In loop, sqlw: " + sqlw);
-							//compList.add(new JAseMessage(sqlw.getMessage()));
-						}
-
-						// Close it
-						rs.close();
-					}
-					else
-					{
-						// Treat update/row count(s)
-						rowsAffected = stmnt.getUpdateCount();
-						if (rowsAffected >= 0)
-						{
-//							rso.add(rowsAffected);
-						}
-					}
-
-					// Check if we have more resultsets
-					hasRs = stmnt.getMoreResults();
-
-					_logger.trace( "--hasRs=" + hasRs + ", rowsAffected=" + rowsAffected );
-				}
-				while (hasRs || rowsAffected != -1);
-
-				// Check for warnings
-				for (sqlw = stmnt.getWarnings(); sqlw != null; sqlw = sqlw.getNextWarning())
-				{
-					_logger.trace("====After read RS loop, sqlw: " + sqlw);
-					//compList.add(new JAseMessage(sqlw.getMessage()));
-				}
-
-				// Close the statement
-				stmnt.close();
+				stmt.cancel();
 			}
-			catch(SQLWarning w)
+			catch (Throwable ex)
 			{
-				_logger.warn("Problems when executing sql: " + sql, w);
-//				PluginSupport.LogInfoMessage(sqlwarning.getMessage(), MessageText.formatSQLExceptionDetails(sqlwarning));
+				_logger.debug("Statement.cancel() failed: " + ex);
 			}
 		}
-		_currentSqlStatement = null;
 	}
 
-	
-	
-	
+	public void resetCancel()  { _cancelled.set(false); }
+	public boolean isCancelled() { return _cancelled.get(); }
+
+	public ExecutionResult executeFile(File file)
+	throws IOException
+	{
+		return executeFile(file, StandardCharsets.UTF_8);
+	}
+
+	public ExecutionResult executeFile(File file, Charset charset)
+	throws IOException
+	{
+		if (file == null)
+			throw new IllegalArgumentException("file cannot be null");
+		Charset cs = (charset != null) ? charset : StandardCharsets.UTF_8;
+		String content = new String(Files.readAllBytes(file.toPath()), cs);
+		return execute(content);
+	}
+
 	/**
-	 * 
-	 * @param className using full package name spec "com.dbxtune.utils.ClassName"
-	 * @param filename
-	 * @throws SQLException
+	 * Execute a SQL script string containing one or more batches.
 	 */
-	public String executeSql(String className, String filename, final boolean aseExceptionsToWarnings)
-	throws SQLException
+	public ExecutionResult execute(String sqlScript)
 	{
-		try
-		{
-			Class<?> clazz = Class.forName(className);
-			return executeSql(clazz, filename, aseExceptionsToWarnings);
-		}
-		catch(ClassNotFoundException e)
-		{
-		}
-		return null;
-	}
+		if (_conn == null)
+			throw new IllegalStateException("No active database connection.");
 
-	public String executeSql(Class<?> clazz, String filename, final boolean aseExceptionsToWarnings)
-	throws SQLException
-	{
-		try
+		_cancelled.set(false);
+		long scriptStartMs = System.currentTimeMillis();
+		int batchCount = 0;
+		final int[] errorCount = { 0 };
+		boolean stopExecution = false;
+
+		_callback.onScriptExecuteStart();
+
+		// Install vendor message handlers (restored in finally)
+		SybMessageHandler savedSybHandler = null;
+		boolean installedSybHandler = false;
+		boolean installedTdsHandler = false;
+		boolean installedMsSqlHandler = false;
+
+		final DbxConnection startConn = _conn;
+		if (startConn instanceof SybConnection || startConn instanceof TdsConnection)
 		{
-			URL url = clazz.getResource(filename);
-			if(url != null)
+			SybMessageHandler sybHandler = new SybMessageHandler()
 			{
-				BufferedReader br = new BufferedReader(new InputStreamReader(url.openStream()));
-				br = new BufferedReader(new InputStreamReader(url.openStream()));
-				String result = executeSql(br, aseExceptionsToWarnings);
-				br.close();
-				return result;
+				@Override
+				public SQLException messageHandler(SQLException sqle)
+				{
+					// Discard RepServer Msg 32 ("Unknown rpc received.")
+					if (DbUtils.DB_PROD_NAME_SYBASE_RS.equals(_dbmsProductName) && sqle.getErrorCode() == 32)
+						return null;
+
+					if (isSeverityError(sqle))
+						errorCount[0]++;
+
+					if (_abortOnError)
+						return sqle;
+
+					return AseConnectionUtils.sqlExceptionToWarning(sqle);
+				}
+			};
+			if (startConn instanceof SybConnection)
+			{
+				savedSybHandler = ((SybConnection) startConn).getSybMessageHandler();
+				((SybConnection) startConn).setSybMessageHandler(sybHandler);
+				installedSybHandler = true;
+			}
+			if (startConn instanceof TdsConnection)
+			{
+				((TdsConnection) startConn).setSybMessageHandler(sybHandler);
+				installedTdsHandler = true;
 			}
 		}
-		catch(IOException e)
-		{
-		}
-		return null;
-	}
 
-	public String executeSql(String filename, final boolean aseExceptionsToWarnings)
-	throws SQLException
-	{
-		try
+		if (startConn instanceof SqlServerConnection)
 		{
-			File file = new File(filename);
-			if(file != null)
+			ISQLServerMessageHandler msHandler = new ISQLServerMessageHandler()
 			{
-//				if(!file.exists())
-//					throw new SQLException(BundleManager.getString("ProviderRes", "ERR_SCRIPT_NOT_FND", file.getAbsolutePath()), "_RSM_", 5);
-//				if(!file.canRead())
-//					throw new SQLException(BundleManager.getString("ProviderRes", "ERR_READ_PERMISSIONS", file.getAbsolutePath()), "_RSM_", 4);
-
-				FileReader fr = new FileReader(file);
-				BufferedReader br = new BufferedReader(fr);
-				String result = executeSql(br, aseExceptionsToWarnings);
-				br.close();
-				fr.close();
-				return result;
-			}
+				@Override
+				public ISQLServerMessage messageHandler(ISQLServerMessage srvMsg)
+				{
+					if (srvMsg instanceof SQLServerError)
+					{
+						errorCount[0]++;
+						if (_abortOnError)
+							return srvMsg;
+						return ((SQLServerError) srvMsg).toSQLServerInfoMessage();
+					}
+					return srvMsg;
+				}
+			};
+			((SqlServerConnection) startConn).setMessageHandler(msHandler);
+			installedMsSqlHandler = true;
 		}
-		catch(IOException e)
-		{
-		}
-		return null;
-	}
 
-	public String executeSqlStr(String sql, final boolean aseExceptionsToWarnings)
-	throws SQLException
-	{
-		try
-		{
-			StringReader sr = new StringReader(sql);
-			BufferedReader br = new BufferedReader(sr);
-			String result = executeSql(br, aseExceptionsToWarnings);
-			br.close();
-			sr.close();
-			return result;
-		}
-		catch(IOException e)
-		{
-		}
-		return null;
-	}
+		// Enable Oracle/DB2 DBMS_OUTPUT if requested
+		enableDbmsOutputIfNeeded(_conn);
 
-	public String executeSql(BufferedReader br, final boolean aseExceptionsToWarnings)
-	throws SQLException, IOException
-	{
-		StringBuilder sb = new StringBuilder();
-
-		SybMessageHandler newMessageHandler = new SybMessageHandler()
+		ConnectionProvider provider = (_connProvider != null) ? _connProvider : new ConnectionProvider()
 		{
-			@Override
-			public SQLException messageHandler(SQLException sqe)
+			@Override public DbxConnection getConnection()    { return _conn; }
+			@Override public DbxConnection getNewConnection(String appname)
 			{
-				int errorCode = sqe.getErrorCode();
-
-				if (_sybMessageNumberDebug)
-				{
-                    System.out.println("DISCARD(errorCode=" + errorCode + "): discardList=" + StringUtil.toCommaStr(_discardDbmsErrorNumList));
-                    System.out.println("SQLEX: " + sqe);
-                    //new Exception("Dummy Trace Message to locate from WHERE this was called.").printStackTrace();
-				}
-
-				if (_discardDbmsErrorNumList != null && _discardDbmsErrorNumList.contains(errorCode))
-				{
-					if (_logger.isDebugEnabled())
-						_logger.debug("executeSql(BufferedReader,boolean): Discarding Error code " + errorCode + ". Msg='" + sqe.getMessage() + "'.");
-
-					return null;
-				}
-
-				if (_discardDbmsErrorTextList != null && _discardDbmsErrorTextList.contains(sqe.getMessage()))
-				{
-					if (_logger.isDebugEnabled())
-						_logger.debug("executeSql(BufferedReader,boolean): Discarding Error code " + errorCode + ". Msg='" + sqe.getMessage() + "'.");
-
-					return null;
-				}
-
-				if (aseExceptionsToWarnings)
-					return AseConnectionUtils.sqlExceptionToWarning(sqe);
-				else
-				{
-					if (AseConnectionUtils.isInLoadDbException(sqe))
-						return AseConnectionUtils.sqlExceptionToWarning(sqe);
-					return sqe;
-				}
-			}
-		};
-		
-		SybMessageHandler oldMsgHandler = null;
-		if (_conn instanceof SybConnection)
-		{
-//System.out.println("AseSqlScript: executeSql(br, aseExceptionsToWarnings="+aseExceptionsToWarnings+"): SybConnection: setSybMessageHandler() ");
-			oldMsgHandler = ((SybConnection)_conn).getSybMessageHandler();
-			((SybConnection)_conn).setSybMessageHandler(newMessageHandler);
-		}
-		// Set a TDS Message Handler
-		if (_conn instanceof TdsConnection)
-		{
-//System.out.println("AseSqlScript: executeSql(br, aseExceptionsToWarnings="+aseExceptionsToWarnings+"): TdsConnection: setSybMessageHandler() ");
-			((TdsConnection)_conn).setSybMessageHandler(newMessageHandler);
-		}
-
-		String sql = "";
-		try
-		{
-			for(String sqlChunc=readCommand(br); sqlChunc!=null; sqlChunc=readCommand(br))
-			{
-				// This can't be part of the for loop, then it just stops if empty row
-				if ( StringUtil.isNullOrBlank(sqlChunc) )
-					continue;
-
-				// Foreach "go" (SQL Batch), do it in a TRY, so we can continue with next batch on exceptions
 				try
 				{
-					Statement stmnt  = _conn.createStatement();
-					ResultSet  rs    = null;
-					int rowsAffected = 0;
-
-					if (_queryTimeout > 0)
-						stmnt.setQueryTimeout(_queryTimeout);
-
-					sql = sqlChunc;
-					_currentSqlStatement = sql;
-					if (_logger.isDebugEnabled()) 
+					if (_conn != null && _conn.getConnProp() != null)
 					{
-						_logger.debug("EXECUTING: " + sql);
-						sb.append("\n");
-						sb.append("--#################### BEGIN: EXECUTING ################################# \n");
-						sb.append(sql);
-						sb.append("--#################### END: EXECUTING ################################### \n");
+						com.dbxtune.sql.conn.ConnectionProp cp = _conn.getConnProp().clone();
+						if (StringUtil.hasValue(appname))
+							cp.setAppName(appname);
+						return DbxConnection.connect(null, cp);
 					}
-
-					boolean hasRs = stmnt.execute(sql);
-
-					// iterate through each result set
-					do
-					{
-						// Append, messages and Warnings to output, if any
-						sb.append(getSqlWarningMsgs(stmnt, true));
-
-						if(hasRs)
-						{
-							// Get next result set to work with
-							rs = stmnt.getResultSet();
-
-							// Append, messages and Warnings to output, if any
-							sb.append(getSqlWarningMsgs(stmnt, true));
-
-							// Convert the ResultSet into a TableModel, which fits on a JTable
-							ResultSetTableModel tm = new ResultSetTableModel(rs, true, sql, sql);
-
-							// Write ResultSet Content as a "string table"
-							if      (_rsAsAsciiTable) sb.append(tm.toAsciiTableString());
-							else if (_rsAsJson)       sb.append(tm.toJson());
-							else                      sb.append(tm.toTableString());
-
-							// Append, messages and Warnings to output, if any
-							sb.append(getSqlWarningMsgs(stmnt, true));
-
-							// Close it
-							rs.close();
-						}
-						else
-						{
-	    					// Treat update/row count(s)
-	    					rowsAffected = stmnt.getUpdateCount();
-	    					if (rowsAffected >= 0)
-	    					{
-	    					//	sb.append("("+rowsAffected+" row affected)\n");
-	    					}
-						}
-
-						// Check if we have more result sets
-						hasRs = stmnt.getMoreResults(); 
-
-						_logger.trace( "--hasRs=" + hasRs + ", rowsAffected=" + rowsAffected );
-					}
-					while (hasRs || rowsAffected != -1);
-
-					// Append, messages and Warnings to output, if any
-					sb.append(getSqlWarningMsgs(stmnt, true));
-
-					// Close the statement
-					stmnt.close();
 				}
-				catch (SQLException ex)
+				catch (Exception ex)
 				{
-					if (aseExceptionsToWarnings)
+					_logger.warn("Unable to open secondary connection: " + ex.getMessage());
+				}
+				return null;
+			}
+		};
+
+		AseSqlScriptReader sr = new AseSqlScriptReader(sqlScript, _execWithoutGoAtTheEnd, _goTerminator, provider);
+		if (shouldEnableSemiColonHack())
+			sr.setSemiColonHack(true);
+
+		String altTerm = resolveAlternativeTerminator();
+		if (StringUtil.hasValue(altTerm))
+			sr.setAlternativeGoTerminator(altTerm);
+
+		try
+		{
+			for (String rawBatch = sr.getSqlBatchString(); rawBatch != null; rawBatch = sr.getSqlBatchString())
+			{
+				if (_cancelled.get())
+				{
+					_callback.onCancelled(null);
+					break;
+				}
+				if (stopExecution)
+					break;
+
+				if (StringUtil.isNullOrBlank(rawBatch))
+					continue;
+
+				String withoutComments = rawBatch.replaceAll(REGEXP_MLC_SLC, "").trim();
+				if (StringUtil.isNullOrBlank(withoutComments) && !_sendCommentsOnly)
+					continue;
+
+				batchCount++;
+				int batchStartLine = sr.getSqlBatchStartLine() + 1;
+				int execTotal = Math.max(1, sr.getMultiExecCount());
+				int multiExecWaitMs = Math.max(0, sr.getMultiExecWait());
+
+				// Resolve foreachdb database list if requested
+				boolean isForeachDb = sr.hasOption_foreachDb();
+				List<String> dbList;
+				String savedDbName = null;
+				String savedDbVar = null;
+				if (isForeachDb)
+				{
+					List<String> requested = sr.getOption_foreachDb();
+					if (requested != null && !requested.isEmpty())
 					{
-						String msg = getSqlWarningMsgs(ex);
-						if (StringUtil.hasValue(msg))
-						{
-							sb.append("\n");
-							sb.append(msg);
-							sb.append("\n");
-						}
+						dbList = requested;
 					}
 					else
 					{
-						throw ex;
+						try
+						{
+							dbList = listDatabasesForForeach();
+						}
+						catch (SQLException ex)
+						{
+							errorCount[0]++;
+							SqlBatchContext errCtx = new SqlBatchContext(batchCount, batchStartLine, 1, execTotal, null, rawBatch, rawBatch, sr);
+							_callback.onErrorMessage(errCtx, "foreachdb failed to list databases: " + ex.getMessage(), ex);
+							if (_abortOnError)
+								break;
+							continue;
+						}
+					}
+					try { savedDbName = getCurrentDbForForeach(); } catch (SQLException ignore) {}
+					savedDbVar = SqlStatementCmdSet.getVariable("dbname");
+				}
+				else
+				{
+					dbList = Collections.singletonList(null);
+				}
+
+				try
+				{
+					for (String targetDb : dbList)
+					{
+						if (_cancelled.get() || stopExecution)
+							break;
+
+						if (isForeachDb && StringUtil.hasValue(targetDb))
+						{
+							SqlBatchContext dbCtx = new SqlBatchContext(batchCount, batchStartLine, 1, execTotal, targetDb, rawBatch, rawBatch, sr);
+							_callback.onMessage(dbCtx, MessageKind.FOREACHDB, "Database: " + targetDb);
+							try
+							{
+								switchDbForForeach(targetDb);
+								SqlStatementCmdSet.setVariable("dbname", targetDb);
+							}
+							catch (SQLException ex)
+							{
+								errorCount[0]++;
+								_callback.onErrorMessage(dbCtx, "foreachdb failed to switch to database '" + targetDb + "': " + ex.getMessage(), ex);
+								if (_abortOnError)
+								{
+									stopExecution = true;
+									break;
+								}
+								continue;
+							}
+						}
+
+						// Apply SQL transformations + variable substitution
+						String batchSql = rawBatch;
+						if (sr.hasOption_replaceFakeQuotedIdent())
+							batchSql = _conn.quotifySqlString(batchSql);
+						if (sr.hasOption_replaceNewlines())
+							batchSql = batchSql.replace("\\n", "\n");
+						if (_substituteVariables)
+						{
+							final SqlBatchContext varCtx = new SqlBatchContext(batchCount, batchStartLine, 1, execTotal, targetDb, batchSql, rawBatch, sr);
+							batchSql = SqlStatementCmdSet.substituteVariables(
+									batchSql,
+									new String[] { "\\ddlgen ", "\\tabdiff ", "\\dbdiff" },
+									msg -> _callback.onMessage(varCtx, MessageKind.INFO, msg));
+						}
+
+						for (int execIdx = 1; execIdx <= execTotal; execIdx++)
+						{
+							if (_cancelled.get())
+							{
+								_callback.onCancelled(new SqlBatchContext(batchCount, batchStartLine, execIdx, execTotal, targetDb, batchSql, rawBatch, sr));
+								stopExecution = true;
+								break;
+							}
+
+							SqlBatchContext ctx = new SqlBatchContext(batchCount, batchStartLine, execIdx, execTotal, targetDb, batchSql, rawBatch, sr);
+							int batchErrors = executeSingleBatch(ctx, errorCount);
+							if (batchErrors > 0 && _abortOnError)
+							{
+								stopExecution = true;
+								break;
+							}
+
+							// Stop if connection died
+							if (!AseConnectionUtils.isConnectionOk(_conn))
+							{
+								stopExecution = true;
+								break;
+							}
+
+							if (multiExecWaitMs > 0 && execIdx < execTotal && !_cancelled.get())
+							{
+								if (!sleepInterruptible(multiExecWaitMs))
+								{
+									_callback.onCancelled(ctx);
+									stopExecution = true;
+									break;
+								}
+							}
+						}
+					}
+				}
+				finally
+				{
+					if (isForeachDb)
+					{
+						if (StringUtil.hasValue(savedDbName))
+						{
+							try { switchDbForForeach(savedDbName); } catch (SQLException ignore) {}
+						}
+						if (savedDbVar != null)
+							SqlStatementCmdSet.setVariable("dbname", savedDbVar);
+						else
+							SqlStatementCmdSet.removeVariable("dbname");
 					}
 				}
 			}
 		}
-//		catch(SQLWarning w)
-//		{
-//			_logger.warn("Problems when executing sql: "+sql, w);
-//		}
+		catch (GoSyntaxException | PipeCommandException ex)
+		{
+			errorCount[0]++;
+			_callback.onErrorMessage(null, ex.getMessage(), new SQLException(ex.getMessage(), ex));
+		}
+		catch (IOException ex)
+		{
+			errorCount[0]++;
+			_callback.onErrorMessage(null, "Error reading SQL script: " + ex.getMessage(), new SQLException(ex.getMessage(), ex));
+		}
 		finally
 		{
-			if (_conn instanceof SybConnection)
-			{
-//System.out.println("AseSqlScript: executeSql(br, aseExceptionsToWarnings="+aseExceptionsToWarnings+"): SybConnection: setSybMessageHandler(RESTORE) ");
-				((SybConnection)_conn).setSybMessageHandler(oldMsgHandler);
-			}
+			sr.close();
 
-			// Restore old message handler
-			if (_conn instanceof TdsConnection)
-			{
-//System.out.println("AseSqlScript: executeSql(br, aseExceptionsToWarnings="+aseExceptionsToWarnings+"): TdsConnection: restoreSybMessageHandler() ");
-				((TdsConnection)_conn).restoreSybMessageHandler();
-			}
-			_currentSqlStatement = null;
+			if (installedSybHandler && startConn instanceof SybConnection)
+				((SybConnection) startConn).setSybMessageHandler(savedSybHandler);
+			if (installedTdsHandler && startConn instanceof TdsConnection)
+				((TdsConnection) startConn).restoreSybMessageHandler();
+			if (installedMsSqlHandler && startConn instanceof SqlServerConnection)
+				((SqlServerConnection) startConn).restoreMessageHandler();
 		}
-		return sb.toString();
+
+		long totalMs = System.currentTimeMillis() - scriptStartMs;
+		_callback.onScriptExecuteEnd(totalMs, batchCount, errorCount[0]);
+		return new ExecutionResult(batchCount, errorCount[0], _cancelled.get(), totalMs);
 	}
-	
-	private String getSqlWarningMsgs(Statement stmnt, boolean clearWawnings)
+
+	private int executeSingleBatch(SqlBatchContext ctx, int[] totalErrorCount)
 	{
+		int errorsBefore = totalErrorCount[0];
+		long batchStartMs = System.currentTimeMillis();
+		long sqlExecMs = 0;
+		long rsReadMsSum = 0;
+
+		_callback.onBatchExecuteStart(ctx);
+
+		if (ctx.isPrintSql())
+			_callback.onMessage(ctx, MessageKind.SENT_SQL, ctx.getSqlText());
+
+		Statement stmt = null;
+		SqlStatementInfo rpcInfo = null;
 		try
 		{
-			String out = getSqlWarningMsgs(stmnt.getWarnings());
-			stmnt.clearWarnings();
-			return out;
+			String sql = ctx.getSqlText();
+			String trimmedNoComments = SqlUtils.removeFirstSqlComments(sql).trim();
+			boolean isJdbcExt = isJdbcExtensionCommand(trimmedNoComments);
+
+			if (isJdbcExt)
+			{
+				rpcInfo = new SqlStatementInfo(_conn, sql, _dbmsProductName, null);
+				stmt = rpcInfo.getStatement();
+			}
+			else
+			{
+				stmt = _conn.createStatement();
+			}
+
+			_activeStatement = stmt;
+
+			if (_queryTimeout > 0)
+				stmt.setQueryTimeout(_queryTimeout);
+			if (_fetchSize > 0)
+			{
+				try { stmt.setFetchSize(_fetchSize); } catch (SQLException ignore) {}
+			}
+
+			// Set driver-side maxRows only when no streaming endpoint pipe or bottom-N is active
+			PipeCommand pipeCmd = ctx.getPipeCommand();
+			boolean isEndpointPipe = isEndpointPipeCommand(pipeCmd);
+			int effectiveTop = ctx.hasTopRows() ? ctx.getTopRows() : _maxRows;
+			if (effectiveTop > 0 && !isEndpointPipe && !ctx.hasBottomRows() && !ctx.isNoData())
+			{
+				// Request +1 so callers can detect truncation if they want
+				try { stmt.setMaxRows(effectiveTop + 1); } catch (SQLException ignore) {}
+			}
+
+			long execStart = System.currentTimeMillis();
+			boolean hasRs = (rpcInfo != null) ? rpcInfo.execute() : stmt.execute(sql);
+			sqlExecMs = System.currentTimeMillis() - execStart;
+
+			int rsCount = 0;
+			int rowsAffected = -1;
+
+			do
+			{
+				drainWarnings(stmt, ctx, totalErrorCount);
+
+				if (hasRs)
+				{
+					rsCount++;
+					ResultSet rs = stmt.getResultSet();
+					drainWarnings(stmt, ctx, totalErrorCount);
+					drainWarnings(rs, ctx, totalErrorCount);
+
+					if (rs != null)
+					{
+						try
+						{
+							if (!ctx.shouldProcessResultSet(rsCount))
+							{
+								// Skip per keeprs / skiprs
+								rs.close();
+							}
+							else if (pipeCmd != null && pipeCmd.getCmd() instanceof PipeCommandGraph)
+							{
+								_callback.onMessage(ctx, MessageKind.INFO, "Pipe command 'graph/chart' is GUI-only; displaying result set as text.");
+								rsReadMsSum += dispatchResultSet(ctx, rsCount, rs);
+							}
+							else if (isEndpointPipe)
+							{
+								rsReadMsSum += executeEndpointPipe(ctx, stmt, rs, pipeCmd);
+							}
+							else
+							{
+								rsReadMsSum += dispatchResultSet(ctx, rsCount, rs);
+							}
+						}
+						finally
+						{
+							try { if (!rs.isClosed()) rs.close(); } catch (Throwable ignore) {}
+						}
+					}
+
+					drainWarnings(stmt, ctx, totalErrorCount);
+					rowsAffected = -1;
+				}
+				else
+				{
+					rowsAffected = stmt.getUpdateCount();
+					if (rowsAffected >= 0)
+						_callback.onUpdateCount(ctx, rowsAffected);
+				}
+
+				drainWarnings(stmt, ctx, totalErrorCount);
+				hasRs = stmt.getMoreResults();
+				drainWarnings(stmt, ctx, totalErrorCount);
+			}
+			while ((hasRs || rowsAffected != -1) && !_cancelled.get());
+
+			// Handle \exec / \rpc / \call / \prep return codes, out params & Oracle REF CURSOR
+			if (rpcInfo != null && !_cancelled.get())
+			{
+				final int[] rsIdRef = { rsCount };
+				final long[] extraRsMs = { 0 };
+				rpcInfo.readRpcReturnCodeAndOutputParameters(new SqlStatementInfo.RpcOutputHandler()
+				{
+					@Override
+					public void onReturnCode(int returnStatus)
+					{
+						_callback.onMessage(ctx, MessageKind.RPC_RET_CODE, "Return status = " + returnStatus);
+					}
+
+					@Override
+					public void onOutputParam(int paramIndex, Object value, int sqlType)
+					{
+						_callback.onMessage(ctx, MessageKind.RPC_OUT_PARAM, "Output parameter #" + paramIndex + " = " + (value == null ? "(NULL)" : value));
+					}
+
+					@Override
+					public void onOracleRefCursor(int paramIndex, ResultSet rs) throws Exception
+					{
+						if (rs != null)
+						{
+							try
+							{
+								rsIdRef[0]++;
+								extraRsMs[0] += dispatchResultSet(ctx, rsIdRef[0], rs);
+							}
+							finally
+							{
+								try { if (!rs.isClosed()) rs.close(); } catch (Throwable ignore) {}
+							}
+						}
+					}
+				});
+				rsReadMsSum += extraRsMs[0];
+			}
+
+			drainWarnings(stmt, ctx, totalErrorCount);
+			drainWarnings(_conn, ctx, totalErrorCount);
 		}
-		catch (SQLException e)
+		catch (SQLException ex)
 		{
+			if (_cancelled.get())
+			{
+				_callback.onCancelled(ctx);
+			}
+			else
+			{
+				totalErrorCount[0]++;
+				String formatted = formatSqlExceptionChain(ex, ctx);
+				_callback.onErrorMessage(ctx, formatted, ex);
+
+				if (DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_ORACLE))
+					drainOracleShowErrors(ctx);
+
+				if (_postgresAutoRollback && DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_POSTGRES))
+				{
+					try { if (!_conn.getAutoCommit()) _conn.rollback(); } catch (SQLException ignore) {}
+				}
+			}
 		}
+		catch (Exception ex)
+		{
+			if (_cancelled.get())
+			{
+				_callback.onCancelled(ctx);
+			}
+			else
+			{
+				totalErrorCount[0]++;
+				SQLException wrapped = (ex instanceof SQLException) ? (SQLException) ex : new SQLException(ex.getMessage(), ex);
+				_callback.onErrorMessage(ctx, ex.getMessage() != null ? ex.getMessage() : ex.toString(), wrapped);
+			}
+		}
+		finally
+		{
+			_activeStatement = null;
+			if (stmt != null)
+			{
+				try { stmt.close(); } catch (Throwable ignore) {}
+			}
+			if (rpcInfo != null)
+			{
+				try { rpcInfo.close(); } catch (Throwable ignore) {}
+			}
+			// Always drain Oracle/DB2 DBMS_OUTPUT even if batch raised an error
+			drainDbmsOutputIfNeeded(ctx);
+
+			long totalBatchMs = System.currentTimeMillis() - batchStartMs;
+			_callback.onBatchExecuteEnd(ctx, sqlExecMs, rsReadMsSum, totalBatchMs);
+		}
+
+		return totalErrorCount[0] - errorsBefore;
+	}
+
+	private long dispatchResultSet(SqlBatchContext ctx, int rsId, ResultSet rs)
+	throws Exception
+	{
+		_callback.onReadResultSetStart(ctx, rsId);
+		long t0 = System.currentTimeMillis();
+		int rows = _callback.processResultSet(ctx, rsId, rs);
+		long elapsed = System.currentTimeMillis() - t0;
+		_callback.onReadResultSetEnd(ctx, rsId, rows, elapsed);
+		return elapsed;
+	}
+
+	private long executeEndpointPipe(SqlBatchContext ctx, Statement stmt, ResultSet rs, PipeCommand pipeCmd)
+	throws Exception
+	{
+		long t0 = System.currentTimeMillis();
+		IPipeCommand cmd = pipeCmd.getCmd();
+		cmd.setGuiOwner(null);
+
+		try
+		{
+			cmd.doEndPoint(rs, null);
+		}
+		catch (Exception ex)
+		{
+			try { stmt.cancel(); } catch (Throwable ignore) {}
+			drainPipeMessages(ctx, cmd);
+			throw ex;
+		}
+
+		drainPipeMessages(ctx, cmd);
+
+		if (cmd instanceof PipeCommandBcp)
+		{
+			Integer rowsInserted = (Integer) cmd.getEndPointResult(PipeCommandBcp.rowsInserted);
+			if (rowsInserted != null)
+				_callback.onUpdateCount(ctx, rowsInserted);
+
+			SQLWarning bcpWarn = (SQLWarning) cmd.getEndPointResult(PipeCommandBcp.sqlWarnings);
+			if (bcpWarn != null)
+				emitSqlWarnings(bcpWarn, ctx, new int[] { 0 });
+		}
+		else if (cmd instanceof PipeCommandToFile)
+		{
+			Integer rowsWritten = (Integer) cmd.getEndPointResult(PipeCommandToFile.rowsWritten);
+			if (rowsWritten != null)
+				_callback.onUpdateCount(ctx, rowsWritten);
+
+			String msg = (String) cmd.getEndPointResult(PipeCommandToFile.message);
+			if (StringUtil.hasValue(msg))
+				_callback.onMessage(ctx, MessageKind.PIPE, msg);
+		}
+		else if (cmd instanceof PipeCommandDiff)
+		{
+			PipeCommandDiff diff = (PipeCommandDiff) cmd;
+			if (diff.hasDiffTableMode())
+				_callback.onTableModel(ctx, diff.getDiffTableMode());
+		}
+
+		return System.currentTimeMillis() - t0;
+	}
+
+	private void drainPipeMessages(SqlBatchContext ctx, IPipeCommand cmd)
+	{
+		if (cmd == null || !cmd.hasMessages())
+			return;
+		for (Message m : cmd.getMessages())
+			_callback.onMessage(ctx, MessageKind.PIPE, m.toString());
+		cmd.clearMessages();
+	}
+
+	private static boolean isEndpointPipeCommand(PipeCommand pipeCmd)
+	{
+		if (pipeCmd == null || pipeCmd.getCmd() == null)
+			return false;
+		IPipeCommand c = pipeCmd.getCmd();
+		return (c instanceof PipeCommandBcp)
+		    || (c instanceof PipeCommandToFile)
+		    || (c instanceof PipeCommandDiff);
+	}
+
+	private static boolean isJdbcExtensionCommand(String sql)
+	{
+		if (sql == null || !sql.startsWith("\\"))
+			return false;
+		return sql.startsWith("\\exec ") || sql.startsWith("\\exec\t")
+		    || sql.startsWith("\\rpc ")  || sql.startsWith("\\rpc\t")
+		    || sql.startsWith("\\call ") || sql.startsWith("\\call\t")
+		    || sql.startsWith("\\prep ") || sql.startsWith("\\prep\t");
+	}
+
+	private boolean shouldEnableSemiColonHack()
+	{
+		if (_semiColonMode == SemiColonMode.ON)  return true;
+		if (_semiColonMode == SemiColonMode.OFF) return false;
+		// AUTO: non-T-SQL vendors where ';' naturally terminates statements
+		return _conn != null && _conn.isDatabaseProduct(
+				DbUtils.DB_PROD_NAME_ORACLE,
+				DbUtils.DB_PROD_NAME_POSTGRES,
+				DbUtils.DB_PROD_NAME_MYSQL,
+				"MariaDB",
+				DbUtils.DB_PROD_NAME_DB2_LUW,
+				DbUtils.DB_PROD_NAME_DB2_ZOS,
+				DbUtils.DB_PROD_NAME_H2);
+	}
+
+	private String resolveAlternativeTerminator()
+	{
+		if (_alternativeGoTerminator != null)
+			return _alternativeGoTerminator;
+		if (DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_ORACLE, DbUtils.DB_PROD_NAME_HANA, DbUtils.DB_PROD_NAME_DB2_LUW))
+			return "/";
 		return null;
 	}
 
-	private String getSqlWarningMsgs(SQLException sqe)
+	private void drainWarnings(Statement stmt, SqlBatchContext ctx, int[] errorCount)
 	{
-		StringBuilder sb = new StringBuilder();
-		while (sqe != null)
+		if (stmt == null) return;
+		try
 		{
-			if (_discardDbmsErrorTextList != null && _discardDbmsErrorTextList.contains(sqe.getMessage()))
+			SQLWarning w = stmt.getWarnings();
+			if (w != null)
 			{
-				sqe = sqe.getNextException();
-				continue;
+				emitSqlWarnings(w, ctx, errorCount);
+				stmt.clearWarnings();
 			}
-			
-			// If we want to do regex instead... we might use the below (TODO: instead use "find"... so we do not have to care about start/end strings, hence ".*" + xxx + ".*")
-//			if (_discardDbmsErrorTextList != null)
-//			{
-//				for (String txt : _discardDbmsErrorTextList)
-//				{
-//					if (sqe.getMessage().matches(".*" + txt + ".*"))
-//					{
-//						sqe = sqe.getNextException();
-//						continue;
-//					}
-//				}
-//			}
-			
-			if(sqe instanceof EedInfo)
-			{
-				// Error is using the addtional TDS error data.
-				EedInfo eedi = (EedInfo) sqe;
-				if(eedi.getSeverity() > 10)
-				{
-					boolean firstOnLine = true;
-					sb.append("Msg " + sqe.getErrorCode() +
-							", Level " + eedi.getSeverity() + ", State " +
-							eedi.getState() + ":\n");
+		}
+		catch (SQLException ignore) {}
+	}
 
-					if( eedi.getServerName() != null)
-					{
-						sb.append("Server '" + eedi.getServerName() + "'");
-						firstOnLine = false;
-					}
-					if(eedi.getProcedureName() != null)
-                    {
-						sb.append( (firstOnLine ? "" : ", ") +
-								"Procedure '" + eedi.getProcedureName() + "'");
-						firstOnLine = false;
-                    }
-					sb.append( (firstOnLine ? "" : ", ") +
-							"Line " + eedi.getLineNumber() +
-							", Status " + eedi.getStatus() + 
-							", TranState " + eedi.getTranState() + ":\n");
+	private void drainWarnings(ResultSet rs, SqlBatchContext ctx, int[] errorCount)
+	{
+		if (rs == null) return;
+		try
+		{
+			SQLWarning w = rs.getWarnings();
+			if (w != null)
+			{
+				emitSqlWarnings(w, ctx, errorCount);
+				rs.clearWarnings();
+			}
+		}
+		catch (SQLException ignore) {}
+	}
+
+	private void drainWarnings(Connection conn, SqlBatchContext ctx, int[] errorCount)
+	{
+		if (conn == null) return;
+		try
+		{
+			SQLWarning w = conn.getWarnings();
+			if (w != null)
+			{
+				emitSqlWarnings(w, ctx, errorCount);
+				conn.clearWarnings();
+			}
+		}
+		catch (SQLException ignore) {}
+	}
+
+	private void emitSqlWarnings(SQLWarning w, SqlBatchContext ctx, int[] errorCount)
+	{
+		PipeCommand pipeCmd = (ctx != null) ? ctx.getPipeCommand() : null;
+
+		for (SQLException sqe = w; sqe != null; sqe = sqe.getNextException())
+		{
+			if ("010P4".equals(sqe.getSQLState()) || "010SL".equals(sqe.getSQLState()))
+				continue;
+
+			CommonEedInfo eed = new CommonEedInfo(sqe);
+			boolean isSevere = eed.hasEedInfo() && eed.getSeverity() > 10;
+			String formatted = formatSingleSqlException(sqe, eed, ctx);
+			if (StringUtil.isNullOrBlank(formatted))
+				continue;
+
+			// Apply PipeCommandGrep on messages if configured
+			if (pipeCmd != null && pipeCmd.isGrep())
+			{
+				PipeCommandGrep grep = (PipeCommandGrep) pipeCmd.getCmd();
+				if (grep.isValidForType(PipeCommandGrep.TYPE_MSG))
+				{
+					formatted = filterLinesWithGrep(formatted, grep);
+					if (StringUtil.isNullOrBlank(formatted))
+						continue;
 				}
-				// Now print the error or warning
-				String msg = sqe.getMessage();
-				sb.append(msg);
-				if ( ! msg.endsWith("\n") )
-					sb.append("\n");
+				if (grep.isOptX())
+					formatted = "Msg " + sqe.getErrorCode() + ": " + StringUtil.removeLastNewLine(sqe.getMessage());
+			}
+
+			if (isSevere)
+			{
+				// Downgraded error (severity > 10) from Sybase/MSSQL message handler
+				_callback.onErrorMessage(ctx, formatted, sqe);
+			}
+			else if (sqe.getErrorCode() == 0 && (!eed.hasEedInfo() || eed.getSeverity() <= 10))
+			{
+				_callback.onMessage(ctx, MessageKind.PRINT, formatted);
 			}
 			else
 			{
-				// MS SQL Server...
-				if ((sqe instanceof SQLWarning || sqe instanceof SQLServerException) && DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_MSSQL))
-				{
-					String msg = sqe.getMessage();
-
-					if (sqe instanceof SQLWarning && _logger.isDebugEnabled())
-						msg = sqe.getMessage() + "  [ErrorCode=" + sqe.getErrorCode() + ", SQLState=" + sqe.getSQLState() + "]";
-					
-					if (sqe instanceof SQLServerException)
-					{
-						// Get specialized message (just like Sybase EedInfo)
-						SQLServerError msErr = ((SQLServerException) sqe).getSQLServerError();
-
-						if (msErr.getErrorSeverity() > 10) // This is probably not needed as "Severity <= 10" comes as 'SQLWarning'
-						{
-							boolean firstOnLine = true;
-							sb.append("Msg " + msErr.getErrorNumber() +
-									", Level " + msErr.getErrorSeverity() + ", State " +
-									msErr.getErrorState() + ":\n");
-
-							if(StringUtil.hasValue(msErr.getServerName()))
-							{
-								sb.append("Server '" + msErr.getServerName() + "'");
-								firstOnLine = false;
-							}
-							if(StringUtil.hasValue(msErr.getProcedureName()))
-		                    {
-								sb.append( (firstOnLine ? "" : ", ") +
-										"Procedure '" + msErr.getProcedureName() + "'");
-								firstOnLine = false;
-		                    }
-							sb.append( (firstOnLine ? "" : ", ") +
-									"Line " + msErr.getLineNumber() +
-//									", Status " + msErr.getStatus() + 
-//									", TranState " + msErr.getTranState() + 
-									":\n");
-						}
-					}
-
-					sb.append(msg);
-					if ( ! msg.endsWith("\n") )
-						sb.append("\n");
-				}
-				else // Everything else
-				{
-					// SqlState: 010P4 java.sql.SQLWarning: 010P4: An output parameter was received and ignored.
-					if ( ! "010P4".equals(sqe.getSQLState()) )
-					{
-						if (sqe.getErrorCode() == 0)
-						{
-							String msg = StringUtil.removeLastNewLine(sqe.getMessage());
-							sb.append(msg);
-							sb.append("\n");
-						}
-						else
-						{
-							sb.append("Unexpected exception : " +
-									"SqlState: " + sqe.getSQLState()  +
-									" " + sqe.toString() +
-									", ErrorCode: " + sqe.getErrorCode() + "\n");
-						}
-					}
-				}
+				SQLWarning asWarn = (sqe instanceof SQLWarning) ? (SQLWarning) sqe : new SQLWarning(sqe.getMessage(), sqe.getSQLState(), sqe.getErrorCode());
+				_callback.onWarningMessage(ctx, formatted, asWarn);
 			}
-			sqe = sqe.getNextException();
+		}
+	}
+
+	private String formatSqlExceptionChain(SQLException ex, SqlBatchContext ctx)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (SQLException sqe = ex; sqe != null; sqe = sqe.getNextException())
+		{
+			CommonEedInfo eed = new CommonEedInfo(sqe);
+			String part = formatSingleSqlException(sqe, eed, ctx);
+			if (StringUtil.hasValue(part))
+			{
+				if (sb.length() > 0)
+					sb.append('\n');
+				sb.append(part);
+			}
 		}
 		return sb.toString();
 	}
 
-	/**
-	 *  count number of "statements" in a SQL string which constrains 'go' separators.
-	 */
-	public static int countSqlGoBatches(String sql)
+	private String formatSingleSqlException(SQLException sqe, CommonEedInfo eed, SqlBatchContext ctx)
 	{
-		int cmdCount = 0;
-		try
-		{
-			BufferedReader br = new BufferedReader( new StringReader(sql) );
-			for(String s1=SqlScriptExecutor.readCommand(br); s1!=null; s1=SqlScriptExecutor.readCommand(br))
-				cmdCount++;
-			br.close();
-		}
-		catch (IOException ex) 
-		{
-			_logger.error("While reading the input SQL 'go' String, caught: " + ex, ex);
-		}
-		return cmdCount;
-	}
-
-
-	/**
-	 * Read from the buffer streamer untill we see 'go' on a separate row, the return the string<br>
-	 * When end of file has been reached, and nothing has been read, return null.
-	 * @param br
-	 * @return see description above
-	 * @throws IOException
-	 */
-//	public static String readCommand(BufferedReader br) 
-//	throws IOException 
-//	{
-//		String outStr = "";
-//		try 
-//		{
-//			String row = null;
-//			for (row=br.readLine(); row!=null && !row.trim().equalsIgnoreCase("go"); row=br.readLine()) 
-//			{
-//				outStr = outStr + row + "\n";
-//			}
-//			if ( row == null && outStr.length() == 0)
-//				return null;
-//		} 
-//		catch (IOException e) 
-//		{
-//			outStr = null;
-//			throw e;
-//		}
-//		return (outStr == null) ? null : outStr.trim();
-//	}
-	
-	public static String readCommand(BufferedReader br) 
-	throws IOException 
-	{
+		String msgText = sqe.getMessage() == null ? "" : StringUtil.removeLastNewLine(sqe.getMessage());
 		StringBuilder sb = new StringBuilder();
-		try 
+
+		if (eed != null && eed.hasEedInfo())
 		{
-			// FIXME: add ability to support 'go 10', which executes this SQL statement 10 times
-			//        also: countSqlGoBatches() needs to be fixed
-			//        maybe add a class AseScriptReader, where readCommand() returns sql several times when go ## is present... 
-			// SOLVED: in new Class AswSqlScriptReader
-			String row = null;
-			for (row=br.readLine(); row!=null && !row.trim().equalsIgnoreCase("go"); row=br.readLine()) 
+			if (eed.getSeverity() > 10)
 			{
-				sb.append(row).append("\n");
+				sb.append("Msg ").append(sqe.getErrorCode())
+				  .append(", Level ").append(eed.getSeverity())
+				  .append(", State ").append(eed.getState()).append(":\n");
+
+				boolean first = true;
+				if (StringUtil.hasValue(eed.getServerName()))
+				{
+					sb.append("Server '").append(eed.getServerName()).append("'");
+					first = false;
+				}
+				if (StringUtil.hasValue(eed.getProcedureName()))
+				{
+					sb.append(first ? "" : ", ").append("Procedure '").append(eed.getProcedureName()).append("'");
+					first = false;
+				}
+				sb.append(first ? "" : ", ").append("Line ").append(eed.getLineNumber());
+				if (ctx != null && ctx.getBatchStartLine() > 1)
+				{
+					int scriptRow = ctx.getBatchStartLine() + Math.max(0, eed.getLineNumber() - 1);
+					sb.append(" (script row ").append(scriptRow).append(")");
+				}
+				sb.append(":\n");
 			}
-			if ( row == null && sb.length() == 0)
-				return null;
-		} 
-		catch (IOException e) 
-		{
-			sb = null;
-			throw e;
+			sb.append(msgText);
 		}
-		return (sb == null) ? null : sb.toString();
-	}
-
-//	private String readCommand(BufferedReader br) 
-//	throws IOException 
-//	{
-//		String s = "";
-//		try 
-//		{
-//			for (String s1=br.readLine(); s1!=null && !s1.trim().equalsIgnoreCase("go"); s1=br.readLine()) 
-//			{
-//				s = s + s1 + "\n";
-//			}
-//		} 
-//		catch (IOException e) 
-//		{
-//			s = null;
-//			throw e;
-//		}
-//		return s.trim();
-//	}
-//	private String readCommand(BufferedReader br)
-//	throws IOException
-//	{
-//		String cmd = "";
-//		for(String row = br.readLine(); row != null && !row.trim().equalsIgnoreCase("go"); row = br.readLine())
-//		{
-//			cmd = (new StringBuilder()).append(cmd).append(row).append("\n").toString();
-//		}
-//		return cmd.trim();
-//	}
-
-//	protected File getFile(String s)
-//	throws SQLException
-//	{
-//		File file = null;
-//		if(s.indexOf(File.pathSeparator) == -1)
-//		{
-//			String s1 = RMEnv.getRMScriptsDir();
-//			if(s1 == null)
-//				throw new SQLException(BundleManager.getString("ProviderRes", "ERR_SYBROOT_NOT_SET"), "_RSM_", 6);
-//			file = new File(s1, s);
-//		} else
-//		{
-//			file = new File(s);
-//		}
-//		if(file != null)
-//		{
-//			if(!file.exists())
-//				throw new SQLException(BundleManager.getString("ProviderRes", "ERR_SCRIPT_NOT_FND", file.getAbsolutePath()), "_RSM_", 5);
-//			if(!file.canRead())
-//				throw new SQLException(BundleManager.getString("ProviderRes", "ERR_READ_PERMISSIONS", file.getAbsolutePath()), "_RSM_", 4);
-//		}
-//		return file;
-//	}
-
-//	/**
-//	* Message Handler method for a this SybConnection
-//	* @param warn   SQLExeception object
-//	* @return       SQLExeception object
-//	*/
-//	public SQLException messageHandlerXXX(SQLException sqle)
-//	{
-//		StringBuffer sb = new StringBuffer();
-//		boolean discard = true;
-//
-////		if (sqle instanceof SybSQLException) 
-//		if (sqle instanceof EedInfo) 
-//		{
-////			SybSQLException sybsqle = (SybSQLException) sqle;
-//			EedInfo sybsqle = (EedInfo) sqle;
-//			
-//			if (sybsqle.getSeverity() > 10)
-//				discard = false;
-//
-//			sb.append( "Srv=" );
-//			sb.append( sybsqle.getServerName() );
-//			sb.append( ", Msg=" );
-//			sb.append( sqle.getErrorCode() );
-//			sb.append( ", Severity=" );
-//			sb.append( sybsqle.getSeverity() );
-//			sb.append( ": " );
-//			sb.append( sqle.getMessage().replaceAll("\n", "") );
-//		}
-//		else
-//		{
-//			sb.append( "Msg=" );
-//			sb.append( sqle.getErrorCode() );
-//			sb.append( ": " );
-//			sb.append( sqle.getMessage().replaceAll("\n", "") );
-//		}
-//
-//		if (discard)
-//			_logger.info(getMsgPrefix() + sb.toString());
-//		else
-//			_logger.error(getMsgPrefix() + sb.toString());
-//
-//		if (discard)
-//			return null;
-//		return sqle;
-//	}
-
-	@Override
-	public SQLException messageHandler(SQLException sqe)
-	{
-		if ( ! _useGlobalMsgHandler )
-			return sqe;
-
-		boolean isInformational = false;
-		StringBuffer m = new StringBuffer(500);
-
-		@SuppressWarnings("unused")
-		String threadName = " ThreadName='" + Thread.currentThread().getName() + "'.";
-
-		@SuppressWarnings("unused")
-		String procName = "";
-
-//System.out.println("DISCARD("+sqe.getErrorCode()+"): "+StringUtil.toCommaStr(_discardDbmsErrorList));
-//System.out.println("SQLEX: "+sqe);
-//new Exception("Dummy Trace Message to locate from WHERE this was called.").printStackTrace();
-
-		int msgNumber = sqe.getErrorCode();
-		
-		// Discard some messages
-		if (_discardDbmsErrorNumList != null && _discardDbmsErrorNumList.contains(msgNumber))
+		else if (sqe.getErrorCode() == 0 && sqe instanceof SQLWarning)
 		{
-			if (_logger.isDebugEnabled())
-				_logger.debug("executeSql(BufferedReader,boolean): Discarding Error code " + msgNumber + ". Msg='" + sqe.getMessage() + "'.");
-
-			return null;
-		}
-
-		String message = sqe.getMessage();
-		if ( message.endsWith("\n") )
-		{
-			message = message.replaceAll("\n", "");
-		}
-
-
-		isInformational = (msgNumber == 0) ? true : false;
-
-		if (isInformational)
-		{
-			m.append(message);
+			sb.append(msgText);
 		}
 		else
 		{
-			m.append("Msg="); m.append(msgNumber);
-			m.append(": "); m.append(message);
-		}
-
-		// Get procName
-		if ( sqe instanceof EedInfo  && ((EedInfo)sqe).getProcedureName() != null )
-		{
-			procName = " ProcName='" + ((EedInfo)sqe).getProcedureName() + "'.";
-		}
-
-		// If not print messages or other trace messages (showplan, statistics io, etc)
-		// Add extra information to the message.
-		if ( ! isInformational )
-		{
-			m.append(", SqlState='"); m.append(sqe.getSQLState()); m.append("'");
-
-			if (sqe instanceof EedInfo)
+			if (sqe.getErrorCode() != 0 || StringUtil.hasValue(sqe.getSQLState()))
 			{
-				m.append(", State=");       m.append(((EedInfo)sqe).getState());
-				m.append(", Severity=");    m.append(((EedInfo)sqe).getSeverity());
-				m.append(", ServerName=");  m.append(((EedInfo)sqe).getServerName());
-				m.append(", ProcName=");    m.append(((EedInfo)sqe).getProcedureName());
-				m.append(", LineNum=");     m.append(((EedInfo)sqe).getLineNumber());
-				//m.append(", TranState=");   m.append(tdsTranStateToString(((EedInfo)sqe).getTranState()));
-
-				// Reset this variable, since we already have it in the string from above
-				procName = "";
-
-				if ( ((EedInfo)sqe).getSeverity() <= 10 )
-					isInformational = true;
+				sb.append("Msg ").append(sqe.getErrorCode())
+				  .append(", SQLState ").append(sqe.getSQLState()).append(": ");
 			}
-
-		}
-		m.append(".");
-
-		// Write a dummy message so we can trace from where this happened.
-		if (_logger.isTraceEnabled())
-			_logger.trace("Dummy Trace Message to locate from WHERE this was called.", new Exception("Dummy Trace Message to locate from WHERE this was called."));
-
-		String sqlStatement = "";
-		if (_printSqlInGlobalMsgHandler && _currentSqlStatement != null)
-		{
-			sqlStatement = "\nSQL Causing the message: " + _currentSqlStatement;
+			sb.append(msgText);
 		}
 
-		if (sqe instanceof SQLWarning)
-		{
-			if (isInformational)
-			{
-				_sqlMessage = "INFO: " + m.toString();
-				_logger.info(getMsgPrefix() + m.toString() + sqlStatement);
-			}
-			else
-			{
-				_sqlMessage = "WARNING: " + m.toString();
-				_logger.warn(getMsgPrefix() + m.toString() + sqlStatement);
-			}
-		}
-		else
-		{
-			_sqlMessage = "ERROR: " + m.toString();
-			_logger.error(getMsgPrefix() + m.toString() + sqlStatement, sqe);
-		}
-
-		return sqe;
+		return sb.toString();
 	}
-	
-	
-	
-//	/**
-//	 * This method uses the supplied SQL query string, and the
-//	 * ResultSetTableModelFactory object to create a TableModel that holds
-//	 * the results of the database query.  It passes that TableModel to the
-//	 * JTable component for display.
-//	 **/
-//	// from com.dbxtune.gui.QueryWindow
-//	private void displayQueryResults(Connection conn, String sql)
-//	{
-//		try
-//		{
-//			// If we've called close(), then we can't call this method
-//			if (conn == null)
-//				throw new IllegalStateException("Connection already closed.");
-//
-//			SQLWarning sqlw  = null;
-//			Statement  stmnt = conn.createStatement();			
-//			ResultSet  rs    = null;
-//			int rowsAffected = 0;
-//
-//			// a linked list where to "store" result sets or messages
-//			// before "displaying" them
-//			_resultCompList = new ArrayList<ResultSetTableModel>();
-//
-//			_logger.debug("Executing SQL statement: "+sql);
-//			// Execute
-//			boolean hasRs = stmnt.execute(sql);
-//
-//			// iterate through each result set
-//			do
-//			{
-//				if(hasRs)
-//				{
-//					// Get next resultset to work with
-//					rs = stmnt.getResultSet();
-//
-//					// Convert the ResultSet into a TableModel, which fits on a JTable
-//					ResultSetTableModel tm = new ResultSetTableModel(rs, true);
-//					_resultCompList.add(tm);
-//
-//					// Check for warnings
-//					// If warnings found, add them to the LIST
-//					for (sqlw = rs.getWarnings(); sqlw != null; sqlw = sqlw.getNextWarning())
-//					{
-//						_logger.trace("--In loop, sqlw: "+sqlw);
-//						//compList.add(new JAseMessage(sqlw.getMessage()));
-//					}
-//
-//					// Close it
-//					rs.close();
-//				}
-//
-//				// Treat update/row count(s)
-//				rowsAffected = stmnt.getUpdateCount();
-//				if (rowsAffected >= 0)
-//				{
-////					rso.add(rowsAffected);
-//				}
-//
-//				// Check if we have more resultsets
-//				hasRs = stmnt.getMoreResults();
-//
-//				_logger.trace( "--hasRs="+hasRs+", rowsAffected="+rowsAffected );
-//			}
-//			while (hasRs || rowsAffected != -1);
-//
-//			// Check for warnings
-//			for (sqlw = stmnt.getWarnings(); sqlw != null; sqlw = sqlw.getNextWarning())
-//			{
-//				_logger.trace("====After read RS loop, sqlw: "+sqlw);
-//				//compList.add(new JAseMessage(sqlw.getMessage()));
-//			}
-//
-//			// Close the statement
-//			stmnt.close();
-//		}
-//		catch (SQLException ex)
-//		{
-//		}
-//		
-//		// In some cases, some of the area in not repainted
-//		// example: when no RS, but only messages has been displayed
-////		_resPanel.repaint();
-//	}
-	
-//	public boolean executeGoString(String dbname, int timeout, String msgHandlerPrefix, String goStr)
-//	{
-//		String cmd = "";
-//
-//		SybMessageHandler oldMsgHandler = ((SybConnection)_conn).getSybMessageHandler();
-//		try
-//		{
-//			// Check that we have a connection
-//			if ( ! AseConnectionUtils.isConnectionOk(_conn, false, null) )
-//			{
-//				_logger.error("Connection is already closed. Can't execute the SQL script.");
-//			}
-//				
-//			if ( dbname != null && !dbname.equals("") )
-//			{
-//				AseConnectionUtils.useDbname(_conn, dbname);
-//			}
-//
-//			((SybConnection)_conn).setSybMessageHandler(new AseMessageHandlerPrintToLog(msgHandlerPrefix));
-//
-//			// EXECUTE
-//			Statement stmt = _conn.createStatement();
-//			
-//			if (timeout > 0)
-//				stmt.setQueryTimeout( timeout );
-//
-//			BufferedReader br = new BufferedReader( new StringReader(goStr) );
-//			for(String s1=readCommand(br); s1!=null; s1=readCommand(br))
-//			{
-//				// This can't be part of the for loop, then it just stops if empty row
-//				if ( StringUtil.isNullOrBlank(s1) )
-//					continue;
-//
-//				cmd = s1;
-//
-//				_logger.debug("EXECUTING: "+cmd);
-//				stmt.executeUpdate(cmd);
-//			}
-//			br.close();
-//			
-//			stmt.close();
-//		}
-//		catch (IOException e)
-//		{
-//			String msg = "Problems when executing '"+cmd+"' in DB '"+AseConnectionUtils.getCurrentDbname(_conn)+"'.";
-//			_logger.error(msg);
-//			return false;
-//		}
-//		catch (SQLException sqle)
-//		{
-//			// Check for timeouts etc
-//			//checkForProblems(sqle, cmd);
-//
-//			String msg = "Problems when executing '"+cmd+"' in DB '"+AseConnectionUtils.getCurrentDbname(_conn)+"'.";
-//			_logger.error(msg + AseConnectionUtils.sqlExceptionToString(sqle));
-//			return false;
-//		}
-//		finally
-//		{
-//			((SybConnection)_conn).setSybMessageHandler(oldMsgHandler);
-//		}
-//		return true;
-//	}
 
-
-//	private class AseMessageHandlerPrintToLog
-//	implements SybMessageHandler 
-//	{
-//		private String _prefix = ""; 
-//
-//		public AseMessageHandlerPrintToLog(String prefix)
-//		{
-//			if (prefix != null)
-//				_prefix = prefix;
-//		}
-//		
-//		@Override
-//		public SQLException messageHandler(SQLException sqle) 
-//		{
-//			StringBuffer sb = new StringBuffer();
-//			boolean discard = true;
-//
-////			if (sqle instanceof SybSQLException) 
-//			if (sqle instanceof EedInfo) 
-//			{
-////				SybSQLException sybsqle = (SybSQLException) sqle;
-//				EedInfo sybsqle = (EedInfo) sqle;
-//				
-//				if (sybsqle.getSeverity() > 10)
-//					discard = false;
-//
-//				sb.append( "Srv=" );
-//				sb.append( sybsqle.getServerName() );
-//				sb.append( ", Msg=" );
-//				sb.append( sqle.getErrorCode() );
-//				sb.append( ", Severity=" );
-//				sb.append( sybsqle.getSeverity() );
-//				sb.append( ": " );
-//				sb.append( sqle.getMessage().replaceAll("\n", "") );
-//			}
-//			else
-//			{
-//				sb.append( "Msg=" );
-//				sb.append( sqle.getErrorCode() );
-//				sb.append( ": " );
-//				sb.append( sqle.getMessage().replaceAll("\n", "") );
-//			}
-//
-//			if (discard)
-//				_logger.info(_prefix + sb.toString());
-//			else
-//				_logger.error(_prefix + sb.toString());
-//
-//			if (discard)
-//				return null;
-//			return sqle;
-//		}
-//		
-//	}
-	
-	
-	
-	//----------------------------------------------------------------------
-	//----------------------------------------------------------------------
-	//----------------------------------------------------------------------
-	// SOME TEST CODE
-	//----------------------------------------------------------------------
-	//----------------------------------------------------------------------
-	//----------------------------------------------------------------------
-	public static void main(String[] args)
+	private static boolean isSeverityError(SQLException sqle)
 	{
-		// Set Log4j Log Level
-		Configurator.setRootLevel(Level.DEBUG);
+		if (sqle == null)
+			return false;
+		CommonEedInfo eed = new CommonEedInfo(sqle);
+		if (eed.hasEedInfo())
+			return eed.getSeverity() > 10;
+		return !(sqle instanceof SQLWarning);
+	}
 
-		Configuration conf1 = new Configuration(AppDir.getDbxUserHomeDir() + "/asetune.save.properties");
-		Configuration.setInstance(Configuration.USER_TEMP, conf1);
-		
-		Configuration.setSearchOrder(Configuration.USER_TEMP);
-
-		System.setProperty("DBXTUNE_SAVE_DIR", "c:/projects/dbxtune/data");
-		
-		// DO THE THING
-		try
+	private static String filterLinesWithGrep(String text, PipeCommandGrep grep)
+	{
+		String regex = ".*" + grep.getConfig() + ".*";
+		StringBuilder sb = new StringBuilder();
+		try (Scanner sc = new Scanner(text))
 		{
-			System.out.println("Open DB connection.");
-
-//			AseConnectionFactory.setAppName("xxx");
-//			AseConnectionFactory.setUser("sa");
-//			AseConnectionFactory.setPassword("");
-////			AseConnectionFactory.setHostPort("sweiq-linux", "2750");
-//			AseConnectionFactory.setHostPort("gorans-xp", "5000");
-////			AseConnectionFactory.setHostPort("gorans-xp", "15700");
-//			
-//			final Connection conn = AseConnectionFactory.getConnection();
-
-			ConnectionProp cp = new ConnectionProp();
-			cp.setAppName("xxx");
-			cp.setUsername("sa");
-			cp.setPassword("");
-			cp.setUrl("jdbc:sybase:Tds:localhost:5000");;
-			final DbxConnection conn = DbxConnection.connect(null, cp);
-			
-			String dbname  = "perfdemo";
-			String owner   = "dbo";
-			String objname = "DestTab1";
-
-			String sql;
-			sql = "exec sp_who\ngo\n";
-			sql = "exec model..sp__optdiag 'dbo.sysobjects'\ngo\n";
-
-			sql="declare @partitions int \n" +
-				"select @partitions = count(*) \n" +
-				"from [" + dbname + "]..sysobjects o, [" + dbname + "]..sysusers u, [" + dbname + "]..syspartitions p \n" +
-				"where o.name = '" + objname + "' \n" +
-				"  and u.name = '" + owner + "' \n" +
-				"  and o.id  = p.id \n" +
-				"  and o.uid = o.uid \n" +
-				"  and p.indid = 0 \n" +
-				"                  \n" +
-				"if (@partitions > 1) \n" +
-				"    print 'Table is partitioned, and this is not working so well with sp__optdiag, sorry.' \n" +
-				"else \n" +
-				"    exec [" + dbname + "]..sp__optdiag '" + owner + "." + objname + "' \n" +
-				"print 'xxxxxxxxxxxxxxx' \n" +
-				"raiserror 99999 'test raise error...' \n" +
-				"print 'yyyyyyyyyyyyyyy' \n" +
-				"go\n" +
-				"raiserror 99999 'test raise error...' \n" +
-				"print 'adflkashfdlkajshf' \n" +
-				"raiserror 99999 'test raise error...' \n" +
-				"\n";
-
-			SqlScriptExecutor ss = new SqlScriptExecutor(conn, 10);
-			try	{ 
-				System.out.println("NORMAL:\n" + ss.executeSqlStr(sql, true) ); 
-			} catch (SQLException e) { 
-				System.out.println("EXCEPTION:\n" + e.toString() ); 
-				e.printStackTrace();
-			} finally {
-				ss.close();
+			while (sc.hasNextLine())
+			{
+				String line = sc.nextLine();
+				boolean match = line.matches(regex);
+				if (grep.isOptV())
+					match = !match;
+				if (match)
+				{
+					if (sb.length() > 0)
+						sb.append('\n');
+					sb.append(line);
+				}
 			}
 		}
-		catch (Exception e)
+		return sb.toString();
+	}
+
+	private void enableDbmsOutputIfNeeded(DbxConnection conn)
+	{
+		if (!_enableDbmsOutput || _dbmsOutputEnabledOnConn || conn == null)
+			return;
+		if (!DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_ORACLE, DbUtils.DB_PROD_NAME_DB2_LUW))
+			return;
+
+		try (CallableStatement cs = conn.prepareCall("{call dbms_output.enable(?)}"))
 		{
-			e.printStackTrace();
+			cs.setInt(1, DEFAULT_DBMS_OUTPUT_BUF_SIZE);
+			cs.execute();
+			_dbmsOutputEnabledOnConn = true;
 		}
+		catch (Exception ex)
+		{
+			_logger.debug("Could not enable Oracle/DB2 DBMS_OUTPUT: " + ex.getMessage());
+		}
+	}
+
+	private void drainDbmsOutputIfNeeded(SqlBatchContext ctx)
+	{
+		if (!_enableDbmsOutput || !_dbmsOutputEnabledOnConn || _conn == null)
+			return;
+		if (!DbUtils.isProductName(_dbmsProductName, DbUtils.DB_PROD_NAME_ORACLE, DbUtils.DB_PROD_NAME_DB2_LUW))
+			return;
+
+		try (CallableStatement cs = _conn.prepareCall("{call dbms_output.get_line(?,?)}"))
+		{
+			cs.registerOutParameter(1, java.sql.Types.VARCHAR);
+			cs.registerOutParameter(2, java.sql.Types.NUMERIC);
+			int status;
+			do
+			{
+				cs.execute();
+				String line = cs.getString(1);
+				status = cs.getInt(2);
+				if (status == 0 && line != null)
+					_callback.onMessage(ctx, MessageKind.DBMS_OUTPUT, line);
+			}
+			while (status == 0);
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("Could not drain Oracle/DB2 DBMS_OUTPUT: " + ex.getMessage());
+		}
+	}
+
+	private void drainOracleShowErrors(SqlBatchContext ctx)
+	{
+		String sql = "select NAME, TYPE, LINE, POSITION, TEXT from USER_ERRORS order by NAME, SEQUENCE";
+		try (Statement s = _conn.createStatement(); ResultSet rs = s.executeQuery(sql))
+		{
+			while (rs.next())
+			{
+				String msg = rs.getString(2) + " " + rs.getString(1)
+						+ " (line " + rs.getInt(3) + ", col " + rs.getInt(4) + "): "
+						+ rs.getString(5);
+				_callback.onMessage(ctx, MessageKind.INFO, msg);
+			}
+		}
+		catch (SQLException ignore) {}
+	}
+
+	private String getCurrentDbForForeach() throws SQLException
+	{
+		if (_dbContextSwitcher != null)
+			return _dbContextSwitcher.getCurrentDb();
+		return _conn.getCatalog();
+	}
+
+	private List<String> listDatabasesForForeach() throws SQLException
+	{
+		if (_dbContextSwitcher != null)
+			return _dbContextSwitcher.listDatabases();
+
+		List<String> list = new ArrayList<>();
+		try (ResultSet rs = _conn.getMetaData().getCatalogs())
+		{
+			while (rs.next())
+			{
+				String db = rs.getString(1);
+				if (StringUtil.hasValue(db))
+					list.add(db.trim());
+			}
+		}
+		return list;
+	}
+
+	private void switchDbForForeach(String dbName) throws SQLException
+	{
+		if (_dbContextSwitcher != null)
+		{
+			DbxConnection switched = _dbContextSwitcher.switchDb(dbName);
+			if (switched != null && switched != _conn)
+				setConnection(switched);
+			return;
+		}
+		_conn.setCatalog(dbName);
+	}
+
+	private boolean sleepInterruptible(int waitMs)
+	{
+		long end = System.currentTimeMillis() + waitMs;
+		while (System.currentTimeMillis() < end)
+		{
+			if (_cancelled.get())
+				return false;
+			long remain = end - System.currentTimeMillis();
+			try
+			{
+				Thread.sleep(Math.min(100, Math.max(1, remain)));
+			}
+			catch (InterruptedException ex)
+			{
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+		return !_cancelled.get();
 	}
 }

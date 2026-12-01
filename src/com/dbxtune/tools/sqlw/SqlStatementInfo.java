@@ -437,6 +437,57 @@ implements SqlStatement
 	}
 
 	/**
+	 * Headless callback for reading RPC return code, output parameters, and Oracle SYS_REFCURSOR results.
+	 */
+	public interface RpcOutputHandler
+	{
+		void onReturnCode(int returnStatus) throws Exception;
+		void onOutputParam(int paramIndex, Object value, int sqlType) throws Exception;
+		void onOracleRefCursor(int paramIndex, ResultSet rs) throws Exception;
+	}
+
+	/**
+	 * Headless version of {@link #readRpcReturnCodeAndOutputParameters(ArrayList, boolean)} with no Swing dependency.
+	 */
+	public void readRpcReturnCodeAndOutputParameters(RpcOutputHandler handler)
+	throws Exception
+	{
+		if (handler == null)
+			return;
+
+		if (_callableStatement || _preparedStatement)
+		{
+			if (_doReturnCode)
+			{
+				int returnStatus = _cstmnt.getInt(1);
+				handler.onReturnCode(returnStatus);
+			}
+
+			if (_sqlParams != null)
+			{
+				int pos       = _doReturnCode ? 1 : 0;
+				int posAdjust = _doReturnCode ? 1 : 0;
+				for (SqlParam param : _sqlParams)
+				{
+					pos++;
+					if (param.isOutputParam())
+					{
+						Object outParamVal = _cstmnt.getObject(pos);
+						if (outParamVal instanceof ResultSet && param.getSqlType() == SqlParam.ORACLE_CURSOR_TYPE)
+						{
+							handler.onOracleRefCursor(pos - posAdjust, (ResultSet) outParamVal);
+						}
+						else
+						{
+							handler.onOutputParam(pos - posAdjust, outParamVal, param.getSqlType());
+						}
+					}
+				}
+			}
+		}
+	}
+
+	/**
 	 * Read output parameters
 	 * 
 	 * @param resultCompList

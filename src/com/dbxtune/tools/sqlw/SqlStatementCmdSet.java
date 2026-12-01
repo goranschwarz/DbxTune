@@ -302,6 +302,94 @@ extends SqlStatementAbstract
 	}
 
 	/**
+	 * Remove variable
+	 *
+	 * @param key
+	 * @return previous value, or null if not previously set
+	 */
+	public static String removeVariable(String key)
+	{
+		if (_variableMap == null)
+			return null;
+
+		return _variableMap.remove(key);
+	}
+
+	/**
+	 * Return an unmodifiable snapshot of currently set variables.
+	 */
+	public static java.util.Map<String, String> getVariables()
+	{
+		if (_variableMap == null)
+			_variableMap = new LinkedHashMap<>();
+
+		return java.util.Collections.unmodifiableMap(_variableMap);
+	}
+
+	/**
+	 * Headless version of {@link #substituteVariables(String, String[], List)} that routes any
+	 * informational messages to {@code messageConsumer} instead of {@code System.out} or Swing.
+	 */
+	public static String substituteVariables(String val, String[] skipList, java.util.function.Consumer<String> messageConsumer)
+	{
+		if (val == null || _variableMap == null)
+			return val;
+
+		if (skipList != null)
+		{
+			for (String skip : skipList)
+			{
+				if (val.startsWith(skip))
+				{
+					Pattern compiledRegex = Pattern.compile("\\$\\{.*\\}");
+					if (compiledRegex.matcher(val).find() && messageConsumer != null)
+						messageConsumer.accept("NOTE: substituteVariables(): Skipping variable substitution for '" + skip + "'.");
+					return val;
+				}
+			}
+		}
+
+		if (val.indexOf("${") < 0)
+			return val;
+
+		Pattern compiledRegex = Pattern.compile("\\$\\{.*\\}");
+		while (compiledRegex.matcher(val).find())
+		{
+			String defVal     = "";
+			String envVal     = null;
+			String envName    = val.substring(val.indexOf("${") + 2, val.indexOf("}"));
+			String envNameTxt = envName;
+
+			int colonPos = envName.indexOf(":");
+			if (colonPos >= 0)
+			{
+				String varName = envName.substring(0, colonPos);
+				String rest    = envName.substring(colonPos + 1);
+				if (rest.startsWith("-") || rest.startsWith("="))
+				{
+					envName = varName;
+					defVal  = rest.substring(1);
+					if (rest.startsWith("=") && !_variableMap.containsKey(envName))
+						_variableMap.put(envName, defVal);
+				}
+			}
+
+			envVal = _variableMap.get(envName);
+			if (envVal == null)
+			{
+				envVal = defVal;
+				if (messageConsumer != null)
+					messageConsumer.accept("substituteVariables(): variable '" + envName + "' has not been set. replacing with '" + envVal + "'.");
+			}
+
+			envVal = envVal.replace('\\', '/');
+			val = val.replaceFirst("\\$\\{" + Pattern.quote(envNameTxt) + "\\}", java.util.regex.Matcher.quoteReplacement(envVal));
+		}
+
+		return val;
+	}
+
+	/**
 	 * This searches and replaces ${varName} into a real value<br>
 	 * If no variables has been set or if we cant find any '${' in the input, then it simply does nothing.
 	 * 

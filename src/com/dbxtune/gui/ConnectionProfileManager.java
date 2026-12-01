@@ -479,6 +479,11 @@ public class ConnectionProfileManager
 			{
 				createStorageFile(filename);
 			}
+			else if (java.awt.GraphicsEnvironment.isHeadless())
+			{
+				_logger.warn("Connection Profile Manager storage file '" + filename + "' does not exist (headless mode; skipping creation prompt).");
+				return;
+			}
 			else
 			{
 				String htmlMsg = 
