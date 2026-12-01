@@ -492,6 +492,15 @@
 	width: 100%;
 }
 
+/* The Workbench / Chatty / Gone table: the number columns keep one width whatever the tab shows
+   (the Statement cell takes the rest, so without a min-width they shrink to their text and wrap "31.16M (237.72 GB)") */
+.tsq-wb-table th:nth-child(1), .tsq-wb-table td:nth-child(1) { width: 32px;  min-width: 32px; }
+.tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 180px; min-width: 180px; }
+.tsq-wb-table th:nth-child(4), .tsq-wb-table td:nth-child(4) { width: 78px;  min-width: 78px; }
+.tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 130px; min-width: 130px; } /* room for the compare period's "then 3.71 ms · 1.1x" */
+.tsq-wb-table th:nth-child(6), .tsq-wb-table td:nth-child(6) { width: 104px; min-width: 104px; }
+.tsq-wb-table td:nth-child(3) > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .tsq-sql-preview {
 	max-width: 100%;
 	overflow: hidden;
