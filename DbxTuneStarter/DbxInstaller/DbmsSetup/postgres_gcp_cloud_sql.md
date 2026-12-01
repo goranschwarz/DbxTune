@@ -270,7 +270,13 @@ On Cloud SQL, `ALTER SYSTEM` is not allowed; server parameters are configured vi
 | **ErrorLog Analytics** | `log_temp_files` | `0` | Logs queries that spill temporary files to disk. |
 | **ErrorLog Analytics** | `log_lock_waits` | `on` | Logs lock waits exceeding `deadlock_timeout` with blocking process details. |
 | **ErrorLog Analytics** | `log_min_duration_statement` | e.g. `1000` (1s) | Logs slow statements for top-slow-query aggregation in DSR. |
-| **Execution Plans** *(optional)* | `session_preload_libraries` | `auto_explain` | With `auto_explain.log_min_duration = 1000` and `auto_explain.log_analyze = on`, captures execution plans into DbxTune's Plan Cache! |
+| **Execution Plans** *(optional)* | `cloudsql.enable_auto_explain` | `on` | Loads `auto_explain` on Cloud SQL *(requires restart)*. Required master flag before any `auto_explain.*` flag takes effect. |
+| **Execution Plans** *(optional)* | `auto_explain.log_min_duration` | e.g. `1000` *(or `5000`)* | Logs execution plans for statements running longer than this (ms). Use `3000`–`5000` on busy prod to avoid flooding Cloud Logging. |
+| **Execution Plans** *(required with `auto_explain`)* | `auto_explain.log_verbose` | `on` | **Critical on Cloud SQL:** emits `Query Identifier` inside the logged plan (PG 14+ with `compute_query_id` active). Without it, Cloud Logging rows have no `query_id` and PostgresTune **cannot** store plans in `MonDdlStorage` or `CmActiveStatements.query_plan`. |
+| **Execution Plans** *(optional)* | `auto_explain.log_analyze` | `on` | Includes actual row counts and execution times in logged plans. *(Note: instruments every query; if CPU overhead appears on high-QPS prod, set `auto_explain.log_timing = off` or lower `auto_explain.sample_rate`.)* |
+| **Execution Plans** *(optional)* | `auto_explain.log_buffers` | `on` | Recommended when `log_analyze = on`: adds per-node shared buffer and temp spill stats to the visual plan viewer (PEV2) at minimal extra cost. |
+| **Execution Plans** *(optional)* | `auto_explain.log_settings` | `on` | Prints non-default planner settings (`work_mem`, `random_page_cost`, etc.) inside each logged plan (zero query execution overhead). |
+| **Execution Plans** *(optional)* | `auto_explain.log_format` | `json` *(or `text`)* | `json` gives the cleanest/richest visual plan parsing in PEV2; `text` is more compact in raw Cloud Logging. |
 
 ---
 

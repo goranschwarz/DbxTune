@@ -296,7 +296,7 @@ extends CountersModelAppend
 		Timestamp prevSample = getPreviousSampleTime();
 		if (prevSample != null)
 		{
-			andTimestampGtLastSample = "  AND entry->>'timestamp' > '" + prevSample.toString() + "' \n";
+			andTimestampGtLastSample = "  AND cast(entry->>'timestamp' as timestamp(3) with time zone) > '" + prevSample.toString() + "' \n";
 		}
 		
 		String sql = ""

@@ -478,6 +478,9 @@ extends HttpServlet
 			postponeTime    = cmMeta.getPostponeTime();
 			postponeEnabled = cmMeta.isPostponeEnabled();
 			lastSampleMs    = cmMeta.getLastLocalRefreshTime();
+			List<String> configWarnings = cmMeta.getConfigWarnings();
+			if (configWarnings != null && !configWarnings.isEmpty())
+				target.put("configWarnings", configWarnings);
 		}
 		else if (histCmInfo != null && !histCmInfo.isEmpty())
 		{
@@ -1080,6 +1083,13 @@ extends HttpServlet
 				{
 					root.put("latestExceptionMsg",      cmMeta.getSampleException().toString());
 					root.put("latestExceptionFullText", StringUtil.exceptionToString(cmMeta.getSampleException()));
+				}
+
+				if (isLive)
+				{
+					List<String> configWarnings = cmMeta.getConfigWarnings();
+					if (configWarnings != null && !configWarnings.isEmpty())
+						root.put("configWarnings", configWarnings);
 				}
 			}
 

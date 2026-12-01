@@ -59,6 +59,9 @@ import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.CountersModelAppend;
+import com.dbxtune.config.dbms.DbmsConfigManager;
+import com.dbxtune.config.dbms.IDbmsConfig;
+import com.dbxtune.config.dbms.IDbmsConfigEntry;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.config.dict.PostgresErrorCodeDictionary;
@@ -311,6 +314,26 @@ extends CountersModelAppend
 	private long _prevSampleTimeMs            = 0;
 	private long _lastSampleIntervalMs        = 0;
 
+	/** Count of auto_explain plans seen in this session that had no Query Identifier (neither in plan text nor in row query_id) */
+	private volatile long _autoExplainMissingQueryIdCount = 0;
+
+	public long getAutoExplainMissingQueryIdCount()
+	{
+		return _autoExplainMissingQueryIdCount;
+	}
+
+	public boolean isUsingCloudLog()
+	{
+		return UseLogType.CLOUD.equals(_useLogType) || isCloudLoggingEnabled();
+	}
+
+	@Override
+	public synchronized void clear(ClearOption... clearOptions)
+	{
+		super.clear(clearOptions);
+		_autoExplainMissingQueryIdCount = 0;
+	}
+
 //TODO;	// look for 'execution plans', 'long running SQL Statements' and SEND/STORE them in PCS 
 
 	private enum UseLogType
@@ -499,6 +522,106 @@ extends CountersModelAppend
 	public List<String> getStickyColumns()
 	{
 		return List.of("log_time");
+	}
+
+	@Override
+	public List<String> getConfigWarnings()
+	{
+		long srvVer = isRuntimeInitialized() ? getServerVersion() : 0;
+		return getAutoExplainConfigWarnings(false, srvVer, isUsingCloudLog(), isActive(), _autoExplainMissingQueryIdCount);
+	}
+
+	/**
+	 * Build advisory warnings when PostgreSQL {@code auto_explain} is active (or has emitted plans
+	 * missing a Query Identifier) with settings that prevent PostgresTune from storing plans in
+	 * {@code MonDdlStorage} or matching them in {@code CmActiveStatements.query_plan}.
+	 */
+	static List<String> getAutoExplainConfigWarnings(boolean forActiveStatements, long srvVersion, boolean isCloudLog, boolean cmErrorLogActive, long skippedMissingQueryIdCount)
+	{
+		List<String> warnings = new ArrayList<>();
+
+		boolean hasVerboseWarning        = false;
+		boolean hasComputeQueryIdWarning = false;
+		boolean autoExplainActive        = false;
+
+		if (DbmsConfigManager.hasInstance())
+		{
+			IDbmsConfig cfg = DbmsConfigManager.getInstance();
+			if (cfg != null && cfg.isInitialized())
+			{
+				String minDurStr = getPgConfigVal(cfg, "auto_explain.log_min_duration");
+				long   minDurMs  = StringUtil.parseLong(minDurStr, -1);
+
+				if (minDurStr != null && minDurMs >= 0)
+				{
+					autoExplainActive = true;
+					boolean pg14Plus = (srvVersion == 0 || srvVersion >= Ver.ver(14));
+
+					if (forActiveStatements && !cmErrorLogActive)
+					{
+						warnings.add(
+								"auto_explain is active (auto_explain.log_min_duration = " + minDurMs + " ms), but CmErrorLog is disabled, "
+								+ "so execution plans cannot be collected into MonDdlStorage or column 'query_plan'.\n"
+								+ "Fix: Enable CmErrorLog (configure csvlog/jsonlog + pg_read_server_files, or Cloud Logging on GCP Cloud SQL).");
+					}
+
+					String logVerbose = getPgConfigVal(cfg, "auto_explain.log_verbose");
+					if (pg14Plus && "off".equalsIgnoreCase(logVerbose))
+					{
+						hasVerboseWarning = true;
+						String skippedNote = skippedMissingQueryIdCount > 0
+								? " (" + skippedMissingQueryIdCount + " plan(s) skipped due to missing Query Identifier)"
+								: "";
+						String impact = isCloudLog || skippedMissingQueryIdCount > 0
+								? "execution plans have no Query Identifier and are NOT stored in MonDdlStorage or CmActiveStatements.query_plan."
+								: "PostgreSQL omits 'Query Identifier' from the logged plan text (Cloud SQL / stderr logs cannot store plans in MonDdlStorage or CmActiveStatements.query_plan, and PEV2 will not show the Query Identifier).";
+						warnings.add(
+								"auto_explain is active (log_min_duration = " + minDurMs + " ms), but auto_explain.log_verbose is 'off'" + skippedNote + ": " + impact + "\n"
+								+ "Fix: Set auto_explain.log_verbose = on (ALTER SYSTEM SET auto_explain.log_verbose = on; SELECT pg_reload_conf(); or Cloud SQL flag auto_explain.log_verbose=on).");
+					}
+
+					String computeQueryId = getPgConfigVal(cfg, "compute_query_id");
+					String preloadLibs    = getPgConfigVal(cfg, "shared_preload_libraries");
+					boolean hasPgss       = preloadLibs != null && preloadLibs.contains("pg_stat_statements");
+					if (pg14Plus && ("off".equalsIgnoreCase(computeQueryId) || (!hasPgss && "auto".equalsIgnoreCase(computeQueryId))))
+					{
+						hasComputeQueryIdWarning = true;
+						warnings.add(
+								"auto_explain is active (log_min_duration = " + minDurMs + " ms), but compute_query_id is '" + computeQueryId + "'"
+								+ (!hasPgss && "auto".equalsIgnoreCase(computeQueryId) ? " and pg_stat_statements is not loaded" : "")
+								+ ": statements have no query_id, so execution plans are NOT stored in MonDdlStorage or matched in CmActiveStatements.query_plan.\n"
+								+ "Fix: Set compute_query_id = on (or 'auto' with pg_stat_statements loaded).");
+					}
+
+					String logLevel = getPgConfigVal(cfg, "auto_explain.log_level");
+					if (!forActiveStatements && StringUtil.hasValue(logLevel) && !"log".equalsIgnoreCase(logLevel))
+					{
+						warnings.add(
+								"auto_explain.log_level is '" + logLevel + "' instead of 'log': execution plans may not reach the server log or may be missed by CmErrorLog and DSR Error Log analytics.\n"
+								+ "Fix: Set auto_explain.log_level = 'log'.");
+					}
+				}
+			}
+		}
+
+		// Runtime fallback: even if auto_explain was loaded per-session (not in global pg_settings),
+		// warn whenever CmErrorLog actually dropped plans because no Query Identifier was present.
+		if (skippedMissingQueryIdCount > 0 && !hasVerboseWarning && !hasComputeQueryIdWarning)
+		{
+			warnings.add(
+					skippedMissingQueryIdCount + " auto_explain plan(s) could not be stored in MonDdlStorage or CmActiveStatements.query_plan "
+					+ "because no Query Identifier was found in the plan text or log row"
+					+ (autoExplainActive ? "" : " (auto_explain may be loaded per-session)") + ".\n"
+					+ "Fix: Set auto_explain.log_verbose = on and compute_query_id = on (or 'auto' with pg_stat_statements loaded).");
+		}
+
+		return warnings.isEmpty() ? null : warnings;
+	}
+
+	private static String getPgConfigVal(IDbmsConfig cfg, String name)
+	{
+		IDbmsConfigEntry entry = cfg.getDbmsConfigEntry(name);
+		return entry == null ? null : entry.getConfigValue();
 	}
 
 	@Override
@@ -727,7 +850,7 @@ extends CountersModelAppend
 			andTimestampGtLastSample = "  AND log_time > '" + prevSample.toString() + "' \n";
 
 			if ( UseLogType.JSON.equals(_useLogType) )
-				andTimestampGtLastSample = "  AND entry->>'timestamp' > '" + prevSample.toString() + "' \n";
+				andTimestampGtLastSample = "  AND cast(entry->>'timestamp' as timestamp(3) with time zone) > '" + prevSample.toString() + "' \n";
 		}
 		
 		String sql = ""
@@ -1044,6 +1167,16 @@ extends CountersModelAppend
 				{
 					XmlPlanCache.getInstance().setPlan(queryId, message);
 //XmlPlanCache.getInstance().printStatistics();
+				}
+			}
+			else
+			{
+				_autoExplainMissingQueryIdCount++;
+				if (_autoExplainMissingQueryIdCount == 1)
+				{
+					_logger.warn("CmErrorLog: Received an auto_explain execution plan with no Query Identifier (neither in the plan text nor in the log row's query_id column). "
+							+ "The plan cannot be stored in MonDdlStorage or matched in CmActiveStatements.query_plan. "
+							+ "Fix: enable 'auto_explain.log_verbose = on' and 'compute_query_id = on' (or 'auto' with pg_stat_statements loaded).");
 				}
 			}
 //System.out.println("handleLogMessage_duration(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", queryId='" + queryId + "', plan=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().getPlan(queryId) : "-no-XmlPlanInstance-" ));

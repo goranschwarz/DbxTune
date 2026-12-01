@@ -325,6 +325,12 @@ extends HttpServlet
 				if (exceptionFullText                    != null) cmMap.put("exceptionFullText",                    exceptionFullText);
 				if (lastExceptionMsg                     != null) cmMap.put("lastExceptionMsg",                     lastExceptionMsg);
 				if (lastExceptionFullText                != null) cmMap.put("lastExceptionFullText",                lastExceptionFullText);
+				if (nearNow)
+				{
+					List<String> configWarnings = cm.getConfigWarnings();
+					if (configWarnings != null && !configWarnings.isEmpty())
+						cmMap.put("configWarnings", configWarnings);
+				}
 				cmList2.add(cmMap);
 			}
 

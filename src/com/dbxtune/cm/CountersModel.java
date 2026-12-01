@@ -2351,6 +2351,24 @@ implements Cloneable, ITableTooltip
 	}
 
 	/**
+	 * Optional advisory / configuration warning messages for this Counter Model, surfaced as a
+	 * compact amber banner in the Web UI Counter Details view (and in the CM tab hover tooltip).
+	 * <p>
+	 * Unlike {@link #hasNonConfiguredMonitoringHappened()}, these do not log a warning on every
+	 * sample or paint a Swing table watermark; they explain partial functionality (for example,
+	 * Postgres {@code auto_explain.log_verbose = off} preventing plan storage).
+	 * <p>
+	 * Each entry is plain text; an optional trailing {@code \nFix: ...} line is formatted in a
+	 * {@code <code>} block by the Web UI.
+	 *
+	 * @return list of warning messages, or {@code null} / empty if none
+	 */
+	public List<String> getConfigWarnings()
+	{
+		return null;
+	}
+
+	/**
 	 * Get 1 rows as a HTML Table. <br>
 	 * Left column is column names (in bold)<br>
 	 * Right column is row content

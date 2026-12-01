@@ -177,6 +177,29 @@ extends CountersModel
 	{
 	}
 
+	@Override
+	public List<String> getConfigWarnings()
+	{
+		boolean isCloudLog       = false;
+		boolean cmErrorLogActive = true;
+		long    skippedCount     = 0;
+
+		if (getCounterController() != null)
+		{
+			CountersModel cm = getCounterController().getCmByName(CmErrorLog.CM_NAME);
+			if (cm instanceof CmErrorLog)
+			{
+				CmErrorLog errCm = (CmErrorLog) cm;
+				isCloudLog       = errCm.isUsingCloudLog();
+				cmErrorLogActive = errCm.isActive();
+				skippedCount     = errCm.getAutoExplainMissingQueryIdCount();
+			}
+		}
+
+		long srvVer = isRuntimeInitialized() ? getServerVersion() : 0;
+		return CmErrorLog.getAutoExplainConfigWarnings(true, srvVer, isCloudLog, cmErrorLogActive, skippedCount);
+	}
+
 	/** Used by the: Create 'Offline Session' Wizard */
 	@Override
 	public List<CmSettingsHelper> getLocalSettings()

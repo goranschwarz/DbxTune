@@ -26,6 +26,7 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.Arrays;
+import java.util.List;
 
 import com.dbxtune.CounterController;
 import com.dbxtune.CounterControllerNoOp;
@@ -33,13 +34,23 @@ import com.dbxtune.cache.XmlPlanCache;
 import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CounterSample;
+import com.dbxtune.cm.postgres.CmActiveStatements;
 import com.dbxtune.cm.postgres.CmErrorLog;
+import com.dbxtune.cm.postgres.CmErrorLogJson;
+import com.dbxtune.config.dbms.DbmsConfigIssue;
+import com.dbxtune.config.dbms.DbmsConfigIssue.Severity;
+import com.dbxtune.config.dbms.DbmsConfigManager;
+import com.dbxtune.config.dbms.IDbmsConfig;
+import com.dbxtune.config.dbms.PostgresConfig;
 import com.dbxtune.graph.TrendGraphDataPoint;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.pcs.report.content.IReportEntry.MessageType;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.conn.PostgresConnection;
+import com.dbxtune.sql.conn.info.DbmsVersionInfoPostgres;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.Ver;
 
 /**
  * Self-contained unit &amp; H2 integration tests for Phase 2:
@@ -526,6 +537,16 @@ public class PostgresErrorLogAnalyticsTest
 				assertEquals(planRowQueryId, cache.getPlan("-777888999000111222"), "Row query_id fallback should cache plan");
 				assertEquals(planInlineQueryId, cache.getPlan("-3416356442043621232"), "Inline Query Identifier should cache plan");
 				assertEquals(false, cache.isPlanCached("0"), "query_id=0 must not be cached");
+				assertEquals(2L, cm.getAutoExplainMissingQueryIdCount(), "Rows A and B lacked valid Query Identifier");
+
+				List<String> runtimeWarnings = cm.getConfigWarnings();
+				assertTrue(runtimeWarnings != null && !runtimeWarnings.isEmpty(), "CmErrorLog should expose a runtime config warning when auto_explain plans lack Query Identifier");
+				assertTrue(runtimeWarnings.get(0).contains("2 auto_explain plan(s)") && runtimeWarnings.get(0).contains("auto_explain.log_verbose = on"),
+						"Runtime warning should report skipped count and log_verbose fix, got: " + runtimeWarnings.get(0));
+
+				cm.clear();
+				assertEquals(0L, cm.getAutoExplainMissingQueryIdCount(), "clear() should reset skipped auto_explain count");
+				assertEquals(null, cm.getConfigWarnings(), "With count=0 and no misconfigured DbmsConfig, warnings should be null");
 
 				TrendGraphDataPoint opsGraph = cm.getTrendGraphData(CmErrorLog.GRAPH_NAME_OPERATIONAL_EVENTS);
 				assertEquals(4.0, opsGraph.getData()[5], "All 4 slow query duration rows should be counted without aborting localCalculation");
@@ -554,6 +575,225 @@ public class PostgresErrorLogAnalyticsTest
 		System.out.println("  [OK] testAutoExplainPlanCaching passed");
 	}
 
+	public static void testAutoExplainJsonXmlQueryTextParsing()
+	{
+		PostgresErrorLogBgParser parser = new PostgresErrorLogBgParser();
+		Timestamp ts = Timestamp.valueOf("2026-12-01 22:00:00");
+
+		// JSON auto_explain plan with escaped quotes and newline in Query Text
+		String jsonPlan = "duration: 13250.500 ms  plan:\n"
+				+ "{\n"
+				+ "  \"Query Text\": \"SELECT \\\"id\\\" FROM orders\\nWHERE total > 100\",\n"
+				+ "  \"Plan\": {\n"
+				+ "    \"Node Type\": \"Seq Scan\",\n"
+				+ "    \"Relation Name\": \"orders\"\n"
+				+ "  },\n"
+				+ "  \"Query Identifier\": -123456789\n"
+				+ "}";
+		parser.parseLogRow(ts, "app", "prod", 101, "api", jsonPlan, null, null);
+
+		// XML auto_explain plan with XML entities
+		String xmlPlan = "duration: 2400.000 ms  plan:\n"
+				+ "<explain xmlns=\"http://www.postgresql.org/2009/explain\">\n"
+				+ "  <Query-Text>SELECT * FROM items WHERE price &gt; 50 AND status &lt;&gt; 'X'</Query-Text>\n"
+				+ "  <Plan><Node-Type>Seq Scan</Node-Type></Plan>\n"
+				+ "</explain>";
+		parser.parseLogRow(ts, "app", "prod", 102, "api", xmlPlan, null, null);
+
+		// YAML auto_explain plan with quoted Query Text
+		String yamlPlan = "duration: 4100.000 ms  plan:\n"
+				+ "Query Text: \"select pg_sleep(4)\\n\"\n"
+				+ "Plan:\n"
+				+ "  Node Type: \"Result\"\n";
+		parser.parseLogRow(ts, "app", "prod", 103, "api", yamlPlan, null, null);
+
+		ResultSetTableModel slowRstm = parser.buildSlowQueriesRstm(50);
+		assertEquals(3, slowRstm.getRowCount(), "Should have 3 distinct auto_explain groups (JSON, YAML, XML)");
+
+		// Sorted by duration_sec__sum descending: JSON (13.25s), YAML (4.10s), XML (2.40s)
+		assertEquals("SELECT \"id\" FROM orders\nWHERE total > 100", slowRstm.getValueAsString(0, "example_query"), "JSON auto_explain Query Text should be extracted and unescaped");
+		assertEquals(1, slowRstm.getValueAsInteger(0, "has_plan_count"), "JSON row should have has_plan_count=1");
+		assertEquals("select pg_sleep(4)", slowRstm.getValueAsString(1, "example_query"), "YAML auto_explain Query Text should be unquoted/unescaped");
+		assertEquals("SELECT * FROM items WHERE price > 50 AND status <> 'X'", slowRstm.getValueAsString(2, "example_query"), "XML auto_explain Query-Text should be extracted and unescaped");
+
+		System.out.println("  [OK] testAutoExplainJsonXmlQueryTextParsing passed");
+	}
+
+	private static void insertPgSetting(PreparedStatement ps, String name, String setting)
+	throws Exception
+	{
+		ps.setString(1, name);
+		ps.setString(2, setting);
+		ps.executeUpdate();
+	}
+
+	private static DbmsConfigIssue findIssueByCfg(List<DbmsConfigIssue> issues, String cfgName)
+	{
+		for (DbmsConfigIssue i : issues)
+			if (cfgName.equals(i.getConfigName()))
+				return i;
+		return null;
+	}
+
+	public static void testPostgresConfigAutoExplainIssuesAndCmWarnings()
+	throws Exception
+	{
+		if (!CounterController.hasInstance())
+			CounterController.setInstance(new CounterControllerNoOp(false));
+
+		IDbmsConfig prevCfg = DbmsConfigManager.hasInstance() ? DbmsConfigManager.getInstance() : null;
+		try (DbxConnection conn = new PostgresConnection(DriverManager.getConnection("jdbc:h2:mem:pg_autoexplain_cfg_test;DB_CLOSE_DELAY=-1"))
+		{
+			@Override public long getDbmsVersionNumber() { return Ver.ver(16); }
+		})
+		{
+			conn.setDbmsVersionInfo(new DbmsVersionInfoPostgres(Ver.ver(16)));
+			try (Statement st = conn.createStatement())
+			{
+				st.execute("CREATE SCHEMA IF NOT EXISTS pg_catalog");
+				st.execute("CREATE TABLE pg_catalog.pg_settings ("
+						+ "name VARCHAR(255), setting VARCHAR(255), unit VARCHAR(64), category VARCHAR(255), "
+						+ "short_desc VARCHAR(512), extra_desc VARCHAR(512), context VARCHAR(64), vartype VARCHAR(64), "
+						+ "source VARCHAR(64), min_val VARCHAR(64), max_val VARCHAR(64), enumvals VARCHAR(255), "
+						+ "boot_val VARCHAR(255), reset_val VARCHAR(255), sourcefile VARCHAR(255), sourceline INT)");
+			}
+
+			String insSql = "INSERT INTO pg_catalog.pg_settings (name, setting, category, context, vartype, source, boot_val, reset_val) "
+					+ "VALUES (?, ?, 'Customized Options', 'sighup', 'string', 'configuration file', '', '')";
+			Timestamp ts = Timestamp.valueOf("2026-12-01 23:00:00");
+
+			// Scenario A: User's exact config (log_min_duration=1000, log_verbose=off, log_analyze=on, log_buffers=off, log_settings=off, log_format=text, log_level=log)
+			try (PreparedStatement ps = conn.prepareStatement(insSql))
+			{
+				insertPgSetting(ps, "shared_preload_libraries",      "auto_explain, pg_stat_statements");
+				insertPgSetting(ps, "compute_query_id",              "auto");
+				insertPgSetting(ps, "auto_explain.log_min_duration", "1000");
+				insertPgSetting(ps, "auto_explain.log_verbose",      "off");
+				insertPgSetting(ps, "auto_explain.log_analyze",      "on");
+				insertPgSetting(ps, "auto_explain.log_buffers",      "off");
+				insertPgSetting(ps, "auto_explain.log_settings",     "off");
+				insertPgSetting(ps, "auto_explain.log_format",       "text");
+				insertPgSetting(ps, "auto_explain.log_level",        "log");
+				insertPgSetting(ps, "auto_explain.sample_rate",      "1");
+			}
+
+			PostgresConfig pgCfgA = new PostgresConfig();
+			DbmsConfigManager.setInstance(pgCfgA);
+			pgCfgA.initialize(conn, false, false, ts);
+
+			List<DbmsConfigIssue> issuesA = pgCfgA.getConfigIssues();
+			DbmsConfigIssue verboseIss  = findIssueByCfg(issuesA, "auto_explain.log_verbose");
+			DbmsConfigIssue buffersIss  = findIssueByCfg(issuesA, "auto_explain.log_buffers");
+			DbmsConfigIssue settingsIss = findIssueByCfg(issuesA, "auto_explain.log_settings");
+			DbmsConfigIssue formatIss   = findIssueByCfg(issuesA, "auto_explain.log_format");
+			assertTrue(verboseIss  != null && verboseIss.getSeverity()  == Severity.WARNING, "Scenario A: log_verbose=off must raise WARNING");
+			assertTrue(buffersIss  != null && buffersIss.getSeverity()  == Severity.INFO,    "Scenario A: log_analyze=on + log_buffers=off must raise INFO");
+			assertTrue(settingsIss != null && settingsIss.getSeverity() == Severity.INFO,    "Scenario A: log_settings=off must raise INFO");
+			assertTrue(formatIss   != null && formatIss.getSeverity()   == Severity.INFO,    "Scenario A: log_format=text must raise INFO");
+			assertEquals(null, findIssueByCfg(issuesA, "compute_query_id"),              "Scenario A: compute_query_id=auto with pgss must not warn");
+			assertEquals(null, findIssueByCfg(issuesA, "auto_explain.log_min_duration"), "Scenario A: log_min_duration=1000 must not warn");
+			assertEquals(null, findIssueByCfg(issuesA, "auto_explain.log_level"),        "Scenario A: log_level=log must not warn");
+
+			// CM WebUI configWarnings on both CmErrorLog and CmActiveStatements
+			CmErrorLog errCm = new CmErrorLog(CounterController.getInstance(), null);
+			CmActiveStatements actCm = new CmActiveStatements(CounterController.getInstance(), null);
+			List<String> errWarnings = errCm.getConfigWarnings();
+			List<String> actWarnings = actCm.getConfigWarnings();
+			assertTrue(errWarnings != null && !errWarnings.isEmpty() && errWarnings.get(0).contains("auto_explain.log_verbose") && errWarnings.get(0).contains("\nFix: "),
+					"CmErrorLog.getConfigWarnings() must warn about auto_explain.log_verbose=off");
+			assertTrue(actWarnings != null && !actWarnings.isEmpty() && actWarnings.get(0).contains("auto_explain.log_verbose"),
+					"CmActiveStatements.getConfigWarnings() must warn about auto_explain.log_verbose=off");
+
+			// Scenario B: log_min_duration=0, log_level=notice, compute_query_id=off (no pgss)
+			try (Statement st = conn.createStatement()) { st.execute("DELETE FROM pg_catalog.pg_settings"); }
+			try (PreparedStatement ps = conn.prepareStatement(insSql))
+			{
+				insertPgSetting(ps, "shared_preload_libraries",      "auto_explain");
+				insertPgSetting(ps, "compute_query_id",              "off");
+				insertPgSetting(ps, "auto_explain.log_min_duration", "0");
+				insertPgSetting(ps, "auto_explain.log_verbose",      "on");
+				insertPgSetting(ps, "auto_explain.log_analyze",      "on");
+				insertPgSetting(ps, "auto_explain.log_buffers",      "on");
+				insertPgSetting(ps, "auto_explain.log_settings",     "on");
+				insertPgSetting(ps, "auto_explain.log_format",       "json");
+				insertPgSetting(ps, "auto_explain.log_level",        "notice");
+				insertPgSetting(ps, "auto_explain.sample_rate",      "1");
+			}
+			PostgresConfig pgCfgB = new PostgresConfig();
+			DbmsConfigManager.setInstance(pgCfgB);
+			pgCfgB.initialize(conn, false, false, ts);
+			List<DbmsConfigIssue> issuesB = pgCfgB.getConfigIssues();
+			assertTrue(findIssueByCfg(issuesB, "auto_explain.log_min_duration") != null, "Scenario B: log_min_duration=0 must raise WARNING");
+			assertTrue(findIssueByCfg(issuesB, "auto_explain.log_level")        != null, "Scenario B: log_level=notice must raise WARNING");
+			assertTrue(findIssueByCfg(issuesB, "compute_query_id")              != null, "Scenario B: compute_query_id=off must raise WARNING");
+
+			// Scenario C: Healthy recommended setup -> zero auto_explain issues & null CM warnings
+			try (Statement st = conn.createStatement()) { st.execute("DELETE FROM pg_catalog.pg_settings"); }
+			try (PreparedStatement ps = conn.prepareStatement(insSql))
+			{
+				insertPgSetting(ps, "shared_preload_libraries",      "auto_explain, pg_stat_statements");
+				insertPgSetting(ps, "compute_query_id",              "on");
+				insertPgSetting(ps, "auto_explain.log_min_duration", "1000");
+				insertPgSetting(ps, "auto_explain.log_verbose",      "on");
+				insertPgSetting(ps, "auto_explain.log_analyze",      "on");
+				insertPgSetting(ps, "auto_explain.log_buffers",      "on");
+				insertPgSetting(ps, "auto_explain.log_settings",     "on");
+				insertPgSetting(ps, "auto_explain.log_format",       "json");
+				insertPgSetting(ps, "auto_explain.log_level",        "log");
+				insertPgSetting(ps, "auto_explain.sample_rate",      "1");
+			}
+			PostgresConfig pgCfgC = new PostgresConfig();
+			DbmsConfigManager.setInstance(pgCfgC);
+			pgCfgC.initialize(conn, false, false, ts);
+			for (DbmsConfigIssue iss : pgCfgC.getConfigIssues())
+				assertTrue(!iss.getConfigName().startsWith("auto_explain."), "Scenario C must have no auto_explain issues, found: " + iss.getConfigName());
+			assertEquals(null, errCm.getConfigWarnings(), "Scenario C: CmErrorLog warnings must be null");
+			assertEquals(null, actCm.getConfigWarnings(), "Scenario C: CmActiveStatements warnings must be null");
+
+			// Scenario D: auto_explain disabled (-1) -> zero auto_explain issues & null CM warnings even with log_verbose=off
+			try (Statement st = conn.createStatement()) { st.execute("DELETE FROM pg_catalog.pg_settings"); }
+			try (PreparedStatement ps = conn.prepareStatement(insSql))
+			{
+				insertPgSetting(ps, "auto_explain.log_min_duration", "-1");
+				insertPgSetting(ps, "auto_explain.log_verbose",      "off");
+				insertPgSetting(ps, "auto_explain.log_format",       "text");
+			}
+			PostgresConfig pgCfgD = new PostgresConfig();
+			DbmsConfigManager.setInstance(pgCfgD);
+			pgCfgD.initialize(conn, false, false, ts);
+			for (DbmsConfigIssue iss : pgCfgD.getConfigIssues())
+				assertTrue(!iss.getConfigName().startsWith("auto_explain."), "Scenario D (disabled) must have no auto_explain issues, found: " + iss.getConfigName());
+			assertEquals(null, errCm.getConfigWarnings(), "Scenario D: CmErrorLog warnings must be null");
+			assertEquals(null, actCm.getConfigWarnings(), "Scenario D: CmActiveStatements warnings must be null");
+		}
+		finally
+		{
+			DbmsConfigManager.setInstance(prevCfg);
+		}
+		System.out.println("  [OK] testPostgresConfigAutoExplainIssuesAndCmWarnings passed");
+	}
+
+	public static void testJsonLogTimestampCastInSql()
+	throws Exception
+	{
+		if (!CounterController.hasInstance())
+			CounterController.setInstance(new CounterControllerNoOp(false));
+
+		try (DbxConnection conn = DbxConnection.createDbxConnection(DriverManager.getConnection("jdbc:h2:mem:pg_jsonlog_sql_test;DB_CLOSE_DELAY=-1")))
+		{
+			CmErrorLogJson cmJson = new CmErrorLogJson(CounterController.getInstance(), null)
+			{
+				private static final long serialVersionUID = 1L;
+				@Override public Timestamp getPreviousSampleTime() { return Timestamp.valueOf("2026-12-01 21:45:00.123"); }
+			};
+			String sql = cmJson.getSqlForVersion(conn, new DbmsVersionInfoPostgres(Ver.ver(16)));
+			assertTrue(sql.contains("cast(entry->>'timestamp' as timestamp(3) with time zone) > '2026-12-01 21:45:00.123'"),
+					"JSON log SQL must cast entry->>'timestamp' to timestamptz before comparing, got: " + sql);
+		}
+
+		System.out.println("  [OK] testJsonLogTimestampCastInSql passed");
+	}
+
 	public static void main(String[] args)
 	throws Exception
 	{
@@ -562,6 +802,9 @@ public class PostgresErrorLogAnalyticsTest
 		testPostgresErrorLogDsrEndToEndWithH2();
 		testCmErrorLogLiveTrendGraphs();
 		testAutoExplainPlanCaching();
+		testAutoExplainJsonXmlQueryTextParsing();
+		testPostgresConfigAutoExplainIssuesAndCmWarnings();
+		testJsonLogTimestampCastInSql();
 		System.out.println("ALL POSTGRES ERRORLOG ANALYTICS TESTS PASSED!");
 	}
 }

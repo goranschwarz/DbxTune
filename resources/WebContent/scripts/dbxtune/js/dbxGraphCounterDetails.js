@@ -15,6 +15,7 @@ var _cmFilter           = '';     // current filter string
 var _cmPostponeInterval = null;   // setInterval handle for live postpone countdown
 var _cmPostponeFallback = false;  // true during the one-shot retry with lastSampleMs
 var _cmForceRequestedKey = null;  // 'srv|cm|lastSampleMs' for which "Force collect" was requested
+var _cmDismissedConfigWarnings = {}; // 'srv|cm' -> true when user dismissed the configWarnings banner for this session
 var _cmRenderedRun       = null;  // {key:'srv|cm|type', lastRunMs} of the rendered data, ONLY when it was the CM's latest sample (see _cmCanSkipLiveLoad)
 var _cmForceNowPoll      = null;  // setInterval handle: after "Collect now", poll until the new sample is stored
 var _scrPfx = screen.width + 'x' + screen.height + '_'; // screen-size prefix for size/position localStorage keys
@@ -379,6 +380,44 @@ function _cmFormatProblemHtml(problemDesc)
 	return html;
 }
 
+function _cmDismissConfigWarning(key, btnEl)
+{
+	if (key) _cmDismissedConfigWarnings[key] = true;
+	var $banner = $(btnEl).closest('.cm-config-warning-banner');
+	$banner.remove();
+	var tblEl = document.getElementById('cm-detail-table');
+	if (tblEl) tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+}
+
+function _cmBuildConfigWarningsBannerHtml(srvName, cmName, warnings, forCard)
+{
+	if (!Array.isArray(warnings) || warnings.length === 0) return '';
+	var list = [];
+	for (var i = 0; i < warnings.length; i++) {
+		var w = String(warnings[i] || '').trim();
+		if (w) list.push(w);
+	}
+	if (list.length === 0) return '';
+
+	var dismissKey = (srvName || '') + '|' + (cmName || '');
+	if (_cmDismissedConfigWarnings[dismissKey]) return '';
+
+	var safeKeyJs = dismissKey.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+	var itemsHtml = '';
+	for (var j = 0; j < list.length; j++) {
+		itemsHtml += '<div' + (j > 0 ? ' style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(217,119,6,0.3);"' : '') + '>'
+			+ _cmFormatProblemHtml(list[j]) + '</div>';
+	}
+	var marginCls = forCard ? 'mt-2' : 'mb-1';
+	return '<div class="py-1 px-2 ' + marginCls + ' cm-status-amber cm-config-warning-banner" style="font-size:0.84em;border-radius:4px;border:1px solid #f59e0b;border-left:4px solid #d97706;">'
+		+ '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">'
+		+ '<div><strong>&#9888; Configuration notice</strong>' + itemsHtml + '</div>'
+		+ '<button type="button" title="Dismiss for this session"'
+		+ ' style="background:none;border:none;color:inherit;opacity:0.75;font-size:1.15em;line-height:1;padding:0 2px;cursor:pointer;"'
+		+ ' onclick="_cmDismissConfigWarning(\'' + safeKeyJs + '\', this);">&times;</button>'
+		+ '</div></div>';
+}
+
 // Dynamic status header at the top of a CM tab's hover tooltip (error / disabled / postponed).
 // Computed at hover time so it tracks live refreshes without rebuilding cached descriptions.
 function _cmTabStatusTooltipNote(cmName)
@@ -411,6 +450,11 @@ function _cmTabStatusTooltipNote(cmName)
 		note = '<div style="font-weight:normal"><b>&#9201; Postponed:</b> sampled every '
 			+ $('<span>').text(_cmFmtDuration(c.postponeTime)).html()
 			+ ' &mdash; no data in <i>this</i> sample, but other samples hold data.</div>';
+	} else if (Array.isArray(c.configWarnings) && c.configWarnings.length > 0) {
+		note = '<div style="font-weight:normal;color:#fbbf24;"><b>&#9888; Configuration notice:</b> '
+			+ _cmFormatProblemHtml(c.configWarnings[0])
+			+ (c.configWarnings.length > 1 ? '<div style="margin-top:3px;opacity:0.85;">(+' + (c.configWarnings.length - 1) + ' more)</div>' : '')
+			+ '</div>';
 	}
 
 	return note ? (note + '<hr style="margin:5px 0">') : '';
@@ -2025,6 +2069,13 @@ function cmDetailRenderFiltered(r, filter)
 		$('#cm-detail-sticky-top').prepend(_ncHtml);
 	}
 
+	// Advisory / partial-configuration warnings (e.g. Postgres auto_explain.log_verbose = off)
+	if (Array.isArray(r.configWarnings) && r.configWarnings.length > 0) {
+		var _cwHtml = _cmBuildConfigWarningsBannerHtml(_cmSrvName, r.cmName, r.configWarnings, false);
+		if (_cwHtml)
+			$('#cm-detail-sticky-top').prepend(_cwHtml);
+	}
+
 	// Sticky column headers sit just below the sticky info bar -- its height varies (watermark or not)
 	var _tblEl = document.getElementById('cm-detail-table');
 	if (_tblEl) _tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
@@ -2872,12 +2923,16 @@ function _cmRenderDiagnosticCard(srvName, cmName, timestamp, type, r, cmInfo, mi
 			+ '</span></div>';
 	}
 
+	var configWarningsHtml = _cmBuildConfigWarningsBannerHtml(
+		srvName, cmName, (r && r.configWarnings) || (cmInfo && cmInfo.configWarnings), true);
+
 	_cmSetTableHtmlGuarded('<div class="cm-status-card cm-status-empty">'
 		+ '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">'
 		+ '<span><strong>&#8505; No rows in sample</strong> &mdash; ' + headerIdent + '</span>'
 		+ propsBtn + '</div>'
 		+ '<div style="margin-top:6px;">' + bodyMsg + '</div>'
 		+ postponeBanner
+		+ configWarningsHtml
 		+ descFooter + '</div>');
 
 	if (needForceInit) {

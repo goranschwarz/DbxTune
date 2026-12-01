@@ -48,8 +48,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.Version;
 import com.dbxtune.loadgen.scenario.EtlFactSales;
-import com.dbxtune.sql.SqlScriptExecutor;
 import com.dbxtune.sql.conn.TdsConnection;
+import com.dbxtune.utils.AseSqlScript;
 
 /**
  * install / uninstall / status
@@ -1043,7 +1043,7 @@ public class Installer
 				throw new Exception("Can't find resource '" + resource + "' (next to " + Installer.class.getName() + ")");
 
 			BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-			for (String batch = SqlScriptExecutor.readCommand(br); batch != null; batch = SqlScriptExecutor.readCommand(br))
+			for (String batch = AseSqlScript.readCommand(br); batch != null; batch = AseSqlScript.readCommand(br))
 			{
 				// Only comments in the batch: skip
 				if (batch.replaceAll("(?m)^\\s*--.*$", "").isBlank())

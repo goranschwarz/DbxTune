@@ -5820,7 +5820,7 @@ extends HttpServlet
 	{
 		Map<String, String> cols = getTableColumnsCi(conn, "CmActiveStatements_abs");
 		String planCol = firstPresentCol(cols, "query_plan", "livequeryplan", "execplan", "exec_plan", "optdiag");
-		String idCol   = firstPresentCol(cols, "query_hash", "sql_id", "digest", "executable_id", "queryid", "statement_hash");
+		String idCol   = firstPresentCol(cols, "query_hash", "sql_id", "digest", "executable_id", "query_id", "queryid", "statement_hash");
 		if (planCol == null || idCol == null)
 			return;
 
