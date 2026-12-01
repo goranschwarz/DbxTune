@@ -989,6 +989,143 @@ public class TopSqlServletTest
 		c.closeNoThrow();
 	}
 
+	/**
+	 * File-backed H2 CLOB regression test: on disk H2 stores CLOBs out-of-line so a single
+	 * Reader.read(buf) returns only one 8,192-char chunk. Verify both TopSqlServlet (MonDdlStorage
+	 * and Query Store plans, including plans > 256 KB) and CmDataServlet read the full CLOB with no cap.
+	 */
+	@SuppressWarnings("unchecked")
+	private static void testFileBackedH2LargeClobPlans() throws Exception
+	{
+		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("tsq_file_clob_");
+		DbxConnection conn = null;
+		try
+		{
+			Class.forName("org.h2.Driver");
+			String url = "jdbc:h2:file:" + tmpDir.resolve("rec_day1").toAbsolutePath();
+			conn = DbxConnection.createDbxConnection(DriverManager.getConnection(url, "sa", ""));
+
+			// Build a > 350 KB SQL Server XML plan (exceeds both H2's 8,192-char read chunk and the old 262,144 cap)
+			StringBuilder bigPlanSb = new StringBuilder(360_000);
+			bigPlanSb.append("<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">");
+			for (int i = 0; i < 4000; i++)
+				bigPlanSb.append("<RelOp NodeId=\"").append(i).append("\" PhysicalOp=\"Compute Scalar\" LogicalOp=\"Compute Scalar\" EstimateRows=\"10\"/>");
+			bigPlanSb.append("<Object Database=\"[BigDB]\" Schema=\"[dbo]\" Table=\"[tail_table_after_350kb]\"/>");
+			bigPlanSb.append("</ShowPlanXML>");
+			String bigPlan = bigPlanSb.toString();
+			assertTrue(bigPlan.length() > 350_000, "test fixture bigPlan exceeds 350 KB");
+
+			// Build a ~30 KB Query Store XML plan (exceeds H2's 8,192-char read chunk)
+			StringBuilder qsPlanSb = new StringBuilder(32_000);
+			qsPlanSb.append("<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">");
+			for (int i = 0; i < 350; i++)
+				qsPlanSb.append("<RelOp NodeId=\"").append(i).append("\" PhysicalOp=\"Index Seek\" LogicalOp=\"Index Seek\" EstimateRows=\"5\"/>");
+			qsPlanSb.append("<Object Database=\"[BigDB]\" Schema=\"[dbo]\" Table=\"[qs_tail_table]\"/>");
+			qsPlanSb.append("</ShowPlanXML>");
+			String qsPlan = qsPlanSb.toString();
+			assertTrue(qsPlan.length() > 25_000, "test fixture qsPlan exceeds 25 KB");
+
+			try (Statement st = conn.createStatement())
+			{
+				st.execute("CREATE TABLE \"MonDdlStorage\" ("
+						+ "\"dbname\" VARCHAR(64), \"owner\" VARCHAR(64), \"objectName\" VARCHAR(128),"
+						+ "\"type\" VARCHAR(16), \"source\" VARCHAR(64), \"sampleTime\" TIMESTAMP,"
+						+ "\"crdate\" TIMESTAMP, \"dependList\" VARCHAR(1500),"
+						+ "\"objectText\" CLOB, \"extraInfoText\" CLOB, \"optdiagText\" CLOB)");
+				st.execute("CREATE SCHEMA \"qs:BigDB\"");
+				st.execute("CREATE TABLE \"qs:BigDB\".\"query_store_plan\" ("
+						+ "\"plan_id\" BIGINT, \"query_id\" BIGINT, \"is_forced_plan\" BOOLEAN,"
+						+ "\"last_compile_start_time\" TIMESTAMP, \"query_plan\" CLOB)");
+			}
+
+			try (java.sql.PreparedStatement ps = conn.prepareStatement(
+					"INSERT INTO \"MonDdlStorage\" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
+			{
+				ps.setString(1, "statement_cache");
+				ps.setString(2, "dbo");
+				ps.setString(3, "0xBIGPLANHANDLE");
+				ps.setString(4, "SS");
+				ps.setString(5, "CmExecQueryStats");
+				ps.setTimestamp(6, Timestamp.valueOf("2026-12-01 10:00:00"));
+				ps.setTimestamp(7, Timestamp.valueOf("2026-12-01 10:00:00"));
+				ps.setString(8, "");
+				ps.setString(9, "");
+				ps.setString(10, bigPlan);
+				ps.setString(11, "");
+				ps.executeUpdate();
+			}
+
+			try (java.sql.PreparedStatement ps = conn.prepareStatement(
+					"INSERT INTO \"qs:BigDB\".\"query_store_plan\" VALUES (?, ?, ?, ?, ?)"))
+			{
+				ps.setLong(1, 9001L);
+				ps.setLong(2, 42L);
+				ps.setBoolean(3, false);
+				ps.setTimestamp(4, Timestamp.valueOf("2026-12-01 10:05:00"));
+				ps.setString(5, qsPlan);
+				ps.executeUpdate();
+			}
+
+			List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", conn, true));
+
+			// 1. MonDdlStorage plan (> 350 KB)
+			TopSqlRequest req1 = new TopSqlRequest();
+			req1.action      = "detail";
+			req1.dbname      = "BigDB";
+			req1.statementId = "0xBIGQUERYHASH";
+			req1.planHandle  = "0xBIGPLANHANDLE";
+			Map<String, Object> det1 = TopSqlServlet.executeStatementDetail(days, "SqlServerTune", req1);
+			List<Map<String, Object>> plans1 = (List<Map<String, Object>>) det1.get("plans");
+			assertEquals(1, plans1.size(), "file-backed H2: MonDdlStorage returned 1 plan");
+			String gotBigPlan = (String) plans1.get(0).get("planText");
+			assertEquals(bigPlan.length(), gotBigPlan.length(), "file-backed H2: full >350 KB MonDdlStorage plan length preserved");
+			assertEquals(bigPlan, gotBigPlan, "file-backed H2: full >350 KB MonDdlStorage plan content preserved");
+			List<String> parsed1 = (List<String>) det1.get("parsedTables");
+			assertTrue(parsed1.stream().anyMatch(t -> t.contains("tail_table_after_350kb")),
+					"file-backed H2: table referenced after 350 KB extracted from full plan");
+
+			// 2. Query Store plan (~30 KB)
+			TopSqlRequest req2 = new TopSqlRequest();
+			req2.action      = "detail";
+			req2.source      = "querystore";
+			req2.dbname      = "BigDB";
+			req2.statementId = "42";
+			Map<String, Object> det2 = TopSqlServlet.executeStatementDetail(days, "SqlServerTune", req2);
+			List<Map<String, Object>> plans2 = (List<Map<String, Object>>) det2.get("plans");
+			assertEquals(1, plans2.size(), "file-backed H2: Query Store returned 1 plan");
+			String gotQsPlan = (String) plans2.get(0).get("planText");
+			assertEquals(qsPlan.length(), gotQsPlan.length(), "file-backed H2: full Query Store plan length preserved");
+			assertEquals(qsPlan, gotQsPlan, "file-backed H2: full Query Store plan content preserved");
+			List<String> parsed2 = (List<String>) det2.get("parsedTables");
+			assertTrue(parsed2.stream().anyMatch(t -> t.contains("qs_tail_table")),
+					"file-backed H2: table referenced at end of Query Store plan extracted");
+
+			// 3. CmDataServlet.extractColValue on file-backed H2 CLOB (> 350 KB, no NUL padding, no 64 KB cap)
+			java.lang.reflect.Method extractMethod = CmDataServlet.class.getDeclaredMethod(
+					"extractColValue", java.sql.ResultSet.class, int.class, int.class);
+			extractMethod.setAccessible(true);
+			try (Statement st = conn.createStatement();
+				 java.sql.ResultSet rs = st.executeQuery("SELECT \"extraInfoText\" FROM \"MonDdlStorage\" WHERE \"objectName\" = '0xBIGPLANHANDLE'"))
+			{
+				assertTrue(rs.next(), "CmDataServlet CLOB test row exists");
+				String gotCmClob = (String) extractMethod.invoke(null, rs, 1, java.sql.Types.CLOB);
+				assertEquals(bigPlan.length(), gotCmClob.length(), "CmDataServlet: full >350 KB CLOB length preserved");
+				assertEquals(bigPlan, gotCmClob, "CmDataServlet: full >350 KB CLOB content preserved without NUL padding");
+			}
+		}
+		finally
+		{
+			if (conn != null)
+				conn.closeNoThrow();
+			try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(tmpDir))
+			{
+				walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+					try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignored) {}
+				});
+			}
+		}
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -1000,6 +1137,7 @@ public class TopSqlServletTest
 			testLlmDetailTableInfoAndServerContext();
 			testCompareRegressedPlanChangesOwnSql();
 			testChattyNPlusOne();
+			testFileBackedH2LargeClobPlans();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

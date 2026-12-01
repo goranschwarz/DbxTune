@@ -5090,13 +5090,18 @@ extends HttpServlet
 			Clob clob = (Clob) obj;
 			try
 			{
-				int len = (int) Math.min(clob.length(), 262_144L);
-				char[] buf = new char[len];
+				long clobLen = clob.length();
+				if (clobLen <= 0L)
+					return "";
+				StringBuilder sb = new StringBuilder((int) Math.min(clobLen, 1_048_576L));
+				char[] buf = new char[8192];
 				try (Reader r = clob.getCharacterStream())
 				{
-					int read = r.read(buf);
-					return read > 0 ? new String(buf, 0, read) : "";
+					int n;
+					while ((n = r.read(buf)) != -1)
+						sb.append(buf, 0, n);
 				}
+				return sb.toString();
 			}
 			finally
 			{

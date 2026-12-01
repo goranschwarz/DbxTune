@@ -1187,10 +1187,18 @@ extends HttpServlet
 				if (clob == null) return null;
 				try
 				{
-					long len = Math.min(clob.length(), 65536);
-					char[] buf = new char[(int) len];
-					try (Reader r = clob.getCharacterStream()) { r.read(buf); }
-					return new String(buf, 0, (int) len);
+					long clobLen = clob.length();
+					if (clobLen <= 0L)
+						return "";
+					StringBuilder sb = new StringBuilder((int) Math.min(clobLen, 1_048_576L));
+					char[] buf = new char[8192];
+					try (Reader r = clob.getCharacterStream())
+					{
+						int n;
+						while ((n = r.read(buf)) != -1)
+							sb.append(buf, 0, n);
+					}
+					return sb.toString();
 				}
 				finally { try { clob.free(); } catch (Exception ignored) {} }
 			}
