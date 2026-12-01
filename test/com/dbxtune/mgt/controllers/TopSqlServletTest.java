@@ -582,6 +582,9 @@ public class TopSqlServletTest
 		assertNear(630.0, ((Number) q101.get("waitMs")).doubleValue(),    0.5, "Query Store wait_stats ms (30ms + 600ms)");
 		assertEquals(2, q101.get("planCount"), "Query Store saw 2 plans (201 & 202)");
 		assertEquals(Boolean.TRUE, q101.get("planRegressed"), "Query Store plan regression flagged (80ms vs 5ms)");
+		List<Map<String, Object>> qsPlanChanges = (List<Map<String, Object>>) q101.get("planChanges");
+		assertEquals(1, qsPlanChanges.size(), "Query Store detected mid-window plan change 201 -> 202");
+		assertTrue(((Number) qsPlanChanges.get(0).get("bucketIdx")).intValue() >= 0, "Query Store plan change has valid timeline bucketIdx >= 0");
 		assertTrue(((String) q101.get("sqlText")).contains("FROM dbo.sales_orders"), "Query Store SQL text joined");
 
 		// Verify per-bucket sparkExecs populated for Timeline Execution Markers
@@ -787,7 +790,9 @@ public class TopSqlServletTest
 				st.execute(ddl);
 				st.execute("CREATE TABLE \"CmExecQueryStats$dcc$SqlText\" (\"hashId\" VARCHAR(30), \"colVal\" CLOB)");
 				st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('h_reg', 'SELECT * FROM dbo.orders WHERE id = ?'), ('h_new', 'SELECT * FROM dbo.new_feature'),"
-						+ " ('h_gone', 'SELECT * FROM dbo.retired_report'), ('h_plan', 'SELECT * FROM dbo.customers WHERE region = ?'),"
+						+ " ('h_gone', 'SELECT id, col1, col2, col3, col4, col5, col6, col7, col8, col9, col10, col11, col12, col13, col14, col15, col16 FROM dbo.retired_report WHERE archived_flag = 1 AND tail_marker = 999'),"
+						+ " ('h_plan', 'SELECT * FROM dbo.customers WHERE region = ?'),"
+						+ " ('h_coex', 'SELECT * FROM dbo.coexisting_plans WHERE tenant_id = ?'),"
 						+ " ('h_own', 'SELECT /* SqlServerTune:CmDatabases */ name FROM sys.databases')");
 			}
 		}
@@ -804,7 +809,11 @@ public class TopSqlServletTest
 			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xREG', '0xPR', 'hR', 1, '2026-11-01 00:00:00', 'h_reg',  100, 1000000, 900000, 9000)");  // 10 ms avg: regressed
 			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xNEW', '0xPN', 'hN', 1, '2026-11-01 00:00:00', 'h_new',   30,  300000, 200000, 3000)");
 			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xPLAN','0xPA', 'hA', 1, '2026-11-01 00:00:00', 'h_plan',  50,   50000,  40000,  500)");  // plan A: 1 ms
-			st.execute(ins + "('2026-11-30 10:40:00', 0, 'db1', NULL, '0xPLAN','0xPB', 'hB', 1, '2026-11-30 10:35:00', 'h_plan',  50,  500000, 400000, 5000)");  // plan B: 10 ms
+			st.execute(ins + "('2026-11-30 10:40:00', 1, 'db1', NULL, '0xPLAN','0xPB', 'hB', 2, '2026-11-30 10:35:00', 'h_plan',  50,  500000, 400000, 5000)");  // plan B: 10 ms (CmRowState=1, newly compiled)
+			// Coexisting old cached plans (both compiled weeks ago, C1 runs before AND after C2): must NOT be flagged as a mid-window plan change
+			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xCOEX','0xC1', 'hC1', 1, '2026-11-01 00:00:00', 'h_coex', 10,   20000,  15000,  200)");
+			st.execute(ins + "('2026-11-30 10:25:00', 0, 'db1', NULL, '0xCOEX','0xC2', 'hC2', 1, '2026-11-01 00:00:00', 'h_coex', 10,   25000,  18000,  250)");
+			st.execute(ins + "('2026-11-30 10:50:00', 0, 'db1', NULL, '0xCOEX','0xC1', 'hC1', 1, '2026-11-01 00:00:00', 'h_coex', 10,   20000,  15000,  200)");
 			st.execute(ins + "('2026-11-30 10:10:00', 0, 'db1', NULL, '0xOWN', '0xPO', 'hO', 1, '2026-11-01 00:00:00', 'h_own',   10, 9000000, 900000, 100)");  // DbxTune's own SQL
 		}
 
@@ -849,23 +858,35 @@ public class TopSqlServletTest
 		assertEquals("0xREG",  regs.get(0).get("statementId"), "regressed: 0xREG first (900 ms extra)");
 		assertEquals("0xPLAN", regs.get(1).get("statementId"), "regressed: 0xPLAN second (450 ms extra)");
 
-		// new: only 0xNEW
+		// new: 0xNEW and 0xCOEX (both absent from yesterday)
 		req.rankBy = "new";
 		List<Map<String, Object>> news = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
-		assertEquals(1, news.size(), "new: 1 statement");
-		assertEquals("0xNEW", news.get(0).get("statementId"), "new: 0xNEW");
+		assertEquals(2, news.size(), "new: 2 statements (0xNEW and 0xCOEX)");
+		assertEquals("0xNEW", news.get(0).get("statementId"), "new: 0xNEW first by elapsed");
 
-		// gone: 0xGONE, with its SQL text
+		// Coexisting old cached plans: multiple plans badge, but NO false mid-window plan change
+		Map<String, Object> coex = stmts.stream().filter(x -> "0xCOEX".equals(x.get("statementId"))).findFirst().orElseThrow();
+		assertEquals(Boolean.TRUE, coex.get("hasMultiplePlans"), "0xCOEX has multiple cached plans");
+		assertEquals(2, coex.get("planCount"), "0xCOEX has 2 plans");
+		assertTrue(((List<?>) coex.get("planChanges")).isEmpty(), "0xCOEX coexisting old plans are NOT flagged as a mid-window plan change");
+
+		// gone: 0xGONE, with both preview AND full untruncated sqlText
 		List<Map<String, Object>> gone = (List<Map<String, Object>>) res.get("gone");
 		assertEquals(1, gone.size(), "gone: 1 statement");
 		assertEquals("0xGONE", gone.get(0).get("statementId"), "gone: 0xGONE");
-		assertTrue(((String) gone.get(0).get("sqlTextPreview")).contains("retired_report"), "gone: its SQL text");
+		assertTrue(((String) gone.get(0).get("sqlTextPreview")).contains("retired_report"), "gone: preview contains retired_report");
+		assertTrue(((String) gone.get(0).get("sqlText")).contains("tail_marker = 999"), "gone: full sqlText preserved beyond 160-char preview");
 
-		// Plan change: 0xPLAN went from plan A (1 ms) to plan B (10 ms) at 10:40
+		// Plan change: 0xPLAN went from plan A (1 ms) to plan B (10 ms) at 10:40, and compileCount + sparkSeries.compile stay in sync (1, not double-counted 2)
 		req.rankBy = "planchange";
 		List<Map<String, Object>> pcs = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(now, then, "SqlServerTune", req).get("statements");
-		assertEquals(1, pcs.size(), "planchange: 1 statement");
-		List<Map<String, Object>> changes = (List<Map<String, Object>>) pcs.get(0).get("planChanges");
+		assertEquals(1, pcs.size(), "planchange: 1 statement (0xPLAN only, not 0xCOEX)");
+		Map<String, Object> planStmt = pcs.get(0);
+		assertEquals(1L, planStmt.get("compileCount"), "0xPLAN compileCount is 1 (not double-counted as 2 when CmRowState=1)");
+		Map<String, List<Number>> planSparkSeries = (Map<String, List<Number>>) planStmt.get("sparkSeries");
+		double compSparkSum = planSparkSeries.get("compile").stream().mapToDouble(Number::doubleValue).sum();
+		assertNear(1.0, compSparkSum, 0.001, "0xPLAN sparkSeries.compile sums to 1.0 matching compileCount");
+		List<Map<String, Object>> changes = (List<Map<String, Object>>) planStmt.get("planChanges");
 		assertEquals(1, changes.size(), "0xPLAN: 1 plan change");
 		assertEquals("0xPA", changes.get(0).get("fromPlan"), "plan change from 0xPA");
 		assertEquals("0xPB", changes.get(0).get("toPlan"),   "plan change to 0xPB");
@@ -873,6 +894,7 @@ public class TopSqlServletTest
 		assertNear(10.0, ((Number) changes.get(0).get("avgAfterMs")).doubleValue(),  0.01, "avg after 10 ms");
 		assertEquals(Boolean.TRUE, changes.get(0).get("slower"), "the change made it slower");
 		assertEquals(Timestamp.valueOf("2026-11-30 10:40:00").getTime(), changes.get(0).get("epochMs"), "the change was first seen at 10:40");
+		assertTrue(((Number) changes.get(0).get("bucketIdx")).intValue() >= 0, "0xPLAN plan change has valid timeline bucketIdx >= 0");
 
 		// Without a compare period regressed/new are not offered (with a reason)
 		req.cmpStartTs = null;
@@ -881,7 +903,7 @@ public class TopSqlServletTest
 		assertTrue(!((List<String>) noCmp.get("supportedAngles")).contains("regressed"), "no compare period: regressed not offered");
 		assertTrue(((Map<String, String>) noCmp.get("angleNotes")).get("regressed").contains("Compare period"), "no compare period: the reason");
 
-		// 429 when another request runs on the collector
+		// 429 when another topSql request runs on the collector, while lightweight action=detail bypasses BUSY
 		Server server = new Server(0);
 		ServletContextHandler ctx = new ServletContextHandler();
 		ctx.setContextPath("/api");
@@ -892,11 +914,17 @@ public class TopSqlServletTest
 		try
 		{
 			int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
-			HttpResponse<String> busy = HttpClient.newHttpClient().send(
+			HttpClient hc = HttpClient.newHttpClient();
+			HttpResponse<String> busy = hc.send(
 					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?hours=4")).GET().build(),
 					HttpResponse.BodyHandlers.ofString());
-			assertEquals(429, busy.statusCode(), "Another request running: HTTP 429");
+			assertEquals(429, busy.statusCode(), "Another topSql request running: HTTP 429");
 			assertTrue(busy.body().contains("\"busy\""), "429 body: error 'busy'");
+
+			HttpResponse<String> detailWhileBusy = hc.send(
+					HttpRequest.newBuilder().uri(URI.create("http://127.0.0.1:" + port + "/api/mgt/top-sql?action=detail&statementId=0x1")).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(503, detailWhileBusy.statusCode(), "action=detail bypasses BUSY semaphore (reaches 503 no-pcs instead of 429 busy)");
 		}
 		finally
 		{
@@ -935,6 +963,11 @@ public class TopSqlServletTest
 		Map<String, Object> res = TopSqlServlet.executeChatty(Collections.singletonList(new DayConnection("2026-11-30", c, true)), "SqlServerTune", req);
 		List<Map<String, Object>> stmts = (List<Map<String, Object>>) res.get("statements");
 		assertEquals(Boolean.TRUE, res.get("supported"), "chatty: supported for SQL Server");
+		assertEquals("sqlserver", res.get("vendor"), "chatty: returns vendor metadata");
+		assertTrue(((List<String>) res.get("databases")).contains("db1"), "chatty: returns databases list for dropdown");
+		assertTrue(!((List<?>) res.get("availableSources")).isEmpty(), "chatty: returns availableSources for dropdown");
+		assertTrue(((List<String>) res.get("supportedAngles")).contains("elapsed"), "chatty: returns supportedAngles for angle bar");
+		assertEquals(2, res.get("totalMatched"), "chatty: returns totalMatched");
 		assertEquals("0xCHILD", stmts.get(0).get("statementId"), "chatty: ranked by executions (the child first)");
 		Map<String, Object> np = (Map<String, Object>) stmts.get(0).get("nPlusOne");
 		assertTrue(np != null, "chatty: the child has an N+1 parent");

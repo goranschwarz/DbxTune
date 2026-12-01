@@ -814,12 +814,13 @@ public class McpHandler
 			try
 			{
 				String ccJson = proxyCollector(serverName, "/api/mgt/top-sql",
-						"action",    "topSql",
-						"startTime", startTime,
-						"endTime",   endTime,
-						"rankBy",    mappedRank,
-						"dbname",    dbname,
-						"topN",      String.valueOf(topN));
+						"action",      "topSql",
+						"startTime",   startTime,
+						"endTime",     endTime,
+						"rankBy",      mappedRank,
+						"dbname",      dbname,
+						"topN",        String.valueOf(topN),
+						"confirmLong", "true");
 				JsonNode parsed = _om.readTree(ccJson);
 				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
 					return ccJson;
