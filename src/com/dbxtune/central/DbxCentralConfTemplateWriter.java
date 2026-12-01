@@ -262,8 +262,9 @@ public class DbxCentralConfTemplateWriter
 		writeLlmSection();
 
 		begin("MCP - Model Context Protocol Server",
-				"  Allows AI assistants (Claude, etc.) to connect to DbxCentral and analyze",
+				"  Allows AI assistants (Claude, Cursor, etc.) to connect to DbxCentral and analyze",
 				"  database performance data via natural language.",
+				"  Supports MCP v2 (2026-07-28, stateless Streamable HTTP) with dual-era v1 fallback.",
 				"",
 				"  Client config (e.g. Claude Desktop claude_desktop_config.json):",
 				"  {",

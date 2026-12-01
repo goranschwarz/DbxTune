@@ -62,30 +62,32 @@
 
 
 	<!-- ===================================================================== -->
-	<h2 id="mcp">MCP Server <span class="new-badge">NEW</span></h2>
+	<h2 id="mcp">MCP Server <span class="new-badge">v2</span></h2>
 	<p>
 		DbxCentral implements the <a href="https://modelcontextprotocol.io" target="_blank">Model Context Protocol (MCP)</a>
-		over HTTP/SSE, enabling AI agents (Claude, Cursor, VS Code Copilot, etc.) to query database
-		performance data directly. The endpoint must be enabled in <code>DBX_CENTRAL.conf</code>.
+		<strong>v2 (<code>2026-07-28</code>)</strong> over stateless Streamable HTTP, with dual-era backward compatibility
+		for MCP v1 (<code>2024-11-05</code> &ndash; <code>2025-11-25</code>), enabling AI agents (Claude, Cursor, VS Code Copilot, etc.)
+		to query database performance data directly. The endpoint must be enabled in <code>DBX_CENTRAL.conf</code>.
 	</p>
 
 	<!-- /mcp POST -->
 	<div id="/mcp" class="card border-dark">
 	<h5 class="card-header">
 		<span class="badge badge-post badge-method">POST</span>
-		<span class="badge badge-get badge-method">GET</span>
 		/mcp
 	</h5>
 	<div class="card-body">
 		<p>
-			<strong>POST</strong> — JSON-RPC 2.0 endpoint for MCP tool calls.<br>
-			<strong>GET</strong> — Server-Sent Events (SSE) stream for alarm push notifications (when <code>mcp.sseNotificationsEnabled=true</code>).
+			<strong>POST</strong> &mdash; Stateless JSON-RPC 2.0 Streamable HTTP endpoint (<code>server/discover</code>, <code>tools/*</code>, <code>resources/*</code>, <code>resources/templates/list</code>, <code>prompts/*</code>, plus legacy v1 <code>initialize</code>).<br>
+			<strong>MCP v2 headers</strong> &mdash; <code>MCP-Protocol-Version: 2026-07-28</code>, <code>Mcp-Method</code>, and (for <code>tools/call</code>, <code>prompts/get</code>, <code>resources/read</code>) <code>Mcp-Name</code>.<br>
+			<strong>GET / DELETE</strong> &mdash; Return <code>405 Method Not Allowed</code> in MCP v2 (stateless transport; legacy v1 GET SSE only when <code>mcp.sseNotificationsEnabled=true</code>).
 		</p>
 
 		<h6>Authentication</h6>
 		<p>
 			Set <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code> and pass it as:<br>
-			<code>Authorization: Bearer &lt;token&gt;</code> &nbsp;or&nbsp; <code>X-Api-Token: &lt;token&gt;</code>
+			<code>Authorization: Bearer &lt;token&gt;</code><br>
+			Protected Resource Metadata (RFC 9728) is served at <code>/.well-known/oauth-protected-resource/mcp</code> (and <code>/.well-known/oauth-protected-resource</code>).
 		</p>
 
 		<h6>MCP Client Configuration (Claude Desktop example)</h6>
@@ -106,9 +108,9 @@
 			<tr><td>list_cms</td><td>List all Counter Models on the collector with active/data status</td></tr>
 			<tr><td>get_metric_data</td><td>Fetch raw or aggregated time-series data for a specific graph</td></tr>
 			<tr><td>get_performance_summary</td><td>CPU, I/O, memory, connections overview (CmSummary)</td></tr>
-			<tr><td>get_wait_stats</td><td>Top wait types ranked by total time (CmWaitStats)</td></tr>
+			<tr><td>get_wait_stats</td><td>Top wait types ranked by total time (CmWaitStats / vendor equivalents)</td></tr>
 			<tr><td>get_blocking_info</td><td>Current and historical blocking chains</td></tr>
-			<tr><td>get_top_queries</td><td>Most expensive queries ranked by CPU, reads, elapsed, or executions</td></tr>
+			<tr><td>get_top_queries</td><td>Most expensive queries ranked by share, elapsed, cpu, wait, lio, pio, write, sort, compile, or execs</td></tr>
 			<tr><td>get_active_statements</td><td>Live active SQL statements with session context, referenced tables, and execution plans</td></tr>
 			<tr><td>get_spid_waits</td><td>Per-session wait breakdown from the collector</td></tr>
 			<tr><td>get_memory_analysis</td><td>Memory clerk allocations and grant wait analysis</td></tr>
@@ -120,10 +122,12 @@
 			<tr><td>compare_baseline</td><td>Diff performance between two time windows (summary, waits, queries)</td></tr>
 			<tr><td>list_daily_reports</td><td>List available Daily Summary Report (DSR) files</td></tr>
 			<tr><td>get_daily_report_section</td><td>Extract a named section from a DSR as plain text</td></tr>
-			<tr><td>trigger_query_store_extract</td><td>SQL Server: trigger an on-demand Query Store extraction (runs at midnight normally); poll with action=status</td></tr>
+			<tr><td>trigger_query_store_extract</td><td>SQL Server: trigger an on-demand Query Store / Deadlock / Job extraction; poll with action=status</td></tr>
 			<tr><td>get_query_store_databases</td><td>SQL Server: list databases with captured Query Store data + health/storage metrics</td></tr>
 			<tr><td>get_query_store_top_queries</td><td>SQL Server: top N queries from Query Store ranked by duration/cpu/reads/executions/memory</td></tr>
-			<tr><td>get_query_store_query_detail</td><td>SQL Server: full detail for a query_id — all plans, wait stats, timeline, plan regression signal</td></tr>
+			<tr><td>get_query_store_query_detail</td><td>SQL Server: full detail for a query_id &mdash; all plans, wait stats, timeline, plan regression signal</td></tr>
+			<tr><td>get_deadlocks</td><td>SQL Server: deadlock summary, timeline, and details from CmDeadlocks / sp_BlitzLock</td></tr>
+			<tr><td>get_job_history</td><td>SQL Server: SQL Agent job overview, history, errors, and p95 duration outliers</td></tr>
 			<tr><td>get_active_alarms</td><td>Currently active alarms across all or one server</td></tr>
 			<tr><td>get_alarm_history</td><td>Historical alarm events in a time range</td></tr>
 			<tr><td>get_dbms_config</td><td>Full DBMS configuration (gated by <code>mcp.exposeDbmsConfig=true</code>)</td></tr>
@@ -141,11 +145,11 @@
 		<table>
 			<tr><th>Property</th><th>Default</th><th>Description</th></tr>
 			<tr><td>DbxTuneCentral.mcp.enabled</td><td>false</td><td>Enable the /mcp endpoint</td></tr>
-			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Bearer token for authentication</td></tr>
-			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>127.0.0.1</td><td>Comma-separated IP allowlist</td></tr>
+			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Bearer token for authentication (empty = DbxCentral login session when login.mandatory=true)</td></tr>
+			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>Comma-separated IP allowlist (recommended: 127.0.0.1 or specific client IPs)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>Max query window (hours)</td></tr>
-			<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>false</td><td>Enable get_dbms_config tool</td></tr>
-			<tr><td>DbxTuneCentral.mcp.sseNotificationsEnabled</td><td>false</td><td>Push alarm events via SSE GET /mcp</td></tr>
+			<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Enable get_dbms_config tool</td></tr>
+			<tr><td>DbxTuneCentral.mcp.sseNotificationsEnabled</td><td>false</td><td>Legacy v1 only: enable SSE GET /mcp (unused in MCP v2)</td></tr>
 		</table>
 	</div>
 	</div><!-- /card -->

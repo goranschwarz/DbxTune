@@ -350,7 +350,11 @@ public class WebServerInitializerJetty
 		// OAUTH (AD-Login, Google Login, etc)
 		webapp.addServlet(OAuthStartServlet.class,                    "/oauth/start");
 		webapp.addServlet(OAuthCallbackServlet.class,                 "/oauth/callback");
-		webapp.addServlet(OAuthProtectedResourceServlet.class,        "/.well-known/oauth-protected-resource");
+
+		// RFC 9728 Protected Resource Metadata (root + path-scoped for /mcp per MCP v2)
+		ServletHolder oauthPrm = new ServletHolder("OAuthProtectedResourceServlet", OAuthProtectedResourceServlet.class);
+		webapp.addServlet(oauthPrm, "/.well-known/oauth-protected-resource");
+		webapp.addServlet(oauthPrm, "/.well-known/oauth-protected-resource/mcp");
 
 		// OAuthStubServlet maps to multiple URL patterns
 		ServletHolder oauthStub = new ServletHolder("OAuthStubServlet", OAuthStubServlet.class);

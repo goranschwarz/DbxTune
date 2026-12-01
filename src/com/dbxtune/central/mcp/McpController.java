@@ -22,6 +22,9 @@ package com.dbxtune.central.mcp;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -37,29 +40,34 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * MCP (Model Context Protocol) endpoint for DbxCentral.
+ * MCP (Model Context Protocol) Streamable HTTP endpoint for DbxCentral.
  * <p>
- * Exposes performance counter data to AI assistants (Claude, etc.) so they can
- * explore monitored servers, query metrics, and help diagnose performance problems.
+ * Supports MCP v2 ({@code 2026-07-28}, stateless core) alongside dual-era
+ * backward compatibility for MCP v1 ({@code 2024-11-05} through {@code 2025-11-25}).
  * <p>
  * Endpoints:
  * <ul>
- *   <li>{@code POST /mcp} — JSON-RPC 2.0 request/response (main MCP channel)</li>
- *   <li>{@code GET  /mcp} — Server-Sent Events stream for server-push notifications</li>
+ *   <li>{@code POST /mcp} - JSON-RPC 2.0 Streamable HTTP endpoint (main MCP channel)</li>
+ *   <li>{@code GET  /mcp} - Returns {@code 405 Method Not Allowed} in MCP v2 (or when SSE is disabled);
+ *       optional legacy v1 SSE stream when {@code sseNotificationsEnabled=true}</li>
+ *   <li>{@code DELETE /mcp} - Returns {@code 405 Method Not Allowed} (MCP v2 is stateless)</li>
+ *   <li>{@code OPTIONS /mcp} - Same-origin CORS preflight</li>
  * </ul>
  * <p>
  * Enable via {@code DBX_CENTRAL.conf}:
  * <pre>
- *   DbxTuneCentral.mcp.enabled    = true
- *   DbxTuneCentral.mcp.apiToken   = your-secret-token
+ *   DbxTuneCentral.mcp.enabled      = true
+ *   DbxTuneCentral.mcp.apiToken     = your-secret-token
  *   DbxTuneCentral.mcp.allowedHosts = 127.0.0.1
  * </pre>
  */
@@ -68,6 +76,12 @@ extends HttpServlet
 {
 	private static final long serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	/** MCP v2 JSON-RPC error code: HTTP header missing or disagrees with JSON-RPC body. */
+	public static final int JSONRPC_ERR_HEADER_MISMATCH               = -32020;
+
+	/** MCP v2 JSON-RPC error code: requested protocol version is not supported. */
+	public static final int JSONRPC_ERR_UNSUPPORTED_PROTOCOL_VERSION  = -32022;
 
 	// -------------------------------------------------------------------------
 	// Configuration property keys
@@ -129,12 +143,12 @@ extends HttpServlet
 
 		_handler = new McpHandler(_maxTimeRangeHours, _exposeDbmsConfig);
 
-		_logger.info("McpController initialized: enabled={}, apiToken={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
-				_enabled, _apiToken, _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
+		_logger.info("McpController initialized: protocolVersions={}, enabled={}, apiTokenConfigured={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
+				McpHandler.SUPPORTED_VERSIONS, _enabled, StringUtil.hasValue(_apiToken), _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
 	}
 
 	// -------------------------------------------------------------------------
-	// POST /mcp  — JSON-RPC 2.0
+	// POST /mcp  - JSON-RPC 2.0 Streamable HTTP (MCP v2 + v1 dual-era)
 	// -------------------------------------------------------------------------
 
 	@Override
@@ -144,9 +158,10 @@ extends HttpServlet
 		resp.setContentType("application/json");
 		resp.setCharacterEncoding("UTF-8");
 
-		if (!checkEnabled(resp))   return;
-		if (!checkAuth(req, resp)) return;
-		if (!checkIp(req, resp))   return;
+		if (!checkEnabled(resp))      return;
+		if (!checkOrigin(req, resp))  return;
+		if (!checkIp(req, resp))      return;
+		if (!checkAuth(req, resp))    return;
 
 		String body;
 		try
@@ -155,7 +170,7 @@ extends HttpServlet
 		}
 		catch (Exception e)
 		{
-			sendParseError(resp, null, "Failed to read request body: " + e.getMessage());
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, null, -32700, "Failed to read request body: " + e.getMessage(), null);
 			return;
 		}
 
@@ -166,65 +181,212 @@ extends HttpServlet
 		}
 		catch (Exception e)
 		{
-			sendParseError(resp, null, "Invalid JSON: " + e.getMessage());
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, null, -32700, "Invalid JSON: " + e.getMessage(), null);
 			return;
 		}
 
-		// Handle batch requests (array) — not commonly used but spec allows it
-		if (requestNode.isArray())
+		// JSON-RPC batch requests were removed in MCP 2025-06-18 and are not supported in MCP v2
+		if (requestNode == null || !requestNode.isObject())
 		{
-			// Return error for batch — not supported in v1
-			sendError(resp, null, -32600, "Batch requests not supported");
+			String msg = (requestNode != null && requestNode.isArray())
+					? "Batch requests are not supported"
+					: "Invalid JSON-RPC request: expected a JSON object";
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, null, -32600, msg, null);
 			return;
 		}
 
-		JsonNode idNode     = requestNode.get("id");
-		String   id         = (idNode != null && !idNode.isNull()) ? idNode.asText() : null;
-		String   method     = requestNode.has("method") ? requestNode.get("method").asText() : null;
-		JsonNode params     = requestNode.has("params") ? requestNode.get("params") : _om.createObjectNode();
+		boolean  isNotification = !requestNode.has("id");
+		JsonNode idNode         = isNotification ? null : requestNode.get("id");
+		String   method         = (requestNode.has("method") && requestNode.get("method").isTextual())
+				? requestNode.get("method").asText() : null;
 
-		if (method == null)
+		if (method == null || method.isEmpty())
 		{
-			sendError(resp, id, -32600, "Missing 'method' field");
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, -32600, "Missing 'method' field", null);
 			return;
 		}
+
+		JsonNode params;
+		if (!requestNode.has("params") || requestNode.get("params").isNull())
+		{
+			params = _om.createObjectNode();
+		}
+		else
+		{
+			params = requestNode.get("params");
+			if (!params.isObject())
+			{
+				sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, -32600, "Field 'params' must be a JSON object", null);
+				return;
+			}
+		}
+
+		// ---- Protocol version & v2 mirrored routing header checks ------------
+		String headerVersion = trimOrNull(req.getHeader("MCP-Protocol-Version"));
+		String headerMethod  = trimOrNull(req.getHeader("Mcp-Method"));
+		String headerName    = trimOrNull(req.getHeader("Mcp-Name"));
+
+		String metaVersion = null;
+		JsonNode metaNode = params.get("_meta");
+		if (metaNode != null && metaNode.isObject())
+		{
+			JsonNode mv = metaNode.get(McpHandler.META_PROTOCOL_VERSION);
+			if (mv != null && mv.isTextual())
+				metaVersion = trimOrNull(mv.asText());
+		}
+
+		if (headerVersion != null && metaVersion != null && !headerVersion.equals(metaVersion))
+		{
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+					"Header mismatch: MCP-Protocol-Version header '" + headerVersion
+					+ "' does not match params._meta['" + McpHandler.META_PROTOCOL_VERSION + "'] '" + metaVersion + "'", null);
+			return;
+		}
+
+		String declaredVersion = (metaVersion != null) ? metaVersion : headerVersion;
+		if (declaredVersion != null && !McpHandler.isSupportedVersion(declaredVersion))
+		{
+			ObjectNode errData = _om.createObjectNode();
+			errData.put("requestedVersion", declaredVersion);
+			ArrayNode supported = _om.createArrayNode();
+			for (String v : McpHandler.SUPPORTED_VERSIONS)
+				supported.add(v);
+			errData.set("supportedVersions", supported);
+
+			sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_UNSUPPORTED_PROTOCOL_VERSION,
+					"Unsupported MCP protocol version: '" + declaredVersion + "'. Supported versions: " + McpHandler.SUPPORTED_VERSIONS,
+					errData);
+			return;
+		}
+
+		String effectiveVersion;
+		if (declaredVersion != null)
+			effectiveVersion = declaredVersion;
+		else if ("server/discover".equals(method))
+			effectiveVersion = McpHandler.MCP_PROTOCOL_VERSION_V2;
+		else
+			effectiveVersion = McpHandler.MCP_PROTOCOL_VERSION_LEGACY_LATEST;
+
+		boolean isV2 = McpHandler.isV2(effectiveVersion);
+
+		// Strict MCP v2 (2026-07-28) mirrored header validation
+		if (isV2)
+		{
+			if (headerVersion == null)
+			{
+				sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+						"Header mismatch: MCP-Protocol-Version header is required for protocol version " + effectiveVersion, null);
+				return;
+			}
+			if (metaVersion == null)
+			{
+				sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+						"Header mismatch: params._meta['" + McpHandler.META_PROTOCOL_VERSION
+						+ "'] is required and must match MCP-Protocol-Version header '" + headerVersion + "'", null);
+				return;
+			}
+			if (headerMethod == null || !headerMethod.equals(method))
+			{
+				sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+						"Header mismatch: Mcp-Method header '" + headerMethod + "' does not match JSON-RPC method '" + method + "'", null);
+				return;
+			}
+
+			String expectedName = null;
+			boolean nameRequired = false;
+			if ("tools/call".equals(method) || "prompts/get".equals(method))
+			{
+				nameRequired = true;
+				JsonNode n = params.get("name");
+				if (n != null && n.isTextual())
+					expectedName = trimOrNull(n.asText());
+			}
+			else if ("resources/read".equals(method))
+			{
+				nameRequired = true;
+				JsonNode u = params.get("uri");
+				if (u != null && u.isTextual())
+					expectedName = trimOrNull(u.asText());
+			}
+
+			if (nameRequired)
+			{
+				if (expectedName == null)
+				{
+					if (headerName != null)
+					{
+						sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+								"Header mismatch: Mcp-Name header '" + headerName + "' does not match missing target parameter in body", null);
+						return;
+					}
+				}
+				else if (headerName == null || !headerName.equals(expectedName))
+				{
+					sendError(resp, HttpServletResponse.SC_BAD_REQUEST, idNode, JSONRPC_ERR_HEADER_MISMATCH,
+							"Header mismatch: Mcp-Name header '" + headerName + "' does not match body value '" + expectedName + "'", null);
+					return;
+				}
+			}
+		}
+
+		// JSON-RPC notifications (no 'id' or notifications/*) receive 202 Accepted with an empty body
+		if (isNotification || method.startsWith("notifications/"))
+		{
+			resp.setHeader("MCP-Protocol-Version", effectiveVersion);
+			resp.setStatus(HttpServletResponse.SC_ACCEPTED);
+			return;
+		}
+
+		boolean isAuthProtected = StringUtil.hasValue(_apiToken)
+				|| Configuration.getCombinedConfiguration().getBooleanProperty(
+						DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
 
 		try
 		{
-			JsonNode result = _handler.handle(method, params);
-			writeSuccess(resp, id, result);
+			JsonNode result = _handler.handle(method, params, effectiveVersion, isAuthProtected);
+			String respVersion = effectiveVersion;
+			if ("initialize".equals(method) && result != null && result.has("protocolVersion"))
+				respVersion = result.get("protocolVersion").asText(effectiveVersion);
+
+			resp.setHeader("MCP-Protocol-Version", respVersion);
+			writeSuccess(resp, idNode, result);
 		}
 		catch (McpHandler.McpInvalidParamsException e)
 		{
-			sendError(resp, id, -32602, e.getMessage());
+			sendError(resp, HttpServletResponse.SC_OK, idNode, -32602, e.getMessage(), null);
 		}
 		catch (McpHandler.McpMethodNotFoundException e)
 		{
-			sendError(resp, id, -32601, "Method not found: " + method);
+			int httpStatus = isV2 ? HttpServletResponse.SC_NOT_FOUND : HttpServletResponse.SC_OK;
+			sendError(resp, httpStatus, idNode, -32601, "Method not found: " + method, null);
 		}
 		catch (Exception e)
 		{
 			_logger.warn("MCP internal error handling method '{}': {}", method, e.getMessage(), e);
-			sendError(resp, id, -32603, "Internal error: " + e.getMessage());
+			sendError(resp, HttpServletResponse.SC_OK, idNode, -32603, "Internal error: " + e.getMessage(), null);
 		}
 	}
 
 	// -------------------------------------------------------------------------
-	// GET /mcp  — Server-Sent Events (SSE) for notifications
+	// GET /mcp  - 405 in MCP v2 (optional legacy v1 SSE stream when enabled)
 	// -------------------------------------------------------------------------
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp) 
 	throws ServletException, IOException
 	{
-		if (!checkEnabled(resp))   return;
-		if (!checkAuth(req, resp)) return;
-		if (!checkIp(req, resp))   return;
+		if (!checkEnabled(resp))     return;
+		if (!checkOrigin(req, resp)) return;
+		if (!checkIp(req, resp))     return;
+		if (!checkAuth(req, resp))   return;
 
-		if (!_sseNotifications)
+		String headerVersion = trimOrNull(req.getHeader("MCP-Protocol-Version"));
+		if (!_sseNotifications || McpHandler.isV2(headerVersion))
 		{
-			// SSE not enabled — return 204 No Content so clients know it's there but empty
-			resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
+			// MCP v2 (2026-07-28) removed standalone GET SSE streams; return 405 Method Not Allowed
+			resp.setHeader("Allow", "POST, OPTIONS");
+			resp.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED,
+					"GET SSE streams are not supported on /mcp (MCP v2 is stateless). Use POST /mcp.");
 			return;
 		}
 
@@ -235,7 +397,7 @@ extends HttpServlet
 		resp.setHeader("X-Accel-Buffering", "no");
 
 		AsyncContext async = req.startAsync();
-		async.setTimeout(0); // no timeout — client controls lifetime
+		async.setTimeout(0); // no timeout - client controls lifetime
 
 		ServletOutputStream out = resp.getOutputStream();
 
@@ -245,6 +407,45 @@ extends HttpServlet
 		out.flush();
 
 		McpSseManager.getInstance().register(async, out);
+	}
+
+	// -------------------------------------------------------------------------
+	// DELETE /mcp  - 405 Method Not Allowed (MCP v2 is stateless)
+	// -------------------------------------------------------------------------
+
+	@Override
+	protected void doDelete(HttpServletRequest req, HttpServletResponse resp)
+	throws ServletException, IOException
+	{
+		if (!checkEnabled(resp))     return;
+		if (!checkOrigin(req, resp)) return;
+
+		resp.setHeader("Allow", "POST, OPTIONS");
+		resp.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED,
+				"DELETE session termination is not supported (MCP v2 is stateless).");
+	}
+
+	// -------------------------------------------------------------------------
+	// OPTIONS /mcp  - Same-origin CORS preflight
+	// -------------------------------------------------------------------------
+
+	@Override
+	protected void doOptions(HttpServletRequest req, HttpServletResponse resp)
+	throws ServletException, IOException
+	{
+		if (!checkEnabled(resp))     return;
+		if (!checkOrigin(req, resp)) return;
+
+		resp.setHeader("Allow", "POST, OPTIONS");
+		String origin = trimOrNull(req.getHeader("Origin"));
+		if (origin != null)
+		{
+			resp.setHeader("Access-Control-Allow-Origin",  origin);
+			resp.setHeader("Vary",                         "Origin");
+			resp.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+			resp.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Method, Mcp-Name");
+		}
+		resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
 	}
 
 	// -------------------------------------------------------------------------
@@ -263,24 +464,51 @@ extends HttpServlet
 		return true;
 	}
 
+	/**
+	 * DNS rebinding protection required by MCP Streamable HTTP:
+	 * non-browser clients omit {@code Origin} (allowed); when {@code Origin} is present,
+	 * it must match this server's origin (or loopback when this request targets loopback).
+	 */
+	private boolean checkOrigin(HttpServletRequest req, HttpServletResponse resp)
+	throws IOException
+	{
+		String origin = trimOrNull(req.getHeader("Origin"));
+		if (origin == null)
+			return true;
+
+		if (!isOriginAllowed(req, origin))
+		{
+			_logger.warn("MCP access denied: untrusted Origin '{}' for request to '{}'", origin, buildBaseUrl(req));
+			resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied: untrusted Origin header.");
+			return false;
+		}
+
+		resp.setHeader("Access-Control-Allow-Origin", origin);
+		resp.setHeader("Vary", "Origin");
+		return true;
+	}
+
 	private boolean checkAuth(HttpServletRequest req, HttpServletResponse resp) 
 	throws IOException
 	{
 		if (StringUtil.isNullOrBlank(_apiToken))
-			return true; // no token configured: open (rely on IP allowlist)
+			return true; // no token configured: rely on IP allowlist and/or MandatoryLoginFilter
+
+		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
+		String challenge           = "Bearer realm=\"DbxCentral MCP\", resource_metadata=\"" + resourceMetadataUrl + "\"";
 
 		String authHeader = req.getHeader("Authorization");
 		if (authHeader == null || !authHeader.startsWith("Bearer "))
 		{
-			resp.setHeader("WWW-Authenticate", "Bearer realm=\"DbxCentral MCP\"");
+			resp.setHeader("WWW-Authenticate", challenge);
 			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid Authorization header. Expected: Bearer <token>");
 			return false;
 		}
 
 		String token = authHeader.substring("Bearer ".length()).trim();
-		if (!_apiToken.equals(token))
+		if (!constantTimeEquals(_apiToken, token))
 		{
-			resp.setHeader("WWW-Authenticate", "Bearer realm=\"DbxCentral MCP\"");
+			resp.setHeader("WWW-Authenticate", challenge);
 			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid API token.");
 			return false;
 		}
@@ -290,71 +518,62 @@ extends HttpServlet
 	private boolean checkIp(HttpServletRequest req, HttpServletResponse resp) 
 	throws IOException
 	{
-		if (_allowedHosts.isEmpty() || _allowedHosts.contains("*"))
-			return true; // empty list = allow all
+		if (isIpAllowed(req, _allowedHosts))
+			return true;
 
-		String remoteAddr = req.getRemoteAddr();
-
-		// Also check X-Forwarded-For if behind a proxy
-		String forwarded = req.getHeader("X-Forwarded-For");
-		String clientIp  = (forwarded != null) ? forwarded.split(",")[0].trim() : remoteAddr;
-
-		if (!_allowedHosts.contains(clientIp) && !_allowedHosts.contains(remoteAddr))
-		{
-			_logger.warn("MCP access denied from IP '{}' (remoteAddr='{}'). Not in allowedHosts: {}", clientIp, remoteAddr, _allowedHosts);
-			resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied: IP '" + clientIp + "' not in DbxTuneCentral.mcp.allowedHosts");
-			return false;
-		}
-		return true;
+		String effectiveIp = getEffectiveClientIp(req);
+		_logger.warn("MCP access denied from IP '{}' (remoteAddr='{}'). Not in allowedHosts: {}",
+				effectiveIp, req.getRemoteAddr(), _allowedHosts);
+		resp.sendError(HttpServletResponse.SC_FORBIDDEN,
+				"Access denied: IP '" + effectiveIp + "' not in DbxTuneCentral.mcp.allowedHosts");
+		return false;
 	}
 
 	// -------------------------------------------------------------------------
 	// JSON-RPC response helpers
 	// -------------------------------------------------------------------------
 
-	private void writeSuccess(HttpServletResponse resp, String id, JsonNode result) 
+	private void writeSuccess(HttpServletResponse resp, JsonNode idNode, JsonNode result) 
 	throws IOException
 	{
 		ObjectNode response = _om.createObjectNode();
 		response.put("jsonrpc", "2.0");
-		if (id != null)
-			response.put("id", id);
+		if (idNode != null)
+			response.set("id", idNode);
 		else
 			response.putNull("id");
 		response.set("result", result);
 
+		resp.setStatus(HttpServletResponse.SC_OK);
 		resp.getWriter().write(_om.writeValueAsString(response));
 	}
 
-	private void sendError(HttpServletResponse resp, String id, int code, String message)
+	private void sendError(HttpServletResponse resp, int httpStatus, JsonNode idNode, int code, String message, JsonNode data)
 	throws IOException
 	{
 		ObjectNode error = _om.createObjectNode();
 		error.put("code", code);
 		error.put("message", message);
+		if (data != null)
+			error.set("data", data);
 
 		ObjectNode response = _om.createObjectNode();
 		response.put("jsonrpc", "2.0");
-		if (id != null)
-			response.put("id", id);
+		if (idNode != null)
+			response.set("id", idNode);
 		else
 			response.putNull("id");
 		response.set("error", error);
 
+		resp.setStatus(httpStatus);
 		resp.getWriter().write(_om.writeValueAsString(response));
 	}
 
-	private void sendParseError(HttpServletResponse resp, String id, String message) 
-	throws IOException
-	{
-		sendError(resp, id, -32700, message);
-	}
-
 	// -------------------------------------------------------------------------
-	// Helpers
+	// Shared helpers (reused by OAuth servlets)
 	// -------------------------------------------------------------------------
 
-	private static Set<String> parseHostList(String csv)
+	public static Set<String> parseHostList(String csv)
 	{
 		if (csv == null || csv.trim().isEmpty())
 			return new HashSet<>();
@@ -362,5 +581,133 @@ extends HttpServlet
 				.map(String::trim)
 				.filter(s -> !s.isEmpty())
 				.collect(Collectors.toSet());
+	}
+
+	public static boolean isLoopbackAddress(String ip)
+	{
+		return "127.0.0.1".equals(ip)
+				|| "::1".equals(ip)
+				|| "0:0:0:0:0:0:0:1".equals(ip)
+				|| "[::1]".equals(ip);
+	}
+
+	/**
+	 * Determine effective client IP without allowing remote callers to spoof X-Forwarded-For.
+	 * X-Forwarded-For is only honored when the immediate peer ({@code remoteAddr}) is loopback
+	 * (i.e. a local reverse proxy like nginx/Apache).
+	 */
+	public static String getEffectiveClientIp(HttpServletRequest req)
+	{
+		String remoteAddr = req.getRemoteAddr();
+		if (isLoopbackAddress(remoteAddr))
+		{
+			String forwarded = req.getHeader("X-Forwarded-For");
+			if (forwarded != null && !forwarded.trim().isEmpty())
+				return forwarded.split(",")[0].trim();
+		}
+		return remoteAddr;
+	}
+
+	public static boolean isIpAllowed(HttpServletRequest req, Set<String> allowedHosts)
+	{
+		if (allowedHosts == null || allowedHosts.isEmpty() || allowedHosts.contains("*"))
+			return true;
+
+		String effectiveIp = getEffectiveClientIp(req);
+		if (allowedHosts.contains(effectiveIp))
+			return true;
+
+		// Treat IPv4 and IPv6 loopback equivalently if any loopback address is allowlisted
+		if (isLoopbackAddress(effectiveIp))
+		{
+			for (String h : allowedHosts)
+			{
+				if (isLoopbackAddress(h) || "localhost".equalsIgnoreCase(h))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	public static boolean isOriginAllowed(HttpServletRequest req, String origin)
+	{
+		if (origin == null || origin.isEmpty())
+			return true;
+
+		String selfBase = buildBaseUrl(req);
+		if (origin.equalsIgnoreCase(selfBase))
+			return true;
+
+		// Allow loopback origins only when this request itself targets loopback
+		try
+		{
+			URI originUri = URI.create(origin);
+			String originHost = originUri.getHost();
+			String reqHost    = req.getServerName();
+			if (originHost != null && reqHost != null
+					&& isLoopbackHost(originHost) && isLoopbackHost(reqHost)
+					&& ("http".equalsIgnoreCase(originUri.getScheme()) || "https".equalsIgnoreCase(originUri.getScheme())))
+			{
+				return true;
+			}
+		}
+		catch (Exception ignored)
+		{
+			return false;
+		}
+		return false;
+	}
+
+	private static boolean isLoopbackHost(String host)
+	{
+		return "localhost".equalsIgnoreCase(host) || isLoopbackAddress(host);
+	}
+
+	public static boolean constantTimeEquals(String expected, String actual)
+	{
+		if (expected == null || actual == null)
+			return false;
+		return MessageDigest.isEqual(
+				expected.getBytes(StandardCharsets.UTF_8),
+				actual  .getBytes(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * Build the public base URL (scheme://host[:port]), honoring reverse-proxy headers.
+	 */
+	public static String buildBaseUrl(HttpServletRequest req)
+	{
+		String scheme = req.getHeader("X-Forwarded-Proto");
+		if (scheme == null || scheme.isEmpty())
+			scheme = req.getScheme();
+		int comma = scheme.indexOf(',');
+		if (comma > 0)
+			scheme = scheme.substring(0, comma).trim();
+
+		String host = req.getHeader("X-Forwarded-Host");
+		if (host == null || host.isEmpty())
+		{
+			host = req.getServerName();
+			int     port = req.getServerPort();
+			boolean dflt = ("http".equalsIgnoreCase(scheme)  && port == 80)
+			            || ("https".equalsIgnoreCase(scheme) && port == 443);
+			if (!dflt)
+				host = host + ":" + port;
+		}
+		else
+		{
+			int c = host.indexOf(',');
+			if (c > 0)
+				host = host.substring(0, c).trim();
+		}
+		return scheme + "://" + host;
+	}
+
+	private static String trimOrNull(String s)
+	{
+		if (s == null)
+			return null;
+		String t = s.trim();
+		return t.isEmpty() ? null : t;
 	}
 }

@@ -36,6 +36,8 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -72,29 +74,82 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /**
  * Implements the MCP (Model Context Protocol) message handling for DbxCentral.
  * <p>
- * Handles all MCP methods:
+ * Supports dual-era protocol handling:
  * <ul>
- *   <li>{@code initialize}    — protocol handshake</li>
- *   <li>{@code tools/list}    — list available tools</li>
- *   <li>{@code tools/call}    — execute a tool</li>
- *   <li>{@code resources/list} — list data resources</li>
- *   <li>{@code resources/read} — read a resource by URI</li>
- *   <li>{@code prompts/list}  — list guided analysis prompts</li>
- *   <li>{@code prompts/get}   — get a specific prompt template</li>
+ *   <li>MCP v2 ({@code 2026-07-28}): stateless core, {@code server/discover}, per-request
+ *       {@code _meta}, {@code resultType}, and {@code ttlMs}/{@code cacheScope} caching hints.</li>
+ *   <li>MCP v1 ({@code 2025-11-25}, {@code 2025-06-18}, {@code 2025-03-26}, {@code 2024-11-05}):
+ *       backward-compatible {@code initialize} handshake and {@code ping}.</li>
  * </ul>
  * <p>
- * Daily Summary Report (DSR) tools:
+ * Handles MCP methods:
  * <ul>
- *   <li>{@code list_daily_reports}       — list saved DSR files for a server</li>
- *   <li>{@code get_daily_report_section} — extract a section from a DSR as plain text</li>
+ *   <li>{@code server/discover}          - v2 stateless capability/version discovery</li>
+ *   <li>{@code initialize}               - v1 protocol handshake (dual-era fallback)</li>
+ *   <li>{@code ping}                     - v1 keepalive check</li>
+ *   <li>{@code tools/list}               - list available tools (with title and annotations)</li>
+ *   <li>{@code tools/call}               - execute a tool (structuredContent + isError)</li>
+ *   <li>{@code resources/list}           - list data resources</li>
+ *   <li>{@code resources/templates/list} - list URI templates for server resources</li>
+ *   <li>{@code resources/read}           - read a resource by URI</li>
+ *   <li>{@code prompts/list}             - list guided analysis prompts</li>
+ *   <li>{@code prompts/get}              - get a specific prompt template</li>
  * </ul>
  */
 public class McpHandler
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	/** MCP protocol version this server implements */
-	private static final String MCP_PROTOCOL_VERSION = "2024-11-05";
+	/** Latest MCP v2 protocol version implemented by this server. */
+	public static final String MCP_PROTOCOL_VERSION_V2 = "2026-07-28";
+
+	/** Latest legacy v1 protocol version for initialize fallback negotiation. */
+	public static final String MCP_PROTOCOL_VERSION_LEGACY_LATEST = "2025-11-25";
+
+	/** All supported protocol versions, newest first. */
+	public static final List<String> SUPPORTED_VERSIONS = Collections.unmodifiableList(Arrays.asList(
+		"2026-07-28",
+		"2025-11-25",
+		"2025-06-18",
+		"2025-03-26",
+		"2024-11-05"
+	));
+
+	/** Legacy v1 protocol versions (for initialize negotiation). */
+	private static final List<String> LEGACY_VERSIONS = Collections.unmodifiableList(Arrays.asList(
+		"2025-11-25",
+		"2025-06-18",
+		"2025-03-26",
+		"2024-11-05"
+	));
+
+	/** Meta key for per-request protocol version in MCP v2 (2026-07-28). */
+	public static final String META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+
+	/** Meta key for serverInfo inside server/discover result in MCP v2 (2026-07-28). */
+	public static final String META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
+
+	/** Cache TTLs (ms) for v2 CacheableResult responses. */
+	private static final long TTL_STATIC_MS       = 3_600_000L; // 1h: discover, tools/list, prompts, resource templates
+	private static final long TTL_RESOURCE_LIST   =    60_000L; // 1m: server list can change
+	private static final long TTL_RESOURCE_READ   =    15_000L; // 15s: live performance snapshots
+
+	private static final String SERVER_INSTRUCTIONS =
+			"DbxCentral monitors database performance across multiple servers (SQL Server, PostgreSQL, MySQL, Oracle, Sybase ASE, Db2, and more). "
+			+ "Use list_servers to discover monitored servers, list_metrics to see available performance counters, "
+			+ "and the analysis tools to investigate performance issues. "
+			+ "Time ranges use relative syntax like '-2h' (last 2 hours), '-30m' (last 30 minutes), '-7d' (last 7 days), "
+			+ "or absolute ISO-8601 timestamps.";
+
+	public static boolean isV2(String protocolVersion)
+	{
+		return protocolVersion != null && protocolVersion.compareTo(MCP_PROTOCOL_VERSION_V2) >= 0;
+	}
+
+	public static boolean isSupportedVersion(String protocolVersion)
+	{
+		return protocolVersion != null && SUPPORTED_VERSIONS.contains(protocolVersion);
+	}
 
 	/** Max plain-text characters returned per DSR section (avoid overwhelming context windows) */
 	private static final int DSR_SECTION_MAX_CHARS = 120_000;
@@ -146,83 +201,147 @@ public class McpHandler
 	// Main dispatch
 	// -------------------------------------------------------------------------
 
-	public JsonNode handle(String method, JsonNode params) 
+	/**
+	 * Backward-compatible dispatch overload (defaults to legacy v1 response format).
+	 */
+	public JsonNode handle(String method, JsonNode params)
 	throws Exception
 	{
+		return handle(method, params, MCP_PROTOCOL_VERSION_LEGACY_LATEST, true);
+	}
+
+	/**
+	 * Protocol-version-aware MCP method dispatch.
+	 *
+	 * @param method          JSON-RPC method name
+	 * @param params          JSON-RPC params object (never null)
+	 * @param protocolVersion effective protocol version (e.g. "2026-07-28" or legacy "2025-11-25")
+	 * @param isAuthProtected true when the endpoint requires auth (sets v2 cacheScope to "private" instead of "public")
+	 */
+	public JsonNode handle(String method, JsonNode params, String protocolVersion, boolean isAuthProtected)
+	throws Exception
+	{
+		if (params == null || params.isNull())
+			params = _om.createObjectNode();
+
+		boolean v2         = isV2(protocolVersion);
+		String  cacheScope = isAuthProtected ? "private" : "public";
+
 		switch (method)
 		{
+			case "server/discover":           return handleServerDiscover(cacheScope);
 			case "initialize":                return handleInitialize(params);
-			case "notifications/initialized": return _om.createObjectNode(); // client notification, no response needed
-			case "tools/list":                return handleToolsList();
-			case "tools/call":                return handleToolsCall(params);
-			case "resources/list":            return handleResourcesList();
-			case "resources/read":            return handleResourcesRead(params);
-			case "prompts/list":              return handlePromptsList();
-			case "prompts/get":               return handlePromptsGet(params);
+			case "notifications/initialized": return _om.createObjectNode();
+			case "notifications/cancelled":   return _om.createObjectNode();
+			case "ping":
+				if (v2)
+					throw new McpMethodNotFoundException(method); // ping removed in 2026-07-28
+				return _om.createObjectNode();
+			case "tools/list":                return handleToolsList(v2, cacheScope);
+			case "tools/call":                return handleToolsCall(params, v2);
+			case "resources/list":            return handleResourcesList(v2, cacheScope);
+			case "resources/templates/list":  return handleResourceTemplatesList(v2, cacheScope);
+			case "resources/read":            return handleResourcesRead(params, v2, cacheScope);
+			case "prompts/list":              return handlePromptsList(v2, cacheScope);
+			case "prompts/get":               return handlePromptsGet(params, v2, cacheScope);
 			default:                          throw new McpMethodNotFoundException(method);
 		}
 	}
 
 	// =========================================================================
-	// initialize
+	// server/discover (MCP v2: 2026-07-28)
+	// =========================================================================
+
+	private JsonNode handleServerDiscover(String cacheScope)
+	{
+		ObjectNode capabilities = buildCapabilities();
+
+		ObjectNode serverInfo = _om.createObjectNode();
+		serverInfo.put("name",    "DbxCentral");
+		serverInfo.put("version", Version.getVersionStr());
+
+		ObjectNode meta = _om.createObjectNode();
+		meta.set(META_SERVER_INFO, serverInfo);
+
+		ArrayNode supportedVersions = _om.createArrayNode();
+		for (String v : SUPPORTED_VERSIONS)
+			supportedVersions.add(v);
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("resultType",       "complete");
+		result.set("supportedVersions", supportedVersions);
+		result.set("capabilities",      capabilities);
+		result.set("_meta",             meta);
+		result.put("instructions",      SERVER_INSTRUCTIONS);
+		result.put("ttlMs",             TTL_STATIC_MS);
+		result.put("cacheScope",        cacheScope);
+		return result;
+	}
+
+	// =========================================================================
+	// initialize (MCP v1 dual-era fallback)
 	// =========================================================================
 
 	private JsonNode handleInitialize(JsonNode params)
 	{
-		ObjectNode capabilities = _om.createObjectNode();
-		capabilities.set("tools",     _om.createObjectNode());
-		capabilities.set("resources", _om.createObjectNode());
-		capabilities.set("prompts",   _om.createObjectNode());
+		String clientRequested = getOptionalString(params, "protocolVersion", null);
+		String negotiated      = (clientRequested != null && LEGACY_VERSIONS.contains(clientRequested))
+				? clientRequested
+				: MCP_PROTOCOL_VERSION_LEGACY_LATEST;
 
 		ObjectNode serverInfo = _om.createObjectNode();
 		serverInfo.put("name",    "DbxCentral");
 		serverInfo.put("version", Version.getVersionStr());
 
 		ObjectNode result = _om.createObjectNode();
-		result.put("protocolVersion", MCP_PROTOCOL_VERSION);
-		result.set("capabilities",    capabilities);
+		result.put("protocolVersion", negotiated);
+		result.set("capabilities",    buildCapabilities());
 		result.set("serverInfo",      serverInfo);
-		result.put("instructions",
-				"DbxCentral monitors database performance across multiple servers (SQL Server, PostgreSQL, MySQL, Oracle, Sybase ASE, and more). "
-				+ "Use list_servers to discover monitored servers, list_metrics to see available performance counters, "
-				+ "and the analysis tools to investigate performance issues. "
-				+ "Time ranges use relative syntax like '-2h' (last 2 hours), '-30m' (last 30 minutes), '-7d' (last 7 days), "
-				+ "or absolute ISO-8601 timestamps.");
+		result.put("instructions",    SERVER_INSTRUCTIONS);
 		return result;
+	}
+
+	private ObjectNode buildCapabilities()
+	{
+		ObjectNode capabilities = _om.createObjectNode();
+		capabilities.set("tools",     _om.createObjectNode());
+		capabilities.set("resources", _om.createObjectNode());
+		capabilities.set("prompts",   _om.createObjectNode());
+		return capabilities;
 	}
 
 	// =========================================================================
 	// tools/list
 	// =========================================================================
 
-	private JsonNode handleToolsList()
+	private JsonNode handleToolsList(boolean v2, String cacheScope)
 	{
 		ArrayNode tools = _om.createArrayNode();
 
 		// -- Discovery --------------------------------------------------------
-		tools.add(buildTool("list_servers",
+		tools.add(buildReadOnlyTool("list_servers", "List Monitored Servers",
 				"List all monitored database servers with their current status, DBMS type, version, and last sample time.",
 				buildSchema()));
 
-		tools.add(buildTool("list_metrics",
+		tools.add(buildReadOnlyTool("list_metrics", "List Server Metrics",
 				"List all available performance counter graphs for a specific server. Returns counter model names, graph names, labels, and categories.",
 				buildSchema(
 					"serverName", "string", "Name of the monitored database server (as returned by list_servers)", true
 				)));
 
 		// -- Performance data -------------------------------------------------
-		tools.add(buildTool("get_metric_data",
+		tools.add(buildReadOnlyTool("get_metric_data", "Get Metric Time-Series Data",
 				"Fetch time-series performance data for a specific metric graph. Use list_metrics to discover available cmName/graphName combinations.",
-				buildSchema(
+				addEnum(buildSchema(
 					"serverName",   "string", "Name of the monitored server",                                            true,
 					"cmName",       "string", "Counter model name (e.g. CmWaitStats, CmExecQueryStats, CmSummary)",      true,
 					"graphName",    "string", "Graph name within the counter model (e.g. aaCpuGraph, aaWaitGraph)",      true,
 					"startTime",    "string", "Start of time range. Relative: '-2h', '-30m', '-7d'. Default: '-2h'",     false,
 					"endTime",      "string", "End of time range. Default: 'now'",                                        false,
-					"aggregation",  "string", "Aggregation mode: ALL, AUTO, AVG_OVER_MINUTES, MAX_OVER_MINUTES, SUM_OVER_MINUTES. Default: AUTO", false
-				)));
+					"aggregation",  "string", "Aggregation mode. Default: AUTO",                                          false
+				), "aggregation", "ALL", "AUTO", "AVG_OVER_MINUTES", "MAX_OVER_MINUTES", "SUM_OVER_MINUTES")));
 
-		tools.add(buildTool("get_performance_summary",
+		tools.add(buildReadOnlyTool("get_performance_summary", "Get Performance Summary",
 				"Get a high-level performance overview for a server: CPU, active sessions, memory, and I/O from the CmSummary counter.",
 				buildSchema(
 					"serverName",  "string", "Name of the monitored server",                         true,
@@ -231,7 +350,7 @@ public class McpHandler
 				)));
 
 		// -- Wait & Blocking --------------------------------------------------
-		tools.add(buildTool("get_wait_stats",
+		tools.add(buildReadOnlyTool("get_wait_stats", "Get Wait Statistics",
 				"Get wait statistics ranked by total wait time. This is the primary starting point for performance root-cause analysis. "
 				+ "Source per DBMS: SQL Server CmWaitStats + CmWaitStatsPerDb, Sybase ASE CmSysWaits (per wait event and wait class), "
 				+ "PostgreSQL CmPgSrvWait, Oracle CmSystemEvent, MySQL/MariaDB CmWaits, Db2 CmTimeSpent. "
@@ -239,74 +358,74 @@ public class McpHandler
 				+ "SOS_SCHEDULER_YIELD (CPU pressure), RESOURCE_SEMAPHORE (memory grants). "
 				+ "Returns an aggregated summary by default (total/avg/max per wait type). Set topN=0 for raw time-series.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                          true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                                   false,
-					"endTime",     "string", "End of time range. Default: 'now'",                                     false,
-					"topN",        "number", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
+					"serverName",  "string",  "Name of the monitored server",                                          true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                                   false,
+					"endTime",     "string",  "End of time range. Default: 'now'",                                     false,
+					"topN",        "integer", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
 				)));
 
-		tools.add(buildTool("get_blocking_info",
+		tools.add(buildReadOnlyTool("get_blocking_info", "Get Blocking & Deadlock Info",
 				"Get blocking chains and deadlock information. Shows sessions that are blocked and the sessions causing the blocks.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",    true,
+					"serverName",  "string", "Name of the monitored server",          true,
 					"startTime",   "string", "Start of time range. Default: '-1h'",   false,
-					"endTime",     "string", "End of time range. Default: 'now'",      false
+					"endTime",     "string", "End of time range. Default: 'now'",     false
 				)));
 
 		// -- Query performance ------------------------------------------------
-		tools.add(buildTool("get_top_queries",
+		tools.add(buildReadOnlyTool("get_top_queries", "Get Top SQL Queries",
 				"Get the most expensive SQL statements across any DBMS vendor over a time window (including across midnight), "
 				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions). "
 				+ "Queries the collector's /api/mgt/top-sql endpoint when online (returning full SQL text, shares, per-exec averages, and plan counts), "
 				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series.",
-				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                                          true,
-					"startTime",   "string", "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
-					"endTime",     "string", "End of time range. Default: 'now'",                                                     false,
-					"rankBy",      "string", "Ranking angle: share, elapsed, cpu, wait, lio (reads), pio, write, sort, compile, execs. Default: elapsed", false,
-					"dbname",      "string", "Optional database/schema filter",                                                       false,
-					"topN",        "number", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false
-				)));
+				addEnum(buildSchema(
+					"serverName",  "string",  "Name of the monitored server",                                                          true,
+					"startTime",   "string",  "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
+					"endTime",     "string",  "End of time range. Default: 'now'",                                                     false,
+					"rankBy",      "string",  "Ranking angle. Default: elapsed",                                                       false,
+					"dbname",      "string",  "Optional database/schema filter",                                                       false,
+					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false
+				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs")));
 
-		tools.add(buildTool("get_active_statements",
+		tools.add(buildReadOnlyTool("get_active_statements", "Get Active SQL Statements",
 				"Get active SQL statements with full session context, referenced tables, and execution plans.\n"
 				+ "Data is stored as JSON snapshots in DbxCmLastSampleJson (live) / DbxCmHistorySampleJson (up to ~1 month history).\n"
 				+ "Each statement is returned as a named-field object (not raw columns/rows) and is enriched with:\n"
-				+ "  • referencedTables — table names extracted from the SQL text via SqlParserUtils (use with get_table_schema or get_query_context)\n"
-				+ "  • Execution plan fields (controlled by includePlan):\n"
+				+ "  - referencedTables: table names extracted from the SQL text via SqlParserUtils (use with get_table_schema or get_query_context)\n"
+				+ "  - Execution plan fields (controlled by includePlan):\n"
 				+ "      SQL Server: query_plan = estimated XML plan, LiveQueryPlan = actual plan captured at snapshot time\n"
-				+ "      Sybase ASE: text plan in JSON; XML plan stored separately in MonDdlStorage — use get_object_ddl(type=SS, dbname=statement_cache) to retrieve it\n"
+				+ "      Sybase ASE: text plan in JSON; XML plan stored separately in MonDdlStorage - use get_object_ddl(type=SS, dbname=statement_cache) to retrieve it\n"
 				+ "      PostgreSQL/MySQL/other: plan format varies by DBMS\n"
 				+ "Omit startTime to get the latest snapshot only. Provide startTime for historical analysis (last sample in range is returned).",
 				buildSchema(
-					"serverName",   "string", "Name of the monitored server",  true,
-					"startTime",    "string", "Start of time range: '-2h', '-30m', 'yyyy-MM-dd HH:mm:ss'. Omit for latest snapshot only.", false,
-					"endTime",      "string", "End of time range. Default: 'now'", false,
-					"includePlan",  "string", "true/false — include execution plan XML/text in each statement. Can be large. Default: true.", false
+					"serverName",   "string",  "Name of the monitored server",  true,
+					"startTime",    "string",  "Start of time range: '-2h', '-30m', 'yyyy-MM-dd HH:mm:ss'. Omit for latest snapshot only.", false,
+					"endTime",      "string",  "End of time range. Default: 'now'", false,
+					"includePlan",  "boolean", "Include execution plan XML/text in each statement. Can be large. Default: true.", false
 				)));
 
 		// -- Resource usage ---------------------------------------------------
-		tools.add(buildTool("get_memory_analysis",
+		tools.add(buildReadOnlyTool("get_memory_analysis", "Get Memory Analysis",
 				"Analyze memory pressure: memory clerk allocations by component and memory grant requests/waits. "
 				+ "Returns an aggregated summary by default. Set topN=0 for raw time-series.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                          true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                                   false,
-					"endTime",     "string", "End of time range. Default: 'now'",                                     false,
-					"topN",        "number", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
+					"serverName",  "string",  "Name of the monitored server",                                          true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                                   false,
+					"endTime",     "string",  "End of time range. Default: 'now'",                                     false,
+					"topN",        "integer", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
 				)));
 
-		tools.add(buildTool("get_io_analysis",
+		tools.add(buildReadOnlyTool("get_io_analysis", "Get Disk I/O Analysis",
 				"Analyze disk I/O performance: reads, writes, and latency by device and database file. "
 				+ "Returns an aggregated summary by default. Set topN=0 for raw time-series.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                          true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                                   false,
-					"endTime",     "string", "End of time range. Default: 'now'",                                     false,
-					"topN",        "number", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
+					"serverName",  "string",  "Name of the monitored server",                                          true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                                   false,
+					"endTime",     "string",  "End of time range. Default: 'now'",                                     false,
+					"topN",        "integer", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
 				)));
 
-		tools.add(buildTool("list_cms",
+		tools.add(buildReadOnlyTool("list_cms", "List Collector Counter Models",
 				"List all Counter Models (CMs) available on the collector, with their names, descriptions, "
 				+ "group, and whether they currently have data. "
 				+ "Use this to discover what metrics are available before calling get_metric_data. "
@@ -315,28 +434,28 @@ public class McpHandler
 					"serverName", "string", "Name of the monitored server", true
 				)));
 
-		tools.add(buildTool("get_spid_waits",
+		tools.add(buildReadOnlyTool("get_spid_waits", "Get Per-Session (SPID) Waits",
 				"Get the per-session (SPID) wait breakdown from the collector's latest CmSpidWait sample (SQL Server and Sybase ASE). "
 				+ "Drill-down companion to get_wait_stats: once you know the dominant instance-level wait type, "
 				+ "use this to see which sessions are contributing. "
 				+ "Data comes from sys.dm_exec_session_wait_stats (SQL Server) or monProcessWaits (ASE). "
 				+ "Optionally filter to a specific SPID. 'resolvedTime' in the answer is the sample used.",
-				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                  true,
-					"spid",        "number", "Filter to a specific session ID (SPID). Omit for all sessions.", false,
-					"type",        "string", "Sample type: abs, diff, or rate. Default: abs",                  false,
-					"time",        "string", "Use the last sample at or before this time 'yyyy-MM-dd HH:mm:ss'. Omit for the latest sample.", false
-				)));
+				addEnum(buildSchema(
+					"serverName",  "string",  "Name of the monitored server",                                  true,
+					"spid",        "integer", "Filter to a specific session ID (SPID). Omit for all sessions.", false,
+					"type",        "string",  "Sample type: abs, diff, or rate. Default: abs",                  false,
+					"time",        "string",  "Use the last sample at or before this time 'yyyy-MM-dd HH:mm:ss'. Omit for the latest sample.", false
+				), "type", "abs", "diff", "rate")));
 
-		tools.add(buildTool("get_query_context",
+		tools.add(buildReadOnlyTool("get_query_context", "Get Table Query Context",
 				"One-call context lookup for a table: combines DSR historical data with live collector CM data.\n"
 				+ "Returns three sections:\n"
-				+ "  • tableSchema   — DSR schema sections: table size, index stats, missing/unused indexes\n"
-				+ "  • sqlActivity   — DSR SQL sections: procedures/triggers/functions whose name references the table\n"
-				+ "  • collectorData — live CM data (if collector online): all active CMs whose name contains 'table', "
+				+ "  - tableSchema: DSR schema sections (table size, index stats, missing/unused indexes)\n"
+				+ "  - sqlActivity: DSR SQL sections (procedures/triggers/functions whose name references the table)\n"
+				+ "  - collectorData: live CM data (if collector online) for active CMs whose name contains 'table', "
 				+ "'index', or 'object', filtered to rows mentioning the table. "
 				+ "Covers CmTableSize, CmIndexUsage, CmObjectActivity (ASE), and equivalents across all DBMS types. "
-				+ "hasData is intentionally ignored — expensive CMs run every 5–10 min.\n"
+				+ "hasData is intentionally ignored because expensive CMs run every 5-10 min.\n"
 				+ "Use after get_wait_stats shows PAGEIOLATCH or after get_top_queries identifies a hot table.",
 				buildSchema(
 					"serverName",  "string", "Name of the monitored server",                                   true,
@@ -344,26 +463,26 @@ public class McpHandler
 					"date",        "string", "DSR date: 'latest' or 'YYYY-MM-DD'. Default: 'latest'",          false
 				)));
 
-		tools.add(buildTool("get_tempdb_usage",
+		tools.add(buildReadOnlyTool("get_tempdb_usage", "Get TempDB Usage",
 				"Get TempDB space usage by session. High TempDB usage is a common SQL Server performance bottleneck caused by sorts, spills, row versioning, and temp tables. "
 				+ "Returns an aggregated summary by default. Set topN=0 for raw time-series.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                                          true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                                   false,
-					"endTime",     "string", "End of time range. Default: 'now'",                                     false,
-					"topN",        "number", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
+					"serverName",  "string",  "Name of the monitored server",                                          true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                                   false,
+					"endTime",     "string",  "End of time range. Default: 'now'",                                     false,
+					"topN",        "integer", "Max entries to return per graph, ranked by total. Default: 25. Set 0 for raw time-series.", false
 				)));
 
 		// -- Schema lookup --------------------------------------------------------
-		tools.add(buildTool("get_table_schema",
+		tools.add(buildReadOnlyTool("get_table_schema", "Get Table Schema & Indexes",
 				"Look up table size, index details, missing indexes, and unused indexes for a specific table. "
 				+ "Works across all supported DBMS types (SQL Server, Sybase ASE, PostgreSQL, MySQL, Oracle, etc.). "
 				+ "Combines two data sources:\n"
 				+ "  1. DSR (Daily Summary Report): pre-computed snapshot with table size, missing/unused index sections. "
 				+ "     Returned under 'dsrSchema' as structured rows from each matching section.\n"
 				+ "  2. Collector live CMs (if collector is online): automatically discovers all active CMs whose name contains "
-				+ "'table' or 'index' (DBMS-agnostic — e.g. CmTableSize/CmIndexUsage for SQL Server, equivalent CMs for ASE/PostgreSQL/MySQL). "
-				+ "     Only active CMs are queried (hasData is intentionally ignored since expensive CMs may run every 5–10 min). Returned under 'collectorData'.\n"
+				+ "'table' or 'index' (DBMS-agnostic - e.g. CmTableSize/CmIndexUsage for SQL Server, equivalent CMs for ASE/PostgreSQL/MySQL). "
+				+ "     Only active CMs are queried (hasData is intentionally ignored since expensive CMs may run every 5-10 min). Returned under 'collectorData'.\n"
 				+ "If the collector is offline, only DSR data is returned. "
 				+ "Use this tool whenever a query or alarm references a specific table to check its size, index health, and missing/unused index recommendations.",
 				buildSchema(
@@ -373,54 +492,54 @@ public class McpHandler
 				)));
 
 		// -- Daily Summary Reports --------------------------------------------
-		tools.add(buildTool("get_object_ddl",
+		tools.add(buildReadOnlyTool("get_object_ddl", "Get Object DDL & Plans",
 				"Retrieve DDL definitions, table metadata, and execution plans stored in MonDdlStorage on the collector.\n"
 				+ "MonDdlStorage is automatically populated during monitoring whenever DbxTune encounters a referenced object "
 				+ "(table, view, procedure, trigger, or SQL statement). It stores:\n"
-				+ "  • objectText    — full CREATE statement (CREATE TABLE, CREATE VIEW, CREATE PROC, etc.)\n"
-				+ "  • extraInfoText — table size, row counts, index list, space usage\n"
-				+ "  • dependsText   — object dependencies (e.g. tables referenced by a view or proc)\n"
-				+ "  • optdiagText   — optimizer diagnostics (Sybase ASE)\n"
+				+ "  - objectText: full CREATE statement (CREATE TABLE, CREATE VIEW, CREATE PROC, etc.)\n"
+				+ "  - extraInfoText: table size, row counts, index list, space usage\n"
+				+ "  - dependsText: object dependencies (e.g. tables referenced by a view or proc)\n"
+				+ "  - optdiagText: optimizer diagnostics (Sybase ASE)\n"
 				+ "Execution plans are stored with type='SS' and dbname='statement_cache'; objectName is the plan handle (e.g. '0x06000500...').\n"
-				+ "This tool proxies live data from the collector — the collector must be online.\n"
+				+ "This tool proxies live data from the collector - the collector must be online.\n"
 				+ "Use get_table_schema for a DSR-enriched view; use this tool for raw DDL and live metadata.",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server (collector must be online)",                                       true,
-					"objectName",  "string", "Object name filter (case-insensitive partial match). Omit to list all.",                         false,
-					"dbname",      "string", "Database name filter (partial match). Use 'statement_cache' for execution plans.",               false,
-					"type",        "string", "Comma-separated object type codes: U=Table, V=View, P=Procedure/Function, TR=Trigger, SS=Execution plan. Omit for all types.", false,
-					"includeText", "string", "true/false — include DDL text and metadata blobs. Default: true. Set false for a lightweight index/listing call.", false,
-					"limit",       "string", "Max items to return. Default: 200.",                                                             false,
-					"ts",          "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' selecting which recording to query. With H2 date-rolling each day is a separate database file. Default: current time (live recording).", false
+					"serverName",  "string",  "Name of the monitored server (collector must be online)",                                       true,
+					"objectName",  "string",  "Object name filter (case-insensitive partial match). Omit to list all.",                         false,
+					"dbname",      "string",  "Database name filter (partial match). Use 'statement_cache' for execution plans.",               false,
+					"type",        "string",  "Comma-separated object type codes: U=Table, V=View, P=Procedure/Function, TR=Trigger, SS=Execution plan. Omit for all types.", false,
+					"includeText", "boolean", "Include DDL text and metadata blobs. Default: true. Set false for a lightweight index/listing call.", false,
+					"limit",       "integer", "Max items to return. Default: 200.",                                                             false,
+					"ts",          "string",  "Timestamp 'YYYY-MM-DD HH:mm:ss' selecting which recording to query. With H2 date-rolling each day is a separate database file. Default: current time (live recording).", false
 				)));
 
-		tools.add(buildTool("list_daily_reports",
+		tools.add(buildReadOnlyTool("list_daily_reports", "List Daily Summary Reports",
 				"List available Daily Summary Report (DSR) files for a server. "
 				+ "DSRs are generated once per day and contain a rich pre-computed snapshot: "
 				+ "top SQL, wait stats, blocking, I/O, configuration issues, alarms, database sizes, and more. "
 				+ "Reports are kept for ~60 days. Use get_daily_report_section to read specific sections.",
 				buildSchema(
-					"serverName", "string", "Filter by server name (optional — omit to list reports for all servers)", false
+					"serverName", "string", "Filter by server name (optional - omit to list reports for all servers)", false
 				)));
 
-		tools.add(buildTool("get_daily_report_section",
+		tools.add(buildReadOnlyTool("get_daily_report_section", "Get Daily Summary Report Section",
 				"Extract and read a section from a Daily Summary Report (DSR) as plain text. "
 				+ "Call with section=null (or omit section) to get the Table of Contents showing all available sections. "
 				+ "Then call again with a specific section name to read that section's data.\n\n"
 				+ "Key sections for performance analysis:\n"
-				+ "  'Recording Information'              — session/recording metadata\n"
-				+ "  'Active Alarms' / 'Alarm History'    — threshold breaches\n"
-				+ "  'Wait Statistics'                    — top waits for the day\n"
-				+ "  'CPU Usage'                          — CPU trend for the day\n"
-				+ "  'Top ... CPU_TIME'                   — most expensive queries by CPU\n"
-				+ "  'Top ... EST_WAIT_TIME'              — queries with most wait time\n"
-				+ "  'Top ... LOGICAL_READS'              — highest I/O queries\n"
-				+ "  'Top ... EXECUTION_COUNT'            — most frequently executed\n"
-				+ "  'Device IO' / 'Slow Device IO'       — disk I/O performance\n"
-				+ "  'Index Operational Statistics'       — index usage patterns\n"
-				+ "  'Missing Indexes'                    — recommended indexes\n"
-				+ "  'Unused Indexes'                     — indexes to consider dropping\n"
-				+ "  'DBMS Configuration' / 'Config Issues' — settings and issues",
+				+ "  'Recording Information'              - session/recording metadata\n"
+				+ "  'Active Alarms' / 'Alarm History'    - threshold breaches\n"
+				+ "  'Wait Statistics'                    - top waits for the day\n"
+				+ "  'CPU Usage'                          - CPU trend for the day\n"
+				+ "  'Top ... CPU_TIME'                   - most expensive queries by CPU\n"
+				+ "  'Top ... EST_WAIT_TIME'              - queries with most wait time\n"
+				+ "  'Top ... LOGICAL_READS'              - highest I/O queries\n"
+				+ "  'Top ... EXECUTION_COUNT'            - most frequently executed\n"
+				+ "  'Device IO' / 'Slow Device IO'       - disk I/O performance\n"
+				+ "  'Index Operational Statistics'       - index usage patterns\n"
+				+ "  'Missing Indexes'                    - recommended indexes\n"
+				+ "  'Unused Indexes'                     - indexes to consider dropping\n"
+				+ "  'DBMS Configuration' / 'Config Issues' - settings and issues",
 				buildSchema(
 					"serverName", "string", "Name of the monitored server",                                  true,
 					"date",       "string", "Report date: 'latest' or 'YYYY-MM-DD'. Default: 'latest'",      false,
@@ -428,35 +547,35 @@ public class McpHandler
 				)));
 
 		// -- Comparison -------------------------------------------------------
-		tools.add(buildTool("compare_baseline",
+		tools.add(buildReadOnlyTool("compare_baseline", "Compare Performance Baseline",
 				"Compare performance between two time windows to detect regressions or improvements.\n"
 				+ "Fetches aggregated metrics for a 'baseline' window and a 'compare' window, then diffs them.\n"
 				+ "Three aspects can be compared (controlled by the 'aspects' parameter):\n"
-				+ "  • summary  — CmSummary metrics: CPU, I/O, memory, connections (avg/max per series, delta%)\n"
-				+ "  • waits    — CmWaitStats: top wait types ranked by total time, with rank changes and delta%\n"
-				+ "  • queries  — CmExecQueryStats: top queries ranked by cost, with 'new'/'gone' detection\n"
-				+ "Each entry shows baselineTotal/compareTotal, deltaPct, and a trend indicator (↑ higher, ↓ lower, new, gone).\n"
+				+ "  - summary: CmSummary metrics: CPU, I/O, memory, connections (avg/max per series, delta%)\n"
+				+ "  - waits: CmWaitStats: top wait types ranked by total time, with rank changes and delta%\n"
+				+ "  - queries: CmExecQueryStats: top queries ranked by cost, with 'new'/'gone' detection\n"
+				+ "Each entry shows baselineTotal/compareTotal, deltaPct, and a trend indicator (higher, lower, new, gone).\n"
 				+ "A 'verdict' summary highlights the biggest movers for quick AI consumption.\n"
 				+ "If baselineEnd is omitted, the baseline window is auto-sized to match the compare window duration.\n"
 				+ "Typical usage: compare_baseline(baselineStart='-25h', compareStart='-1h') to compare this hour vs same hour yesterday.",
 				buildSchema(
-					"serverName",    "string", "Name of the monitored server",                                                                      true,
-					"baselineStart", "string", "Start of baseline window: '-25h', '-7d', 'yyyy-MM-dd HH:mm:ss', etc.",                              true,
-					"baselineEnd",   "string", "End of baseline window. Default: auto-sized to match compare window duration.",                      false,
-					"compareStart",  "string", "Start of compare window. Default: '-1h'",                                                           false,
-					"compareEnd",    "string", "End of compare window. Default: 'now'",                                                             false,
-					"aspects",       "string", "Comma-separated: summary, waits, queries. Default: 'summary,waits,queries' (all three).",           false,
-					"topN",          "number", "Max entries per graph in each window. Default: 25.",                                                 false
+					"serverName",    "string",  "Name of the monitored server",                                                                      true,
+					"baselineStart", "string",  "Start of baseline window: '-25h', '-7d', 'yyyy-MM-dd HH:mm:ss', etc.",                              true,
+					"baselineEnd",   "string",  "End of baseline window. Default: auto-sized to match compare window duration.",                      false,
+					"compareStart",  "string",  "Start of compare window. Default: '-1h'",                                                           false,
+					"compareEnd",    "string",  "End of compare window. Default: 'now'",                                                             false,
+					"aspects",       "string",  "Comma-separated: summary, waits, queries. Default: 'summary,waits,queries' (all three).",           false,
+					"topN",          "integer", "Max entries per graph in each window. Default: 25.",                                                 false
 				)));
 
 		// -- Query Store (SQL Server) -----------------------------------------
-		tools.add(buildTool("get_query_store_databases",
+		tools.add(buildReadOnlyTool("get_query_store_databases", "List Query Store Databases",
 				"List all SQL Server databases for which Query Store data was captured during the last nightly extraction.\n"
 				+ "Returns health information per database: Query Store state, storage usage, number of captured queries/plans,\n"
 				+ "date range of captured data, and count of automatic tuning recommendations.\n"
 				+ "Use this first to see which databases have QS data and to check QS health before calling the other query-store tools.\n"
 				+ "NOTE: QS data is extracted once per day at midnight during the database rollover. "
-				+ "If today's data is missing, call get_query_store_extract to trigger a fresh extraction now.\n"
+				+ "If today's data is missing, call trigger_query_store_extract to trigger a fresh extraction now.\n"
 				+ "Data is read from the collector's H2 database (collector must be online).",
 				buildSchema(
 					"serverName", "string", "Name of the monitored SQL Server (collector must be online)",              true,
@@ -464,107 +583,108 @@ public class McpHandler
 					"ts",         "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' to query a specific H2 recording. Default: current recording.", false
 				)));
 
-		tools.add(buildTool("get_query_store_top_queries",
+		tools.add(buildReadOnlyTool("get_query_store_top_queries", "Get Query Store Top Queries",
 				"Get the top N most expensive queries from SQL Server Query Store for a specific database.\n"
 				+ "Queries are aggregated across all plans and all captured intervals, then ranked by the chosen metric.\n"
 				+ "Each query entry includes:\n"
-				+ "  • Aggregated stats: totalExecutions, avgDurationUs/avgCpuUs/avgLogicalReads (weighted averages)\n"
-				+ "  • avgRowcount — average rows returned per execution (useful for detecting point-lookup N+1 patterns)\n"
-				+ "  • hasMultiplePlans / planCount — signal for plan regression investigation\n"
-				+ "  • objectContext — schema.procedure name if the query is inside a stored procedure\n"
-				+ "  • querySqlTextPreview — first 500 characters of the SQL text\n"
-				+ "  • firstSeen / lastSeen — time range of captured data\n"
+				+ "  - Aggregated stats: totalExecutions, avgDurationUs/avgCpuUs/avgLogicalReads (weighted averages)\n"
+				+ "  - avgRowcount: average rows returned per execution (useful for detecting point-lookup N+1 patterns)\n"
+				+ "  - hasMultiplePlans / planCount: signal for plan regression investigation\n"
+				+ "  - objectContext: schema.procedure name if the query is inside a stored procedure\n"
+				+ "  - querySqlTextPreview: first 500 characters of the SQL text\n"
+				+ "  - firstSeen / lastSeen: time range of captured data\n"
 				+ "Follow up with get_query_store_query_detail for a specific queryId to see plan breakdown and wait stats.\n"
 				+ "Data is read from the collector's H2 database (collector must be online).",
-				buildSchema(
-					"serverName",    "string", "Name of the monitored SQL Server (collector must be online)",                       true,
-					"dbname",        "string", "Database name to query (exact, as returned by get_query_store_databases)",          true,
-					"rankBy",        "string", "Ranking metric: duration (default) | cpu | reads | executions | memory",            false,
-					"topN",          "number", "Max queries to return. Default: 25",                                                 false,
-					"minExecutions", "number", "Filter out queries with fewer total executions (noise reduction). Default: 2",       false,
-					"ts",            "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' for H2 date-rolling. Default: current recording.", false
-				)));
+				addEnum(buildSchema(
+					"serverName",    "string",  "Name of the monitored SQL Server (collector must be online)",                       true,
+					"dbname",        "string",  "Database name to query (exact, as returned by get_query_store_databases)",          true,
+					"rankBy",        "string",  "Ranking metric. Default: duration",                                                 false,
+					"topN",          "integer", "Max queries to return. Default: 25",                                                 false,
+					"minExecutions", "integer", "Filter out queries with fewer total executions (noise reduction). Default: 2",       false,
+					"ts",            "string",  "Timestamp 'YYYY-MM-DD HH:mm:ss' for H2 date-rolling. Default: current recording.", false
+				), "rankBy", "duration", "cpu", "reads", "executions", "memory")));
 
-		tools.add(buildTool("get_query_store_query_detail",
+		tools.add(buildReadOnlyTool("get_query_store_query_detail", "Get Query Store Query Detail",
 				"Get full Query Store detail for a specific query_id: all plans with aggregated stats, wait statistics, "
 				+ "hourly execution timeline, plan regression analysis, and automatic tuning recommendations.\n"
 				+ "Key outputs:\n"
-				+ "  • queryText      — full SQL text\n"
-				+ "  • plans          — per-plan aggregated stats (duration, CPU, reads, execution count, forced status)\n"
-				+ "  • regressionSignal — detected/maxMinRatio: flags plan regression when one plan is ≥1.5× slower\n"
-				+ "  • waitStats      — wait categories breakdown for this query (SQL Server 2017+ only)\n"
-				+ "  • timeline       — last 24 hourly intervals showing execution count and avg duration trend\n"
-				+ "  • recommendations — sys.dm_db_tuning_recommendations for the database (e.g. missing index suggestions)\n"
+				+ "  - queryText: full SQL text\n"
+				+ "  - plans: per-plan aggregated stats (duration, CPU, reads, execution count, forced status)\n"
+				+ "  - regressionSignal: detected/maxMinRatio (flags plan regression when one plan is >=1.5x slower)\n"
+				+ "  - waitStats: wait categories breakdown for this query (SQL Server 2017+ only)\n"
+				+ "  - timeline: last 24 hourly intervals showing execution count and avg duration trend\n"
+				+ "  - recommendations: sys.dm_db_tuning_recommendations for the database (e.g. missing index suggestions)\n"
 				+ "Set includePlan=true to include the full XML execution plan for each plan_id (can be very large).\n"
 				+ "Data is read from the collector's H2 database (collector must be online).",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored SQL Server (collector must be online)",                       true,
-					"dbname",      "string", "Database name (as returned by get_query_store_databases)",                          true,
-					"queryId",     "number", "The query_id to inspect (from get_query_store_top_queries)",                        true,
-					"includePlan", "string", "true/false — include XML execution plan text for each plan. Default: false",         false,
-					"ts",          "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' for H2 date-rolling. Default: current recording.", false
+					"serverName",  "string",  "Name of the monitored SQL Server (collector must be online)",                       true,
+					"dbname",      "string",  "Database name (as returned by get_query_store_databases)",                          true,
+					"queryId",     "integer", "The query_id to inspect (from get_query_store_top_queries)",                        true,
+					"includePlan", "boolean", "Include XML execution plan text for each plan. Default: false",                     false,
+					"ts",          "string",  "Timestamp 'YYYY-MM-DD HH:mm:ss' for H2 date-rolling. Default: current recording.", false
 				)));
 
-		tools.add(buildTool("trigger_query_store_extract",
+		tools.add(buildActionTool("trigger_query_store_extract", "Trigger Collector Extraction",
 				"Trigger an on-demand SQL Server Query Store extraction on the collector.\n"
 				+ "Normally extraction runs automatically at midnight during the database rollover. "
 				+ "Use this tool when today's Query Store data is not yet available "
 				+ "(e.g. it's 2pm and you want to analyse queries from today).\n"
-				+ "The extraction runs asynchronously in the background — call this tool once, "
+				+ "The extraction runs asynchronously in the background - call this tool once, "
 				+ "then poll with action=status until lastStatus='ok'. "
 				+ "Extraction typically takes 1-3 minutes depending on database size.\n"
 				+ "Supported extraction types: QUERY_STORE, DEADLOCK, JOB_SCHEDULER, BACKUP_HISTORY.\n"
 				+ "The collector must be online and local.",
-				buildSchema(
-					"serverName",     "string", "Name of the monitored SQL Server (collector must be online)",                    true,
-					"action",         "string", "trigger (default) — start extraction; or status — poll progress",                false,
-					"extractionType", "string", "QUERY_STORE (default) | DEADLOCK | JOB_SCHEDULER | BACKUP_HISTORY",             false
-				)));
+				addEnum(addEnum(buildSchema(
+					"serverName",     "string", "Name of the monitored SQL Server (collector must be online)",       true,
+					"action",         "string", "trigger (default) to start extraction, or status to poll progress", false,
+					"extractionType", "string", "Extraction type to trigger or poll. Default: QUERY_STORE",          false
+				), "action", "trigger", "status"), "extractionType", "QUERY_STORE", "DEADLOCK", "JOB_SCHEDULER", "BACKUP_HISTORY"),
+				false, true));
 
 		// -- Deadlocks (SQL Server) ------------------------------------------
-		tools.add(buildTool("get_deadlocks",
+		tools.add(buildReadOnlyTool("get_deadlocks", "Get Deadlocks",
 				"Get SQL Server deadlock information captured by the collector.\n"
 				+ "Returns the total deadlock count over the recording period, a timeline of when deadlocks occurred,\n"
 				+ "and the deadlock details: from the collector CmDeadlocks (saved per sample: objects, victim, procedures, statements),\n"
 				+ "or for older recordings the sp_BlitzLock JSON report (extracted during the nightly database rollover, or on-demand via trigger_query_store_extract with type=DEADLOCK).\n"
-				+ "  • action=summary  — count + hasReport flag + per-sample timeline from CmSummary + deadlockKinds (grouped by objects and procedures)\n"
-				+ "  • action=report   — deadlocks (the latest 200 from CmDeadlocks), or the full sp_BlitzLock JSON (can be large; process/parse as needed)\n"
+				+ "  - action=summary: count + hasReport flag + per-sample timeline from CmSummary + deadlockKinds (grouped by objects and procedures)\n"
+				+ "  - action=report: deadlocks (the latest 200 from CmDeadlocks), or the full sp_BlitzLock JSON (can be large; process/parse as needed)\n"
 				+ "Data is read from the collector's H2 database (collector must be online).",
-				buildSchema(
+				addEnum(buildSchema(
 					"serverName",  "string", "Name of the monitored SQL Server (collector must be online)",                      true,
-					"action",      "string", "summary (default) — count + timeline; report — full sp_BlitzLock JSON",            false,
+					"action",      "string", "summary (default) for count + timeline, or report for full details",               false,
 					"ts",          "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' selecting which recording to query. Default: current recording.", false
-				)));
+				), "action", "summary", "report")));
 
 		// -- SQL Server Agent job history -----------------------------------
-		tools.add(buildTool("get_job_history",
+		tools.add(buildReadOnlyTool("get_job_history", "Get SQL Agent Job History",
 				"Get SQL Server Agent job history captured by the collector.\n"
 				+ "Job history is extracted once per day during the nightly rollover (or on-demand via trigger_query_store_extract with type=JOB_SCHEDULER).\n"
 				+ "Available actions:\n"
-				+ "  • overview  — aggregated per-job stats: run count, success/failure counts, avg/max duration, last status\n"
-				+ "  • jobs      — list of SQL Server Agent jobs with description, owner, schedule, and enabled flag\n"
-				+ "  • history   — individual run records with start time, duration, and result message; optionally filtered by jobName or status\n"
-				+ "  • errors    — failed runs only (shortcut for history + status=failed)\n"
-				+ "  • outliers  — unusually long runs that exceeded the p95 duration for that job\n"
+				+ "  - overview: aggregated per-job stats: run count, success/failure counts, avg/max duration, last status\n"
+				+ "  - jobs: list of SQL Server Agent jobs with description, owner, schedule, and enabled flag\n"
+				+ "  - history: individual run records with start time, duration, and result message; optionally filtered by jobName or status\n"
+				+ "  - errors: failed runs only (shortcut for history + status=failed)\n"
+				+ "  - outliers: unusually long runs that exceeded the p95 duration for that job\n"
 				+ "Start with overview to see the big picture, then use history or errors to drill into specific jobs.\n"
 				+ "Data is read from the collector's H2 database (collector must be online).",
-				buildSchema(
-					"serverName",  "string", "Name of the monitored SQL Server (collector must be online)",                      true,
-					"action",      "string", "overview (default) | jobs | history | errors | outliers",                          false,
-					"jobName",     "string", "Filter history/errors by job name (partial match, case-insensitive)",               false,
-					"status",      "string", "Filter history by run status: succeeded | failed | retry | cancelled",             false,
-					"limit",       "number", "Max rows to return. Default: 200",                                                  false,
-					"ts",          "string", "Timestamp 'YYYY-MM-DD HH:mm:ss' selecting which recording to query. Default: current recording.", false
-				)));
+				addEnum(addEnum(buildSchema(
+					"serverName",  "string",  "Name of the monitored SQL Server (collector must be online)",                      true,
+					"action",      "string",  "Query action. Default: overview",                                                  false,
+					"jobName",     "string",  "Filter history/errors by job name (partial match, case-insensitive)",               false,
+					"status",      "string",  "Filter history by run status",                                                     false,
+					"limit",       "integer", "Max rows to return. Default: 200",                                                 false,
+					"ts",          "string",  "Timestamp 'YYYY-MM-DD HH:mm:ss' selecting which recording to query. Default: current recording.", false
+				), "action", "overview", "jobs", "history", "errors", "outliers"), "status", "succeeded", "failed", "retry", "cancelled")));
 
 		// -- Alarms -----------------------------------------------------------
-		tools.add(buildTool("get_active_alarms",
+		tools.add(buildReadOnlyTool("get_active_alarms", "Get Active Alarms",
 				"Get currently active performance alarms. Alarms are triggered when metrics exceed configured thresholds.",
 				buildSchema(
-					"serverName",  "string", "Filter by server name (optional — omit to get alarms from all servers)", false
+					"serverName",  "string", "Filter by server name (optional - omit to get alarms from all servers)", false
 				)));
 
-		tools.add(buildTool("get_alarm_history",
+		tools.add(buildReadOnlyTool("get_alarm_history", "Get Alarm History",
 				"Get historical alarm events in a time range. Shows when alarms were raised and cancelled.",
 				buildSchema(
 					"serverName",  "string", "Filter by server name (optional)", false,
@@ -577,16 +697,17 @@ public class McpHandler
 		// -- Config (gated by exposeDbmsConfig) --------------------------------
 		if (_exposeDbmsConfig)
 		{
-			tools.add(buildTool("get_dbms_config",
+			tools.add(buildReadOnlyTool("get_dbms_config", "Get DBMS Configuration",
 					"Get the full database configuration captured at collector startup: all sp_configure values (SQL Server), "
 					+ "database options, trace flags, and any detected configuration issues. "
-					+ "Data is proxied live from the collector — same source as the DBMS Config view in graph.html.",
+					+ "Data is proxied live from the collector - same source as the DBMS Config view in graph.html.",
 					buildSchema(
 						"serverName",  "string", "Name of the monitored server",  true
 					)));
 		}
 
 		ObjectNode result = _om.createObjectNode();
+		addCacheMeta(result, v2, TTL_STATIC_MS, cacheScope);
 		result.set("tools", tools);
 		return result;
 	}
@@ -595,55 +716,119 @@ public class McpHandler
 	// tools/call
 	// =========================================================================
 
-	private JsonNode handleToolsCall(JsonNode params)
+	private JsonNode handleToolsCall(JsonNode params, boolean v2)
 	throws Exception
 	{
-		String   name = getRequiredString(params, "name");
-		JsonNode args = params.has("arguments") ? params.get("arguments") : _om.createObjectNode();
+		// Protocol-level validation (throws McpInvalidParamsException -> JSON-RPC -32602)
+		String name = getRequiredString(params, "name");
+		JsonNode args;
+		if (!params.has("arguments") || params.get("arguments").isNull())
+		{
+			args = _om.createObjectNode();
+		}
+		else
+		{
+			args = params.get("arguments");
+			if (!args.isObject())
+				throw new McpInvalidParamsException("Parameter 'arguments' must be a JSON object.");
+		}
+
+		if ("get_dbms_config".equals(name) && !_exposeDbmsConfig)
+			throw new McpInvalidParamsException("Tool 'get_dbms_config' is disabled. Set DbxTuneCentral.mcp.exposeDbmsConfig=true to enable.");
+
+		if (!isKnownTool(name))
+			throw new McpInvalidParamsException("Unknown tool: '" + name + "'. Use tools/list to see available tools.");
 
 		_logger.debug("MCP tools/call: name='{}', args={}", name, args);
 
+		// Tool execution: domain/runtime errors are returned as CallToolResult with isError=true
+		// so the AI client can inspect the error text and self-correct.
 		String resultText;
-
-		switch (name)
+		try
 		{
-			case "list_servers":                 resultText = toolListServers(args);              break;
-			case "list_metrics":                 resultText = toolListMetrics(args);              break;
-			case "get_metric_data":              resultText = toolGetMetricData(args);            break;
-			case "get_performance_summary":      resultText = toolGetPerfSummary(args);           break;
-			case "get_wait_stats":               resultText = toolGetWaitStats(args);             break;
-			case "get_blocking_info":            resultText = toolGetBlockingInfo(args);          break;
-			case "get_top_queries":              resultText = toolGetTopQueries(args);            break;
-			case "get_active_statements":        resultText = toolGetActiveStatements(args);      break;
-			case "get_memory_analysis":          resultText = toolGetMemoryAnalysis(args);        break;
-			case "get_io_analysis":              resultText = toolGetIoAnalysis(args);            break;
-			case "get_tempdb_usage":             resultText = toolGetTempdbUsage(args);           break;
-			case "list_cms":                     resultText = toolListCms(args);                  break;
-			case "get_spid_waits":               resultText = toolGetSpidWaits(args);             break;
-			case "get_query_context":            resultText = toolGetQueryContext(args);          break;
-			case "get_table_schema":             resultText = toolGetTableSchema(args);           break;
-			case "get_object_ddl":               resultText = toolGetObjectDdl(args);             break;
-			case "list_daily_reports":           resultText = toolListDailyReports(args);         break;
-			case "get_daily_report_section":     resultText = toolGetDailyReportSection(args);    break;
-			case "compare_baseline":             resultText = toolCompareBaseline(args);          break;
-			case "trigger_query_store_extract":  resultText = toolTriggerQueryStoreExtract(args); break;
-			case "get_query_store_databases":    resultText = toolGetQueryStoreDatabases(args);   break;
-			case "get_query_store_top_queries":  resultText = toolGetQueryStoreTopQueries(args);  break;
-			case "get_query_store_query_detail": resultText = toolGetQueryStoreQueryDetail(args); break;
-			case "get_deadlocks":                resultText = toolGetDeadlocks(args);             break;
-			case "get_job_history":              resultText = toolGetJobHistory(args);            break;
-			case "get_active_alarms":            resultText = toolGetActiveAlarms(args);          break;
-			case "get_alarm_history":            resultText = toolGetAlarmHistory(args);          break;
-			case "get_dbms_config":
-				if (!_exposeDbmsConfig)
-					throw new McpInvalidParamsException("Tool 'get_dbms_config' is disabled. Set DbxTuneCentral.mcp.exposeDbmsConfig=true to enable.");
-				resultText = toolGetDbmsConfig(args);
-				break;
-			default:
-				throw new McpInvalidParamsException("Unknown tool: '" + name + "'. Use tools/list to see available tools.");
+			switch (name)
+			{
+				case "list_servers":                 resultText = toolListServers(args);              break;
+				case "list_metrics":                 resultText = toolListMetrics(args);              break;
+				case "get_metric_data":              resultText = toolGetMetricData(args);            break;
+				case "get_performance_summary":      resultText = toolGetPerfSummary(args);           break;
+				case "get_wait_stats":               resultText = toolGetWaitStats(args);             break;
+				case "get_blocking_info":            resultText = toolGetBlockingInfo(args);          break;
+				case "get_top_queries":              resultText = toolGetTopQueries(args);            break;
+				case "get_active_statements":        resultText = toolGetActiveStatements(args);      break;
+				case "get_memory_analysis":          resultText = toolGetMemoryAnalysis(args);        break;
+				case "get_io_analysis":              resultText = toolGetIoAnalysis(args);            break;
+				case "get_tempdb_usage":             resultText = toolGetTempdbUsage(args);           break;
+				case "list_cms":                     resultText = toolListCms(args);                  break;
+				case "get_spid_waits":               resultText = toolGetSpidWaits(args);             break;
+				case "get_query_context":            resultText = toolGetQueryContext(args);          break;
+				case "get_table_schema":             resultText = toolGetTableSchema(args);           break;
+				case "get_object_ddl":               resultText = toolGetObjectDdl(args);             break;
+				case "list_daily_reports":           resultText = toolListDailyReports(args);         break;
+				case "get_daily_report_section":     resultText = toolGetDailyReportSection(args);    break;
+				case "compare_baseline":             resultText = toolCompareBaseline(args);          break;
+				case "trigger_query_store_extract":  resultText = toolTriggerQueryStoreExtract(args); break;
+				case "get_query_store_databases":    resultText = toolGetQueryStoreDatabases(args);   break;
+				case "get_query_store_top_queries":  resultText = toolGetQueryStoreTopQueries(args);  break;
+				case "get_query_store_query_detail": resultText = toolGetQueryStoreQueryDetail(args); break;
+				case "get_deadlocks":                resultText = toolGetDeadlocks(args);             break;
+				case "get_job_history":              resultText = toolGetJobHistory(args);            break;
+				case "get_active_alarms":            resultText = toolGetActiveAlarms(args);          break;
+				case "get_alarm_history":            resultText = toolGetAlarmHistory(args);          break;
+				case "get_dbms_config":              resultText = toolGetDbmsConfig(args);            break;
+				default:
+					throw new McpInvalidParamsException("Unknown tool: '" + name + "'. Use tools/list to see available tools.");
+			}
+		}
+		catch (McpInvalidParamsException e)
+		{
+			return buildToolErrorResult(e.getMessage(), v2);
+		}
+		catch (Exception e)
+		{
+			_logger.warn("MCP tool '{}' execution error: {}", name, e.getMessage(), e);
+			return buildToolErrorResult("Tool '" + name + "' failed: " + e.getMessage(), v2);
 		}
 
-		return buildToolResult(resultText);
+		return buildToolResult(resultText, v2);
+	}
+
+	private static boolean isKnownTool(String name)
+	{
+		switch (name)
+		{
+			case "list_servers":
+			case "list_metrics":
+			case "get_metric_data":
+			case "get_performance_summary":
+			case "get_wait_stats":
+			case "get_blocking_info":
+			case "get_top_queries":
+			case "get_active_statements":
+			case "get_memory_analysis":
+			case "get_io_analysis":
+			case "get_tempdb_usage":
+			case "list_cms":
+			case "get_spid_waits":
+			case "get_query_context":
+			case "get_table_schema":
+			case "get_object_ddl":
+			case "list_daily_reports":
+			case "get_daily_report_section":
+			case "compare_baseline":
+			case "trigger_query_store_extract":
+			case "get_query_store_databases":
+			case "get_query_store_top_queries":
+			case "get_query_store_query_detail":
+			case "get_deadlocks":
+			case "get_job_history":
+			case "get_active_alarms":
+			case "get_alarm_history":
+			case "get_dbms_config":
+				return true;
+			default:
+				return false;
+		}
 	}
 
 	// =========================================================================
@@ -905,7 +1090,7 @@ public class McpHandler
 		String  serverName  = getRequiredString(args, "serverName");
 		String  startTime   = getOptionalString(args, "startTime",   null); // null = latest only
 		String  endTime     = getOptionalString(args, "endTime",     "now");
-		boolean includePlan = !"false".equalsIgnoreCase(getOptionalString(args, "includePlan", "true"));
+		boolean includePlan = getOptionalBoolean(args, "includePlan", true);
 
 		requireServerSession(serverName);
 		if (startTime != null) validateTimeRange(startTime, endTime);
@@ -3115,14 +3300,14 @@ public class McpHandler
 		}
 		throw new McpInvalidParamsException(
 			"No running collector found for server '" + serverName + "'. "
-			+ "The collector must be online and local for get_dbms_config to work.");
+			+ "The collector must be online and local for this tool to work.");
 	}
 
 	// =========================================================================
 	// resources/list
 	// =========================================================================
 
-	private JsonNode handleResourcesList()
+	private JsonNode handleResourcesList(boolean v2, String cacheScope)
 	throws Exception
 	{
 		ArrayNode resources = _om.createArrayNode();
@@ -3131,30 +3316,34 @@ public class McpHandler
 		ObjectNode serversResource = _om.createObjectNode();
 		serversResource.put("uri",         "dbxcentral://servers");
 		serversResource.put("name",        "Monitored Servers");
+		serversResource.put("title",       "Monitored Servers");
 		serversResource.put("description", "List of all database servers currently monitored by DbxCentral");
 		serversResource.put("mimeType",    "application/json");
 		resources.add(serversResource);
 
-		// Dynamic resources: per-server metric catalogs
+		// Dynamic resources: per-server metric catalogs (sorted deterministically by serverName)
 		if (CentralPersistReader.hasInstance())
 		{
 			try
 			{
-				List<DbxCentralSessions> sessions = CentralPersistReader.getInstance().getSessions(true, -1);
+				List<DbxCentralSessions> sessions = new ArrayList<>(CentralPersistReader.getInstance().getSessions(true, -1));
+				sessions.sort(Comparator.comparing(s -> s.getServerName() == null ? "" : s.getServerName(), String.CASE_INSENSITIVE_ORDER));
 				for (DbxCentralSessions s : sessions)
 				{
 					String srvName = s.getServerName();
 
 					ObjectNode metricsResource = _om.createObjectNode();
 					metricsResource.put("uri",         "dbxcentral://servers/" + srvName + "/metrics");
-					metricsResource.put("name",        srvName + " — Available Metrics");
+					metricsResource.put("name",        srvName + " - Available Metrics");
+					metricsResource.put("title",       srvName + " - Available Metrics");
 					metricsResource.put("description", "Performance counter graphs available for " + srvName + " (" + s.getProductString() + ")");
 					metricsResource.put("mimeType",    "application/json");
 					resources.add(metricsResource);
 
 					ObjectNode summaryResource = _om.createObjectNode();
 					summaryResource.put("uri",         "dbxcentral://servers/" + srvName + "/summary");
-					summaryResource.put("name",        srvName + " — Performance Summary");
+					summaryResource.put("name",        srvName + " - Performance Summary");
+					summaryResource.put("title",       srvName + " - Performance Summary");
 					summaryResource.put("description", "Latest performance snapshot for " + srvName);
 					summaryResource.put("mimeType",    "application/json");
 					resources.add(summaryResource);
@@ -3167,7 +3356,38 @@ public class McpHandler
 		}
 
 		ObjectNode result = _om.createObjectNode();
+		addCacheMeta(result, v2, TTL_RESOURCE_LIST, cacheScope);
 		result.set("resources", resources);
+		return result;
+	}
+
+	// =========================================================================
+	// resources/templates/list
+	// =========================================================================
+
+	private JsonNode handleResourceTemplatesList(boolean v2, String cacheScope)
+	{
+		ArrayNode templates = _om.createArrayNode();
+
+		ObjectNode metricsTpl = _om.createObjectNode();
+		metricsTpl.put("uriTemplate", "dbxcentral://servers/{serverName}/metrics");
+		metricsTpl.put("name",        "server_metrics");
+		metricsTpl.put("title",       "Server Available Metrics");
+		metricsTpl.put("description", "Performance counter graphs available for a monitored database server");
+		metricsTpl.put("mimeType",    "application/json");
+		templates.add(metricsTpl);
+
+		ObjectNode summaryTpl = _om.createObjectNode();
+		summaryTpl.put("uriTemplate", "dbxcentral://servers/{serverName}/summary");
+		summaryTpl.put("name",        "server_summary");
+		summaryTpl.put("title",       "Server Performance Summary");
+		summaryTpl.put("description", "Latest performance summary snapshot for a monitored database server");
+		summaryTpl.put("mimeType",    "application/json");
+		templates.add(summaryTpl);
+
+		ObjectNode result = _om.createObjectNode();
+		addCacheMeta(result, v2, TTL_STATIC_MS, cacheScope);
+		result.set("resourceTemplates", templates);
 		return result;
 	}
 
@@ -3175,16 +3395,18 @@ public class McpHandler
 	// resources/read
 	// =========================================================================
 
-	private JsonNode handleResourcesRead(JsonNode params)
+	private JsonNode handleResourcesRead(JsonNode params, boolean v2, String cacheScope)
 	throws Exception
 	{
 		String uri = getRequiredString(params, "uri");
 
 		String content;
+		long   ttlMs = TTL_RESOURCE_READ;
 
 		if ("dbxcentral://servers".equals(uri))
 		{
 			content = toolListServers(_om.createObjectNode());
+			ttlMs   = TTL_RESOURCE_LIST;
 		}
 		else if (uri.startsWith("dbxcentral://servers/") && uri.endsWith("/metrics"))
 		{
@@ -3192,6 +3414,7 @@ public class McpHandler
 			ObjectNode fakeArgs = _om.createObjectNode();
 			fakeArgs.put("serverName", serverName);
 			content = toolListMetrics(fakeArgs);
+			ttlMs   = TTL_RESOURCE_LIST;
 		}
 		else if (uri.startsWith("dbxcentral://servers/") && uri.endsWith("/summary"))
 		{
@@ -3214,6 +3437,7 @@ public class McpHandler
 		contents.add(textContent);
 
 		ObjectNode result = _om.createObjectNode();
+		addCacheMeta(result, v2, ttlMs, cacheScope);
 		result.set("contents", contents);
 		return result;
 	}
@@ -3222,41 +3446,42 @@ public class McpHandler
 	// prompts/list
 	// =========================================================================
 
-	private JsonNode handlePromptsList()
+	private JsonNode handlePromptsList(boolean v2, String cacheScope)
 	{
 		ArrayNode prompts = _om.createArrayNode();
 
-		prompts.add(buildPromptMeta("diagnose_performance",
-				"Guided performance diagnosis — detects DBMS type and routes to the correct vendor-specific investigation workflow",
+		prompts.add(buildPromptMeta("diagnose_performance", "Diagnose Performance",
+				"Guided performance diagnosis - detects DBMS type and routes to the correct vendor-specific investigation workflow",
 				buildPromptArg("serverName", "Name of the server to diagnose (omit to be prompted)", false),
 				buildPromptArg("timeRange",  "Time range to analyze, e.g. '-2h', '-6h', '-1d'. Default: '-2h'", false)));
 
-		prompts.add(buildPromptMeta("diagnose_sqlserver",
-				"SQL Server-specific performance diagnosis: waits → root cause mapping → queries → TempDB → jobs → missing indexes → config",
+		prompts.add(buildPromptMeta("diagnose_sqlserver", "Diagnose SQL Server",
+				"SQL Server-specific performance diagnosis: waits -> root cause mapping -> queries -> TempDB -> jobs -> missing indexes -> config",
 				buildPromptArg("serverName", "Name of the SQL Server instance to diagnose", true),
 				buildPromptArg("timeRange",  "Time range to analyze, e.g. '-2h', '-6h', '-1d'. Default: '-2h'", false)));
 
-		prompts.add(buildPromptMeta("diagnose_ase",
-				"Sybase ASE-specific performance diagnosis: engine utilization → wait events → procedure cache → locks → config",
+		prompts.add(buildPromptMeta("diagnose_ase", "Diagnose Sybase ASE",
+				"Sybase ASE-specific performance diagnosis: engine utilization -> wait events -> procedure cache -> locks -> config",
 				buildPromptArg("serverName", "Name of the ASE server to diagnose", true),
 				buildPromptArg("timeRange",  "Time range to analyze, e.g. '-2h', '-6h', '-1d'. Default: '-2h'", false)));
 
-		prompts.add(buildPromptMeta("diagnose_postgres",
-				"PostgreSQL-specific performance diagnosis: active queries → top SQL → autovacuum → locks → config",
+		prompts.add(buildPromptMeta("diagnose_postgres", "Diagnose PostgreSQL",
+				"PostgreSQL-specific performance diagnosis: active queries -> top SQL -> autovacuum -> locks -> config",
 				buildPromptArg("serverName", "Name of the PostgreSQL server to diagnose", true),
 				buildPromptArg("timeRange",  "Time range to analyze, e.g. '-2h', '-6h', '-1d'. Default: '-2h'", false)));
 
-		prompts.add(buildPromptMeta("analyze_waits",
-				"Deep-dive wait statistics analysis — maps top wait types to their root causes and recommends next steps",
+		prompts.add(buildPromptMeta("analyze_waits", "Analyze Wait Statistics",
+				"Deep-dive wait statistics analysis - maps top wait types to their root causes and recommends next steps",
 				buildPromptArg("serverName", "Name of the server to analyze", true),
 				buildPromptArg("timeRange",  "Time range to analyze (e.g. '-2h', '-1d'). Default: '-2h'", false)));
 
-		prompts.add(buildPromptMeta("find_top_queries",
+		prompts.add(buildPromptMeta("find_top_queries", "Find Top Queries",
 				"Identify the most expensive queries and analyze their resource consumption patterns",
 				buildPromptArg("serverName", "Name of the server to analyze", true),
 				buildPromptArg("rankBy",     "Ranking metric: elapsed, cpu, reads, executions. Default: elapsed", false)));
 
 		ObjectNode result = _om.createObjectNode();
+		addCacheMeta(result, v2, TTL_STATIC_MS, cacheScope);
 		result.set("prompts", prompts);
 		return result;
 	}
@@ -3265,36 +3490,45 @@ public class McpHandler
 	// prompts/get
 	// =========================================================================
 
-	private JsonNode handlePromptsGet(JsonNode params)
+	private JsonNode handlePromptsGet(JsonNode params, boolean v2, String cacheScope)
 	throws Exception
 	{
 		String name = getRequiredString(params, "name");
-		JsonNode arguments = params.has("arguments") ? params.get("arguments") : _om.createObjectNode();
+		JsonNode arguments = params.has("arguments") && params.get("arguments").isObject()
+				? params.get("arguments")
+				: _om.createObjectNode();
 
 		String serverName = getOptionalString(arguments, "serverName", "{serverName}");
 		String timeRange  = getOptionalString(arguments, "timeRange",  "-2h");
 		String rankBy     = getOptionalString(arguments, "rankBy",     "elapsed");
 
 		String promptText;
+		String promptDesc;
 
 		switch (name)
 		{
 			case "diagnose_performance":
+				promptDesc = "Guided multi-vendor performance diagnosis workflow";
 				promptText = buildDiagnosePrompt(serverName, timeRange);
 				break;
 			case "diagnose_sqlserver":
+				promptDesc = "SQL Server-specific performance diagnosis workflow";
 				promptText = buildDiagnoseSqlServerPrompt(serverName, timeRange);
 				break;
 			case "diagnose_ase":
+				promptDesc = "Sybase ASE-specific performance diagnosis workflow";
 				promptText = buildDiagnoseAsePrompt(serverName, timeRange);
 				break;
 			case "diagnose_postgres":
+				promptDesc = "PostgreSQL-specific performance diagnosis workflow";
 				promptText = buildDiagnosePostgresPrompt(serverName, timeRange);
 				break;
 			case "analyze_waits":
+				promptDesc = "Deep-dive wait statistics analysis workflow";
 				promptText = buildAnalyzeWaitsPrompt(serverName, timeRange);
 				break;
 			case "find_top_queries":
+				promptDesc = "Top SQL query resource analysis workflow";
 				promptText = buildFindTopQueriesPrompt(serverName, rankBy);
 				break;
 			default:
@@ -3312,7 +3546,9 @@ public class McpHandler
 		messages.add(userMessage);
 
 		ObjectNode result = _om.createObjectNode();
-		result.set("messages", messages);
+		addCacheMeta(result, v2, TTL_STATIC_MS, cacheScope);
+		result.put("description", promptDesc);
+		result.set("messages",    messages);
 		return result;
 	}
 
@@ -3740,23 +3976,98 @@ public class McpHandler
 		catch (Exception ignored) { return defaultValue; }
 	}
 
+	private boolean getOptionalBoolean(JsonNode node, String field, boolean defaultValue)
+	{
+		if (!node.has(field) || node.get(field).isNull())
+			return defaultValue;
+		JsonNode v = node.get(field);
+		if (v.isBoolean())
+			return v.asBoolean();
+		String s = v.asText("").trim();
+		if ("true".equalsIgnoreCase(s))  return true;
+		if ("false".equalsIgnoreCase(s)) return false;
+		return defaultValue;
+	}
+
 	// =========================================================================
 	// JSON-building helpers
 	// =========================================================================
 
-	private JsonNode buildToolResult(String text)
+	private void addCacheMeta(ObjectNode result, boolean v2, long ttlMs, String cacheScope)
 	{
+		if (v2)
+		{
+			result.put("resultType", "complete");
+			result.put("ttlMs",      ttlMs);
+			result.put("cacheScope", cacheScope);
+		}
+	}
+
+	private JsonNode buildToolResult(String text, boolean v2)
+	{
+		JsonNode parsedJson = tryParseJson(text);
+		boolean  isError    = isToolErrorPayload(parsedJson);
+
 		ObjectNode textContent = _om.createObjectNode();
 		textContent.put("type", "text");
-		textContent.put("text", text);
+		textContent.put("text", text != null ? text : "");
 
 		ArrayNode content = _om.createArrayNode();
 		content.add(textContent);
 
 		ObjectNode result = _om.createObjectNode();
-		result.set("content",  content);
-		result.put("isError",  false);
+		if (v2)
+			result.put("resultType", "complete");
+		result.set("content", content);
+		if (!isError && parsedJson != null && (parsedJson.isObject() || (v2 && parsedJson.isArray())))
+			result.set("structuredContent", parsedJson);
+		result.put("isError", isError);
 		return result;
+	}
+
+	private JsonNode buildToolErrorResult(String errorMessage, boolean v2)
+	{
+		ObjectNode textContent = _om.createObjectNode();
+		textContent.put("type", "text");
+		textContent.put("text", errorMessage != null ? errorMessage : "Tool execution failed.");
+
+		ArrayNode content = _om.createArrayNode();
+		content.add(textContent);
+
+		ObjectNode result = _om.createObjectNode();
+		if (v2)
+			result.put("resultType", "complete");
+		result.set("content", content);
+		result.put("isError", true);
+		return result;
+	}
+
+	private JsonNode tryParseJson(String text)
+	{
+		if (text == null)
+			return null;
+		String trimmed = text.trim();
+		if (trimmed.isEmpty())
+			return null;
+		char first = trimmed.charAt(0);
+		if (first != '{' && first != '[')
+			return null;
+		try
+		{
+			return _om.readTree(trimmed);
+		}
+		catch (Exception ignored)
+		{
+			return null;
+		}
+	}
+
+	private static boolean isToolErrorPayload(JsonNode parsedJson)
+	{
+		if (parsedJson == null || !parsedJson.isObject())
+			return false;
+		JsonNode err = parsedJson.get("error");
+		return err != null && err.isTextual() && !err.asText().isEmpty();
 	}
 
 	/**
@@ -3802,19 +4113,54 @@ public class McpHandler
 		return schema;
 	}
 
-	private ObjectNode buildTool(String name, String description, ObjectNode inputSchema)
+	private ObjectNode addEnum(ObjectNode schema, String propName, String... values)
 	{
+		JsonNode props = schema.get("properties");
+		if (props != null && props.has(propName) && props.get(propName).isObject())
+		{
+			ArrayNode enumArr = _om.createArrayNode();
+			for (String v : values)
+				enumArr.add(v);
+			((ObjectNode) props.get(propName)).set("enum", enumArr);
+		}
+		return schema;
+	}
+
+	private ObjectNode buildReadOnlyTool(String name, String title, String description, ObjectNode inputSchema)
+	{
+		return buildAnnotatedTool(name, title, description, inputSchema, true, false, true, false);
+	}
+
+	private ObjectNode buildActionTool(String name, String title, String description, ObjectNode inputSchema, boolean destructive, boolean idempotent)
+	{
+		return buildAnnotatedTool(name, title, description, inputSchema, false, destructive, idempotent, false);
+	}
+
+	private ObjectNode buildAnnotatedTool(
+			String name, String title, String description, ObjectNode inputSchema,
+			boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld)
+	{
+		ObjectNode annotations = _om.createObjectNode();
+		annotations.put("title",           title);
+		annotations.put("readOnlyHint",    readOnly);
+		annotations.put("destructiveHint", destructive);
+		annotations.put("idempotentHint",  idempotent);
+		annotations.put("openWorldHint",   openWorld);
+
 		ObjectNode tool = _om.createObjectNode();
 		tool.put("name",        name);
+		tool.put("title",       title);
 		tool.put("description", description);
 		tool.set("inputSchema", inputSchema);
+		tool.set("annotations", annotations);
 		return tool;
 	}
 
-	private ObjectNode buildPromptMeta(String name, String description, ObjectNode... args)
+	private ObjectNode buildPromptMeta(String name, String title, String description, ObjectNode... args)
 	{
 		ObjectNode prompt = _om.createObjectNode();
 		prompt.put("name",        name);
+		prompt.put("title",       title);
 		prompt.put("description", description);
 
 		ArrayNode argArray = _om.createArrayNode();
