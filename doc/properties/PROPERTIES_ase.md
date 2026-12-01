@@ -83,6 +83,15 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmDataCaches.alarm.system.if.DefaultDataCacheSizeInMb.lt`<br>**ADVANCED** | `10` | If Size 'default data cache' is less than ### MB then send 'AlarmEventXxx'.<br>*since 2018-11-27* |
 
+### CmDeadlock
+
+| Property | Default | Description |
+|---|---|---|
+| `CmDeadlock.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | When new deadlocks are captured in master..monDeadLock, send 'AlarmEventDeadlock' with timeline image.<br>*since 2024-01-26* |
+| `CmDeadlock.sample.firstReadMinutes` | `15` | On first connect, capture deadlocks resolved within the last ## minutes (without firing alarms for old deadlocks).<br>*since 2026-11-15* |
+| `CmDeadlock.sample.maxRowsPerSample` | `1000` | Save at most ## monDeadLock rows per sample.<br>*since 2026-11-15* |
+| `CmDeadlock.sample.pendingReadSeconds` | `120` | Poll master..monDeadLock for ## seconds after CmSummary.NumDeadlocks increases.<br>*since 2026-11-15* |
+
 ### CmEngines
 
 | Property | Default | Description |

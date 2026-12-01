@@ -37,6 +37,14 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmChattyStatements.sample.resyncMinutes` | `60` | Read ALL cheap statements (not only the ones updated since the previous sample) every ## minutes, and forget statements that are gone from the package cache.<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.topRows` | `20` | Keep the top ## statements by executions in this sample, and the top ## by rows returned in this sample.<br>*since 2026-11-09* |
 
+### CmDeadlocks
+
+| Property | Default | Description |
+|---|---|---|
+| `CmDeadlocks.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | When new deadlocks are read from the FOR LOCKING event monitor, send 'AlarmEventDeadlock' with timeline image.<br>*since 2024-01-26* |
+| `CmDeadlocks.sample.firstReadMinutes` | `15` | On first connect, keep deadlock events from the last ## minutes.<br>*since 2026-11-15* |
+| `CmDeadlocks.sample.pendingReadSeconds` | `120` | Poll the locking UE table for ## seconds after CmSummary.DEADLOCKS increases.<br>*since 2026-11-15* |
+
 ### CmErrorLog
 
 | Property | Default | Description |
@@ -98,6 +106,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmSummary.alarm.system.if.blocking_lock_count.gt`<br>**ADVANCED** | `0` | If 'LOCK_WAITERS' (number of applications that waits for a lock) is greater than ## then send 'AlarmEventBlockingLockAlarm'.<br>*since 2026-10-11* |
 | `CmSummary.alarm.system.if.blocking_lock_count.minWaitTimeSec`<br>**ADVANCED** | `60.0` | If 'BlockingLockCount' is true; then 'MAX_LOCK_WAIT_SEC' (the application that has waited the longest) must also be greater than ## seconds.<br>*since 2026-10-11* |
 | `CmSummary.alarm.system.if.dbmsVersionString.changed`<br>**ADVANCED** | `true` | If 'VERSION' string was changed, then send 'AlarmEventDbmsVersionString'.<br>*since 2024-10-08* |
+| `CmSummary.alarm.system.if.DeadlockCount.gt`<br>**ADVANCED** | `0` | If 'DEADLOCKS' in a sample is greater than ## (and CmDeadlocks is not active), send 'AlarmEventDeadlock'.<br>*since 2026-12-01* |
 | `CmSummary.alarm.system.if.oldestOpenTranInSec.gt`<br>**ADVANCED** | `1800` | If 'OLDEST_OPEN_TRAN_IN_SEC' is greater than ## seconds then send 'AlarmEventLongRunningTransaction'.<br>*since 2018-07-05* |
 
 ### CmTableSize

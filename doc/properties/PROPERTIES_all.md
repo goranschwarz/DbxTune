@@ -842,6 +842,7 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
+| `DailySummaryReport.AlarmHistory.accepted.listEachRaise` | `false` | Alarm History: list ACCEPTED alarms (property '&lt;AlarmEventClass&gt;.action=accepted') one row per raise. false = only in the Summary table and the counts.<br>*since 2026-12-01* |
 | `DailySummaryReport.AseStmntCacheHistory.top.rows` | `50` rows | Daily Summary Report, Statement Cache history: number of rows shown in the table.<br>*since 2025-10-05* |
 | `DailySummaryReport.AseWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
 | `DailySummaryReport.AseWaitStats.top.count` | `20` | Daily Summary Report, wait statistics: number of wait events in the top list for the whole period.<br>*since 2020-11-03* |
@@ -866,6 +867,7 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.MySqlLongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list statements that ran for at least this long.<br>*since 2026-10-22* |
 | `DailySummaryReport.MySqlLongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, MySQL long running statements: list transactions that were open at least this long while the connection did nothing.<br>*since 2026-10-22* |
 | `DailySummaryReport.MySqlWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, MySQL wait statistics: the chart sums the wait time per wait class into periods of this many minutes.<br>*since 2026-10-22* |
+| `DailySummaryReport.NPlusOne.fyi` | `true` | Chatty Statements (all DBMS): N+1 statements set the section's Issue Level to FYI. false = they are still marked and listed, but not flagged (a known pattern you live with).<br>*since 2026-12-01* |
 | `DailySummaryReport.NPlusOne.parent.maxExecPerParentRow`<br>**ADVANCED** | `1.5` | N+1 parent search: the highest accepted ratio of child executions per parent row (about 1.0 for a real N+1).<br>*since 2026-11-08* |
 | `DailySummaryReport.NPlusOne.parent.maxFitError`<br>**ADVANCED** | `0.15` | N+1 parent search: the highest accepted error of the proportional fit (child executions = ratio * parent rows, summed over all samples); 0 = exactly proportional.<br>*since 2026-11-08* |
 | `DailySummaryReport.NPlusOne.parent.minCorrelation`<br>**ADVANCED** | `0.9` | N+1 parent search: the minimum Pearson correlation between the child's executions per sample and a candidate parent's rows per sample (0.0 - 1.0).<br>*since 2026-11-08* |
@@ -898,6 +900,7 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.SqlServerJobScheduler.skip.msg.numbers.csv` | `50000` | Daily Summary Report, SQL Server Agent jobs: comma separated TSQL error numbers that are left out of the job steps with errors or warnings. Empty = none skipped.<br>*since 2024-11-25* |
 | `DailySummaryReport.SqlServerJobScheduler.skip.severity.below` | `10` | Daily Summary Report, SQL Server Agent jobs: TSQL job step messages with a severity below this are left out of the job steps with errors or warnings. 0 = none skipped.<br>*since 2024-11-25* |
 | `DailySummaryReport.SqlServerJobScheduler.timeline.gantt.bucket.size.in.minutes`<br>**ADVANCED** | `5` minutes | Daily Summary Report, SQL Server Agent jobs: bucket size of the mini Gantt chart that shows when each job ran during the last 24 hours.<br>*restart required, since 2026-06-30* |
+| `DailySummaryReport.SqlServerLiteralSql.minPlanCount` | `10` | Literal SQL section (SQL Server): list a query_hash when it had at least this many plans in one sample (or a LiteralSql alarm).<br>*since 2026-12-01* |
 | `DailySummaryReport.SqlServerPlanCacheHistory.top.rows` | `50` rows | Daily Summary Report, SQL Server plan cache history: number of rows shown in the table.<br>*since 2022-04-10* |
 | `DailySummaryReport.SqlServerWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, SQL Server wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
 | `DailySummaryReport.SqlServerWaitStats.selected.wait_types` | `ASYNC_NETWORK_IO, LCK_M_S, LCK_M_U, LCK_M_IX, LCK_M_X, LATCH_SH, LATCH_EX, PAGEIOLATCH_SH, PAGEIOLATCH_EX, PAGELATCH_SH, PAGELATCH_EX, SOS_SCHEDULER_YIELD, ASYNC_IO_COMPLETION, WRITELOG, TDC, OLEDB, RESOURCE_SEMAPHORE` | Daily Summary Report, SQL Server wait statistics: comma separated wait types shown in the pre-selected wait types chart.<br>*since 2020-11-03* |

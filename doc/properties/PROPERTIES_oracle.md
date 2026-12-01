@@ -61,6 +61,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmDataGuard.alarm.system.if.TransportLagInSec.gt`<br>**ADVANCED** | `300.0` | If 'TRANSPORT_LAG_SEC' is greater than ## seconds then send 'AlarmEventOraDataGuard'.<br>*since 2026-10-12* |
 | `CmDataGuard.alarm.system.untested.enabled`<br>**ADVANCED** | `false` | The alarms below has NOT been tested against a real standby database (only with made up rows). They are all OFF until this is set to true. Look at the numbers in the tab first: are they right for your standby?<br>*since 2026-10-12* |
 
+### CmDeadlocks
+
+| Property | Default | Description |
+|---|---|---|
+| `CmDeadlocks.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | On ORA-00060 trace capture, send 'AlarmEventDeadlock' with timeline image (replaces CmErrorLog's plain-text ORA-00060 alarm).<br>*since 2024-01-26* |
+| `CmDeadlocks.sample.firstReadMinutes` | `15` | On first connect, keep ORA-00060 traces from the last ## minutes (without firing alarms for old deadlocks).<br>*since 2026-11-15* |
+
 ### CmErrorLog
 
 | Property | Default | Description |

@@ -5,14 +5,14 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 
 | Tool | Properties |
 |---|---:|
-| [All tools (common)](PROPERTIES_all.md) | 806 |
+| [All tools (common)](PROPERTIES_all.md) | 809 |
 | [DbxCentral](PROPERTIES_central.md) | 164 |
-| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 190 |
+| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 194 |
 | [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 233 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 94 |
-| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 98 |
-| [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 44 |
-| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 45 |
+| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 100 |
+| [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 47 |
+| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 49 |
 | [HanaTune (SAP HANA)](PROPERTIES_hana.md) | 5 |
 | [IqTune (SAP IQ)](PROPERTIES_iq.md) | 3 |
 | [RsTune (SAP Replication Server)](PROPERTIES_rs.md) | 25 |

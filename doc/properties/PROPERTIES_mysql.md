@@ -29,6 +29,14 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmChattyStatements.sample.resyncMinutes` | `60` | Read ALL cheap statements (not only the ones executed since the previous sample) every ## minutes, and forget statements that are gone from the digest table.<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.topRows` | `20` | Keep the top ## statements by executions in this sample, and the top ## by rows sent in this sample.<br>*since 2026-11-09* |
 
+### CmDeadlocks
+
+| Property | Default | Description |
+|---|---|---|
+| `CmDeadlocks.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | When new InnoDB deadlocks are captured, send 'AlarmEventDeadlock' with timeline image.<br>*since 2024-01-26* |
+| `CmDeadlocks.sample.firstReadMinutes` | `15` | On first connect, keep LATEST DETECTED DEADLOCK if it occurred within the last ## minutes.<br>*since 2026-11-15* |
+| `CmDeadlocks.sample.pendingReadSeconds` | `60` | Read SHOW ENGINE INNODB STATUS for ## seconds after lock_deadlocks increases.<br>*since 2026-11-15* |
+
 ### CmErrorLog
 
 | Property | Default | Description |
