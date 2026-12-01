@@ -229,6 +229,12 @@ public class DbxTuneCentral
 	private static org.h2.tools.Server _h2TcpServer = null;
 	private static org.h2.tools.Server _h2WebServer = null;
 	private static org.h2.tools.Server _h2PgServer  = null;
+
+	/** Returns the TCP port of DbxCentral's embedded H2 TCP server, or -1 if it is not running. */
+	public static int getH2TcpPort()
+	{
+		return (_h2TcpServer != null && _h2TcpServer.isRunning(false)) ? _h2TcpServer.getPort() : -1;
+	}
 	
     private static Server _server = null;
 

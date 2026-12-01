@@ -312,6 +312,7 @@
           <h6>H2 Console</h6>
           <p>
             For DbxCentral's own H2 database, or the H2 recordings on the DbxCentral host, use the <b>H2 Console</b> button (also admin only).
+            It opens pre-filled with the selected server's current recording JDBC URL (and lets you switch to DbxCentral or older recordings on the login page).
             It's H2's own tool: it keeps its connection open until you disconnect.
           </p>
         </div>
@@ -362,11 +363,29 @@ function getDialect(srvName)
 	return { cm: 'text/x-sql', fmt: 'sql', semi: false };
 }
 
+function updateH2ConsoleLink(srvName)
+{
+	const link = $('#dbx-sql-h2-link');
+	if (!srvName)
+	{
+		link.attr('href', '/admin/h2console/')
+			.attr('title', "H2 Console: query DbxCentral's own H2 database, or any H2 recording database on this host");
+		return;
+	}
+	const url = (_servers[srvName] || {}).collectorCurrentUrl || '';
+	link.attr('href', '/admin/h2console/?srvName=' + encodeURIComponent(srvName))
+		.attr('title', "H2 Console: pre-fills the current recording for '" + srvName + "'"
+			+ (url ? " (" + url + ")" : "")
+			+ " — you can also pick DbxCentral or another recording on the login page");
+}
+
 function onServerChanged()
 {
 	const srvName = $('#dbx-sql-srv').val();
 	const entry   = _servers[srvName] || {};
 	const dialect = getDialect(srvName);
+
+	updateH2ConsoleLink(srvName);
 
 	_editor.setOption('mode', dialect.cm);
 	$('#dbx-sql-semicolon-hint').text(dialect.semi ? " | ';' at the end of a line also ends a statement" : '');

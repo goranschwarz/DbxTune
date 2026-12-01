@@ -240,9 +240,10 @@ public class WebServerInitializerJetty
 
 		// H2 Console inside our own web server, so it's protected by the '/admin/*' login (admin only)
 		// Can open any H2 database on this host (DbxCentral PCS, Collector recordings, ...)
+		// H2ConsoleServlet wraps org.h2.server.web.WebServlet to pre-fill login properties (?srvName= / ?url= / DbxCentral default)
 		if (Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_admin_h2Console_enabled, DbxTuneCentral.DEFAULT_admin_h2Console_enabled))
 		{
-			ServletHolder h2Console = new ServletHolder("H2Console", org.h2.server.web.WebServlet.class);
+			ServletHolder h2Console = new ServletHolder("H2Console", H2ConsoleServlet.class);
 			h2Console.setInitParameter("webAllowOthers", "true"); // Browsers are remote; Jetty does the authentication
 			h2Console.setInitParameter("ifExists"      , "true"); // Do NOT create a new database on a misspelled URL
 			webapp.addServlet(h2Console, "/admin/h2console/*");
