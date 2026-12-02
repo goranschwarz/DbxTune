@@ -861,6 +861,40 @@ window.DbxShowplanGraph = (function () {
 			+ P + 'never-exec-note.' + prefix + '-not-started-note { color: var(--sp-ns-note); }';
 	}
 
+	/**
+	 * Shared CSS for the thin 3px bottom heat bar inside each operator box (4-tier colour scale:
+	 * soft blue >0.5%, amber >=10%, orange >=25%, red >=50%). Bumps bottom padding only on boxes
+	 * that actually carry a bar so statement nodes / plain text plans stay untouched.
+	 */
+	function heatBarCss(prefix) {
+		var P = '.' + prefix + '-';
+		return ''
+			+ P + 'box.' + prefix + '-has-hl-bar { padding-bottom: 7px; }'
+			+ P + 'hl-track { position: absolute; left: 2px; right: 2px; bottom: 1px; height: 3px;'
+			+   ' border-radius: 0 0 3px 3px; background: var(--sp-bg-track); overflow: hidden; }'
+			+ P + 'hl-fill { display: block; height: 100%; width: 0; transition: width 0.15s ease; }'
+			+ P + 'hl-lvl-1 { background: #6ea8fe; }'
+			+ P + 'hl-lvl-2 { background: #f0ad4e; }'
+			+ P + 'hl-lvl-3 { background: #e87722; }'
+			+ P + 'hl-lvl-4 { background: #d93829; }';
+	}
+
+	/**
+	 * Appends the thin bottom heat bar to an operator box when pct is a valid number in [0, 100].
+	 */
+	function appendHeatBar($box, prefix, pct, title) {
+		if (!$box || pct === undefined || pct === null || isNaN(pct)) return;
+		var clamped = Math.max(0, Math.min(100, Number(pct)));
+		var lvl = clamped >= 50 ? 4 : clamped >= 25 ? 3 : clamped >= 10 ? 2 : clamped > 0.5 ? 1 : 0;
+		$box.addClass(prefix + '-has-hl-bar');
+		var $track = $('<div class="' + prefix + '-hl-track"></div>');
+		if (title) $track.attr('title', title);
+		var $fill = $('<span class="' + prefix + '-hl-fill"></span>').css('width', clamped.toFixed(1) + '%');
+		if (lvl) $fill.addClass(prefix + '-hl-lvl-' + lvl);
+		$track.append($fill);
+		$box.append($track);
+	}
+
 	return {
 		walkPlanNodes:                walkPlanNodes,
 		markNeverExecuted:            markNeverExecuted,
@@ -873,6 +907,8 @@ window.DbxShowplanGraph = (function () {
 		propSection:                  propSection,
 		propXmlTree:                  propXmlTree,
 		propsCss:                     propsCss,
-		neverExecutedCss:             neverExecutedCss
+		neverExecutedCss:             neverExecutedCss,
+		heatBarCss:                   heatBarCss,
+		appendHeatBar:                appendHeatBar
 	};
 })();

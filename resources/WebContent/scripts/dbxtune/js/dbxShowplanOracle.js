@@ -720,6 +720,7 @@ window.OracleShowplan = (function () {
 		+ '@keyframes ora-plan-flash { 0%, 100% { box-shadow: 0 1px 2px var(--sp-shadow); } 20%, 60% { box-shadow: 0 0 0 5px rgba(74,144,217,0.85); } 40%, 80% { box-shadow: 0 1px 2px var(--sp-shadow); } }'
 		+ '.ora-plan-box.ora-plan-flash { animation: ora-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('ora-plan')
+		+ DbxShowplanGraph.heatBarCss('ora-plan')
 		+ '.ora-plan-box.ora-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.ora-plan-prop-raw { font-family: monospace; white-space: pre-wrap; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// --- Oracle's own ---
@@ -1275,6 +1276,16 @@ window.OracleShowplan = (function () {
 			$box.append($('<div class="ora-plan-metric ora-plan-note ora-plan-note-' + n.severity + '"></div>')
 				.text((n.severity === 'info' ? 'ℹ ' : '⚠ ') + n.boxNote));
 		});
+
+		if (!node._planInfo && m.starts !== 0) {
+			if (m.activityPct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.activityPct, 'SQL Monitor activity: ' + fmtPct(m.activityPct));
+			} else if (m.ownActTimePct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.ownActTimePct, 'Own actual time: ' + fmtPct(m.ownActTimePct));
+			} else if (m.ownCostPct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.ownCostPct, 'Own cost: ' + fmtPct(m.ownCostPct));
+			}
+		}
 
 		// Hover = the panel as a tooltip. Click = pin it (click again to close), and show the operation in the Properties pane.
 		$box.on('mouseenter', function () {

@@ -923,6 +923,7 @@ window.AseShowplan = (function () {
 		// The generic half comes from dbxShowplanGraph.js, shared with the SQL Server pane so the two
 		// look identical and a styling fix lands once.
 		+ DbxShowplanGraph.propsCss('ase-plan')
+		+ DbxShowplanGraph.heatBarCss('ase-plan')
 		// The clicked operator stays visibly marked while the pane describes it - otherwise there is
 		// no way to tell which box the pane is showing once the pointer has moved away.
 		+ '.ase-plan-box.ase-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
@@ -1711,7 +1712,21 @@ window.AseShowplan = (function () {
 		if (_propsTarget) renderPropertiesInto(_propsTarget, node);
 	}
 
-	function renderNode(node) {
+	function computeStepHeatCtx(root) {
+		var totActLio = 0, totEstLio = 0, maxActRows = 0;
+		DbxShowplanGraph.walkPlanNodes(root, function (n) {
+			var m = n.metrics || {};
+			if (m.actLio  > 0) totActLio  += m.actLio;
+			if (m.estLio  > 0) totEstLio  += m.estLio;
+			if (m.actRows > maxActRows) maxActRows = m.actRows;
+		});
+		if (totActLio  > 0) return { mode: 'actLio',  denom: totActLio,  label: 'Actual LIO share' };
+		if (totEstLio  > 0) return { mode: 'estLio',  denom: totEstLio,  label: 'Estimated LIO share' };
+		if (maxActRows > 0) return { mode: 'actRows', denom: maxActRows, label: 'Actual rows (relative to max)' };
+		return null;
+	}
+
+	function renderNode(node, heatCtx) {
 		var $li  = $('<li></li>');
 		var warn = isEstActWarn(node.metrics || {});
 		var $box = $('<div class="ase-plan-box"></div>');
@@ -1784,6 +1799,15 @@ window.AseShowplan = (function () {
 			$box.append($filter);
 		}
 
+		if (heatCtx && node.metrics) {
+			var hv = node.metrics[heatCtx.mode];
+			if (hv !== undefined && hv >= 0 && heatCtx.denom > 0) {
+				var hpct = Math.min(100, (hv * 100) / heatCtx.denom);
+				var htip = heatCtx.label + ': ' + (hpct < 1 && hpct > 0 ? hpct.toFixed(1) : Math.round(hpct)) + '% (' + fmtNum(hv) + ')';
+				DbxShowplanGraph.appendHeatBar($box, 'ase-plan', hpct, htip);
+			}
+		}
+
 		// Hover shows the same info as a transient tooltip; click pins it open (and click again to
 		// close). The two never stack - hovering while a pinned panel is already open is a no-op.
 		// The panel now lives on <body> rather than inside the box, so the old "did the click land
@@ -1816,7 +1840,7 @@ window.AseShowplan = (function () {
 		if (node.children && node.children.length) {
 			var $childUl = $('<ul></ul>');
 			node.children.forEach(function (child) {
-				$childUl.append(renderNode(child));
+				$childUl.append(renderNode(child, heatCtx));
 			});
 			$li.append($childUl);
 		}
@@ -2513,7 +2537,8 @@ window.AseShowplan = (function () {
 				if (useLineConnectors) treesForLineDrawing.push($tree);
 				if (useCompactLayout) treesForCompactTuck.push($tree);
 				var $rootUl = $('<ul></ul>');
-				$rootUl.append(renderNode(step.root));
+				var heatCtx = computeStepHeatCtx(step.root);
+				$rootUl.append(renderNode(step.root, heatCtx));
 				$tree.append($rootUl);
 				if (useCompactLayout) reorderCompactByVa($tree[0]);
 				$wrap.append($tree);

@@ -881,9 +881,13 @@ window.PostgresShowplan = (function () {
 			var wl = m.workersLaunched !== undefined ? m.workersLaunched : (m.workersPlanned || 0);
 			if (wl > 0) childWorkers = wl;
 		}
-		// Display stack badge on parallelized operators inside a Gather subtree (not Gather itself)
-		if (activeWorkers > 0 && (p.parallelAware || (m.workers && m.workers.length > 0))) {
+		// Display double-frame stack + worker chip on EVERY operator running inside a parallel Gather
+		// subtree (not Gather itself, and not InitPlans which run outside the worker pool), matching
+		// SQL Server's parallel-zone visual language. Also handle standalone Parallel Aware fragments.
+		if (activeWorkers > 0) {
 			m.parWorkers = activeWorkers;
+		} else if (p.parallelAware && m.workers && m.workers.length > 0) {
+			m.parWorkers = m.workers.length;
 		}
 		m._activeWorkers = activeWorkers || 0;
 
@@ -1270,7 +1274,8 @@ window.PostgresShowplan = (function () {
 
 	function iconStyleFor(node) {
 		var key = 'Catchall';
-		var t = node.props && node.props.nodeType ? node.props.nodeType : node.op;
+		var rawType = (node.props && node.props.nodeType) ? node.props.nodeType : (node.op || '');
+		var t = String(rawType).replace(/^(?:Parallel|Finalize|Partial|Async)\s+/i, '');
 		if (node.isStatement) key = 'Statement';
 		else if (/^Seq Scan$/i.test(t)) key = 'TableScan';
 		else if (/^Index Only Scan$/i.test(t)) key = 'IndexSeek';
@@ -1289,7 +1294,8 @@ window.PostgresShowplan = (function () {
 		else if (/^Hash$/i.test(t)) key = 'HashMatch';
 		else if (/^Merge Join$/i.test(t)) key = 'MergeJoin';
 		else if (/Sort$/i.test(t)) key = 'Sort';
-		else if (/^Aggregate|Group$/i.test(t)) key = (node.props && node.props.strategy === 'Hashed') ? 'HashMatch' : 'StreamAggregate';
+		else if (/^HashAggregate$/i.test(t)) key = 'HashMatch';
+		else if (/^(?:Group|Mixed)?Aggregate$|^Group$/i.test(t)) key = (node.props && node.props.strategy === 'Hashed') ? 'HashMatch' : 'StreamAggregate';
 		else if (/^WindowAgg$/i.test(t)) key = 'WindowAggregate';
 		else if (/^Gather/i.test(t)) key = 'GatherStreams';
 		else if (/^Limit$/i.test(t)) key = 'Top';
@@ -1390,12 +1396,25 @@ window.PostgresShowplan = (function () {
 		+ '.pg-plan-chip-actual { background: var(--sp-ok-chip-bg); color: var(--sp-ok-chip-text); border-color: var(--sp-ok-chip-border); }'
 		+ '.pg-plan-chip-est { background: var(--sp-est-chip-bg); color: var(--sp-est-chip-text); border-color: var(--sp-est-chip-border); }'
 		+ '.pg-plan-chip-warn { background: var(--sp-warn-chip-bg); color: var(--sp-warn-chip-text); border-color: var(--sp-warn-chip-border); }'
-		+ '.pg-plan-hl-group { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }'
-		+ '.pg-plan-hl-lbl { font-size: 10px; color: var(--sp-text-4); margin-right: 4px; }'
-		+ '.pg-plan-hl-btn { border: 1px solid var(--sp-border-btn); background: var(--sp-bg-btn); color: var(--sp-text-2); font-size: 10px; padding: 1px 7px; border-radius: 3px; cursor: pointer; line-height: 1.5; }'
-		+ '.pg-plan-hl-btn:hover { background: var(--sp-bg-3); color: var(--sp-text); }'
-		+ '.pg-plan-hl-btn.active { background: var(--sp-blue); border-color: var(--sp-blue); color: #fff; font-weight: 600; }'
+		+ '.pg-plan-hl-group { display: inline-flex; align-items: center; margin-left: auto; }'
+		+ '.pg-plan-hl-lbl { font-size: 10px; color: var(--sp-text-4); margin-right: 5px; }'
+		+ '.pg-plan-hl-btns { display: inline-flex; align-items: stretch; }'
+		+ '.pg-plan-hl-btn { position: relative; border: 1px solid var(--sp-border-btn); background: var(--sp-bg-btn); color: var(--sp-text-2); font-size: 10px; padding: 2px 8px; border-radius: 0; margin-left: -1px; cursor: pointer; line-height: 1.45; transition: background 0.12s ease, color 0.12s ease; }'
+		+ '.pg-plan-hl-btn:first-child { margin-left: 0; border-radius: 4px 0 0 4px; }'
+		+ '.pg-plan-hl-btn:last-child { border-radius: 0 4px 4px 0; }'
+		+ '.pg-plan-hl-btn:hover:not(:disabled) { z-index: 1; background: var(--sp-bg-3); color: var(--sp-text); }'
+		+ '.pg-plan-hl-btn.active { z-index: 2; background: var(--sp-blue); border-color: var(--sp-blue); color: #fff; font-weight: 600; }'
 		+ '.pg-plan-hl-btn:disabled { opacity: 0.42; cursor: not-allowed; }'
+		// PEV2-inspired hotspot indicator strip inside the summary bar ("Where to look")
+		+ '.pg-plan-hotspots { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-top: 5px; margin-top: 1px; border-top: 1px solid var(--sp-border-2); }'
+		+ '.pg-plan-hs-lbl { font-size: 10px; color: var(--sp-text-4); margin-right: 2px; white-space: nowrap; }'
+		+ '.pg-plan-hs-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; font-size: 10px; font-weight: 600; border: 1px solid var(--sp-border); background: var(--sp-bg-2); color: var(--sp-text-2); cursor: pointer; line-height: 1.5; transition: filter 0.12s ease, transform 0.08s ease; }'
+		+ '.pg-plan-hs-pill:hover { filter: brightness(0.95); }'
+		+ '.pg-plan-hs-pill:active { transform: translateY(1px); }'
+		+ '.pg-plan-hs-pill .pg-plan-hs-sub { font-weight: 400; opacity: 0.9; }'
+		+ '.pg-plan-hs-crit { background: var(--sp-sev-err-bg); border-color: var(--sp-sev-err-border); color: var(--sp-err); }'
+		+ '.pg-plan-hs-warn { background: var(--sp-sev-warn-bg); border-color: var(--sp-sev-warn-border); color: var(--sp-warn-text); }'
+		+ '.pg-plan-hs-info { background: var(--sp-sev-info-bg); border-color: var(--sp-sev-info-border); color: var(--sp-info); }'
 		// Compact tree layout (identical geometry to dbxShowplanSqlServer.js)
 		+ '.pg-plan-tree { width: max-content; padding: 8px 4px 16px 4px; }'
 		+ '.pg-plan-tree.pg-plan-lines li::before, .pg-plan-tree.pg-plan-lines li::after, .pg-plan-tree.pg-plan-lines ul ul::before { display: none !important; }'
@@ -2201,31 +2220,39 @@ window.PostgresShowplan = (function () {
 	// ─────────────────────────────────────────────────────────────────────────
 
 	function computeHighlightFraction(node, mode, planInfo) {
-		if (!node || node.isStatement || node._neverExecuted) return { pct: 0, lvl: 0 };
+		if (!node || node.isStatement || node._neverExecuted) return { pct: 0, lvl: 0, tip: '' };
 		var m = node.metrics || {};
-		var pct = 0;
+		var pct = 0, tip = '';
 		if (mode === 'duration') {
 			pct = m.exclusiveTimePct || 0;
+			if (m.exclusiveTimeMs !== undefined) tip = 'Duration: ' + fmtDuration(m.exclusiveTimeMs) + ' (' + fmtPercent(pct) + ')';
 		} else if (mode === 'cost') {
 			pct = m.exclusiveCostPct || 0;
+			if (m.exclusiveCost !== undefined) tip = 'Exclusive cost: ' + fmtCost(m.exclusiveCost) + ' (' + fmtPercent(pct) + ')';
 		} else if (mode === 'rows') {
 			var r = m.actRowsTotal !== undefined ? m.actRowsTotal : (m.estRows || 0);
 			pct = planInfo.maxRows > 0 ? Math.min(100, (r / planInfo.maxRows) * 100) : 0;
+			tip = 'Rows: ' + fmtNum(r) + (planInfo.maxRows > 0 ? ' (' + fmtPercent(pct) + ' of max)' : '');
 		} else if (mode === 'buffers') {
 			pct = planInfo.maxExBlocks > 0 ? Math.min(100, ((m.exTotalBlocks || 0) / planInfo.maxExBlocks) * 100) : 0;
+			if (m.exTotalBlocks > 0) tip = 'Exclusive buffers: ' + fmtBlocks(m.exTotalBlocks);
 		} else if (mode === 'estimation') {
 			var f = estActFactor(m);
 			if (!f || !isFinite(f.factor)) pct = (f && f.factor === Infinity && Math.max(m.estRowsTotal || 0, m.actRowsTotal || 0) >= 100) ? 100 : 0;
 			else if (f.factor < 2) pct = 0;
 			else pct = Math.min(100, Math.log10(f.factor) * 33.3); // 10x -> 33%, 100x -> 67%, 1000x -> 100%
+			var d = fmtEstActDiff(m);
+			if (d) tip = 'Row estimation: ' + d;
 		}
 		var lvl = pct >= 50 ? 4 : pct >= 25 ? 3 : pct >= 10 ? 2 : pct > 0.5 ? 1 : 0;
-		return { pct: Math.max(0, Math.min(100, pct)), lvl: lvl };
+		return { pct: Math.max(0, Math.min(100, pct)), lvl: lvl, tip: tip };
 	}
 
-	function applyHighlightMode($wrap, mode, planInfo) {
-		$wrap.find('.pg-plan-hl-btn').each(function () {
-			$(this).toggleClass('active', $(this).attr('data-hl') === mode);
+	function applyHighlightMode($wrap, $bar, mode, planInfo) {
+		var $btnScope = $bar && $bar.length ? $bar : $wrap;
+		$btnScope.find('.pg-plan-hl-btn').each(function () {
+			var isAct = $(this).attr('data-hl') === mode;
+			$(this).toggleClass('active', isAct).attr('aria-pressed', isAct ? 'true' : 'false');
 		});
 		$wrap.find('.pg-plan-box').each(function () {
 			var node = this.__pgPlanNode;
@@ -2234,7 +2261,126 @@ window.PostgresShowplan = (function () {
 			var h = computeHighlightFraction(node, mode, planInfo);
 			fill.style.width = h.pct.toFixed(1) + '%';
 			fill.className = 'pg-plan-hl-fill' + (h.lvl ? ' pg-plan-hl-lvl-' + h.lvl : '');
+			if (fill.parentNode) fill.parentNode.title = h.tip || '';
 		});
+	}
+
+	function jumpToNodeInWrap($wrap, nodeId) {
+		var box = $wrap[0] && $wrap[0].querySelector('.pg-plan-box[data-nodeid="' + nodeId + '"]');
+		if (!box) return;
+		box.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+		if (box.__pgPlanNode) selectNode($(box), box.__pgPlanNode);
+		box.classList.remove('pg-plan-flash');
+		void box.offsetWidth;
+		box.classList.add('pg-plan-flash');
+	}
+
+	function shortNodeTag(node) {
+		var p = node.props || {};
+		return node.label + (p.objName ? ' (' + p.objName.replace(/^public\./, '') + ')' : '');
+	}
+
+	function collectHotspots(stmtRoot, planInfo) {
+		var slow = [], costly = [], badEst = [], spills = [], filters = [], highIo = [], rows = [];
+		DbxShowplanGraph.walkPlanNodes(stmtRoot, function (n) {
+			if (n.isStatement || n._neverExecuted) return;
+			var m = n.metrics || {}, p = n.props || {};
+			if (planInfo.hasActuals && m.exclusiveTimePct >= 10) {
+				slow.push({ node: n, score: m.exclusiveTimePct, text: shortNodeTag(n) + ' · ' + fmtDuration(m.exclusiveTimeMs) + ' (' + fmtPercent(m.exclusiveTimePct) + ')' });
+			}
+			if (m.exclusiveCostPct >= 20) {
+				costly.push({ node: n, score: m.exclusiveCostPct, text: shortNodeTag(n) + ' · ' + fmtPercent(m.exclusiveCostPct) });
+			}
+			if (planInfo.hasActuals && isEstActWarn(m)) {
+				var ef = estActFactor(m);
+				var sc = ef ? (isFinite(ef.factor) ? ef.factor : 1e9) : 10;
+				badEst.push({ node: n, score: sc, text: shortNodeTag(n) + ' · ' + (fmtEstActDiff(m) || 'mismatch') });
+			}
+			var spillDesc = null;
+			if (p.sortSpaceType && /disk/i.test(p.sortSpaceType)) spillDesc = 'Disk Sort' + (m.sortSpaceUsedKb ? ' ' + fmtKb(m.sortSpaceUsedKb) : '');
+			else if (m.hashBatches > 1) spillDesc = 'Hash ' + m.hashBatches + ' batches';
+			else if (m.lossyHeapBlocks > 0) spillDesc = 'Lossy Bitmap ' + fmtNum(m.lossyHeapBlocks) + ' blks';
+			else if ((m.exTempRead || 0) + (m.exTempWritten || 0) >= 16) spillDesc = 'Temp ' + fmtBytes(((m.exTempRead || 0) + (m.exTempWritten || 0)) * BLOCK_BYTES);
+			if (spillDesc) {
+				spills.push({ node: n, score: (m.sortSpaceUsedKb || 0) + (m.hashBatches || 0) * 1000 + ((m.exTempRead || 0) + (m.exTempWritten || 0)) * 8, text: shortNodeTag(n) + ' · ' + spillDesc });
+			}
+			var rem = (m.rowsRemovedByFilter || 0) + (m.rowsRemovedByJoinFilter || 0) + (m.rowsRemovedByIndexRecheck || 0);
+			var actR = m.actRowsTotal !== undefined ? m.actRowsTotal : 0;
+			var remTot = rem + actR;
+			if (rem >= 100 && remTot > 0 && (rem / remTot) >= 0.5) {
+				var fpct = Math.round(rem * 100 / remTot);
+				filters.push({ node: n, score: rem, text: shortNodeTag(n) + ' · ' + fpct + '% filtered (' + fmtNum(rem) + ' rows)' });
+			}
+			if (planInfo.hasBuffers && m.exSharedRead >= 128) {
+				highIo.push({ node: n, score: m.exSharedRead, text: shortNodeTag(n) + ' · ' + fmtBytes(m.exSharedRead * BLOCK_BYTES) + ' read' });
+			}
+			var rowVal = m.actRowsTotal !== undefined ? m.actRowsTotal : (m.estRows || 0);
+			if (rowVal >= 1000) {
+				rows.push({ node: n, score: rowVal, text: shortNodeTag(n) + ' · ' + fmtNum(rowVal) + ' rows' });
+			}
+		});
+
+		function byScoreDesc(a, b) { return b.score - a.score; }
+		[slow, costly, badEst, spills, filters, highIo, rows].forEach(function (arr) { arr.sort(byScoreDesc); });
+
+		var pills = [];
+		if (slow.length) {
+			pills.push({
+				icon: '\u23F1', label: 'Slow', hlMode: 'duration',
+				severity: slow[0].score >= 25 ? 'crit' : 'warn',
+				summary: shortNodeTag(slow[0].node) + ' ' + fmtPercent(slow[0].score),
+				items: slow
+			});
+		}
+		if (spills.length) {
+			pills.push({
+				icon: '\uD83D\uDCBE', label: 'Disk Spill', hlMode: planInfo.hasBuffers ? 'buffers' : null,
+				severity: 'crit',
+				summary: shortNodeTag(spills[0].node),
+				items: spills
+			});
+		}
+		if (costly.length) {
+			pills.push({
+				icon: '\uD83D\uDCB2', label: 'High Cost', hlMode: 'cost',
+				severity: costly[0].score >= 40 ? 'crit' : 'warn',
+				summary: shortNodeTag(costly[0].node) + ' ' + fmtPercent(costly[0].score),
+				items: costly
+			});
+		}
+		if (badEst.length) {
+			pills.push({
+				icon: '\uD83D\uDC4E', label: 'Bad Estimate', hlMode: 'estimation',
+				severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: shortNodeTag(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')',
+				items: badEst
+			});
+		}
+		if (filters.length) {
+			pills.push({
+				icon: '\u25BD', label: 'High Filter', hlMode: null,
+				severity: 'warn',
+				summary: shortNodeTag(filters[0].node) + ' (' + Math.round(((filters[0].node.metrics.rowsRemovedByFilter || 0) + (filters[0].node.metrics.rowsRemovedByJoinFilter || 0) + (filters[0].node.metrics.rowsRemovedByIndexRecheck || 0)) * 100 / (((filters[0].node.metrics.rowsRemovedByFilter || 0) + (filters[0].node.metrics.rowsRemovedByJoinFilter || 0) + (filters[0].node.metrics.rowsRemovedByIndexRecheck || 0)) + (filters[0].node.metrics.actRowsTotal || 0))) + '%)',
+				items: filters
+			});
+		}
+		if (highIo.length) {
+			pills.push({
+				icon: '\uD83D\uDCBF', label: 'Disk Reads', hlMode: 'buffers',
+				severity: highIo[0].score >= 1280 ? 'crit' : 'warn',
+				summary: shortNodeTag(highIo[0].node) + ' ' + fmtBytes(highIo[0].score * BLOCK_BYTES),
+				items: highIo
+			});
+		}
+		if (rows.length) {
+			pills.push({
+				icon: '\u25A4', label: 'Most Rows', hlMode: 'rows',
+				severity: 'info',
+				summary: shortNodeTag(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')',
+				items: rows.slice(0, 3)
+			});
+		}
+		return pills;
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -2536,7 +2682,7 @@ window.PostgresShowplan = (function () {
 	// Node Box & Plan Summary Bar rendering
 	// ─────────────────────────────────────────────────────────────────────────
 
-	function renderSummaryBar(planInfo, $wrap) {
+	function renderSummaryBar(stmtRoot, planInfo, $wrap) {
 		var $bar = $('<div class="pg-plan-summary"></div>');
 
 		$bar.append($('<span class="pg-plan-chip"></span>')
@@ -2588,10 +2734,11 @@ window.PostgresShowplan = (function () {
 				.text('Settings (' + sKeys.length + ')'));
 		}
 
-		// PEV2-inspired Highlight metric switcher
+		// PEV2-inspired combined segmented Highlight metric switcher
 		var defaultMode = planInfo.hasActuals ? 'duration' : 'cost';
 		var $hl = $('<div class="pg-plan-hl-group"></div>');
 		$hl.append($('<span class="pg-plan-hl-lbl">Highlight:</span>'));
+		var $hlBtns = $('<div class="pg-plan-hl-btns" role="group" aria-label="Highlight metric"></div>');
 		var modes = [
 			{ id: 'duration',   label: 'Duration',   enabled: planInfo.hasActuals, tip: 'Highlight operators by exclusive execution duration %' },
 			{ id: 'cost',       label: 'Cost',       enabled: planInfo.totalCost > 0, tip: 'Highlight operators by exclusive planner cost %' },
@@ -2602,17 +2749,54 @@ window.PostgresShowplan = (function () {
 		modes.forEach(function (md) {
 			var $btn = $('<button type="button" class="pg-plan-hl-btn"></button>')
 				.attr('data-hl', md.id)
+				.attr('aria-pressed', md.id === defaultMode ? 'true' : 'false')
 				.attr('title', md.tip)
 				.text(md.label);
 			if (!md.enabled) $btn.prop('disabled', true);
 			if (md.id === defaultMode) $btn.addClass('active');
 			$btn.on('click', function (e) {
 				e.stopPropagation();
-				applyHighlightMode($wrap, md.id, planInfo);
+				applyHighlightMode($wrap, $bar, md.id, planInfo);
 			});
-			$hl.append($btn);
+			$hlBtns.append($btn);
 		});
+		$hl.append($hlBtns);
 		$bar.append($hl);
+
+		// PEV2-inspired clickable hotspot indicator strip ("Where to look")
+		var hotspots = collectHotspots(stmtRoot, planInfo);
+		if (hotspots.length) {
+			var $hs = $('<div class="pg-plan-hotspots"></div>');
+			$hs.append($('<span class="pg-plan-hs-lbl">Where to look:</span>'));
+			hotspots.forEach(function (h) {
+				var cycleIdx = 0;
+				var tipLines = h.items.slice(0, 6).map(function (it, i) {
+					return (i + 1) + '. [Node ' + it.node.props.nodeId + '] ' + it.text;
+				});
+				if (h.items.length > 6) tipLines.push('...and ' + (h.items.length - 6) + ' more');
+				tipLines.push(h.items.length > 1 ? 'Click to jump & cycle through ' + h.items.length + ' operators' : 'Click to jump to this operator');
+				var $pill = $('<button type="button" class="pg-plan-hs-pill"></button>')
+					.addClass('pg-plan-hs-' + h.severity)
+					.attr('title', tipLines.join('\n'));
+				var countTag = h.items.length > 1 ? ' (' + h.items.length + ')' : '';
+				$pill.append($('<span></span>').text(h.icon + ' ' + h.label + countTag));
+				$pill.append($('<span class="pg-plan-hs-sub"></span>').text('\u00B7 ' + h.summary));
+				$pill.on('click', function (e) {
+					e.stopPropagation();
+					var target = h.items[cycleIdx % h.items.length].node;
+					cycleIdx = (cycleIdx + 1) % h.items.length;
+					if (h.hlMode) {
+						var $hlBtn = $bar.find('.pg-plan-hl-btn[data-hl="' + h.hlMode + '"]');
+						if ($hlBtn.length && !$hlBtn.prop('disabled')) {
+							applyHighlightMode($wrap, $bar, h.hlMode, planInfo);
+						}
+					}
+					jumpToNodeInWrap($wrap, target.props.nodeId);
+				});
+				$hs.append($pill);
+			});
+			$bar.append($hs);
+		}
 
 		return { $bar: $bar, defaultMode: defaultMode };
 	}
@@ -2649,8 +2833,10 @@ window.PostgresShowplan = (function () {
 		}
 
 		if (m.parWorkers > 0) {
+			var parTip = m.parWorkers + ' parallel worker' + (m.parWorkers > 1 ? 's' : '')
+				+ (planInfo.hasActuals ? ' (plus leader)' : ' planned');
 			$box.append($('<div class="pg-plan-parallel-chip"></div>')
-				.attr('title', m.parWorkers + ' parallel worker' + (m.parWorkers > 1 ? 's' : '')).text(m.parWorkers));
+				.attr('title', parTip).text(m.parWorkers));
 		}
 
 		// SubPlan / InitPlan / CTE pill badge
@@ -2825,7 +3011,7 @@ window.PostgresShowplan = (function () {
 		parsed.statements.forEach(function (stmt) {
 			stmt.steps.forEach(function (step) {
 				var pi = step.root._planInfo || {};
-				var sum = renderSummaryBar(pi, $wrap);
+				var sum = renderSummaryBar(step.root, pi, $wrap);
 				if ($summaryTarget) $summaryTarget.append(sum.$bar);
 				else                $wrap.append(sum.$bar);
 
@@ -2836,7 +3022,7 @@ window.PostgresShowplan = (function () {
 				trees.push($tree);
 				stepRoots.push(step.root);
 
-				applyHighlightMode($wrap, sum.defaultMode, pi);
+				applyHighlightMode($wrap, sum.$bar, sum.defaultMode, pi);
 			});
 		});
 

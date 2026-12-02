@@ -967,6 +967,7 @@ window.SqlServerShowplan = (function () {
 		// fix lands once; the per-thread bars below stay here, since only SQL Server has that data.
 		+ DbxShowplanGraph.neverExecutedCss('ss-plan')
 		+ DbxShowplanGraph.propsCss('ss-plan')
+		+ DbxShowplanGraph.heatBarCss('ss-plan')
 		// Per-thread row distribution (see the 'Parallel Threads' section) - a small inline bar chart
 		// next to each thread's row count, since "how is it distributed" is far easier to read as bar
 		// LENGTHS than as a column of numbers alone.
@@ -2842,6 +2843,11 @@ window.SqlServerShowplan = (function () {
 					             + 'an inner input whose outer input produced no rows.');
 			}
 			$box.append($neverExecNote);
+		}
+
+		if (!node.isStatement && !node._neverExecuted && m.relativeCostPct !== undefined) {
+			DbxShowplanGraph.appendHeatBar($box, 'ss-plan', m.relativeCostPct,
+				'Estimated operator cost: ' + fmtPercent(m.relativeCostPct));
 		}
 
 		// Hover shows a transient summary tooltip; click pins it AND pushes the node to the

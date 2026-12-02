@@ -678,6 +678,7 @@ window.Db2Showplan = (function () {
 		+ '@keyframes db2-plan-flash { 0%, 100% { box-shadow: 0 1px 2px var(--sp-shadow); } 20%, 60% { box-shadow: 0 0 0 5px rgba(74,144,217,0.85); } 40%, 80% { box-shadow: 0 1px 2px var(--sp-shadow); } }'
 		+ '.db2-plan-box.db2-plan-flash { animation: db2-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('db2-plan')
+		+ DbxShowplanGraph.heatBarCss('db2-plan')
 		+ '.db2-plan-box.db2-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.db2-plan-prop-raw { font-family: monospace; white-space: pre-wrap; word-break: break-word; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// A note that a finding of the Plan Analysis puts on the box of its operation
@@ -1010,6 +1011,10 @@ window.Db2Showplan = (function () {
 			$box.append($('<div class="db2-plan-metric db2-plan-note db2-plan-note-' + n.severity + '"></div>')
 				.text((n.severity === 'info' ? 'ℹ ' : '⚠ ') + n.boxNote));
 		});
+
+		if (!node._planInfo && !p.isRef && m.ownCostPct !== undefined) {
+			DbxShowplanGraph.appendHeatBar($box, 'db2-plan', m.ownCostPct, 'Own cost: ' + fmtPct(m.ownCostPct));
+		}
 
 		// Hover = the panel as a tooltip. Click = pin it (click again to close), and show the operator in the Properties pane.
 		$box.on('mouseenter', function () {
