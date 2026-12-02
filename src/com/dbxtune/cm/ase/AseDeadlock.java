@@ -279,7 +279,7 @@ public class AseDeadlock
 			waiter.hostName          = firstNonBlank(waiter.hostName, trimOrNull(getStrCI(row, "WaitHostName")));
 			waiter.tranName          = firstNonBlank(waiter.tranName, trimOrNull(getStrCI(row, "WaitTranName")));
 			waiter.command           = firstNonBlank(waiter.command,  trimOrNull(getStrCI(row, "WaitCommand")));
-			waiter.procName          = firstNonBlank(waiter.procName, trimOrNull(getStrCI(row, "WaitProcName")));
+			waiter.procName          = firstNonBlank(waiter.procName, trimOrNull(getStrCI(row, "WaitProcedureName", "WaitProcName")));
 			waiter.sqlText           = firstNonBlank(waiter.sqlText,  trimOrNull(getStrCI(row, "WaitSQLText", "WaitSqlText")));
 			Integer wStmt            = getIntCI(row, "WaitStmtNumber");
 			if (wStmt != null && wStmt > 0 && waiter.stmtNumber <= 0)
@@ -311,7 +311,7 @@ public class AseDeadlock
 			holder.hostName    = firstNonBlank(holder.hostName, trimOrNull(getStrCI(row, "HeldHostName")));
 			holder.tranName    = firstNonBlank(holder.tranName, trimOrNull(getStrCI(row, "HeldTranName")));
 			holder.command     = firstNonBlank(holder.command,  trimOrNull(getStrCI(row, "HeldCommand")));
-			holder.procName    = firstNonBlank(holder.procName, trimOrNull(getStrCI(row, "HeldProcName")));
+			holder.procName    = firstNonBlank(holder.procName, trimOrNull(getStrCI(row, "HeldProcedureName", "HeldProcName")));
 			holder.sqlText     = firstNonBlank(holder.sqlText,  trimOrNull(getStrCI(row, "HeldSQLText", "HeldSqlText")));
 			holder.procDbId    = holder.procDbId    != null ? holder.procDbId    : getIntCI(row, "HeldProcDBID");
 			holder.procedureId = holder.procedureId != null ? holder.procedureId : getLongCI(row, "HeldProcedureID");

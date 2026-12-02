@@ -4461,11 +4461,14 @@ public class PersistWriterJdbc
 		}
 		catch (SQLException e)
 		{
-			_logger.warn("SQLException, Error writing DDL to Persistent Counter DB.", e);
-			isSevereProblem(conn, e);
+			_logger.error("SQLException, Error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB. Skipping DDL/storage for this CM so remaining CMs can still be persisted.", e);
+			boolean severe = isSevereProblem(conn, e);
+			boolean closed = false;
+			try { closed = conn.isClosed(); } catch (SQLException ignore) {}
+			if (severe || closed)
+				throw new RuntimeException("SQLException, Error writing DDL to Persistent Counter DB. Caught: " + e);
 
-			throw new RuntimeException("SQLException, Error writing DDL to Persistent Counter DB. Caught: " + e);
-			//return false;
+			return false;
 		}
 
 		return true;
@@ -4510,9 +4513,16 @@ public class PersistWriterJdbc
 		int rateRows    = 0;
 		if (cm.hasValidSampleData())
 		{
-    		if (cm.hasAbsData()  && cm.isPersistCountersAbsEnabled())  {counterType += 1; absRows  = save(conn, schemaName, cm, ABS,  sessionStartTime, sessionSampleTime);}
-    		if (cm.hasDiffData() && cm.isPersistCountersDiffEnabled()) {counterType += 2; diffRows = save(conn, schemaName, cm, DIFF, sessionStartTime, sessionSampleTime);}
-    		if (cm.hasRateData() && cm.isPersistCountersRateEnabled()) {counterType += 4; rateRows = save(conn, schemaName, cm, RATE, sessionStartTime, sessionSampleTime);}
+			if ( ! isDdlCreated(cm) )
+			{
+				_logger.debug("saveCounterData: Skipping counter rows for CM '" + cm.getName() + "' because its DDL has not been created.");
+			}
+			else
+			{
+				if (cm.hasAbsData()  && cm.isPersistCountersAbsEnabled())  {counterType += 1; absRows  = save(conn, schemaName, cm, ABS,  sessionStartTime, sessionSampleTime);}
+				if (cm.hasDiffData() && cm.isPersistCountersDiffEnabled()) {counterType += 2; diffRows = save(conn, schemaName, cm, DIFF, sessionStartTime, sessionSampleTime);}
+				if (cm.hasRateData() && cm.isPersistCountersRateEnabled()) {counterType += 4; rateRows = save(conn, schemaName, cm, RATE, sessionStartTime, sessionSampleTime);}
+			}
 		}
 		
 		if (isShutdownWithNoWait())

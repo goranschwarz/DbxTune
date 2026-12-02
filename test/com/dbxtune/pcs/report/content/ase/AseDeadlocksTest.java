@@ -31,31 +31,42 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.h2.tools.SimpleResultSet;
 
 import com.dbxtune.CounterController;
 import com.dbxtune.CounterControllerNoOp;
 import com.dbxtune.central.controllers.AseDeadlockParseServlet;
 import com.dbxtune.central.controllers.DeadlockAseServlet;
 import com.dbxtune.cm.CounterSetTemplates.Type;
+import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.ase.AseDeadlock;
 import com.dbxtune.cm.ase.AseDeadlock.AseProcess;
 import com.dbxtune.cm.ase.AseDeadlockTimelinePainter;
 import com.dbxtune.cm.ase.CmDeadlock;
+import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.pcs.report.content.IReportEntry.IssueLevel;
 import com.dbxtune.pcs.report.content.IReportEntry.MessageType;
+import com.dbxtune.sql.ResultSetMetaDataCached;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -282,11 +293,137 @@ public class AseDeadlocksTest
 		System.out.println("PASS 3: testDsrAndJettyServlets");
 	}
 
+	public static void testCmDeadlockDdlAndIsolation() throws Exception
+	{
+		if (!CounterController.hasInstance())
+			CounterController.setInstance(new CounterControllerNoOp(false));
+
+		// 1. ASE 15.7+/16.x monDeadLock already has native ObjectDBName (plus HeldProcedureName / WaitProcedureName)
+		SimpleResultSet ase16Src = new SimpleResultSet();
+		ase16Src.addColumn("DeadlockID",        Types.INTEGER,   0, 0);
+		ase16Src.addColumn("VictimKPID",        Types.INTEGER,   0, 0);
+		ase16Src.addColumn("ResolveTime",       Types.TIMESTAMP, 0, 0);
+		ase16Src.addColumn("ObjectDBID",        Types.INTEGER,   0, 0);
+		ase16Src.addColumn("ObjectID",          Types.INTEGER,   0, 0);
+		ase16Src.addColumn("ObjectDBName",      Types.VARCHAR,  30, 0);
+		ase16Src.addColumn("ObjectName",        Types.VARCHAR,  30, 0);
+		ase16Src.addColumn("HeldProcedureName", Types.VARCHAR,  60, 0);
+		ase16Src.addColumn("WaitProcedureName", Types.VARCHAR,  60, 0);
+
+		CmDeadlock cm16 = new CmDeadlock(CounterController.getInstance(), null);
+		cm16.initBaseColumnsFromMetaData(ase16Src.getMetaData());
+		assertTrue(cm16.hasNativeObjectDBName(), "ASE 16 monDeadLock detected native ObjectDBName");
+
+		SimpleResultSet cm16Out = cm16.createEmptyResultSet();
+		ResultSetMetaData md16 = cm16Out.getMetaData();
+		Set<String> cols16 = new HashSet<>();
+		int objDbNameCount16 = 0;
+		for (int i = 1; i <= md16.getColumnCount(); i++)
+		{
+			String lbl = md16.getColumnLabel(i);
+			String low = lbl.toLowerCase(Locale.ROOT);
+			assertTrue(cols16.add(low), "No duplicate column in ASE 16 CmDeadlock metadata: " + lbl);
+			if ("objectdbname".equals(low))
+				objDbNameCount16++;
+		}
+		assertEquals(1, objDbNameCount16, "Exactly 1 ObjectDBName column for ASE 16");
+		assertTrue(cols16.contains("deadlockgraphtext"), "DeadlockGraphText column appended");
+
+		cm16.setResultSetMetaData(new ResultSetMetaDataCached(md16, DbUtils.DB_PROD_NAME_SYBASE_ASE).createNormalizedRsmd(DbUtils.DB_PROD_NAME_SYBASE_ASE));
+		try (DbxConnection h2 = DbxConnection.createDbxConnection(
+				DriverManager.getConnection("jdbc:h2:mem:ase_dl_ddl16;DB_CLOSE_DELAY=-1", "sa", "")))
+		{
+			PersistWriterJdbc pw = new PersistWriterJdbc();
+			assertTrue(pw.saveDdl(h2, null, cm16), "PersistWriterJdbc.saveDdl succeeds for ASE 16 CmDeadlock on fresh H2 DB");
+			try (Statement st = h2.createStatement();
+			     ResultSet rs = st.executeQuery("SELECT \"ObjectDBName\", \"DeadlockGraphText\" FROM \"CmDeadlock_abs\" WHERE 1 = 2"))
+			{
+				assertEquals(2, rs.getMetaData().getColumnCount(), "CmDeadlock_abs created in H2 with ObjectDBName + DeadlockGraphText");
+			}
+		}
+
+		// 2. Older ASE monDeadLock without native ObjectDBName -> synthetic ObjectDBName appended once
+		SimpleResultSet legacySrc = new SimpleResultSet();
+		legacySrc.addColumn("DeadlockID",  Types.INTEGER,   0, 0);
+		legacySrc.addColumn("VictimKPID",  Types.INTEGER,   0, 0);
+		legacySrc.addColumn("ResolveTime", Types.TIMESTAMP, 0, 0);
+		legacySrc.addColumn("ObjectDBID",  Types.INTEGER,   0, 0);
+		legacySrc.addColumn("ObjectName",  Types.VARCHAR,  30, 0);
+
+		CmDeadlock cmLegacy = new CmDeadlock(CounterController.getInstance(), null);
+		cmLegacy.initBaseColumnsFromMetaData(legacySrc.getMetaData());
+		assertTrue(!cmLegacy.hasNativeObjectDBName(), "Legacy monDeadLock detected missing native ObjectDBName");
+
+		SimpleResultSet cmLegacyOut = cmLegacy.createEmptyResultSet();
+		ResultSetMetaData mdLegacy = cmLegacyOut.getMetaData();
+		Set<String> colsLegacy = new HashSet<>();
+		int objDbNameCountLegacy = 0;
+		for (int i = 1; i <= mdLegacy.getColumnCount(); i++)
+		{
+			String lbl = mdLegacy.getColumnLabel(i);
+			String low = lbl.toLowerCase(Locale.ROOT);
+			assertTrue(colsLegacy.add(low), "No duplicate column in legacy CmDeadlock metadata: " + lbl);
+			if ("objectdbname".equals(low))
+				objDbNameCountLegacy++;
+		}
+		assertEquals(1, objDbNameCountLegacy, "Exactly 1 synthetic ObjectDBName column for legacy ASE");
+		cmLegacy.setResultSetMetaData(new ResultSetMetaDataCached(mdLegacy, DbUtils.DB_PROD_NAME_SYBASE_ASE).createNormalizedRsmd(DbUtils.DB_PROD_NAME_SYBASE_ASE));
+		try (DbxConnection h2 = DbxConnection.createDbxConnection(
+				DriverManager.getConnection("jdbc:h2:mem:ase_dl_ddl_leg;DB_CLOSE_DELAY=-1", "sa", "")))
+		{
+			PersistWriterJdbc pw = new PersistWriterJdbc();
+			assertTrue(pw.saveDdl(h2, null, cmLegacy), "PersistWriterJdbc.saveDdl succeeds for legacy CmDeadlock");
+		}
+
+		// 3. ASE 16 HeldProcedureName / WaitProcedureName column aliases parsed into AseProcess.procName
+		Map<String, Object> r16a = new LinkedHashMap<>();
+		r16a.put("DeadlockID", 21); r16a.put("VictimKPID", 100); r16a.put("WaitSPID", 10); r16a.put("WaitKPID", 100);
+		r16a.put("HeldSPID", 11);   r16a.put("HeldKPID", 200);   r16a.put("ObjectDBName", "PML"); r16a.put("ObjectName", "orders");
+		r16a.put("WaitProcedureName", "usp_wait_proc"); r16a.put("HeldProcedureName", "usp_held_proc");
+		Map<String, Object> r16b = new LinkedHashMap<>();
+		r16b.put("DeadlockID", 21); r16b.put("VictimKPID", 100); r16b.put("WaitSPID", 11); r16b.put("WaitKPID", 200);
+		r16b.put("HeldSPID", 10);   r16b.put("HeldKPID", 100);   r16b.put("ObjectDBName", "PML"); r16b.put("ObjectName", "orders");
+		List<AseDeadlock> dl16 = AseDeadlock.parseMonDeadLockRows(Arrays.asList(r16a, r16b), null);
+		assertEquals(1, dl16.size(), "Parsed ASE 16 deadlock");
+		assertEquals("usp_wait_proc", dl16.get(0).getVictim().procName, "WaitProcedureName parsed onto victim");
+		assertEquals("usp_held_proc", dl16.get(0).processes.get(1).procName, "HeldProcedureName parsed onto blocker");
+
+		// 4. PersistWriterJdbc.saveDdl isolates a non-severe duplicate-column DDL error in one CM so other CMs still succeed
+		SimpleResultSet dupSrs = new SimpleResultSet();
+		dupSrs.addColumn("ColA", Types.INTEGER, 0, 0);
+		dupSrs.addColumn("ColA", Types.INTEGER, 0, 0);
+		CountersModel brokenCm = new CountersModel(CounterController.getInstance(), null, "CmBrokenDup", "Test", null, null, null, null, null, null, null, 0, 0, false, true, 0);
+		brokenCm.setResultSetMetaData(new ResultSetMetaDataCached(dupSrs.getMetaData(), DbUtils.DB_PROD_NAME_SYBASE_ASE).createNormalizedRsmd(DbUtils.DB_PROD_NAME_SYBASE_ASE));
+
+		SimpleResultSet okSrs = new SimpleResultSet();
+		okSrs.addColumn("GoodCol", Types.INTEGER, 0, 0);
+		CountersModel healthyCm = new CountersModel(CounterController.getInstance(), null, "CmHealthyAfterBroken", "Test", null, null, null, null, null, null, null, 0, 0, false, true, 0);
+		healthyCm.setResultSetMetaData(new ResultSetMetaDataCached(okSrs.getMetaData(), DbUtils.DB_PROD_NAME_SYBASE_ASE).createNormalizedRsmd(DbUtils.DB_PROD_NAME_SYBASE_ASE));
+
+		try (DbxConnection h2 = DbxConnection.createDbxConnection(
+				DriverManager.getConnection("jdbc:h2:mem:ase_dl_iso;DB_CLOSE_DELAY=-1", "sa", "")))
+		{
+			PersistWriterJdbc pw = new PersistWriterJdbc();
+			boolean brokenOk  = pw.saveDdl(h2, null, brokenCm);
+			assertTrue(!brokenOk, "Non-severe per-CM duplicate-column DDL failure returns false instead of throwing RuntimeException");
+			boolean healthyOk = pw.saveDdl(h2, null, healthyCm);
+			assertTrue(healthyOk, "Subsequent healthy CM still creates its DDL tables cleanly");
+			try (Statement st = h2.createStatement();
+			     ResultSet rs = st.executeQuery("SELECT \"GoodCol\" FROM \"CmHealthyAfterBroken_abs\" WHERE 1 = 2"))
+			{
+				assertEquals(1, rs.getMetaData().getColumnCount(), "CmHealthyAfterBroken_abs created in H2");
+			}
+		}
+
+		System.out.println("PASS 4: testCmDeadlockDdlAndIsolation");
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		testMonDeadLockRowsAndRoundTrip();
 		testErrorLogDeadlockParsing();
 		testDsrAndJettyServlets();
+		testCmDeadlockDdlAndIsolation();
 		System.out.println("ALL SAP ASE DEADLOCK TESTS PASSED!");
 		System.exit(0);
 	}

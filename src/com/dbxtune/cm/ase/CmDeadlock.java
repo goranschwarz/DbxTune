@@ -27,9 +27,12 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import javax.naming.NameNotFoundException;
 
@@ -202,7 +205,7 @@ extends CountersModelAppend
 	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
-		return "select *, ObjectDBName = db_name(ObjectDBID) from master..monDeadLock where DeadlockID > 0";
+		return "select * from master..monDeadLock where DeadlockID > 0";
 	}
 
 	@Override
@@ -245,27 +248,40 @@ extends CountersModelAppend
 	//------------------------------------------------------------
 	private static class ColDef
 	{
+		int    rsIndex;
 		String name;
 		int    sqlType;
 		int    precision;
 		int    scale;
 	}
 
-	private boolean            _bookmarkInitialized  = false;
-	private int                _lastDeadlockId       = 0;
-	private long               _lastCounterMoveTime  = 0L;
-	private List<ColDef>       _baseColumns          = null;
-	private List<AseDeadlock>  _lastSampleDeadlocks  = new ArrayList<>();
+	private boolean            _bookmarkInitialized       = false;
+	private int                _lastDeadlockId            = 0;
+	private long               _lastCounterMoveTime       = 0L;
+	private boolean            _hasNativeObjectDBName     = false;
+	private boolean            _hasNativeDeadlockGraphTxt = false;
+	private List<ColDef>       _baseColumns               = null;
+	private List<AseDeadlock>  _lastSampleDeadlocks       = new ArrayList<>();
 
 	@Override
 	public void close()
 	{
-		_bookmarkInitialized = false;
-		_lastDeadlockId      = 0;
-		_lastCounterMoveTime = 0L;
-		_baseColumns         = null;
+		_bookmarkInitialized       = false;
+		_lastDeadlockId            = 0;
+		_lastCounterMoveTime       = 0L;
+		_hasNativeObjectDBName     = false;
+		_hasNativeDeadlockGraphTxt = false;
+		_baseColumns               = null;
 		_lastSampleDeadlocks.clear();
 		super.close();
+	}
+
+	private String buildSelectSql(String whereAndOrder)
+	{
+		String select = _hasNativeObjectDBName
+				? "select * from master..monDeadLock "
+				: "select *, ObjectDBName = db_name(ObjectDBID) from master..monDeadLock ";
+		return select + whereAndOrder;
 	}
 
 	private ResultSet createResultSet(DbxConnection conn)
@@ -298,9 +314,7 @@ extends CountersModelAppend
 			if (firstReadMinutes <= 0 || currentMaxId <= 0)
 				return createEmptyResultSet();
 
-			sql = "select *, ObjectDBName = db_name(ObjectDBID) from master..monDeadLock "
-					+ "where ResolveTime >= dateadd(mi, -" + firstReadMinutes + ", getdate()) "
-					+ "order by DeadlockID";
+			sql = buildSelectSql("where ResolveTime >= dateadd(mi, -" + firstReadMinutes + ", getdate()) order by DeadlockID");
 		}
 		else
 		{
@@ -314,33 +328,35 @@ extends CountersModelAppend
 			if (currentMaxId <= _lastDeadlockId)
 				return createEmptyResultSet();
 
-			sql = "select *, ObjectDBName = db_name(ObjectDBID) from master..monDeadLock "
-					+ "where DeadlockID > " + _lastDeadlockId + " order by DeadlockID";
+			sql = buildSelectSql("where DeadlockID > " + _lastDeadlockId + " order by DeadlockID");
 		}
 
 		List<Object[]> rawRows = new ArrayList<>();
 		List<Map<String, Object>> rowMaps = new ArrayList<>();
 		int maxSeenId = _lastDeadlockId;
 
-		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
+		try (Statement stmnt = conn.createStatement())
 		{
 			stmnt.setQueryTimeout(getQueryTimeout());
-			int colCount = _baseColumns.size();
-			while (rs.next())
+			try (ResultSet rs = stmnt.executeQuery(sql))
 			{
-				Object[] vals = new Object[colCount];
-				Map<String, Object> m = new LinkedHashMap<>();
-				for (int c = 0; c < colCount; c++)
+				int colCount = _baseColumns.size();
+				while (rs.next())
 				{
-					Object v = rs.getObject(c + 1);
-					vals[c] = v;
-					String colName = _baseColumns.get(c).name;
-					m.put(colName, v);
-					if ("DeadlockID".equalsIgnoreCase(colName) && v instanceof Number)
-						maxSeenId = Math.max(maxSeenId, ((Number) v).intValue());
+					Object[] vals = new Object[colCount];
+					Map<String, Object> m = new LinkedHashMap<>();
+					for (int c = 0; c < colCount; c++)
+					{
+						ColDef cd = _baseColumns.get(c);
+						Object v = rs.getObject(cd.rsIndex);
+						vals[c] = v;
+						m.put(cd.name, v);
+						if ("DeadlockID".equalsIgnoreCase(cd.name) && v instanceof Number)
+							maxSeenId = Math.max(maxSeenId, ((Number) v).intValue());
+					}
+					rawRows.add(vals);
+					rowMaps.add(m);
 				}
-				rawRows.add(vals);
-				rowMaps.add(m);
 			}
 		}
 
@@ -360,7 +376,8 @@ extends CountersModelAppend
 			textByDlId.put(d.deadlockId, d.toReportText());
 
 		SimpleResultSet srs = createEmptyResultSet();
-		int dlIdPos = findBaseCol("DeadlockID");
+		int dlIdPos      = findBaseCol("DeadlockID");
+		int graphTextPos = _hasNativeDeadlockGraphTxt ? findBaseCol("DeadlockGraphText") : -1;
 		int saved = 0;
 		for (Object[] vals : rawRows)
 		{
@@ -369,10 +386,22 @@ extends CountersModelAppend
 			saved++;
 
 			int dlId = (dlIdPos >= 0 && vals[dlIdPos] instanceof Number) ? ((Number) vals[dlIdPos]).intValue() : 0;
-			Object[] outRow = new Object[vals.length + 1];
-			System.arraycopy(vals, 0, outRow, 0, vals.length);
-			outRow[vals.length] = textByDlId.get(dlId);
-			srs.addRow(outRow);
+			String graphText = textByDlId.get(dlId);
+			if (_hasNativeDeadlockGraphTxt)
+			{
+				Object[] outRow = new Object[vals.length];
+				System.arraycopy(vals, 0, outRow, 0, vals.length);
+				if (graphTextPos >= 0)
+					outRow[graphTextPos] = graphText;
+				srs.addRow(outRow);
+			}
+			else
+			{
+				Object[] outRow = new Object[vals.length + 1];
+				System.arraycopy(vals, 0, outRow, 0, vals.length);
+				outRow[vals.length] = graphText;
+				srs.addRow(outRow);
+			}
 		}
 		return srs;
 	}
@@ -380,24 +409,72 @@ extends CountersModelAppend
 	private void initBaseColumns(DbxConnection conn)
 	throws SQLException
 	{
-		List<ColDef> cols = new ArrayList<>();
-		String sql = "select *, ObjectDBName = db_name(ObjectDBID) from master..monDeadLock where 1 = 2";
+		String sql = "select * from master..monDeadLock where 1 = 2";
 		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
 		{
-			ResultSetMetaData md = rs.getMetaData();
-			for (int i = 1; i <= md.getColumnCount(); i++)
-			{
-				ColDef d = new ColDef();
-				d.name      = md.getColumnLabel(i);
-				d.sqlType   = md.getColumnType(i);
-				d.precision = Math.max(0, md.getPrecision(i));
-				d.scale     = Math.max(0, md.getScale(i));
-				if (d.sqlType == Types.VARCHAR || d.sqlType == Types.CHAR || d.sqlType == Types.NVARCHAR)
-					d.precision = Math.max(d.precision, 128);
-				cols.add(d);
-			}
+			initBaseColumnsFromMetaData(rs.getMetaData());
 		}
-		_baseColumns = cols;
+	}
+
+	/**
+	 * Populates base column metadata from {@code select * from master..monDeadLock where 1 = 2}.
+	 * Only appends a synthetic {@code ObjectDBName} column when the ASE version's {@code monDeadLock}
+	 * does not already include one (ASE 15.7+/16.x include {@code ObjectDBName} natively).
+	 */
+	public void initBaseColumnsFromMetaData(ResultSetMetaData md)
+	throws SQLException
+	{
+		List<ColDef> cols = new ArrayList<>();
+		Set<String> seenLower = new HashSet<>();
+		boolean hasNativeObjectDBName = false;
+		boolean hasNativeGraphText    = false;
+
+		int colCount = md.getColumnCount();
+		for (int i = 1; i <= colCount; i++)
+		{
+			String name = md.getColumnLabel(i);
+			if (StringUtil.isNullOrBlank(name))
+				continue;
+
+			String key = name.toLowerCase(Locale.ROOT);
+			if (!seenLower.add(key))
+				continue;
+
+			if ("objectdbname".equals(key))
+				hasNativeObjectDBName = true;
+			else if ("deadlockgraphtext".equals(key))
+				hasNativeGraphText = true;
+
+			ColDef d = new ColDef();
+			d.rsIndex   = i;
+			d.name      = name;
+			d.sqlType   = md.getColumnType(i);
+			d.precision = Math.max(0, md.getPrecision(i));
+			d.scale     = Math.max(0, md.getScale(i));
+			if (d.sqlType == Types.VARCHAR || d.sqlType == Types.CHAR || d.sqlType == Types.NVARCHAR)
+				d.precision = Math.max(d.precision, 128);
+			cols.add(d);
+		}
+
+		if (!hasNativeObjectDBName)
+		{
+			ColDef d = new ColDef();
+			d.rsIndex   = colCount + 1;
+			d.name      = "ObjectDBName";
+			d.sqlType   = Types.VARCHAR;
+			d.precision = 128;
+			d.scale     = 0;
+			cols.add(d);
+		}
+
+		_hasNativeObjectDBName     = hasNativeObjectDBName;
+		_hasNativeDeadlockGraphTxt = hasNativeGraphText;
+		_baseColumns               = cols;
+	}
+
+	public boolean hasNativeObjectDBName()
+	{
+		return _hasNativeObjectDBName;
 	}
 
 	private int findBaseCol(String name)
@@ -412,7 +489,7 @@ extends CountersModelAppend
 		return -1;
 	}
 
-	private SimpleResultSet createEmptyResultSet()
+	public SimpleResultSet createEmptyResultSet()
 	{
 		SimpleResultSet srs = new SimpleResultSet();
 		if (_baseColumns != null)
@@ -420,7 +497,8 @@ extends CountersModelAppend
 			for (ColDef c : _baseColumns)
 				srs.addColumn(c.name, c.sqlType, c.precision, c.scale);
 		}
-		srs.addColumn("DeadlockGraphText", Types.VARCHAR, Integer.MAX_VALUE, 0);
+		if (!_hasNativeDeadlockGraphTxt)
+			srs.addColumn("DeadlockGraphText", Types.VARCHAR, Integer.MAX_VALUE, 0);
 		return srs;
 	}
 
