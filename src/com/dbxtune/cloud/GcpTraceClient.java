@@ -22,6 +22,7 @@ package com.dbxtune.cloud;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.invoke.MethodHandles;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -29,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -38,20 +40,25 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * REST client for Google Cloud Trace v1 (<code>https://cloudtrace.googleapis.com/v1/projects/{project}/traces</code>)
- * and Cloud SQL Query Insights diagnostics.
+ * and Cloud SQL Query Insights execution plan extraction / diagnostics.
  * <p>
  * Note: Cloud Trace v2 is write-only (<code>batchWrite</code>); reading traces and spans uses Cloud Trace REST v1
  * with <code>view=COMPLETE</code> so full span trees and span labels are returned in a single call.
  */
 public class GcpTraceClient
+implements CloudQueryPlanProvider
 {
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final Logger       _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+	private static final ObjectMapper MAPPER  = new ObjectMapper();
 
 	private static final String TRACE_V1_BASE_URL   = "https://cloudtrace.googleapis.com/v1/projects/";
 	private static final String MONITORING_BASE_URL = "https://monitoring.googleapis.com/v3/projects/";
@@ -68,6 +75,9 @@ public class GcpTraceClient
 	private final GcpCredentialsHelper _credentialsHelper;
 	private final GcpHttpClient        _httpClient;
 
+	private volatile boolean _permanentlyDisabled = false;
+	private volatile String  _disabledReason      = null;
+
 	public GcpTraceClient(CloudConfig config, GcpCredentialsHelper credentialsHelper)
 	{
 		this(config, credentialsHelper, new GcpHttpClient(Duration.ofSeconds(15)));
@@ -79,6 +89,181 @@ public class GcpTraceClient
 		_config            = config;
 		_credentialsHelper = credentialsHelper;
 		_httpClient        = httpClient != null ? httpClient : new GcpHttpClient(Duration.ofSeconds(15));
+	}
+
+	// -------------------------------------------------------------------------
+	// CloudQueryPlanProvider implementation (batched runtime plan extraction)
+	// -------------------------------------------------------------------------
+
+	@Override
+	public String getSourceName()
+	{
+		return GcpTracePlanStitcher.SOURCE_NAME;
+	}
+
+	@Override
+	public boolean isAvailable()
+	{
+		return !_permanentlyDisabled && _config != null && _config.isValid();
+	}
+
+	/** Reason why Cloud Trace polling was disabled (e.g. HTTP 403), or {@code null} if still enabled. */
+	public String getDisabledReason()
+	{
+		return _disabledReason;
+	}
+
+	@Override
+	public List<CloudQueryPlan> fetchRecentPlans(Instant since, Instant until)
+	throws IOException
+	{
+		if (!isAvailable())
+			return Collections.emptyList();
+
+		Instant end   = (until != null) ? until : Instant.now();
+		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(900);
+
+		String projectId  = _config.getProjectId();
+		String instanceId = _config.getInstanceId();
+		String databaseId = _config.getGcpDatabaseId();
+
+		String token = _credentialsHelper.getAccessToken();
+
+		List<CloudQueryPlan> plans = new ArrayList<>();
+		String pageToken = "";
+		int pages = 0;
+
+		do
+		{
+			StringBuilder url = new StringBuilder(TRACE_V1_BASE_URL)
+				.append(encode(projectId))
+				.append("/traces?view=COMPLETE&pageSize=50")
+				.append("&startTime=").append(encode(start.toString()))
+				.append("&endTime=").append(encode(end.toString()));
+			if (StringUtil.hasValue(pageToken))
+				url.append("&pageToken=").append(encode(pageToken));
+
+			GcpHttpClient.Response resp = _httpClient.get(url.toString(), token, Duration.ofSeconds(20));
+			if (resp.statusCode() == 403)
+			{
+				handlePermanent403(projectId, resp.body());
+				return Collections.emptyList();
+			}
+			if (resp.statusCode() == 401)
+			{
+				GcpCredentialsHelper.clearCache();
+				throw new IOException("Cloud Trace API returned HTTP 401 Unauthorized for project '" + projectId + "'.");
+			}
+			if (resp.statusCode() != 200)
+			{
+				throw new IOException("Cloud Trace API returned HTTP " + resp.statusCode()
+					+ " for project '" + projectId + "': " + oneLine(resp.body(), 250));
+			}
+
+			JsonNode root = MAPPER.readTree(resp.body());
+			JsonNode arr  = root.path("traces");
+			if (arr.isArray())
+			{
+				for (JsonNode trace : arr)
+				{
+					CloudQueryPlan plan = GcpTracePlanStitcher.stitchTrace(trace, instanceId, databaseId);
+					if (plan != null)
+						plans.add(plan);
+				}
+			}
+
+			pageToken = root.path("nextPageToken").asText("");
+			pages++;
+		}
+		while (StringUtil.hasValue(pageToken) && pages < 2);
+
+		return plans;
+	}
+
+	@Override
+	public Map<String, String> fetchRecentQueryHashToSqlMap(Instant since, Instant until)
+	{
+		if (_config == null || !_config.isValid())
+			return Collections.emptyMap();
+
+		Instant end   = (until != null) ? until : Instant.now();
+		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(3600);
+
+		String projectId  = _config.getProjectId();
+		String instanceId = _config.getInstanceId();
+		String databaseId = _config.getGcpDatabaseId();
+
+		Map<String, String> hashToSql = new HashMap<>();
+		try
+		{
+			String token  = _credentialsHelper.getAccessToken();
+			String filter = "metric.type = \"" + PERQUERY_EXEC_TIME_METRIC + "\"";
+			String url    = MONITORING_BASE_URL + encode(projectId) + "/timeSeries"
+				+ "?filter=" + encode(filter)
+				+ "&interval.startTime=" + encode(start.toString())
+				+ "&interval.endTime=" + encode(end.toString())
+				+ "&pageSize=200";
+
+			GcpHttpClient.Response resp = _httpClient.get(url, token, Duration.ofSeconds(15));
+			if (resp.statusCode() != 200)
+				return Collections.emptyMap();
+
+			JsonNode tsArr = MAPPER.readTree(resp.body()).path("timeSeries");
+			if (!tsArr.isArray())
+				return Collections.emptyMap();
+
+			for (JsonNode ts : tsArr)
+			{
+				String resLabelsText = ts.path("resource").path("labels").toString();
+				if (StringUtil.hasValue(instanceId)
+					&& !resLabelsText.contains(databaseId)
+					&& !resLabelsText.contains("\"" + instanceId + "\"")
+					&& !resLabelsText.contains(":" + instanceId + "\""))
+				{
+					continue;
+				}
+				JsonNode metLabels = ts.path("metric").path("labels");
+				String queryHash = metLabels.path("query_hash").asText("");
+				String queryStr  = metLabels.path("querystring").asText("");
+				if (StringUtil.hasValue(queryHash) && StringUtil.hasValue(queryStr))
+				{
+					hashToSql.put(GcpTracePlanStitcher.canonicalizeQueryHash(queryHash), queryStr);
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("fetchRecentQueryHashToSqlMap(): skipped due to error: " + ex.getMessage());
+		}
+		return hashToSql;
+	}
+
+	private void handlePermanent403(String projectId, String body)
+	{
+		String safeBody = body != null ? body : "";
+		boolean apiDisabled = safeBody.contains("SERVICE_DISABLED")
+			|| safeBody.contains("has not been used")
+			|| safeBody.contains("is disabled");
+
+		String reason;
+		if (apiDisabled)
+		{
+			reason = "Cloud Trace API (cloudtrace.googleapis.com) is disabled in project '" + projectId
+				+ "'. Fix: gcloud services enable cloudtrace.googleapis.com --project=" + projectId;
+		}
+		else
+		{
+			reason = "Missing IAM permission 'cloudtrace.traces.list' (roles/cloudtrace.user) on project '" + projectId
+				+ "' or Cloud Trace API is disabled.";
+		}
+
+		if (!_permanentlyDisabled)
+		{
+			_permanentlyDisabled = true;
+			_disabledReason      = reason;
+			_logger.warn("Disabling GCP Query Insights Cloud Trace plan lookup for instance '"
+				+ _config.getGcpDatabaseId() + "' after HTTP 403: " + reason);
+		}
 	}
 
 	/**
@@ -252,6 +437,14 @@ public class GcpTraceClient
 			catch (Exception ex)
 			{
 				out.println(rawSample.toString());
+			}
+
+			CloudQueryPlan stitched = GcpTracePlanStitcher.stitchTrace(rawSample, instanceId, databaseId);
+			if (stitched != null)
+			{
+				out.println("");
+				out.println("--- Stitched PostgreSQL EXPLAIN JSON Preview (" + stitched + ") ---");
+				out.println(stitched.getPlanText());
 			}
 		}
 

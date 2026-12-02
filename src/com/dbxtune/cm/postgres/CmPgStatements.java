@@ -42,6 +42,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
+import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.CounterSampleCatalogIteratorPostgres;
@@ -643,8 +645,15 @@ extends CountersModel
 			if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
 				continue;
 
-			String sqlText = "" + sorted.get(rowId).get(query_pos);
-			String queryid = "" + sorted.get(rowId).get(queryid_pos);
+			String sqlText    = "" + sorted.get(rowId).get(query_pos);
+			Object queryidObj = (queryid_pos == -1) ? null : sorted.get(rowId).get(queryid_pos);
+			String queryid    = (queryidObj == null) ? "" : queryidObj.toString();
+
+			// Register (queryid, sqlText) and trigger non-blocking L1->L2->Cloud plan lookup for top active statements
+			if (StringUtil.hasValue(queryid) && XmlPlanCache.hasInstance() && XmlPlanCache.getInstance() instanceof XmlPlanCachePostgres)
+			{
+				((XmlPlanCachePostgres) XmlPlanCache.getInstance()).ensurePlanAsync(queryid, sqlText);
+			}
 
 			// If we already has parsed this QueryID, we don't need to do it again!
 			if (_alreadyParsedQueryId_cache.contains(queryid))

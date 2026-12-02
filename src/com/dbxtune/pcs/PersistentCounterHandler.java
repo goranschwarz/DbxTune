@@ -1191,6 +1191,45 @@ implements Runnable
 		}
 	}
 
+	/**
+	 * Check if {@code (dbname, objectName)} is already stored in the JDBC {@code MonDdlStorage} table.
+	 * Uses the O(1) in-memory cache of {@link PersistWriterJdbc} (returns {@code false} if no JDBC writer is configured).
+	 */
+	public boolean isDdlDetailsStoredInJdbc(String dbname, String objectName)
+	{
+		PersistWriterJdbc writer = getPersistWriterJdbc();
+		if (writer == null)
+			return false;
+		return writer.isDdlDetailsStored(dbname, objectName);
+	}
+
+	/**
+	 * Read back stored {@code extraInfoText} (for example an execution plan stored under
+	 * {@link #STATEMENT_CACHE_NAME}) from {@code MonDdlStorage}.
+	 *
+	 * @return stored {@code extraInfoText}, or {@code null} if not stored / unavailable
+	 */
+	public String getDdlDetailsExtraInfoText(String dbname, String objectName)
+	{
+		if (StringUtil.isNullOrBlank(dbname) || StringUtil.isNullOrBlank(objectName))
+			return null;
+
+		for (IPersistWriter pw : _writerClasses)
+		{
+			try
+			{
+				String text = pw.getDdlDetailsExtraInfoText(dbname, objectName);
+				if (StringUtil.hasValue(text))
+					return text;
+			}
+			catch (Throwable t)
+			{
+				_logger.debug("getDdlDetailsExtraInfoText(): writer '" + pw.getName() + "' failed for dbname='" + dbname + "', objectName='" + objectName + "': " + t.getMessage());
+			}
+		}
+		return null;
+	}
+
 
 	/**
 	 * Use all installed writers to store the DDL information

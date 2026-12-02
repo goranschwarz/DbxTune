@@ -363,6 +363,7 @@ public abstract class XmlPlanCache
 		if (entry != null)
 		{
 			xmlText = entry.getText();
+			onCacheHit(planName, planId, xmlText);
 		}
 		else
 		{
@@ -371,7 +372,8 @@ public abstract class XmlPlanCache
 			// Is there any way we could have our own Connection here... OR wait for the Connection to finish/complete
 			
 			_statPhysicalRead++;
-			xmlText = getPlan(getConnection(), planName, planId);
+			DbxConnection conn = needsDbmsConnection() ? getConnection() : null;
+			xmlText = getPlan(conn, planName, planId);
 			if (xmlText != null)
 			{
 				entry = new ContentValue(xmlText);
@@ -470,7 +472,27 @@ public abstract class XmlPlanCache
 	public void getPlanBulk(List<String> list)
 	{
 //		getPlanBulk(_connProvider.getConnection(), list);
-		getPlanBulk(getConnection(), list);
+		DbxConnection conn = needsDbmsConnection() ? getConnection() : null;
+		getPlanBulk(conn, list);
+	}
+
+	/**
+	 * Whether {@link #getPlan(DbxConnection, String, int)} and {@link #getPlanBulk(DbxConnection, List)}
+	 * need a dedicated JDBC connection to the monitored DBMS. Subclasses backed by PCS storage or Cloud APIs
+	 * (such as {@link XmlPlanCachePostgres}) override this to return {@code false} so a cache miss never opens
+	 * an unused DBMS connection.
+	 */
+	protected boolean needsDbmsConnection()
+	{
+		return true;
+	}
+
+	/**
+	 * Optional hook invoked on an L1 in-memory cache hit. Subclasses may use this for lightweight O(1)
+	 * housekeeping (for example re-persisting a cached plan into a fresh {@code MonDdlStorage} after midnight rollover).
+	 */
+	protected void onCacheHit(String planName, int planId, String xmlText)
+	{
 	}
 
 	/**

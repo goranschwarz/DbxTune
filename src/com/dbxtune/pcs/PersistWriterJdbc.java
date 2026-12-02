@@ -5503,37 +5503,41 @@ public class PersistWriterJdbc
 			if (_logger.isDebugEnabled())
 				_logger.debug("DEBUG: saveDdlDetails() SAVING " + ddlDetails.getFullObjectName());
 
-			String sql = getTableInsertStr(conn, schemaName, DDL_STORAGE, null, true);
-//			PreparedStatement pstmt = conn.prepareStatement(sql);
-//			PreparedStatement pstmt = PreparedStatementCache.getPreparedStatement(conn, sql);
-			PreparedStatement pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
+			int rowcount;
+			synchronized (conn)
+			{
+				String sql = getTableInsertStr(conn, schemaName, DDL_STORAGE, null, true);
+//				PreparedStatement pstmt = conn.prepareStatement(sql);
+//				PreparedStatement pstmt = PreparedStatementCache.getPreparedStatement(conn, sql);
+				PreparedStatement pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
 
-			// TODO: check MetaData for length of 'dependList' column
-			String dependList = StringUtil.toCommaStr(ddlDetails.getDependList());
-			if (dependList.length() > 1500)
-				dependList = dependList.substring(0, 1497) + "...";
+				// TODO: check MetaData for length of 'dependList' column
+				String dependList = StringUtil.toCommaStr(ddlDetails.getDependList());
+				if (dependList.length() > 1500)
+					dependList = dependList.substring(0, 1497) + "...";
 
-			int col = 1;
+				int col = 1;
 
-			// NOTE: ddlDetails.getSearchDbname() & ddlDetails.getSearchObjectName() is/should NOT be stored
-			
-			pstmt.setString(col++, ddlDetails.getDbname());
-			pstmt.setString(col++, ddlDetails.getOwner());
-			pstmt.setString(col++, ddlDetails.getObjectName());
-			pstmt.setString(col++, ddlDetails.getType());
-			pstmt.setString(col++, ddlDetails.getCrdate()     == null ? null : ddlDetails.getCrdate()    .toString() );
-			pstmt.setString(col++, ddlDetails.getSampleTime() == null ? null : ddlDetails.getSampleTime().toString() );
-			pstmt.setString(col++, ddlDetails.getSource());
-			pstmt.setString(col++, ddlDetails.getDependParent());
-			pstmt.setInt   (col++, ddlDetails.getDependLevel());
-			pstmt.setString(col++, dependList);
-			pstmt.setString(col++, ddlDetails.getObjectText());
-			pstmt.setString(col++, ddlDetails.getDependsText());
-			pstmt.setString(col++, ddlDetails.getOptdiagText());
-			pstmt.setString(col++, ddlDetails.getExtraInfoText());
+				// NOTE: ddlDetails.getSearchDbname() & ddlDetails.getSearchObjectName() is/should NOT be stored
+				
+				pstmt.setString(col++, ddlDetails.getDbname());
+				pstmt.setString(col++, ddlDetails.getOwner());
+				pstmt.setString(col++, ddlDetails.getObjectName());
+				pstmt.setString(col++, ddlDetails.getType());
+				pstmt.setString(col++, ddlDetails.getCrdate()     == null ? null : ddlDetails.getCrdate()    .toString() );
+				pstmt.setString(col++, ddlDetails.getSampleTime() == null ? null : ddlDetails.getSampleTime().toString() );
+				pstmt.setString(col++, ddlDetails.getSource());
+				pstmt.setString(col++, ddlDetails.getDependParent());
+				pstmt.setInt   (col++, ddlDetails.getDependLevel());
+				pstmt.setString(col++, dependList);
+				pstmt.setString(col++, ddlDetails.getObjectText());
+				pstmt.setString(col++, ddlDetails.getDependsText());
+				pstmt.setString(col++, ddlDetails.getOptdiagText());
+				pstmt.setString(col++, ddlDetails.getExtraInfoText());
 
-			int rowcount = pstmt.executeUpdate();
-			pstmt.close();
+				rowcount = pstmt.executeUpdate();
+				pstmt.close();
+			}
 
 //System.out.println("PersistWriterJdb.saveDdlDetails(): rowcount=" + rowcount + ", dbname='" + ddlDetails.getDbname() + "', schema='" + ddlDetails.getOwner() + "', objectName='" + ddlDetails.getObjectName() + "', source='" + ddlDetails.getSource() + "'.");
 
@@ -5554,6 +5558,93 @@ public class PersistWriterJdbc
 			isSevereProblem(conn, e);
 			return false;
 		}
+	}
+
+	/**
+	 * Read back {@code extraInfoText} from {@code MonDdlStorage} (for example an execution plan stored under
+	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code XmlPlanCache}
+	 * can recover entries after memory purges or mid-day collector restarts without re-querying the DBMS or Cloud API.
+	 * <p>
+	 * Gated by the O(1) in-memory {@link #isDdlDetailsStored(String, String)} set so cache misses execute 0 SQL.
+	 */
+	@Override
+	public String getDdlDetailsExtraInfoText(String dbname, String objectName)
+	{
+		if (StringUtil.isNullOrBlank(dbname) || StringUtil.isNullOrBlank(objectName))
+			return null;
+
+		// Fast O(1) gate: do not touch JDBC if this key is not in MonDdlStorage
+		if ( ! isDdlDetailsStored(dbname, objectName) )
+			return null;
+
+		if (_connStatus_inProgress || isShutdownWithNoWait() || ! isSessionStarted())
+			return null;
+
+		// Prefer the private DDL storage connection to avoid contending with _mainConn
+		DbxConnection conn = (_ddlStorageConn != null) ? _ddlStorageConn : _mainConn;
+		if (conn == null)
+			return null;
+
+		String tabNameQuoted = getTableName(conn, getSchemaName(), DDL_STORAGE, null, true);
+
+		// Fast PK lookup: PRIMARY KEY (dbname, owner, objectName), where statement_cache uses owner = dbname
+		String sqlPk = conn.quotifySqlString(
+				"select [extraInfoText] from " + tabNameQuoted
+				+ " where [dbname] = ? and [owner] = ? and [objectName] = ?");
+
+		// Fallback when owner != dbname (still uses leading PK column dbname)
+		String sqlNoOwner = conn.quotifySqlString(
+				"select [extraInfoText] from " + tabNameQuoted
+				+ " where [dbname] = ? and [objectName] = ?");
+
+		try
+		{
+			synchronized (conn)
+			{
+				if (conn.isClosed())
+					return null;
+
+				try (PreparedStatement pstmt = conn.prepareStatement(sqlPk))
+				{
+					pstmt.setString(1, dbname);
+					pstmt.setString(2, dbname);
+					pstmt.setString(3, objectName);
+					try (ResultSet rs = pstmt.executeQuery())
+					{
+						if (rs.next())
+						{
+							String val = rs.getString(1);
+							if (StringUtil.hasValue(val))
+								return val;
+						}
+					}
+				}
+
+				try (PreparedStatement pstmt = conn.prepareStatement(sqlNoOwner))
+				{
+					pstmt.setString(1, dbname);
+					pstmt.setString(2, objectName);
+					try (ResultSet rs = pstmt.executeQuery())
+					{
+						if (rs.next())
+						{
+							String val = rs.getString(1);
+							if (StringUtil.hasValue(val))
+								return val;
+						}
+					}
+				}
+			}
+		}
+		catch (SQLException ex)
+		{
+			// Table not created yet (42S02) or connection closing during rollover: treat as cache miss
+			if ("42S02".equals(ex.getSQLState()))
+				_logger.debug("getDdlDetailsExtraInfoText(): MonDdlStorage not found yet for dbname='" + dbname + "', objectName='" + objectName + "'.");
+			else
+				_logger.warn("getDdlDetailsExtraInfoText(): Error reading MonDdlStorage for dbname='" + dbname + "', objectName='" + objectName + "'. Caught: " + ex.getMessage());
+		}
+		return null;
 	}
 	//---------------------------------------------
 	// END: DDL Lookup

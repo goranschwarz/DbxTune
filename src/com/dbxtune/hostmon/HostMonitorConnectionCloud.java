@@ -36,6 +36,7 @@ import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
 import com.dbxtune.cloud.CloudProvider;
+import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.config.dbms.HostMonOsInfoConfigText;
 import com.dbxtune.ssh.SshConnection.LinuxUtilType;
 import com.dbxtune.utils.StringUtil;
@@ -95,6 +96,15 @@ extends HostMonitorConnection
 	 * Test connectivity to both Cloud Monitoring and Cloud Logging APIs.
 	 */
 	public abstract String testCloudConnection() throws Exception;
+
+	/**
+	 * Optional Cloud provider execution-plan client (for example GCP Cloud SQL Query Insights via Cloud Trace).
+	 * Returns {@code null} when this cloud provider does not implement plan retrieval.
+	 */
+	public CloudQueryPlanProvider getQueryPlanProvider()
+	{
+		return null;
+	}
 
 	/**
 	 * Get the latest {@link CloudMetricsSnapshot}, refreshing from the Cloud API only if the cache TTL has expired.

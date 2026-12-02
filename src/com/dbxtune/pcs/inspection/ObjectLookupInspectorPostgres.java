@@ -35,7 +35,6 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.Version;
 import com.dbxtune.cm.CounterSampleCatalogIteratorPostgres;
-import com.dbxtune.cm.postgres.CmErrorLog;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
 import com.dbxtune.pcs.PersistentCounterHandler;
@@ -130,50 +129,34 @@ extends ObjectLookupInspectorAbstract
 		{
 			List<DdlDetails> storeList = new ArrayList<>();
 
-			// If the source is "CmErrorlog", then the qe.source will contain both the "source" AND the Actual data
-			// So we do NOT need to look things up here (Just create a storage object and return that)
-			// Possible: Parse the Execution plan's SQL Text and grab table names for DDL Lookup...
-
+			// Statement-cache entries carry "<source>|<execPlan>" in qe._source (for example from
+			// "CmErrorLog", "GcpQueryInsights", or "XmlPlanCache" after midnight H2 rollover).
+			// No DBMS lookup is needed here -- store the payload directly in MonDdlStorage.extraInfoText.
 			String objectName  = qe._objectName;
 			int    dependLevel = qe._dependLevel;
-			String source      = qe._source;
-			String execPlan    = null;
-			if (source.startsWith(CmErrorLog.CM_NAME + "|"))
+			String rawSource   = qe._source;
+			int    sepPos      = (rawSource != null) ? rawSource.indexOf('|') : -1;
+			if (sepPos > 0 && sepPos < 64)
 			{
-				execPlan = source.substring( CmErrorLog.CM_NAME.length() + 1 );
-				source   = CmErrorLog.CM_NAME;
+				String source   = rawSource.substring(0, sepPos).trim();
+				String execPlan = rawSource.substring(sepPos + 1);
 
-				DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, objectName);
-				storeEntry.setCrdate( new Timestamp(System.currentTimeMillis()) );
-				storeEntry.setSource( source );
-				storeEntry.setDependLevel( dependLevel );
-//				entry.setOwner("ssql");
-				storeEntry.setOwner(dbname);
-				storeEntry.setType("SS");
-				storeEntry.setSampleTime( new Timestamp(System.currentTimeMillis()) );
+				if (StringUtil.hasValue(source) && StringUtil.hasValue(execPlan))
+				{
+					DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, objectName);
+					storeEntry.setCrdate( new Timestamp(System.currentTimeMillis()) );
+					storeEntry.setSource( source );
+					storeEntry.setDependLevel( dependLevel );
+					storeEntry.setOwner(dbname);
+					storeEntry.setType("SS");
+					storeEntry.setSampleTime( new Timestamp(System.currentTimeMillis()) );
 
-				// Set the EXEC PLAN TEXT to store
-				storeEntry.setExtraInfoText( execPlan ); // AseTune uses setExtraInfoText(), so lets stick with that
+					// Set the EXEC PLAN TEXT to store
+					storeEntry.setExtraInfoText( execPlan ); // AseTune uses setExtraInfoText(), so lets stick with that
 
-				// Set ExtraInfoText (if we have extra information about the Execution Plan, if we did some investigations)
-				// This could be: HEAVY Table scan... Unusual Something (see InspectorSqlServer for example) 
-				//storeEntry.setObjectText(sb.toString());
-
-//				if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_xmlPlan_parseAndSendTables, DEFAULT_xmlPlan_parseAndSendTables))
-//				{
-//					String sqlText = SqlServerUtils.getSqlTextFromXmlPlan(xmlPlan);
-//
-//					// Get list of tables in the SQL Text and add them for a DDL Lookup/Store
-//					Set<String> tableList = SqlParserUtils.getTables(sqlText);
-//					for (String tableName : tableList)
-//					{
-////System.out.println("doObjectInfoLookup(): ---->>>> pch.addDdl ---->>>> dbname='" + dbname + "', tableName='" + tableName + "', source='"+this.getClass().getSimpleName() + ".xmlPlan.sql'");
-//						pch.addDdl(dbname, tableName, this.getClass().getSimpleName() + ".xmlPlan.sql");
-//					}
-//				}
-
-				// Finally add the entry to the "SAVE LIST"
-				storeList.add(storeEntry);
+					// Finally add the entry to the "SAVE LIST"
+					storeList.add(storeEntry);
+				}
 			}
 			
 			

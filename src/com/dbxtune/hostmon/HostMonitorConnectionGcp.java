@@ -29,6 +29,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
+import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.cloud.GcpLoggingClient;
 import com.dbxtune.cloud.GcpMonitoringClient;
@@ -151,4 +152,10 @@ extends HostMonitorConnectionCloud
 	public GcpMonitoringClient getMonitoringClient() { return _monitoringClient; }
 	public GcpLoggingClient    getLoggingClient()    { return _loggingClient; }
 	public GcpTraceClient      getTraceClient()      { return _traceClient; }
+
+	@Override
+	public CloudQueryPlanProvider getQueryPlanProvider()
+	{
+		return _traceClient;
+	}
 }

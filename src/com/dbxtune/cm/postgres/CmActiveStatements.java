@@ -51,6 +51,7 @@ import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.AlarmEventLongRunningStatement;
 import com.dbxtune.alarm.events.AlarmEventLongRunningTransaction;
 import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -752,9 +753,13 @@ extends CountersModel
 			int pos_query_id       = newSample.findColumn("query_id");
 			int pos_has_query_plan = newSample.findColumn("has_query_plan");
 			int pos_query_plan     = newSample.findColumn("query_plan");
+			int pos_sql_text       = newSample.findColumn("last_known_sql_statement");
 			
 			if (pos_query_id != -1 && pos_has_query_plan != -1 && pos_query_plan != -1)
 			{
+				XmlPlanCache planCache = XmlPlanCache.getInstance();
+				XmlPlanCachePostgres pgPlanCache = (planCache instanceof XmlPlanCachePostgres) ? (XmlPlanCachePostgres) planCache : null;
+
 				for (int rowId=0; rowId < newSample.getRowCount(); rowId++) 
 				{
 					// NOTE: 16.2 (and probably earlier) reports 'query_id' as NULL/0 for JDBC connections (the extended query protocol),
@@ -764,7 +769,10 @@ extends CountersModel
 					String query_id   = newSample.getValueAsString(rowId, pos_query_id);
 					if (StringUtil.hasValue(query_id))
 					{
-						String query_plan = XmlPlanCache.getInstance().getPlan(query_id);
+						if (pgPlanCache != null && pos_sql_text != -1)
+							pgPlanCache.registerQueryText(query_id, newSample.getValueAsString(rowId, pos_sql_text));
+
+						String query_plan = planCache.getPlan(query_id);
 //System.out.println("ActiveStatements::localCalculation(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", XmlPlanCache.size()=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().size()+"" : "-no-cache-") + ", queryId='" + query_id + "', query_plan=" + query_plan);
 
 						if (StringUtil.hasValue(query_plan))
