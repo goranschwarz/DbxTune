@@ -531,6 +531,7 @@
 			// graphWrap now holds only the diagram - the Properties pane moved out to the dialog-level
 			// column (see .scroll-tree above).
 			"						<div id='dbx-view-ssShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
+			"							<div id='dbx-view-ssShowplan-summaryBar' style='display:none;'></div>",
 			// #dbx-view-ssShowplan-content is the fixed-size SCROLL VIEWPORT; the inner zoomTarget is
 			// what both renderers draw into and what Panzoom scales. Zooming the viewport itself
 			// scales its own clipping box and leaves its scrollbars in play, which clipped the plan
@@ -723,6 +724,7 @@
 			"							<button type='button' id='dbx-view-aseShowplan-compareBtn' class='btn btn-outline-secondary btn-sm' style='display:none;padding:1px 8px;font-size:0.9em;' onclick='aseShowplanComparePlans();' title='Compare two cached execution plans side-by-side (structure, PreQueryTime/ExecTime, table/index access, operator tree, compile parameters, and LLM compare)'>&#8644; Compare Plans</button>",
 			"						</div>",
 			"						<div id='dbx-view-aseShowplan-graphFallback' class='ase-plan-fallback' style='display:none;'>Could not parse this plan into a diagram &mdash; see \"Raw Plan Text\" below.</div>",
+			"						<div id='dbx-view-aseShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			// #dbx-view-aseShowplan-graphViewport is the SCROLL VIEWPORT; the inner -graphContent is
 			// what the renderer draws into and what Panzoom transforms - the same split the SQL Server
 			// dialog uses, and for two reasons. Without a viewport a wide plan (an 83-operator one was
@@ -866,6 +868,7 @@
 			"						</div>",
 			"						</div>",
 			"						<div id='dbx-view-oraShowplan-graphFallback' style='display:none;color:var(--sp-text-5);font-size:0.85em;font-style:italic;padding:6px 0;'></div>",
+			"						<div id='dbx-view-oraShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			"						<div id='dbx-view-oraShowplan-graphViewport' style='margin-top:6px;overflow:auto;max-width:100%;'>",
 			"							<div id='dbx-view-oraShowplan-graphContent' style='width:max-content;min-width:100%;'></div>",
 			"						</div>",
@@ -2478,6 +2481,7 @@
 					if (compareBtnEl)  compareBtnEl.style.display  = 'none';
 				}
 
+				var aseSumEl = document.getElementById('dbx-view-aseShowplan-summaryBar');
 				AseShowplan.render(graphEl, parsed, {
 					horizontal: _aseShowplanHorizontal,
 					connectorStyle: 'lines', // SVG-drawn arrow connectors - was opt-in, now always on
@@ -2486,6 +2490,7 @@
 					dbname: tiDbname,
 					sqlText: tiSqlText, // used only for the Reformatting warning's index suggestion
 					tableSizeWarnMb: _aseShowplanTableSizeWarnMb,
+					summaryTarget: aseSumEl,
 					// Only hand the renderer a pane target when the pane is actually shown - it
 					// renders its empty state into whatever it is given, and doing that into a hidden
 					// pane is wasted work on every redraw.
@@ -2505,6 +2510,8 @@
 
 		// Parse (or render) failed - hide the graphical section, point at the raw text instead.
 		if (parseError) console.error('ASE Showplan graphical render failed:', parseError);
+		var aseSumClear = document.getElementById('dbx-view-aseShowplan-summaryBar');
+		if (aseSumClear) { aseSumClear.innerHTML = ''; aseSumClear.style.display = 'none'; }
 		$(graphEl).empty();
 		graphEl.style.display = 'none';
 		if (fallbackEl) {
@@ -2922,10 +2929,12 @@
 					_autoFormatSql(oraShowplanFormatSql);
 				}
 
+				var oraSumEl = document.getElementById('dbx-view-oraShowplan-summaryBar');
 				renderer.render(graphEl, parsed, {
 					horizontal: _oraShowplanHorizontal,
 					connectorStyle: 'lines',
 					layout: 'compact',
+					summaryTarget: oraSumEl,
 					propsTarget: (_oraShowplanShowProps ? document.getElementById('dbx-view-oraShowplan-propsBody') : null),
 					onFindingsChanged: renderOraAnalysisSection
 				});
@@ -2941,6 +2950,8 @@
 
 		// Nothing to draw: say why, and show the text
 		_oraShowplanLastParsed = null;
+		var oraSumClear = document.getElementById('dbx-view-oraShowplan-summaryBar');
+		if (oraSumClear) { oraSumClear.innerHTML = ''; oraSumClear.style.display = 'none'; }
 		$(graphEl).empty();
 		graphEl.style.display = 'none';
 		renderOraAnalysisSection(null);
@@ -3707,6 +3718,8 @@ function _initGlobalEscClose() {
 				try { _sspWaitChart.destroy(); } catch(e) {}
 				_sspWaitChart = null;
 			}
+			var ssSumEl = document.getElementById('dbx-view-ssShowplan-summaryBar');
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			var planEl = document.getElementById('dbx-view-ssShowplan-content');
 			if (planEl) planEl.innerHTML = '';
 			var bodyEl = document.getElementById('dbx-view-ssShowplan-analysis-body');
@@ -3918,6 +3931,8 @@ function _initGlobalEscClose() {
 		$('#dbx-view-aseShowplan-dialog').on('hidden.bs.modal', function () {
 			var planEl = document.getElementById('dbx-view-aseShowplan-planContent');
 			if (planEl) planEl.textContent = '';
+			var aseSumEl = document.getElementById('dbx-view-aseShowplan-summaryBar');
+			if (aseSumEl) { aseSumEl.innerHTML = ''; aseSumEl.style.display = 'none'; }
 			var graphEl = document.getElementById('dbx-view-aseShowplan-graphContent');
 			if (graphEl) $(graphEl).empty();
 		});
@@ -4094,6 +4109,7 @@ function _initGlobalEscClose() {
 		// Oracle: clear the content on close, so the previous plan is never seen for a moment at the next open
 		$('#dbx-view-oraShowplan-dialog').on('hidden.bs.modal', function () {
 			$('#dbx-view-oraShowplan-planContent').text('');
+			$('#dbx-view-oraShowplan-summaryBar').empty().hide();
 			$('#dbx-view-oraShowplan-graphContent').empty();
 			if (window.OracleShowplan) OracleShowplan.closePanels();
 			if (window.MySqlShowplan)  MySqlShowplan.closePanels();
@@ -5262,7 +5278,9 @@ function _initGlobalEscClose() {
 		// and "80" under the native renderer, purely from toggling which one draws the diagram.
 		var parsed = (typeof window.SqlServerShowplan !== 'undefined') ? window.SqlServerShowplan.parseXml(xmlText) : null;
 
+		var ssSumEl = document.getElementById('dbx-view-ssShowplan-summaryBar');
 		if (_ssShowplanRenderer === 'qp') {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			// render() below is what normally computes findings (it calls collectTreeFindings() and
 			// loadTableInfoAsync() itself) - since QP.showPlan() never calls render(), collectFindings()
 			// stands in for it here so this branch is not silently missing the findings render() would
@@ -5281,12 +5299,14 @@ function _initGlobalEscClose() {
 		}
 
 		if (typeof window.SqlServerShowplan === 'undefined') {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			el.innerHTML = '<span class="text-danger">dbxShowplanSqlServer.js is not loaded on this page - '
 				+ 'switch to html-query-plan with the toolbar button.</span>';
 			return;
 		}
 
 		if (!parsed) {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			// Falls back with an explanation rather than an empty diagram - a plan carrying statements
 			// but no <QueryPlan> (a USE/DECLARE/control-flow-only batch) is a legitimate input, not a bug.
 			var why = window.SqlServerShowplan.getLastParseError() || 'unrecognized plan format';
@@ -5311,6 +5331,7 @@ function _initGlobalEscClose() {
 			dbname:          tiDbname,
 			ts:              tiTs,
 			tableSizeWarnMb: _ssShowplanTableSizeWarnMb,
+			summaryTarget:   ssSumEl,
 			propsTarget:     (_ssShowplanShowProps
 			                  ? (document.getElementById('dbx-view-ssShowplan-propsBody')
 			                     || document.getElementById('dbx-view-ssShowplan-propsPane')) : null),

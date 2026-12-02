@@ -679,6 +679,7 @@ window.Db2Showplan = (function () {
 		+ '.db2-plan-box.db2-plan-flash { animation: db2-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('db2-plan')
 		+ DbxShowplanGraph.heatBarCss('db2-plan')
+		+ DbxShowplanGraph.hotspotBarCss('db2-plan')
 		+ '.db2-plan-box.db2-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.db2-plan-prop-raw { font-family: monospace; white-space: pre-wrap; word-break: break-word; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// A note that a finding of the Plan Analysis puts on the box of its operation
@@ -972,6 +973,7 @@ window.Db2Showplan = (function () {
 		if (p.isLeaf) $box.addClass('db2-plan-object');
 		if (p.isRef)  $box.addClass('db2-plan-ref').attr('title', 'A shared result: it is computed once, under the other box with number ' + p.va + ', and read here again');
 		if ((node._boxNotes || []).some(function (n) { return n.severity !== 'info'; })) $box.addClass('db2-plan-warn');
+		node._$box = $box;
 		$box[0].__db2PlanNode = node;   // for drawConnectorLines(), which walks the DOM and not the model
 
 		// The operator number of Db2 (as db2exfmt shows it): what a "[Node N]" in the Plan Analysis jumps to
@@ -1268,6 +1270,73 @@ window.Db2Showplan = (function () {
 		return findings;
 	}
 
+	function collectDb2Hotspots(parsed) {
+		var costly = [], badEst = [], sorts = [], alerts = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			return (n.label || n.op || 'Op') + (p.objName ? ' (' + p.objName + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'Op ' + n.props.va : '';
+		}
+		parsed.statements.forEach(function (stmt) {
+			DbxShowplanGraph.walkPlanNodes(stmt.steps[0].root, function (n) {
+				if (n._planInfo || (n.props && (n.props.isLeaf || n.props.isRef))) return;
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+				}
+				if (m.actRows !== undefined && m.estRows !== undefined) {
+					var est = m.estRows, act = m.actRows;
+					var ratio = (est > 0 && act > 0) ? Math.max(act / est, est / act) : (Math.max(est, act) >= 100 ? 1e9 : 1);
+					if (ratio >= 10) {
+						var dir = act > est ? Math.round(ratio) + 'x more' : Math.round(ratio) + 'x fewer';
+						badEst.push({ node: n, idLabel: id, score: ratio, dir: isFinite(ratio) ? dir : 'mismatch', text: tag + ' \u00B7 ' + (isFinite(ratio) ? dir : 'mismatch') });
+					}
+				}
+				if (/^(SORT|TEMP)$/i.test(n.op || '') && ((m.ownCostPct || 0) >= 10 || (m.estRows || 0) >= 1000)) {
+					sorts.push({ node: n, idLabel: id, score: (m.ownCostPct || 1) * 100 + (m.estRows || 0), text: tag + (m.ownCostPct ? ' \u00B7 ' + fmtPct(m.ownCostPct) : '') });
+				}
+				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
+				if (warnNotes.length || /^TBSCAN$/i.test(n.op || '')) {
+					alerts.push({ node: n, idLabel: id, score: (warnNotes.length ? 1000 : 100) + (m.ownCostPct || 0),
+						text: tag + (warnNotes.length ? ' \u00B7 ' + warnNotes[0].boxNote : ' \u00B7 Table scan') });
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= (m.actRows !== undefined ? 1000 : 10000)) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[costly, badEst, sorts, alerts, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (costly.length) {
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + badEst[0].dir + ')', items: badEst });
+		}
+		if (sorts.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Sort / Temp', severity: 'warn',
+				summary: tagFor(sorts[0].node), items: sorts });
+		}
+		if (alerts.length) {
+			pills.push({ icon: '\u26A0', label: 'Scan / Alert', severity: 'warn',
+				summary: tagFor(alerts[0].node), items: alerts });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -1301,6 +1370,9 @@ window.Db2Showplan = (function () {
 		// A click on the empty part of the diagram closes the open panels
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
+
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'db2-plan',
+			collectDb2Hotspots(parsed), selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 

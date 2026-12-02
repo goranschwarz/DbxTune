@@ -895,6 +895,101 @@ window.DbxShowplanGraph = (function () {
 		$box.append($track);
 	}
 
+	/**
+	 * Shared CSS for the PEV2-inspired "Where to look:" clickable hotspot indicator bar
+	 * rendered above the diagram viewport (matches dbxShowplanPostgres.js's header pills).
+	 */
+	function hotspotBarCss(prefix) {
+		var P = '.' + prefix + '-';
+		return ''
+			+ P + 'hs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;'
+			+   ' padding: 5px 10px; margin-bottom: 6px; border: 1px solid var(--sp-border);'
+			+   ' border-radius: 4px; background: var(--sp-bg); font-size: 11px; color: var(--sp-text-1); }'
+			+ P + 'hs-lbl { font-size: 10px; color: var(--sp-text-4); margin-right: 2px; white-space: nowrap; }'
+			+ P + 'hs-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;'
+			+   ' border-radius: 10px; font-size: 10px; font-weight: 600; border: 1px solid var(--sp-border);'
+			+   ' background: var(--sp-bg-2); color: var(--sp-text-2); cursor: pointer; line-height: 1.5;'
+			+   ' transition: filter 0.12s ease, transform 0.08s ease; }'
+			+ P + 'hs-pill:hover { filter: brightness(0.95); }'
+			+ P + 'hs-pill:active { transform: translateY(1px); }'
+			+ P + 'hs-pill ' + P + 'hs-sub { font-weight: 400; opacity: 0.9; }'
+			+ P + 'hs-crit { background: var(--sp-sev-err-bg); border-color: var(--sp-sev-err-border); color: var(--sp-err); }'
+			+ P + 'hs-warn { background: var(--sp-sev-warn-bg); border-color: var(--sp-sev-warn-border); color: var(--sp-warn-text); }'
+			+ P + 'hs-info { background: var(--sp-sev-info-bg); border-color: var(--sp-sev-info-border); color: var(--sp-info); }';
+	}
+
+	/**
+	 * Smoothly scrolls a rendered operator box into view, selects it (updating Properties),
+	 * and triggers the vendor's <prefix>-flash highlight animation.
+	 */
+	function jumpToNode(node, prefix, selectNodeFn) {
+		if (!node || !node._$box || !node._$box.length) return;
+		var box = node._$box[0];
+		box.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+		if (selectNodeFn) selectNodeFn(node._$box, node);
+		var cls = prefix + '-flash';
+		box.classList.remove(cls);
+		void box.offsetWidth;
+		box.classList.add(cls);
+	}
+
+	/**
+	 * Renders a clickable "Where to look:" hotspot bar into targetEl (if given) or prepended
+	 * inside $fallbackWrap. Clicking a pill jumps to its top matching node and cycles through
+	 * additional matching nodes on repeat clicks.
+	 *
+	 * Each entry in pills: { icon, label, severity ('crit'|'warn'|'info'), summary,
+	 *                        items: [{ node, idLabel, text }] }
+	 */
+	function renderHotspotBar(targetEl, $fallbackWrap, prefix, pills, selectNodeFn) {
+		var $target = targetEl ? $(targetEl) : null;
+		if ($target) {
+			$target.empty();
+			if (!pills || !pills.length) {
+				$target.hide();
+				return null;
+			}
+		}
+		if (!pills || !pills.length) return null;
+
+		var $bar = $('<div class="' + prefix + '-hs-bar"></div>');
+		$bar.append($('<span class="' + prefix + '-hs-lbl"></span>').text('Where to look:'));
+		pills.forEach(function (h) {
+			if (!h || !h.items || !h.items.length) return;
+			var cycleIdx = 0;
+			var tipLines = h.items.slice(0, 6).map(function (it, i) {
+				return (i + 1) + '. ' + (it.idLabel ? '[' + it.idLabel + '] ' : '') + it.text;
+			});
+			if (h.items.length > 6) tipLines.push('...and ' + (h.items.length - 6) + ' more');
+			tipLines.push(h.items.length > 1
+				? 'Click to jump & cycle through ' + h.items.length + ' operators'
+				: 'Click to jump to this operator');
+
+			var countTag = h.items.length > 1 ? ' (' + h.items.length + ')' : '';
+			var $pill = $('<button type="button" class="' + prefix + '-hs-pill"></button>')
+				.addClass(prefix + '-hs-' + (h.severity || 'info'))
+				.attr('title', tipLines.join('\n'));
+			$pill.append($('<span></span>').text((h.icon ? h.icon + ' ' : '') + h.label + countTag));
+			if (h.summary) {
+				$pill.append($('<span class="' + prefix + '-hs-sub"></span>').text('\u00B7 ' + h.summary));
+			}
+			$pill.on('click', function (e) {
+				e.stopPropagation();
+				var target = h.items[cycleIdx % h.items.length].node;
+				cycleIdx = (cycleIdx + 1) % h.items.length;
+				jumpToNode(target, prefix, selectNodeFn);
+			});
+			$bar.append($pill);
+		});
+
+		if ($target) {
+			$target.append($bar).show();
+		} else if ($fallbackWrap) {
+			$fallbackWrap.prepend($bar);
+		}
+		return $bar;
+	}
+
 	return {
 		walkPlanNodes:                walkPlanNodes,
 		markNeverExecuted:            markNeverExecuted,
@@ -909,6 +1004,9 @@ window.DbxShowplanGraph = (function () {
 		propsCss:                     propsCss,
 		neverExecutedCss:             neverExecutedCss,
 		heatBarCss:                   heatBarCss,
-		appendHeatBar:                appendHeatBar
+		appendHeatBar:                appendHeatBar,
+		hotspotBarCss:                hotspotBarCss,
+		jumpToNode:                   jumpToNode,
+		renderHotspotBar:             renderHotspotBar
 	};
 })();

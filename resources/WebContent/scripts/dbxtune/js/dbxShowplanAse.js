@@ -924,6 +924,7 @@ window.AseShowplan = (function () {
 		// look identical and a styling fix lands once.
 		+ DbxShowplanGraph.propsCss('ase-plan')
 		+ DbxShowplanGraph.heatBarCss('ase-plan')
+		+ DbxShowplanGraph.hotspotBarCss('ase-plan')
 		// The clicked operator stays visibly marked while the pane describes it - otherwise there is
 		// no way to tell which box the pane is showing once the pointer has moved away.
 		+ '.ase-plan-box.ase-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
@@ -2498,6 +2499,88 @@ window.AseShowplan = (function () {
 		});
 	}
 
+	function collectAseHotspots(stepRoots) {
+		var highLio = [], tableScans = [], reformats = [], badEst = [], filters = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			var obj = p.objName || '';
+			return (n.op || n.label || 'Op') + (obj ? ' (' + obj + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'VA ' + n.props.va : '';
+		}
+		stepRoots.forEach(function (root) {
+			var hctx = computeStepHeatCtx(root);
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (hctx && (hctx.mode === 'actLio' || hctx.mode === 'estLio')) {
+					var v = m[hctx.mode];
+					if (v > 0 && hctx.denom > 0) {
+						var pct = (v * 100) / hctx.denom;
+						if (pct >= 20) {
+							highLio.push({ node: n, idLabel: id, score: pct, val: v, isAct: hctx.mode === 'actLio',
+								text: tag + ' \u00B7 ' + fmtPercent(pct) + ' (' + fmtNum(v) + (hctx.mode === 'actLio' ? ' Act LIO)' : ' Est LIO)') });
+						}
+					}
+				}
+				if (/^Table\s*Scan$/i.test(n.op || '') || (p.scanType && /table\s*scan/i.test(p.scanType))) {
+					tableScans.push({ node: n, idLabel: id, score: (m.actLio || m.estLio || m.actRows || m.estRows || 1),
+						text: tag + (m.actLio ? ' \u00B7 ' + fmtNum(m.actLio) + ' LIO' : '') });
+				}
+				if (/^Store\s*Index$|^STORE$/i.test(n.op || '')) {
+					reformats.push({ node: n, idLabel: id, score: (m.actRows || m.estRows || 1), text: tag + ' \u00B7 dynamic worktable / reformatting' });
+				}
+				if (isEstActWarn(m)) {
+					var ratio = (m.estRows > 0 && m.actRows > 0) ? Math.max(m.actRows / m.estRows, m.estRows / m.actRows) : 1e9;
+					badEst.push({ node: n, idLabel: id, score: ratio, text: tag + ' \u00B7 ' + (fmtEstActDiff(m) || 'mismatch') });
+				}
+				var red = inputRowReductionPercent(n);
+				if (red !== undefined && red >= 50) {
+					var inR = (n.children && n.children.length === 1 && n.children[0].metrics) ? (n.children[0].metrics.actRows || 0) : 0;
+					if (inR >= 100) {
+						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: Math.round(red), text: tag + ' \u00B7 ' + Math.round(red) + '% filtered' });
+					}
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= 1000) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[highLio, tableScans, reformats, badEst, filters, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (highLio.length) {
+			pills.push({ icon: '\uD83D\uDCBF', label: highLio[0].isAct ? 'High LIO' : 'High Est LIO',
+				severity: highLio[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(highLio[0].node) + ' ' + fmtPercent(highLio[0].score), items: highLio });
+		}
+		if (reformats.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Reformat / Worktable', severity: 'crit',
+				summary: tagFor(reformats[0].node), items: reformats });
+		}
+		if (tableScans.length) {
+			pills.push({ icon: '\u26A0', label: 'Table Scan', severity: 'warn',
+				summary: tagFor(tableScans[0].node), items: tableScans });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
+		}
+		if (filters.length) {
+			pills.push({ icon: '\u25BD', label: 'High Filter', severity: 'warn',
+				summary: tagFor(filters[0].node) + ' (' + filters[0].red + '%)', items: filters });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -2553,6 +2636,9 @@ window.AseShowplan = (function () {
 		$wrap.on('click', function () { _panels.closeAll(); });
 
 		$container.append($wrap);
+
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ase-plan',
+			collectAseHotspots(stepRoots), selectNode);
 
 		// Whole-plan findings (deferred updates, reformatting, runtime plan adjustments, optimizer
 		// timeouts, ...) - reported into the dialog's separate "Plan Analysis" section (dbxShowplan.js),

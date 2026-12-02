@@ -468,6 +468,7 @@ window.MySqlShowplan = (function () {
 		+ '.my-plan-box.my-plan-flash { animation: my-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('my-plan')
 		+ DbxShowplanGraph.heatBarCss('my-plan')
+		+ DbxShowplanGraph.hotspotBarCss('my-plan')
 		+ '.my-plan-box.my-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.my-plan-prop-raw { font-family: monospace; white-space: pre-wrap; word-break: break-word; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// A note that a finding of the Plan Analysis puts on the box of its operation
@@ -795,6 +796,7 @@ window.MySqlShowplan = (function () {
 		var warn = isEstActWarn(m);
 		if (warn || (node._boxNotes || []).some(function (n) { return n.severity !== 'info'; })) $box.addClass('my-plan-warn');
 		if (p.dependent) $box.addClass('my-plan-dependent');
+		node._$box = $box;
 		$box[0].__myPlanNode = node;   // for drawConnectorLines(), which walks the DOM and not the model
 
 		// The number is what a "[Node N]" in the Plan Analysis section jumps to (oraShowplanJumpToNode() in dbxShowplan.js)
@@ -1101,6 +1103,92 @@ window.MySqlShowplan = (function () {
 		return findings;
 	}
 
+	function collectMySqlHotspots(parsed) {
+		var slow = [], costly = [], tempSort = [], badEst = [], fullScans = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			return (n.label || n.op || 'Op') + (p.objName ? ' (' + p.objName + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'Node ' + n.props.va : '';
+		}
+		parsed.statements.forEach(function (stmt) {
+			var root = stmt.steps[0].root;
+			var totalSec = 0;
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				if (!n._planInfo && n.metrics && n.metrics.actTimeSec > totalSec) totalSec = n.metrics.actTimeSec;
+			});
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				if (n._planInfo) return;
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (m.actTimeSec !== undefined && m.actTimeSec > 0 && totalSec > 0) {
+					var childMax = 0;
+					(n.children || []).forEach(function (c) {
+						if (c.metrics && c.metrics.actTimeSec > childMax) childMax = c.metrics.actTimeSec;
+					});
+					var ownSec = Math.max(0, m.actTimeSec - childMax);
+					var pct = ownSec * 100 / totalSec;
+					if (pct >= 10) {
+						slow.push({ node: n, idLabel: id, score: pct, sec: ownSec, text: tag + ' \u00B7 ' + fmtSec(ownSec) + ' (' + fmtPct(pct) + ')' });
+					}
+				}
+				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+				}
+				var flags = p.flags || [];
+				if (flags.some(function (f) { return /filesort|temporary/i.test(f); })) {
+					tempSort.push({ node: n, idLabel: id, score: (m.ownCostPct || 1) + (m.actRows || m.estRows || 0),
+						text: tag + ' \u00B7 ' + flags.filter(function (f) { return /filesort|temporary/i.test(f); }).join(', ') });
+				}
+				if (isEstActWarn(m)) {
+					var est = m.estRowsTotal !== undefined ? m.estRowsTotal : m.estRows;
+					var ratio = (est > 0 && m.actRows > 0) ? Math.max(m.actRows / est, est / m.actRows) : 1e9;
+					badEst.push({ node: n, idLabel: id, score: ratio, text: tag + ' \u00B7 ' + (fmtEstActDiff(m) || 'mismatch') });
+				}
+				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
+				if (/^(ALL|table)$/i.test(p.accessType || '') || warnNotes.length) {
+					fullScans.push({ node: n, idLabel: id, score: (m.ownCostPct || 0) * 10 + (m.actRows || m.estRows || 1),
+						text: tag + (warnNotes.length ? ' \u00B7 ' + warnNotes[0].boxNote : ' \u00B7 Full table scan') });
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= (m.actRows !== undefined ? 1000 : 10000)) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[slow, costly, tempSort, badEst, fullScans, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (slow.length) {
+			pills.push({ icon: '\u23F1', label: 'Slow', severity: slow[0].score >= 25 ? 'crit' : 'warn',
+				summary: tagFor(slow[0].node) + ' ' + fmtSec(slow[0].sec), items: slow });
+		}
+		if (tempSort.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Temp / Filesort', severity: 'crit',
+				summary: tagFor(tempSort[0].node), items: tempSort });
+		}
+		if (costly.length) {
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
+		}
+		if (fullScans.length) {
+			pills.push({ icon: '\u26A0', label: 'Full Scan / Alert', severity: 'warn',
+				summary: tagFor(fullScans[0].node), items: fullScans });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -1134,6 +1222,9 @@ window.MySqlShowplan = (function () {
 		// A click on the empty part of the diagram closes the open panels
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
+
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'my-plan',
+			collectMySqlHotspots(parsed), selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 
