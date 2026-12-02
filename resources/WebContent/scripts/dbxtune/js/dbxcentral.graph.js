@@ -2406,22 +2406,31 @@ function dbxTuneGraphSubscribe()
 
 		return div;
 	}
-	function createPostgresQueryPlanToolTipDiv(data)
+	function createPostgresQueryPlanToolTipDiv(data, rowData, srvName)
 	{
-		// creates a div that will open a modal-div where we can VIEW a Postgres Execution Plan (using https://github.com/dalibo/pev2?tab=readme-ov-file)
-
+		// creates a div that will open the unified Postgres Showplan dialog (dbxShowplan.js, #dbx-view-pgShowplan-dialog)
+		// with native DbxTune viewer + "Use PEV2" toggle, Plan Analysis, Table Information, and LLM Advice.
 		const dataVal = data;
+		const row     = rowData || {};
+		const sqlText = _activeStmtFirstNonEmpty(row, ACTIVE_STMT_SQL_KEYS.PostgresTune) || '';
+		const srv     = srvName || (_serverList.length ? _serverList[0] : '');
+		const dbname  = row.hasOwnProperty('datname') ? (row.datname || '')
+		              : row.hasOwnProperty('dbname')  ? (row.dbname  || '') : '';
+		const objName = row.query_id ? String(row.query_id) : (row.pid ? ('PID ' + row.pid) : '');
 
 		const div = document.createElement("div");
 		div.innerHTML = "&nbsp;";
-		div.setAttribute("title"           , "Click to Open Text Dialog... \n-------------------------------\n" + dataVal);
-		div.setAttribute("data-bs-toggle"     , 'modal');
-		div.setAttribute("data-bs-target"     , '#dbx-view-pgShowplan-dialog');
-		div.setAttribute("data-objectname" , '');
+		div.setAttribute("title"           , "Click to Open PostgreSQL Execution Plan... \n-------------------------------\n" + dataVal);
+		div.setAttribute("data-bs-toggle"  , 'modal');
+		div.setAttribute("data-bs-target"  , '#dbx-view-pgShowplan-dialog');
+		div.setAttribute("data-objectname" , objName);
 		div.setAttribute("data-tooltip"    , dataVal);
-//		div.setAttribute("data-planContent"     , 'DummyValue'); --> will become object member 'plancontent'
-//		div.setAttribute("data-plan-content"    , 'DummyValue'); --> will become object member 'planContent' // kebab-case -->> camelCase
-	
+		div.setAttribute("data-plan"       , dataVal);
+		div.setAttribute("data-sqltext"    , sqlText);
+		div.setAttribute("data-srv"        , srv);
+		div.setAttribute("data-dbname"     , dbname);
+		div.setAttribute("data-ts"         , (isHistoryViewActive() ? _historySampleTs : _lastLiveSampleTs) || '');
+
 		return div;
 	}
 	 
@@ -2729,7 +2738,7 @@ function dbxTuneGraphSubscribe()
 				else if ("PostgresTune" === appName && metaData !== undefined && metaData.hasOwnProperty('columnName'))
 				{
 					if (metaData.columnName === "has_sql_text"          && rowData.hasOwnProperty('last_known_sql_statement') && cellContent === true) { td.appendChild( createActiveStatementToolTipDiv(rowData.last_known_sql_statement, 'postgresql') ); }
-					if (metaData.columnName === "has_query_plan"        && rowData.hasOwnProperty('query_plan')               && cellContent === true) { td.appendChild( createPostgresQueryPlanToolTipDiv(rowData.query_plan) ); }
+					if (metaData.columnName === "has_query_plan"        && rowData.hasOwnProperty('query_plan')               && cellContent === true) { td.appendChild( createPostgresQueryPlanToolTipDiv(rowData.query_plan, rowData, srvName) ); }
 					if (metaData.columnName === "has_pid_lock_info"     && rowData.hasOwnProperty('pid_lock_info')            && cellContent === true) { td.appendChild( createLockTableToolTipDiv(rowData.pid_lock_info, 'PID Lock Info') ); }
 					if (metaData.columnName === "has_blocked_pids_info"                                                       && cellContent === true) { td.appendChild( createLockTableToolTipDiv(rowData.pid_lock_info, 'PID Lock Info') ); }
 				}

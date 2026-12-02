@@ -353,6 +353,7 @@
 			"						</div>",
 			"						</div>",
 			"						<div id='dbx-view-pgShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
+			"							<div id='dbx-view-pgShowplan-summaryBar' style='display:none;'></div>",
 			"							<div id='dbx-view-pgShowplan-content' class='dbx-view-pgShowplan-content' style='overflow:auto;'>",
 			"								<div id='dbx-view-pgShowplan-zoomTarget' style='width:max-content;min-width:100%;'></div>",
 			"							</div>",
@@ -1392,6 +1393,7 @@
 		var contentEl = document.getElementById('dbx-view-pgShowplan-content');
 		var zoomEl    = _pgShowplanZoomTarget();
 		var pev2Wrap  = document.getElementById('dbx-view-pgShowplan-pev2Wrap');
+		var summaryEl = document.getElementById('dbx-view-pgShowplan-summaryBar');
 		var pev2Host  = document.getElementById('dbx-view-pgShowplan-pev2Host');
 		if (!contentEl || !zoomEl || !pev2Wrap || !pev2Host) return;
 
@@ -1409,6 +1411,7 @@
 				try { window.PostgresShowplan.closePanels(); } catch (ex) {}
 			}
 			_pgShowplanDisableZoom();
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
 			contentEl.style.display = 'none';
 			$(zoomEl).empty();
 			pev2Wrap.style.display = '';
@@ -1448,12 +1451,14 @@
 		contentEl.style.display = '';
 
 		if (typeof window.PostgresShowplan === 'undefined') {
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
 			zoomEl.innerHTML = '<span class="text-danger">dbxShowplanPostgres.js is not loaded on this page &mdash; switch to PEV2 using the toolbar button.</span>';
 			_pgShowplanRenderFindings([]);
 			return;
 		}
 
 		if (!parsed) {
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
 			var why = window.PostgresShowplan.getLastParseError() || 'unrecognized plan format';
 			zoomEl.innerHTML = '<div style="color:var(--sp-text-5);font-style:italic;padding:8px 0;">'
 				+ 'No graphical plan to show &mdash; ' + escapeHtml(why)
@@ -1467,12 +1472,14 @@
 			return;
 		}
 
+		if (summaryEl) summaryEl.style.display = '';
 		window.PostgresShowplan.render(zoomEl, parsed, {
 			horizontal:        _pgShowplanHorizontal,
 			srv:               tiSrv,
 			dbname:            tiDbname,
 			ts:                tiTs,
 			tableSizeWarnMb:   _pgShowplanTableSizeWarnMb,
+			summaryTarget:     summaryEl,
 			propsTarget:       (_pgShowplanShowProps ? document.getElementById('dbx-view-pgShowplan-propsBody') : null),
 			onFindingsChanged: _pgShowplanRenderFindings
 		});
@@ -3572,12 +3579,14 @@ function _initGlobalEscClose() {
 			}
 			_updateLlmSummaryInfo('dbx-pgp-sect-llm');
 			if (!e.relatedTarget) return; // programmatic showPostgresShowplanDialog() already populated fields
-			var data = $(e.relatedTarget).data();
-			var planText = data.plan || data.tooltip || '';
-			_pgShowplanPopulateFields($(this), planText, data.sqltext || '', data.objectname || '', {
-				srv:    data.srv    || '',
-				dbname: data.dbname || '',
-				ts:     data.ts     || ''
+			// Read raw DOM attributes, NOT $(el).data(): jQuery's .data() auto-JSON-parses
+			// PostgreSQL JSON plans into JS Objects/Arrays and truncates 64-bit query_id values.
+			var trg = e.relatedTarget;
+			var planText = trg.getAttribute('data-plan') || trg.getAttribute('data-tooltip') || '';
+			_pgShowplanPopulateFields($(this), planText, trg.getAttribute('data-sqltext') || '', trg.getAttribute('data-objectname') || '', {
+				srv:    trg.getAttribute('data-srv')    || '',
+				dbname: trg.getAttribute('data-dbname') || '',
+				ts:     trg.getAttribute('data-ts')     || ''
 			});
 		});
 

@@ -5607,13 +5607,13 @@ function _cmDetectRowRichContext(ri)
 		var s = String(val).trim();
 		if (!s) continue;
 
-		if (!planVal && (/^(query_plan|showplantext|xmlplan|oldesttranshowplantext|plan_text|execution_plan|explain_plan)$/.test(cl)
+		if (!planVal && (/^(query_plan|showplantext|xmlplan|oldesttranshowplantext|plan_text|execution_plan|explain_plan|execplan|exec_plan)$/.test(cl)
 				|| s.indexOf('<ShowPlanXML') >= 0
 				|| s.indexOf('Showplan:') === 0)) {
 			planCol = c;
 			planVal = s;
 		}
-		if (!sqlVal && (/sqltext|sql_text|batch_text|lastknownsql|oldesttransqltext|^sql$|^query$/.test(cl)) && !looksLikeHtml(s)) {
+		if (!sqlVal && (/sqltext|sql_text|batch_text|lastknownsql|last_known_sql_statement|oldesttransqltext|^sql$|^query$/.test(cl)) && !looksLikeHtml(s)) {
 			sqlCol = c;
 			sqlVal = s;
 		}
@@ -5659,6 +5659,10 @@ function _cmOpenRowShowplan(ctx)
 		window.showAseShowplanDialog(p, sql, isXml, label, meta);
 	} else if (typeof window.showOracleShowplanDialog === 'function' && /Plan hash value:|^\s*\|?\s*Id\s*\|/m.test(p)) {
 		window.showOracleShowplanDialog(p, sql, label, meta);
+	} else if (typeof window.showPostgresShowplanDialog === 'function'
+			&& window.PostgresShowplan && window.PostgresShowplan.parseText
+			&& window.PostgresShowplan.parseText(p)) {
+		window.showPostgresShowplanDialog(p, sql, label, meta);
 	} else {
 		// Fallback: open in SQL/Text dialog
 		_cmOpenRowSqlText({ sqlCol: ctx.planCol, sqlVal: p });
