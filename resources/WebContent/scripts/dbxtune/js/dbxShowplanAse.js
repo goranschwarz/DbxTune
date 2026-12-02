@@ -925,6 +925,7 @@ window.AseShowplan = (function () {
 		+ DbxShowplanGraph.propsCss('ase-plan')
 		+ DbxShowplanGraph.heatBarCss('ase-plan')
 		+ DbxShowplanGraph.hotspotBarCss('ase-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('ase-plan')
 		// The clicked operator stays visibly marked while the pane describes it - otherwise there is
 		// no way to tell which box the pane is showing once the pointer has moved away.
 		+ '.ase-plan-box.ase-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
@@ -2519,27 +2520,41 @@ window.AseShowplan = (function () {
 					if (v > 0 && hctx.denom > 0) {
 						var pct = (v * 100) / hctx.denom;
 						if (pct >= 20) {
+							var lLvl = pct >= 60 ? 3 : pct >= 40 ? 2 : 1;
 							highLio.push({ node: n, idLabel: id, score: pct, val: v, isAct: hctx.mode === 'actLio',
+								markerLevel: lLvl,
+								markerTip: (hctx.mode === 'actLio' ? 'High LIO: ' : 'High Est LIO: ') + fmtPercent(pct) + ' (' + fmtNum(v) + ')',
 								text: tag + ' \u00B7 ' + fmtPercent(pct) + ' (' + fmtNum(v) + (hctx.mode === 'actLio' ? ' Act LIO)' : ' Est LIO)') });
 						}
 					}
 				}
 				if (/^Table\s*Scan$/i.test(n.op || '') || (p.scanType && /table\s*scan/i.test(p.scanType))) {
 					tableScans.push({ node: n, idLabel: id, score: (m.actLio || m.estLio || m.actRows || m.estRows || 1),
+						markerLevel: 2, markerTip: 'Table Scan' + (m.actLio ? ' (' + fmtNum(m.actLio) + ' LIO)' : ''),
 						text: tag + (m.actLio ? ' \u00B7 ' + fmtNum(m.actLio) + ' LIO' : '') });
 				}
 				if (/^Store\s*Index$|^STORE$/i.test(n.op || '')) {
-					reformats.push({ node: n, idLabel: id, score: (m.actRows || m.estRows || 1), text: tag + ' \u00B7 dynamic worktable / reformatting' });
+					reformats.push({ node: n, idLabel: id, score: (m.actRows || m.estRows || 1),
+						markerLevel: 3, markerTip: 'Dynamic worktable / reformatting',
+						text: tag + ' \u00B7 dynamic worktable / reformatting' });
 				}
 				if (isEstActWarn(m)) {
 					var ratio = (m.estRows > 0 && m.actRows > 0) ? Math.max(m.actRows / m.estRows, m.estRows / m.actRows) : 1e9;
-					badEst.push({ node: n, idLabel: id, score: ratio, text: tag + ' \u00B7 ' + (fmtEstActDiff(m) || 'mismatch') });
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff,
+						text: tag + ' \u00B7 ' + ediff });
 				}
 				var red = inputRowReductionPercent(n);
 				if (red !== undefined && red >= 50) {
 					var inR = (n.children && n.children.length === 1 && n.children[0].metrics) ? (n.children[0].metrics.actRows || 0) : 0;
 					if (inR >= 100) {
-						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: Math.round(red), text: tag + ' \u00B7 ' + Math.round(red) + '% filtered' });
+						var rInt = Math.round(red);
+						var fLvl = rInt >= 95 ? 3 : rInt >= 80 ? 2 : 1;
+						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: rInt, markerLevel: fLvl,
+							markerTip: 'High filter: ' + rInt + '% of input rows removed',
+							text: tag + ' \u00B7 ' + rInt + '% filtered' });
 					}
 				}
 				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
@@ -2555,23 +2570,23 @@ window.AseShowplan = (function () {
 		var pills = [];
 		if (highLio.length) {
 			pills.push({ icon: '\uD83D\uDCBF', label: highLio[0].isAct ? 'High LIO' : 'High Est LIO',
-				severity: highLio[0].score >= 40 ? 'crit' : 'warn',
+				markerKind: 'io', severity: highLio[0].score >= 40 ? 'crit' : 'warn',
 				summary: tagFor(highLio[0].node) + ' ' + fmtPercent(highLio[0].score), items: highLio });
 		}
 		if (reformats.length) {
-			pills.push({ icon: '\uD83D\uDCBE', label: 'Reformat / Worktable', severity: 'crit',
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Reformat / Worktable', markerKind: 'spill', severity: 'crit',
 				summary: tagFor(reformats[0].node), items: reformats });
 		}
 		if (tableScans.length) {
-			pills.push({ icon: '\u26A0', label: 'Table Scan', severity: 'warn',
+			pills.push({ icon: '\u26A0', label: 'Table Scan', markerKind: 'warn', severity: 'warn',
 				summary: tagFor(tableScans[0].node), items: tableScans });
 		}
 		if (badEst.length) {
-			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
 				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
 		}
 		if (filters.length) {
-			pills.push({ icon: '\u25BD', label: 'High Filter', severity: 'warn',
+			pills.push({ icon: '\u25BD', label: 'High Filter', markerKind: 'filter', severity: 'warn',
 				summary: tagFor(filters[0].node) + ' (' + filters[0].red + '%)', items: filters });
 		}
 		if (rows.length) {
@@ -2637,8 +2652,9 @@ window.AseShowplan = (function () {
 
 		$container.append($wrap);
 
-		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ase-plan',
-			collectAseHotspots(stepRoots), selectNode);
+		var aseHotspots = collectAseHotspots(stepRoots);
+		DbxShowplanGraph.applyOperatorMarkers('ase-plan', aseHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ase-plan', aseHotspots, selectNode);
 
 		// Whole-plan findings (deferred updates, reformatting, runtime plan adjustments, optimizer
 		// timeouts, ...) - reported into the dialog's separate "Plan Analysis" section (dbxShowplan.js),

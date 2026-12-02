@@ -990,6 +990,104 @@ window.DbxShowplanGraph = (function () {
 		return $bar;
 	}
 
+	// Crisp 11x11 inline SVG glyphs for PEV2-style per-operator marker badges (works offline,
+	// in DSR reports, and in both Light & Dark themes without external icon-font dependencies).
+	var MARKER_SVGS = {
+		clock:    '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.5 1.5"/></svg>',
+		cost:     '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8v12.4"/><path d="M10.8 4.7c0-1-1.2-1.7-2.8-1.7s-2.8.7-2.8 1.8c0 1.2 1.1 1.7 2.8 2.1 1.7.4 2.8.9 2.8 2.2 0 1.2-1.2 2-2.8 2s-2.8-.8-2.8-1.9"/></svg>',
+		estimate: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M11.3 2H5.6c-.7 0-1.3.4-1.5 1.1L2.6 7.5c-.2.7.3 1.5 1.1 1.5H7l-.5 3.1c-.1.5.1 1 .5 1.3.3.2.8.1 1-.2L11 9h.3V2zm1.1 0v7h1.9c.4 0 .7-.3.7-.7V2.7c0-.4-.3-.7-.7-.7h-1.9z"/></svg>',
+		filter:   '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M1.5 2.5h13L9.6 8.3v4.4l-3.2 1.3V8.3L1.5 2.5z"/></svg>',
+		spill:    '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="8" cy="4" rx="4.8" ry="1.9"/><path d="M3.2 4v4c0 1.1 2.1 1.9 4.8 1.9s4.8-.8 4.8-1.9V4"/><path d="M3.2 8v4c0 1.1 2.1 1.9 4.8 1.9s4.8-.8 4.8-1.9V8"/></svg>',
+		io:       '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M3.5 9L5.2 3.5h5.6L12.5 9"/><circle cx="11.2" cy="11.2" r="0.9" fill="currentColor" stroke="none"/></svg>',
+		activity: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M8.6 1.6c.4 2.1-1.3 3.3-1.3 5 0 .8.5 1.5 1.2 1.6.7.1 1.4-.4 1.6-1.2 1.3 1.1 2.1 2.5 2.1 4.1 0 2.4-1.9 4.2-4.3 4.2S3.6 13.5 3.6 11c0-2.5 1.8-4.5 3.4-6.4.6-.7 1.2-1.8 1.6-3z"/></svg>',
+		lookup:   '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg>',
+		warn:     '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M8 2.2L14 13H2L8 2.2z"/><path d="M8 6.4v2.9" stroke-linecap="round"/><circle cx="8" cy="11.2" r="0.8" fill="currentColor" stroke="none"/></svg>'
+	};
+
+	/**
+	 * Shared CSS for PEV2-inspired per-operator marker badges sitting right beside the operator
+	 * icon inside .<prefix>-icon-row. Three severity tiers match PEV2's colour ramp:
+	 *   lvl-1 (moderate): golden yellow, lvl-2 (high): amber-orange, lvl-3 (critical): vivid red.
+	 */
+	function operatorMarkersCss(prefix) {
+		var P = '.' + prefix + '-';
+		return ''
+			+ P + 'icon-row { position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; }'
+			+ P + 'icon-row ' + P + 'icon { margin: 0; flex: none; }'
+			// Reserve right-side clearance when markers are present so they never overlap an
+			// absolute-positioned DDL Storage badge (right:2px) or the top-right Node ID / VA label.
+			+ P + 'icon-row.' + prefix + '-has-markers { padding-right: 22px; padding-left: 4px; }'
+			+ P + 'markers { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; flex: none; }'
+			+ P + 'marker { display: inline-flex; align-items: center; justify-content: center;'
+			+   ' width: 17px; height: 17px; border-radius: 4px; flex: none; cursor: help;'
+			+   ' box-shadow: 0 1px 2px var(--sp-shadow); }'
+			+ P + 'marker svg { display: block; }'
+			+ P + 'marker-lvl-1 { background: #f5c542; color: #1c1f24; }'
+			+ P + 'marker-lvl-2 { background: #f08c1a; color: #1c1f24; }'
+			+ P + 'marker-lvl-3 { background: #d93829; color: #ffffff; }';
+	}
+
+	/**
+	 * Attaches PEV2-style colored square marker badges onto each flagged operator box's icon row,
+	 * driven directly from the same hotspot pill list passed to renderHotspotBar().
+	 * Call AFTER renderNode() creates boxes and BEFORE layoutTuckAndConnectors() measures positions.
+	 *
+	 * Each pill with pill.markerKind (one of MARKER_SVGS keys) attaches badges to its pill.items[].node,
+	 * using item.markerLevel (1|2|3) or falling back to pill.severity ('crit'->3, 'warn'->1).
+	 */
+	function applyOperatorMarkers(prefix, pills) {
+		if (!pills || !pills.length) return;
+		var entries = [];
+		var byNode  = new Map();
+
+		pills.forEach(function (h) {
+			if (!h || !h.markerKind || !MARKER_SVGS[h.markerKind] || !h.items) return;
+			h.items.forEach(function (it) {
+				var n = it && it.node;
+				if (!n || !n._$box || !n._$box.length) return;
+				var lvl = it.markerLevel || (h.severity === 'crit' ? 3 : h.severity === 'warn' ? 1 : 1);
+				var tip = it.markerTip || (h.label + ': ' + (it.text || ''));
+				var list = byNode.get(n);
+				if (!list) {
+					list = [];
+					byNode.set(n, list);
+					entries.push({ node: n, markers: list });
+				}
+				// Deduplicate same marker kind on the same node, keeping the highest severity level
+				var existing = null;
+				for (var i = 0; i < list.length; i++) {
+					if (list[i].kind === h.markerKind) { existing = list[i]; break; }
+				}
+				if (existing) {
+					if (lvl > existing.lvl) existing.lvl = lvl;
+					if (tip && existing.tip.indexOf(tip) === -1) existing.tip += '\n' + tip;
+				} else {
+					list.push({ kind: h.markerKind, lvl: lvl, tip: tip });
+				}
+			});
+		});
+
+		entries.forEach(function (entry) {
+			var n = entry.node;
+			var $row = (n._$iconRow && n._$iconRow.length) ? n._$iconRow : n._$box.find('.' + prefix + '-icon-row').first();
+			if (!$row || !$row.length) return;
+			$row.find('.' + prefix + '-markers').remove();
+			var $wrap = $('<div class="' + prefix + '-markers"></div>');
+			entry.markers.forEach(function (mk) {
+				var $m = $('<span class="' + prefix + '-marker ' + prefix + '-marker-lvl-' + mk.lvl + '"></span>')
+					.attr('title', mk.tip)
+					.html(MARKER_SVGS[mk.kind]);
+				$wrap.append($m);
+			});
+			// Insert directly after the main operator/join icon(s), before any absolute-positioned
+			// DDL badge at the right edge of the row.
+			var $ddl = $row.children('.' + prefix + '-ddlinfo-icon').first();
+			if ($ddl.length) $wrap.insertBefore($ddl);
+			else             $row.append($wrap);
+			$row.addClass(prefix + '-has-markers');
+		});
+	}
+
 	return {
 		walkPlanNodes:                walkPlanNodes,
 		markNeverExecuted:            markNeverExecuted,
@@ -1007,6 +1105,8 @@ window.DbxShowplanGraph = (function () {
 		appendHeatBar:                appendHeatBar,
 		hotspotBarCss:                hotspotBarCss,
 		jumpToNode:                   jumpToNode,
-		renderHotspotBar:             renderHotspotBar
+		renderHotspotBar:             renderHotspotBar,
+		operatorMarkersCss:           operatorMarkersCss,
+		applyOperatorMarkers:         applyOperatorMarkers
 	};
 })();

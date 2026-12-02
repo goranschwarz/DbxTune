@@ -680,6 +680,7 @@ window.Db2Showplan = (function () {
 		+ DbxShowplanGraph.propsCss('db2-plan')
 		+ DbxShowplanGraph.heatBarCss('db2-plan')
 		+ DbxShowplanGraph.hotspotBarCss('db2-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('db2-plan')
 		+ '.db2-plan-box.db2-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.db2-plan-prop-raw { font-family: monospace; white-space: pre-wrap; word-break: break-word; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// A note that a finding of the Plan Analysis puts on the box of its operation
@@ -981,7 +982,10 @@ window.Db2Showplan = (function () {
 		if (!p.isLeaf)
 			$box.append($('<div class="db2-plan-va" title="The operator number (as db2exfmt shows it)"></div>').text(p.va));
 
-		$box.append($('<div class="db2-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		var $iconRow = $('<div class="db2-plan-icon-row"></div>')
+			.append($('<div class="db2-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		node._$iconRow = $iconRow;
+		$box.append($iconRow);
 		$box.append($('<div class="db2-plan-label"></div>').toggleClass('db2-plan-label-long', node.label.length > 24).text(node.label));
 		var subtitle = subtitleFor(node);
 		if (subtitle && !p.isLeaf) $box.append($('<div class="db2-plan-subtitle"></div>').attr('title', subtitle).text(subtitle));
@@ -1285,23 +1289,33 @@ window.Db2Showplan = (function () {
 				var m = n.metrics || {}, p = n.props || {};
 				var tag = tagFor(n), id = idLbl(n);
 				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
-					costly.push({ node: n, idLabel: id, score: m.ownCostPct, text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+					var cLvl = m.ownCostPct >= 60 ? 3 : m.ownCostPct >= 40 ? 2 : 1;
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, markerLevel: cLvl,
+						markerTip: 'High cost: ' + fmtPct(m.ownCostPct) + ' of total cost',
+						text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
 				}
 				if (m.actRows !== undefined && m.estRows !== undefined) {
 					var est = m.estRows, act = m.actRows;
 					var ratio = (est > 0 && act > 0) ? Math.max(act / est, est / act) : (Math.max(est, act) >= 100 ? 1e9 : 1);
 					if (ratio >= 10) {
 						var dir = act > est ? Math.round(ratio) + 'x more' : Math.round(ratio) + 'x fewer';
-						badEst.push({ node: n, idLabel: id, score: ratio, dir: isFinite(ratio) ? dir : 'mismatch', text: tag + ' \u00B7 ' + (isFinite(ratio) ? dir : 'mismatch') });
+						var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+						var ed = isFinite(ratio) ? dir : 'mismatch';
+						badEst.push({ node: n, idLabel: id, score: ratio, dir: ed, markerLevel: eLvl,
+							markerTip: 'Bad row estimate: ' + ed, text: tag + ' \u00B7 ' + ed });
 					}
 				}
 				if (/^(SORT|TEMP)$/i.test(n.op || '') && ((m.ownCostPct || 0) >= 10 || (m.estRows || 0) >= 1000)) {
-					sorts.push({ node: n, idLabel: id, score: (m.ownCostPct || 1) * 100 + (m.estRows || 0), text: tag + (m.ownCostPct ? ' \u00B7 ' + fmtPct(m.ownCostPct) : '') });
+					sorts.push({ node: n, idLabel: id, score: (m.ownCostPct || 1) * 100 + (m.estRows || 0),
+						markerLevel: 2, markerTip: n.op + (m.ownCostPct ? ' (' + fmtPct(m.ownCostPct) + ' cost)' : ''),
+						text: tag + (m.ownCostPct ? ' \u00B7 ' + fmtPct(m.ownCostPct) : '') });
 				}
 				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
 				if (warnNotes.length || /^TBSCAN$/i.test(n.op || '')) {
+					var noteMsg = warnNotes.length ? warnNotes[0].boxNote : 'Table scan';
 					alerts.push({ node: n, idLabel: id, score: (warnNotes.length ? 1000 : 100) + (m.ownCostPct || 0),
-						text: tag + (warnNotes.length ? ' \u00B7 ' + warnNotes[0].boxNote : ' \u00B7 Table scan') });
+						markerLevel: 2, markerTip: noteMsg,
+						text: tag + ' \u00B7 ' + noteMsg });
 				}
 				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
 				if (rv >= (m.actRows !== undefined ? 1000 : 10000)) {
@@ -1315,19 +1329,19 @@ window.Db2Showplan = (function () {
 
 		var pills = [];
 		if (costly.length) {
-			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', markerKind: 'cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
 				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
 		}
 		if (badEst.length) {
-			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
 				summary: tagFor(badEst[0].node) + ' (' + badEst[0].dir + ')', items: badEst });
 		}
 		if (sorts.length) {
-			pills.push({ icon: '\uD83D\uDCBE', label: 'Sort / Temp', severity: 'warn',
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Sort / Temp', markerKind: 'spill', severity: 'warn',
 				summary: tagFor(sorts[0].node), items: sorts });
 		}
 		if (alerts.length) {
-			pills.push({ icon: '\u26A0', label: 'Scan / Alert', severity: 'warn',
+			pills.push({ icon: '\u26A0', label: 'Scan / Alert', markerKind: 'warn', severity: 'warn',
 				summary: tagFor(alerts[0].node), items: alerts });
 		}
 		if (rows.length) {
@@ -1371,8 +1385,9 @@ window.Db2Showplan = (function () {
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
 
-		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'db2-plan',
-			collectDb2Hotspots(parsed), selectNode);
+		var db2Hotspots = collectDb2Hotspots(parsed);
+		DbxShowplanGraph.applyOperatorMarkers('db2-plan', db2Hotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'db2-plan', db2Hotspots, selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 

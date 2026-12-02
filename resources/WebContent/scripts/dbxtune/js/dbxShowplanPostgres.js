@@ -1511,7 +1511,8 @@ window.PostgresShowplan = (function () {
 		+ '.pg-plan-prop-worker-val { flex: 0 0 auto; min-width: 72px; text-align: right; color: var(--sp-text-1); }'
 		// Shared DbxShowplanGraph styling
 		+ DbxShowplanGraph.neverExecutedCss('pg-plan')
-		+ DbxShowplanGraph.propsCss('pg-plan');
+		+ DbxShowplanGraph.propsCss('pg-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('pg-plan');
 
 	function injectStyle() {
 		if (STYLE_INJECTED) return;
@@ -2286,15 +2287,25 @@ window.PostgresShowplan = (function () {
 			if (n.isStatement || n._neverExecuted) return;
 			var m = n.metrics || {}, p = n.props || {};
 			if (planInfo.hasActuals && m.exclusiveTimePct >= 10) {
-				slow.push({ node: n, score: m.exclusiveTimePct, text: shortNodeTag(n) + ' · ' + fmtDuration(m.exclusiveTimeMs) + ' (' + fmtPercent(m.exclusiveTimePct) + ')' });
+				var tLvl = m.exclusiveTimePct >= 50 ? 3 : m.exclusiveTimePct >= 25 ? 2 : 1;
+				slow.push({ node: n, score: m.exclusiveTimePct, markerLevel: tLvl,
+					markerTip: 'Slow: ' + fmtDuration(m.exclusiveTimeMs) + ' (' + fmtPercent(m.exclusiveTimePct) + ' of execution time)',
+					text: shortNodeTag(n) + ' · ' + fmtDuration(m.exclusiveTimeMs) + ' (' + fmtPercent(m.exclusiveTimePct) + ')' });
 			}
 			if (m.exclusiveCostPct >= 20) {
-				costly.push({ node: n, score: m.exclusiveCostPct, text: shortNodeTag(n) + ' · ' + fmtPercent(m.exclusiveCostPct) });
+				var cLvl = m.exclusiveCostPct >= 60 ? 3 : m.exclusiveCostPct >= 40 ? 2 : 1;
+				costly.push({ node: n, score: m.exclusiveCostPct, markerLevel: cLvl,
+					markerTip: 'High cost: ' + fmtCost(m.exclusiveCost) + ' (' + fmtPercent(m.exclusiveCostPct) + ' of total cost)',
+					text: shortNodeTag(n) + ' · ' + fmtPercent(m.exclusiveCostPct) });
 			}
 			if (planInfo.hasActuals && isEstActWarn(m)) {
 				var ef = estActFactor(m);
 				var sc = ef ? (isFinite(ef.factor) ? ef.factor : 1e9) : 10;
-				badEst.push({ node: n, score: sc, text: shortNodeTag(n) + ' · ' + (fmtEstActDiff(m) || 'mismatch') });
+				var eLvl = sc >= 1000 ? 3 : sc >= 100 ? 2 : 1;
+				var ediff = fmtEstActDiff(m) || 'mismatch';
+				badEst.push({ node: n, score: sc, markerLevel: eLvl,
+					markerTip: 'Bad row estimate: ' + ediff + ' (est ' + fmtNum(m.estRowsTotal) + ', act ' + fmtNum(m.actRowsTotal) + ')',
+					text: shortNodeTag(n) + ' · ' + ediff });
 			}
 			var spillDesc = null;
 			if (p.sortSpaceType && /disk/i.test(p.sortSpaceType)) spillDesc = 'Disk Sort' + (m.sortSpaceUsedKb ? ' ' + fmtKb(m.sortSpaceUsedKb) : '');
@@ -2302,17 +2313,25 @@ window.PostgresShowplan = (function () {
 			else if (m.lossyHeapBlocks > 0) spillDesc = 'Lossy Bitmap ' + fmtNum(m.lossyHeapBlocks) + ' blks';
 			else if ((m.exTempRead || 0) + (m.exTempWritten || 0) >= 16) spillDesc = 'Temp ' + fmtBytes(((m.exTempRead || 0) + (m.exTempWritten || 0)) * BLOCK_BYTES);
 			if (spillDesc) {
-				spills.push({ node: n, score: (m.sortSpaceUsedKb || 0) + (m.hashBatches || 0) * 1000 + ((m.exTempRead || 0) + (m.exTempWritten || 0)) * 8, text: shortNodeTag(n) + ' · ' + spillDesc });
+				spills.push({ node: n, score: (m.sortSpaceUsedKb || 0) + (m.hashBatches || 0) * 1000 + ((m.exTempRead || 0) + (m.exTempWritten || 0)) * 8,
+					markerLevel: 3, markerTip: 'Disk spill: ' + spillDesc,
+					text: shortNodeTag(n) + ' · ' + spillDesc });
 			}
 			var rem = (m.rowsRemovedByFilter || 0) + (m.rowsRemovedByJoinFilter || 0) + (m.rowsRemovedByIndexRecheck || 0);
 			var actR = m.actRowsTotal !== undefined ? m.actRowsTotal : 0;
 			var remTot = rem + actR;
 			if (rem >= 100 && remTot > 0 && (rem / remTot) >= 0.5) {
 				var fpct = Math.round(rem * 100 / remTot);
-				filters.push({ node: n, score: rem, text: shortNodeTag(n) + ' · ' + fpct + '% filtered (' + fmtNum(rem) + ' rows)' });
+				var fLvl = fpct >= 95 ? 3 : fpct >= 80 ? 2 : 1;
+				filters.push({ node: n, score: rem, markerLevel: fLvl,
+					markerTip: 'High filter: ' + fpct + '% removed (' + fmtNum(rem) + ' rows discarded)',
+					text: shortNodeTag(n) + ' · ' + fpct + '% filtered (' + fmtNum(rem) + ' rows)' });
 			}
 			if (planInfo.hasBuffers && m.exSharedRead >= 128) {
-				highIo.push({ node: n, score: m.exSharedRead, text: shortNodeTag(n) + ' · ' + fmtBytes(m.exSharedRead * BLOCK_BYTES) + ' read' });
+				var ioLvl = m.exSharedRead >= 1280 ? 3 : m.exSharedRead >= 640 ? 2 : 1;
+				highIo.push({ node: n, score: m.exSharedRead, markerLevel: ioLvl,
+					markerTip: 'Disk reads: ' + fmtBytes(m.exSharedRead * BLOCK_BYTES) + ' (' + fmtNum(m.exSharedRead) + ' blocks)',
+					text: shortNodeTag(n) + ' · ' + fmtBytes(m.exSharedRead * BLOCK_BYTES) + ' read' });
 			}
 			var rowVal = m.actRowsTotal !== undefined ? m.actRowsTotal : (m.estRows || 0);
 			if (rowVal >= 1000) {
@@ -2326,7 +2345,7 @@ window.PostgresShowplan = (function () {
 		var pills = [];
 		if (slow.length) {
 			pills.push({
-				icon: '\u23F1', label: 'Slow', hlMode: 'duration',
+				icon: '\u23F1', label: 'Slow', hlMode: 'duration', markerKind: 'clock',
 				severity: slow[0].score >= 25 ? 'crit' : 'warn',
 				summary: shortNodeTag(slow[0].node) + ' ' + fmtPercent(slow[0].score),
 				items: slow
@@ -2334,7 +2353,7 @@ window.PostgresShowplan = (function () {
 		}
 		if (spills.length) {
 			pills.push({
-				icon: '\uD83D\uDCBE', label: 'Disk Spill', hlMode: planInfo.hasBuffers ? 'buffers' : null,
+				icon: '\uD83D\uDCBE', label: 'Disk Spill', hlMode: planInfo.hasBuffers ? 'buffers' : null, markerKind: 'spill',
 				severity: 'crit',
 				summary: shortNodeTag(spills[0].node),
 				items: spills
@@ -2342,7 +2361,7 @@ window.PostgresShowplan = (function () {
 		}
 		if (costly.length) {
 			pills.push({
-				icon: '\uD83D\uDCB2', label: 'High Cost', hlMode: 'cost',
+				icon: '\uD83D\uDCB2', label: 'High Cost', hlMode: 'cost', markerKind: 'cost',
 				severity: costly[0].score >= 40 ? 'crit' : 'warn',
 				summary: shortNodeTag(costly[0].node) + ' ' + fmtPercent(costly[0].score),
 				items: costly
@@ -2350,7 +2369,7 @@ window.PostgresShowplan = (function () {
 		}
 		if (badEst.length) {
 			pills.push({
-				icon: '\uD83D\uDC4E', label: 'Bad Estimate', hlMode: 'estimation',
+				icon: '\uD83D\uDC4E', label: 'Bad Estimate', hlMode: 'estimation', markerKind: 'estimate',
 				severity: badEst[0].score >= 100 ? 'crit' : 'warn',
 				summary: shortNodeTag(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')',
 				items: badEst
@@ -2358,7 +2377,7 @@ window.PostgresShowplan = (function () {
 		}
 		if (filters.length) {
 			pills.push({
-				icon: '\u25BD', label: 'High Filter', hlMode: null,
+				icon: '\u25BD', label: 'High Filter', hlMode: null, markerKind: 'filter',
 				severity: 'warn',
 				summary: shortNodeTag(filters[0].node) + ' (' + Math.round(((filters[0].node.metrics.rowsRemovedByFilter || 0) + (filters[0].node.metrics.rowsRemovedByJoinFilter || 0) + (filters[0].node.metrics.rowsRemovedByIndexRecheck || 0)) * 100 / (((filters[0].node.metrics.rowsRemovedByFilter || 0) + (filters[0].node.metrics.rowsRemovedByJoinFilter || 0) + (filters[0].node.metrics.rowsRemovedByIndexRecheck || 0)) + (filters[0].node.metrics.actRowsTotal || 0))) + '%)',
 				items: filters
@@ -2366,7 +2385,7 @@ window.PostgresShowplan = (function () {
 		}
 		if (highIo.length) {
 			pills.push({
-				icon: '\uD83D\uDCBF', label: 'Disk Reads', hlMode: 'buffers',
+				icon: '\uD83D\uDCBF', label: 'Disk Reads', hlMode: 'buffers', markerKind: 'io',
 				severity: highIo[0].score >= 1280 ? 'crit' : 'warn',
 				summary: shortNodeTag(highIo[0].node) + ' ' + fmtBytes(highIo[0].score * BLOCK_BYTES),
 				items: highIo
@@ -2798,7 +2817,7 @@ window.PostgresShowplan = (function () {
 			$bar.append($hs);
 		}
 
-		return { $bar: $bar, defaultMode: defaultMode };
+		return { $bar: $bar, defaultMode: defaultMode, hotspots: hotspots };
 	}
 
 	function renderNode(node, planInfo) {
@@ -3018,6 +3037,7 @@ window.PostgresShowplan = (function () {
 				var $tree = $('<div class="pg-plan-tree pg-plan-lines"></div>');
 				$tree.addClass(horizontal ? 'pg-plan-compact-h' : 'pg-plan-compact-v');
 				$tree.append($('<ul></ul>').append(renderNode(step.root, pi)));
+				DbxShowplanGraph.applyOperatorMarkers('pg-plan', sum.hotspots);
 				$wrap.append($tree);
 				trees.push($tree);
 				stepRoots.push(step.root);

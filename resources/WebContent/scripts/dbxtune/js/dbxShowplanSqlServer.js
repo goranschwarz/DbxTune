@@ -969,6 +969,7 @@ window.SqlServerShowplan = (function () {
 		+ DbxShowplanGraph.propsCss('ss-plan')
 		+ DbxShowplanGraph.heatBarCss('ss-plan')
 		+ DbxShowplanGraph.hotspotBarCss('ss-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('ss-plan')
 		// Per-thread row distribution (see the 'Parallel Threads' section) - a small inline bar chart
 		// next to each thread's row count, since "how is it distributed" is far easier to read as bar
 		// LENGTHS than as a column of numbers alone.
@@ -3257,7 +3258,10 @@ window.SqlServerShowplan = (function () {
 				var m = n.metrics || {}, p = n.props || {};
 				var tag = tagFor(n), id = idLbl(n);
 				if (m.relativeCostPct !== undefined && m.relativeCostPct >= 20) {
-					costly.push({ node: n, idLabel: id, score: m.relativeCostPct, text: tag + ' \u00B7 ' + fmtPercent(m.relativeCostPct) });
+					var cLvl = m.relativeCostPct >= 60 ? 3 : m.relativeCostPct >= 40 ? 2 : 1;
+					costly.push({ node: n, idLabel: id, score: m.relativeCostPct, markerLevel: cLvl,
+						markerTip: 'High cost: ' + fmtPercent(m.relativeCostPct) + ' of total plan cost',
+						text: tag + ' \u00B7 ' + fmtPercent(m.relativeCostPct) });
 				}
 				if (m.ActualElapsedms !== undefined && m.ActualElapsedms >= 50) {
 					// Own elapsed estimate for row-mode vs batch-mode; fallback to operator elapsed
@@ -3268,27 +3272,43 @@ window.SqlServerShowplan = (function () {
 					var ownMs = (p.actualExecutionMode === 'Batch') ? m.ActualElapsedms : Math.max(0, m.ActualElapsedms - childMax);
 					var pct = stmtMs > 0 ? (ownMs * 100 / stmtMs) : 0;
 					if (ownMs >= 50 && (stmtMs === 0 || pct >= 10)) {
-						slow.push({ node: n, idLabel: id, score: ownMs, pct: pct, text: tag + ' \u00B7 ' + fmtDuration(ownMs) + (pct >= 1 ? ' (' + fmtPercent(pct) + ')' : '') });
+						var tLvl = pct >= 50 ? 3 : pct >= 25 ? 2 : 1;
+						slow.push({ node: n, idLabel: id, score: ownMs, pct: pct, markerLevel: tLvl,
+							markerTip: 'Slow: ' + fmtDuration(ownMs) + (pct >= 1 ? ' (' + fmtPercent(pct) + ')' : ''),
+							text: tag + ' \u00B7 ' + fmtDuration(ownMs) + (pct >= 1 ? ' (' + fmtPercent(pct) + ')' : '') });
 					}
 				}
 				if (n.warnings && n.warnings.length) {
 					var isSpill = n.warnings.some(function (w) { return /spill|tempdb|no join predicate/i.test((w.kind || '') + ' ' + (w.text || '')); });
-					warnings.push({ node: n, idLabel: id, score: (isSpill ? 1000 : 100) + n.warnings.length, isSpill: isSpill, text: tag + ' \u00B7 ' + (n.warnings[0].text || n.warnings[0].kind || 'Warning') });
+					warnings.push({ node: n, idLabel: id, score: (isSpill ? 1000 : 100) + n.warnings.length, isSpill: isSpill,
+						markerLevel: isSpill ? 3 : 2,
+						markerTip: (isSpill ? 'Spill / Warning: ' : 'Warning: ') + (n.warnings[0].text || n.warnings[0].kind || 'Warning'),
+						text: tag + ' \u00B7 ' + (n.warnings[0].text || n.warnings[0].kind || 'Warning') });
 				}
 				if (isEstActWarn(m)) {
 					var ratio = (m.estRows > 0 && m.actRows > 0) ? Math.max(m.actRows / m.estRows, m.estRows / m.actRows) : 1e9;
-					badEst.push({ node: n, idLabel: id, score: ratio, text: tag + ' \u00B7 ' + (fmtEstActDiff(m) || 'mismatch') });
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff + ' (est ' + fmtNum(m.estRows) + ', act ' + fmtNum(m.actRows) + ')',
+						text: tag + ' \u00B7 ' + ediff });
 				}
 				var red = inputRowReductionPercent(n);
 				if (red !== undefined && red >= 50) {
 					var inR = (n.children && n.children.length === 1 && n.children[0].metrics) ? (n.children[0].metrics.actRows || 0) : 0;
 					if (inR >= 100) {
-						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: Math.round(red), text: tag + ' \u00B7 ' + Math.round(red) + '% filtered' });
+						var rInt = Math.round(red);
+						var fLvl = rInt >= 95 ? 3 : rInt >= 80 ? 2 : 1;
+						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: rInt, markerLevel: fLvl,
+							markerTip: 'High filter: ' + rInt + '% of input rows removed',
+							text: tag + ' \u00B7 ' + rInt + '% filtered' });
 					}
 				}
 				if ((/^(Key Lookup|RID Lookup)$/i.test(n.op || '') && ((m.actRows !== undefined ? m.actRows : m.estRows) >= 100 || (m.relativeCostPct || 0) >= 10))
 						|| (n.op === 'Index Spool' && /Eager/i.test(p.logicalOp || ''))) {
-					lookups.push({ node: n, idLabel: id, score: (m.relativeCostPct || 0) * 100 + (m.actRows || m.estRows || 0), text: tag + ' \u00B7 ' + fmtNum(m.actRows !== undefined ? m.actRows : m.estRows) + ' rows' });
+					lookups.push({ node: n, idLabel: id, score: (m.relativeCostPct || 0) * 100 + (m.actRows || m.estRows || 0),
+						markerLevel: 2, markerTip: n.op + ': ' + fmtNum(m.actRows !== undefined ? m.actRows : m.estRows) + ' rows',
+						text: tag + ' \u00B7 ' + fmtNum(m.actRows !== undefined ? m.actRows : m.estRows) + ' rows' });
 				}
 				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
 				if (rv >= 1000) {
@@ -3302,28 +3322,29 @@ window.SqlServerShowplan = (function () {
 
 		var pills = [];
 		if (slow.length) {
-			pills.push({ icon: '\u23F1', label: 'Slow', severity: slow[0].pct >= 25 ? 'crit' : 'warn',
+			pills.push({ icon: '\u23F1', label: 'Slow', markerKind: 'clock', severity: slow[0].pct >= 25 ? 'crit' : 'warn',
 				summary: tagFor(slow[0].node) + ' ' + fmtDuration(slow[0].score), items: slow });
 		}
 		if (warnings.length) {
 			var anySpill = warnings.some(function (w) { return w.isSpill; });
 			pills.push({ icon: anySpill ? '\uD83D\uDCBE' : '\u26A0', label: anySpill ? 'Spill / Warning' : 'Warnings',
+				markerKind: anySpill ? 'spill' : 'warn',
 				severity: anySpill ? 'crit' : 'warn', summary: tagFor(warnings[0].node), items: warnings });
 		}
 		if (costly.length) {
-			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', markerKind: 'cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
 				summary: tagFor(costly[0].node) + ' ' + fmtPercent(costly[0].score), items: costly });
 		}
 		if (badEst.length) {
-			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
 				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
 		}
 		if (lookups.length) {
-			pills.push({ icon: '\uD83D\uDD0E', label: 'Lookup / Spool', severity: 'warn',
+			pills.push({ icon: '\uD83D\uDD0E', label: 'Lookup / Spool', markerKind: 'lookup', severity: 'warn',
 				summary: tagFor(lookups[0].node), items: lookups });
 		}
 		if (filters.length) {
-			pills.push({ icon: '\u25BD', label: 'High Filter', severity: 'warn',
+			pills.push({ icon: '\u25BD', label: 'High Filter', markerKind: 'filter', severity: 'warn',
 				summary: tagFor(filters[0].node) + ' (' + filters[0].red + '%)', items: filters });
 		}
 		if (rows.length) {
@@ -3389,8 +3410,9 @@ window.SqlServerShowplan = (function () {
 
 		$container.append($wrap);
 
-		DbxShowplanGraph.renderHotspotBar(opts.summaryTarget, $wrap, 'ss-plan',
-			collectSqlServerHotspots(stepRoots), selectNode);
+		var ssHotspots = collectSqlServerHotspots(stepRoots);
+		DbxShowplanGraph.applyOperatorMarkers('ss-plan', ssHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts.summaryTarget, $wrap, 'ss-plan', ssHotspots, selectNode);
 
 		var planFindings = collectTreeFindings(stepRoots);
 		if (opts.onFindingsChanged) opts.onFindingsChanged(planFindings);

@@ -722,6 +722,7 @@ window.OracleShowplan = (function () {
 		+ DbxShowplanGraph.propsCss('ora-plan')
 		+ DbxShowplanGraph.heatBarCss('ora-plan')
 		+ DbxShowplanGraph.hotspotBarCss('ora-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('ora-plan')
 		+ '.ora-plan-box.ora-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.ora-plan-prop-raw { font-family: monospace; white-space: pre-wrap; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// --- Oracle's own ---
@@ -1220,8 +1221,10 @@ window.OracleShowplan = (function () {
 					: '')));
 		}
 
-		$box.append($('<div class="ora-plan-icon-row"></div>')
-			.append($('<div class="ora-plan-icon"></div>').attr('style', iconStyleFor(node))));
+		var $iconRow = $('<div class="ora-plan-icon-row"></div>')
+			.append($('<div class="ora-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		node._$iconRow = $iconRow;
+		$box.append($iconRow);
 		$box.append($('<div class="ora-plan-label"></div>').toggleClass('ora-plan-label-long', node.label.length > 24).text(node.label));
 		var subtitle = subtitleFor(node);
 		if (subtitle) $box.append($('<div class="ora-plan-subtitle"></div>').attr('title', subtitle).text(subtitle));
@@ -1821,25 +1824,42 @@ window.OracleShowplan = (function () {
 				var m = n.metrics || {}, p = n.props || {};
 				var tag = tagFor(n), id = idLbl(n);
 				if (m.activityPct !== undefined && m.activityPct >= 10) {
-					activity.push({ node: n, idLabel: id, score: m.activityPct, text: tag + ' \u00B7 ' + fmtPct(m.activityPct) + ' activity' });
+					var aLvl = m.activityPct >= 50 ? 3 : m.activityPct >= 25 ? 2 : 1;
+					activity.push({ node: n, idLabel: id, score: m.activityPct, markerLevel: aLvl,
+						markerTip: 'High SQL Monitor activity: ' + fmtPct(m.activityPct),
+						text: tag + ' \u00B7 ' + fmtPct(m.activityPct) + ' activity' });
 				}
 				if (m.ownActTimePct !== undefined && m.ownActTimePct >= 10) {
-					slow.push({ node: n, idLabel: id, score: m.ownActTimePct, text: tag + ' \u00B7 ' + (m.actTimeSec !== undefined ? fmtSec(m.actTimeSec) + ' ' : '') + '(' + fmtPct(m.ownActTimePct) + ')' });
+					var tLvl = m.ownActTimePct >= 50 ? 3 : m.ownActTimePct >= 25 ? 2 : 1;
+					slow.push({ node: n, idLabel: id, score: m.ownActTimePct, markerLevel: tLvl,
+						markerTip: 'Slow: ' + (m.actTimeSec !== undefined ? fmtSec(m.actTimeSec) + ' ' : '') + '(' + fmtPct(m.ownActTimePct) + ')',
+						text: tag + ' \u00B7 ' + (m.actTimeSec !== undefined ? fmtSec(m.actTimeSec) + ' ' : '') + '(' + fmtPct(m.ownActTimePct) + ')' });
 				}
 				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
-					costly.push({ node: n, idLabel: id, score: m.ownCostPct, text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+					var cLvl = m.ownCostPct >= 60 ? 3 : m.ownCostPct >= 40 ? 2 : 1;
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, markerLevel: cLvl,
+						markerTip: 'High cost: ' + fmtPct(m.ownCostPct) + ' of total cost',
+						text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
 				}
 				if ((m.tempSpc && m.tempSpc > 0) || (m.actTemp && m.actTemp > 0)) {
-					spills.push({ node: n, idLabel: id, score: (m.actTemp || m.tempSpc || 1), text: tag + ' \u00B7 Temp spill' });
+					spills.push({ node: n, idLabel: id, score: (m.actTemp || m.tempSpc || 1),
+						markerLevel: 3, markerTip: 'Temp spill to disk',
+						text: tag + ' \u00B7 Temp spill' });
 				}
 				if (isEstActWarn(m)) {
 					var est = m.estRowsTotal !== undefined ? m.estRowsTotal : m.estRows;
 					var ratio = (est > 0 && m.actRows > 0) ? Math.max(m.actRows / est, est / m.actRows) : 1e9;
-					badEst.push({ node: n, idLabel: id, score: ratio, text: tag + ' \u00B7 ' + (fmtEstActDiff(m) || 'mismatch') });
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff,
+						text: tag + ' \u00B7 ' + ediff });
 				}
 				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
 				if (warnNotes.length) {
-					alerts.push({ node: n, idLabel: id, score: (warnNotes.some(function (bn) { return bn.severity === 'error'; }) ? 100 : 10) + (m.ownCostPct || 0),
+					var hasErr = warnNotes.some(function (bn) { return bn.severity === 'error'; });
+					alerts.push({ node: n, idLabel: id, score: (hasErr ? 100 : 10) + (m.ownCostPct || 0),
+						markerLevel: hasErr ? 3 : 2, markerTip: warnNotes[0].boxNote,
 						text: tag + ' \u00B7 ' + warnNotes[0].boxNote });
 				}
 				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
@@ -1854,27 +1874,27 @@ window.OracleShowplan = (function () {
 
 		var pills = [];
 		if (activity.length) {
-			pills.push({ icon: '\uD83D\uDD25', label: 'High Activity', severity: activity[0].score >= 40 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDD25', label: 'High Activity', markerKind: 'activity', severity: activity[0].score >= 40 ? 'crit' : 'warn',
 				summary: tagFor(activity[0].node) + ' ' + fmtPct(activity[0].score), items: activity });
 		}
 		if (slow.length) {
-			pills.push({ icon: '\u23F1', label: 'Slow', severity: slow[0].score >= 25 ? 'crit' : 'warn',
+			pills.push({ icon: '\u23F1', label: 'Slow', markerKind: 'clock', severity: slow[0].score >= 25 ? 'crit' : 'warn',
 				summary: tagFor(slow[0].node) + ' ' + fmtPct(slow[0].score), items: slow });
 		}
 		if (spills.length) {
-			pills.push({ icon: '\uD83D\uDCBE', label: 'Temp Spill', severity: 'crit',
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Temp Spill', markerKind: 'spill', severity: 'crit',
 				summary: tagFor(spills[0].node), items: spills });
 		}
 		if (costly.length) {
-			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', markerKind: 'cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
 				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
 		}
 		if (badEst.length) {
-			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
 				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
 		}
 		if (alerts.length) {
-			pills.push({ icon: '\u26A0', label: 'Plan Alert', severity: 'warn',
+			pills.push({ icon: '\u26A0', label: 'Plan Alert', markerKind: 'warn', severity: 'warn',
 				summary: tagFor(alerts[0].node), items: alerts });
 		}
 		if (rows.length) {
@@ -1921,8 +1941,9 @@ window.OracleShowplan = (function () {
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
 
-		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ora-plan',
-			collectOracleHotspots(parsed), selectNode);
+		var oraHotspots = collectOracleHotspots(parsed);
+		DbxShowplanGraph.applyOperatorMarkers('ora-plan', oraHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ora-plan', oraHotspots, selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 
