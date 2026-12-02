@@ -182,20 +182,21 @@ extends HttpServlet
 		sb.append(HtmlUtils.createJsScriptTag("/scripts/sql-formatter/15.9.0/sql-formatter.min.js"));
 		sb.append(HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxSqlFormat.js"));
 
-		// Unified Showplan dialog (showPostgresShowplanDialog)
+		// Unified Showplan dialog (showPostgresShowplanDialog) + shared example plans & state manager
 		sb.append(HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplan.js"));
+		sb.append(HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplanExamples.js"));
 		sb.append("</head> \n");
 		sb.append(" \n");
 		sb.append("<body> \n");
 		sb.append(HtmlStatic.getHtmlNavbar(PageSection.Tools, "<li class='nav-item'><a class='nav-link' href='/showplan/'>All Showplan Viewers</a></li>", true));
 
-		// Uniform paste-and-view form (matches SQL Server / ASE / Oracle / MySQL)
+		// Uniform paste-and-view form (matches SQL Server / ASE / Oracle / MySQL / Db2)
 		sb.append("    <div class='container-fluid px-4 py-3' style='max-width: 960px;'> \n");
 		sb.append("      <h2>PostgreSQL Showplan Viewer</h2> \n");
 		sb.append("      <p class='text-muted'>Paste an <code>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</code> or plain-text <code>EXPLAIN</code> plan below and press <b>Show Plan</b>. The plan is drawn in your browser (with a toolbar switch to PEV2) and is only sent to the server if you open Table Information or an LLM section.</p> \n");
 		sb.append("      <div class='card shadow-sm'> \n");
 		sb.append("        <div class='card-body'> \n");
-		sb.append("          <form id='showplan-form' action='/showplan/postgres' method='post' onsubmit='pgShowplanPasteSubmit(event)'> \n");
+		sb.append("          <form id='showplan-form' action='/showplan/postgres' method='post'> \n");
 		sb.append("            <div class='row g-2'> \n");
 		sb.append("              <div class='col-md-4 mb-2'> \n");
 		sb.append("                <label for='srv' class='mb-1 text-muted' style='font-size:0.85em;'>At Server Name (optional)</label> \n");
@@ -208,19 +209,21 @@ extends HttpServlet
 		sb.append("              </div> \n");
 		sb.append("            </div> \n");
 		sb.append("            <p class='text-muted' style='font-size:0.8em;margin-top:-4px;'>Fill these in (with an actively-monitored DbxTune server) to also get per-operator table sizes, a live Table Information section, and DDL-enriched LLM advice &mdash; leave blank to just view the diagram.</p> \n");
-		sb.append("            <div class='mb-2'> \n");
+		sb.append("            <div class='mb-2 d-flex flex-wrap align-items-center gap-1'> \n");
 		sb.append("              <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('pg-showplan-file-input').click();\">&#128194; Load from File</button> \n");
-		sb.append("              <input type='file' id='pg-showplan-file-input' accept='.json,.txt,.pgplan,.log,.out' style='display:none' onchange='pgShowplanPasteLoadFile(event)'> \n");
+		sb.append("              <input type='file' id='pg-showplan-file-input' accept='.json,.txt,.pgplan,.log,.out' style='display:none'> \n");
+		sb.append("              <span id='pg-showplan-examples-mount'></span> \n");
 		sb.append("              <span class='text-muted' style='font-size:0.8em;margin-left:6px;'>or drag &amp; drop a file onto the text area below</span> \n");
 		sb.append("            </div> \n");
-		sb.append("            <textarea class='form-control mb-3' id='plan' name='plan' rows='20' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste PostgreSQL EXPLAIN (FORMAT JSON) or plain-text EXPLAIN output here...' oninput='pgShowplanPasteCheckSqlText()' ondragover='pgShowplanPasteDragOver(event)' ondragleave='pgShowplanPasteDragLeave(event)' ondrop='pgShowplanPasteDrop(event)'></textarea> \n");
+		sb.append("            <textarea class='form-control mb-3' id='plan' name='plan' rows='20' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste PostgreSQL EXPLAIN (FORMAT JSON) or plain-text EXPLAIN output here...'></textarea> \n");
 		sb.append("            <details id='pg-showplan-sqltext-details' class='mb-3'> \n");
 		sb.append("              <summary id='pg-showplan-sqltext-summary' class='text-muted' style='cursor:pointer;font-size:0.85em;'>SQL Text (optional)</summary> \n");
 		sb.append("              <p class='text-muted' style='font-size:0.8em;margin-top:6px;'>Paste the SQL statement here if the plan above doesn't already include <code>Query Text</code> &mdash; enables formatted SQL display and LLM Optimization Advice.</p> \n");
 		sb.append("              <textarea class='form-control' id='sql' name='sql' rows='6' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the SQL statement here (optional)...'></textarea> \n");
 		sb.append("            </details> \n");
 		sb.append("            <button type='submit' class='btn btn-primary'>Show Plan</button> \n");
-		sb.append("            <span id='pg-showplan-paste-msg' style='margin-left:10px;font-size:0.85em;color:#b45309;'></span> \n");
+		sb.append("            <button type='button' id='pg-showplan-clear-btn' class='btn btn-outline-secondary ms-2' title='Clear all input fields and saved draft'>Clear</button> \n");
+		sb.append("            <span id='pg-showplan-paste-msg' class='ms-2' style='font-size:0.85em;color:#b45309;'></span> \n");
 		sb.append("          </form> \n");
 		sb.append("        </div> \n");
 		sb.append("      </div> \n");
@@ -244,75 +247,44 @@ extends HttpServlet
 		sb.append(" \n");
 
 		sb.append("    <script> \n");
-		sb.append("        function pgShowplanPasteShow(meta) { \n");
-		sb.append("            var plan   = document.getElementById('plan').value; \n");
-		sb.append("            var sql    = document.getElementById('sql').value; \n");
-		sb.append("            var srv    = document.getElementById('srv').value.trim(); \n");
-		sb.append("            var dbname = document.getElementById('dbname').value.trim(); \n");
-		sb.append("            var msg    = document.getElementById('pg-showplan-paste-msg'); \n");
-		sb.append("            if (!plan.trim()) { msg.textContent = 'Paste a plan first.'; return; } \n");
-		sb.append("            msg.textContent = ''; \n");
-		sb.append("            showPostgresShowplanDialog(plan, sql, '', Object.assign({ srv: srv, dbname: dbname }, meta || {})); \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteSubmit(event) { \n");
-		sb.append("            event.preventDefault(); \n");
-		sb.append("            pgShowplanPasteShow(); \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteCheckSqlText() { \n");
-		sb.append("            var planText = document.getElementById('plan').value; \n");
-		sb.append("            var sqlText  = document.getElementById('sql').value; \n");
-		sb.append("            var details  = document.getElementById('pg-showplan-sqltext-details'); \n");
-		sb.append("            var summary  = document.getElementById('pg-showplan-sqltext-summary'); \n");
-		sb.append("            var hasSql   = /\"Query Text\"\\s*:\\s*\"[^\"]*\\S[^\"]*\"/i.test(planText) || /^\\s*Query Text:\\s*\\S/mi.test(planText); \n");
-		sb.append("            if (hasSql) { \n");
-		sb.append("                summary.innerHTML = 'SQL Text (optional) &mdash; <span style=\"color:#198754;\">already found in the plan</span>'; \n");
-		sb.append("            } else if (planText.trim() === '') { \n");
-		sb.append("                summary.innerHTML = 'SQL Text (optional)'; \n");
-		sb.append("            } else { \n");
-		sb.append("                summary.innerHTML = 'SQL Text (optional) &mdash; <span style=\"color:#b45309;\">no Query Text found in the plan, consider pasting it below</span>'; \n");
-		sb.append("                if (!sqlText) details.open = true; \n");
-		sb.append("            } \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteReadFile(file) { \n");
-		sb.append("            if (!file) return; \n");
-		sb.append("            var reader = new FileReader(); \n");
-		sb.append("            reader.onload = function(e) { document.getElementById('plan').value = e.target.result; pgShowplanPasteCheckSqlText(); }; \n");
-		sb.append("            reader.readAsText(file); \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteLoadFile(event) { \n");
-		sb.append("            pgShowplanPasteReadFile(event.target.files[0]); \n");
-		sb.append("            event.target.value = ''; \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteDragOver(event) { \n");
-		sb.append("            event.preventDefault(); \n");
-		sb.append("            event.currentTarget.style.borderColor = '#4a90d9'; \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteDragLeave(event) { \n");
-		sb.append("            event.currentTarget.style.borderColor = ''; \n");
-		sb.append("        } \n");
-		sb.append("        function pgShowplanPasteDrop(event) { \n");
-		sb.append("            event.preventDefault(); \n");
-		sb.append("            event.currentTarget.style.borderColor = ''; \n");
-		sb.append("            pgShowplanPasteReadFile(event.dataTransfer.files && event.dataTransfer.files[0]); \n");
-		sb.append("        } \n");
-		sb.append("        fetch('/api/sessions').then(function(r) { return r.json(); }).then(function(list) { \n");
-		sb.append("            var dl = document.getElementById('pg-showplan-srv-datalist'); \n");
-		sb.append("            (list || []).forEach(function(entry) { \n");
-		sb.append("                if (!entry || !entry.serverName) return; \n");
-		sb.append("                var opt = document.createElement('option'); \n");
-		sb.append("                opt.value = entry.serverName; \n");
-		sb.append("                dl.appendChild(opt); \n");
-		sb.append("            }); \n");
-		sb.append("        }).catch(function() {}); \n");
+		sb.append("        // Supports POST pre-fill, URL #plan=... fragment (via window.location.hash), and sessionStorage draft restore \n");
+		sb.append("        var _pgShowplanPage = DbxShowplanExamples.initPageState({ \n");
+		sb.append("            vendor:         'postgres', \n");
+		sb.append("            detailsId:      'pg-showplan-sqltext-details', \n");
+		sb.append("            summaryId:      'pg-showplan-sqltext-summary', \n");
+		sb.append("            msgId:          'pg-showplan-paste-msg', \n");
+		sb.append("            fileInputId:    'pg-showplan-file-input', \n");
+		sb.append("            exampleMountId: 'pg-showplan-examples-mount', \n");
+		sb.append("            srvDatalistId:  'pg-showplan-srv-datalist', \n");
+		sb.append("            clearBtnId:     'pg-showplan-clear-btn', \n");
+		sb.append("            autoOpen:       false, \n");
+		sb.append("            hasEmbeddedSql: function (planText) { \n");
+		sb.append("                return /\"Query Text\"\\s*:\\s*\"[^\"]*\\S[^\"]*\"/i.test(planText || '') || /^\\s*Query Text:\\s*\\S/mi.test(planText || ''); \n");
+		sb.append("            }, \n");
+		sb.append("            openDialog:     function (plan, sqlText, meta) { \n");
+		sb.append("                showPostgresShowplanDialog(plan, sqlText, '', Object.assign({ srv: '', dbname: '' }, meta || {})); \n");
+		sb.append("            }, \n");
+		if (StringUtil.hasValue(plan))
+		{
+			sb.append("            initialPost: { \n");
+			sb.append("                plan:         '").append(StringEscapeUtils.escapeEcmaScript(plan)).append("', \n");
+			sb.append("                sql:          '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql         , ""))).append("', \n");
+			sb.append("                srv:          '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , ""))).append("', \n");
+			sb.append("                dbname:       '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , ""))).append("', \n");
+			sb.append("                dbmsVersion:  '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion , ""))).append("', \n");
+			sb.append("                workloadData: '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, ""))).append("', \n");
+			sb.append("                savedContext: '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, ""))).append("' \n");
+			sb.append("            } \n");
+		}
+		else
+		{
+			sb.append("            initialPost: null \n");
+		}
+		sb.append("        }); \n");
+		sb.append("        function pgShowplanPasteShow(meta) { if (_pgShowplanPage) _pgShowplanPage.showPlan(meta); } \n");
 
 		if (StringUtil.hasValue(plan))
 		{
-			// POST hand-off: pre-fill form behind dialog and open immediately
-			sb.append("        document.getElementById('plan').value   = '").append(StringEscapeUtils.escapeEcmaScript(plan)).append("'; \n");
-			sb.append("        document.getElementById('sql').value    = '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql, ""))).append("'; \n");
-			sb.append("        document.getElementById('srv').value    = '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv, ""))).append("'; \n");
-			sb.append("        document.getElementById('dbname').value = '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname, ""))).append("'; \n");
-			sb.append("        pgShowplanPasteCheckSqlText(); \n");
 			sb.append("        pgShowplanPasteShow({ \n");
 			sb.append("            srv:          '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , ""))).append("', \n");
 			sb.append("            dbname:       '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , ""))).append("', \n");
@@ -320,26 +292,6 @@ extends HttpServlet
 			sb.append("            workloadData: '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, ""))).append("', \n");
 			sb.append("            savedContext: '").append(StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, ""))).append("' \n");
 			sb.append("        }); \n");
-		}
-		else
-		{
-			// Hash-driven GET hand-off (#plan=...&sql=...&srv=...&dbname=...)
-			sb.append("        (function () { \n");
-			sb.append("            var qs = new URLSearchParams(window.location.hash.replace(/^#/, '')); \n");
-			sb.append("            var p  = qs.get('plan'); \n");
-			sb.append("            if (!p) return; \n");
-			sb.append("            var q  = qs.get('sql') || ''; \n");
-			sb.append("            var s  = qs.get('srv') || ''; \n");
-			sb.append("            var db = qs.get('dbname') || ''; \n");
-			sb.append("            var wl = qs.get('workloadData') || ''; \n");
-			sb.append("            var dv = qs.get('dbmsVersion') || ''; \n");
-			sb.append("            document.getElementById('plan').value   = p; \n");
-			sb.append("            document.getElementById('sql').value    = q; \n");
-			sb.append("            document.getElementById('srv').value    = s; \n");
-			sb.append("            document.getElementById('dbname').value = db; \n");
-			sb.append("            pgShowplanPasteCheckSqlText(); \n");
-			sb.append("            pgShowplanPasteShow({ srv: s, dbname: db, workloadData: wl, dbmsVersion: dv }); \n");
-			sb.append("        })(); \n");
 		}
 
 		sb.append("    </script> \n");
