@@ -97,6 +97,7 @@ extends HttpServlet
 				"    <script src='/scripts/marked/18.0.14/marked.min.js'></script> \n" +
 				"    <script src='/scripts/dompurify/3.4.16/purify.min.js'></script> \n" +
 				"    <script src='/scripts/dbxtune/js/dbxLlmAdvice.js'></script> \n" +
+				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxPlanCompare.js") +
 				HtmlUtils.createCssLinkTag("/scripts/prism/prism-1.30.0.css") +
 				HtmlUtils.createJsScriptTag("/scripts/prism/prism-1.30.0.js") +
 				HtmlUtils.createJsScriptTag("/scripts/sql-formatter/15.9.0/sql-formatter.min.js") +
@@ -471,6 +472,7 @@ extends HttpServlet
 				"    <script src='/scripts/marked/18.0.14/marked.min.js'></script> \n"
 				+ "    <script src='/scripts/dompurify/3.4.16/purify.min.js'></script> \n"
 				+ "    <script src='/scripts/dbxtune/js/dbxLlmAdvice.js'></script> \n"
+				+ HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxPlanCompare.js")
 				+ HtmlUtils.createCssLinkTag("/scripts/prism/prism-1.30.0.css")
 				+ HtmlUtils.createJsScriptTag("/scripts/prism/prism-1.30.0.js")
 				+ HtmlUtils.createJsScriptTag("/scripts/sql-formatter/15.9.0/sql-formatter.min.js")

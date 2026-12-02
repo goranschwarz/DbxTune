@@ -1310,6 +1310,7 @@ var DbxTopSql = (function () {
 			+       '<li><b>Source-Aware KPIs</b>: The Inspector displays only KPIs supported by the selected DBMS &amp; source (aligned with the Daily Summary Report), including CPU/Wait/Rows sparklines and derived ratios (SQL Server CPU Efficiency &amp; Memory Grant Used %, PostgreSQL Cache Hit % &amp; Reads/Row, ASE LIO/Row, Oracle Buffer Gets/Row, MySQL Examined/Sent, Db2 Rows Read/Returned).</li>'
 			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically, optional <code>[250]</code> incoming network filter; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>).</li>'
 			+       '<li><b>Inline SQL Parameter Values</b>: When a captured execution plan contains compile or runtime parameter values (SQL Server <code>ParameterList</code>, ASE <code>compileParameters</code>/<code>execParameters</code>, Oracle <code>Peeked Binds</code>, PostgreSQL <code>Query Parameters</code>), <code>?</code> and named placeholders in SQL Text are annotated inline (e.g. <code>? /** PreparedStatementParam: compile=..., runtime=... **/</code>; toggle via the <b>Param Values</b> checkbox).</li>'
+			+       '<li><b>Plan Compare (SAP ASE &amp; SQL Server)</b>: When multiple execution plans are captured for a statement, each plan is automatically fingerprinted with a shape letter (<code>[A]</code>, <code>[B]</code>, ...) and a verdict badge (<code>Same structure</code>, <code>estimates differ</code>, or <code>N distinct shapes</code>). Click <b>Compare</b> to inspect timing/<code>PreQueryTime</code>, table/index access changes, operator tree diffs, compile parameters, or send both plans to <b>Compare with LLM</b>.</li>'
 			+     '</ul>'
 			+     '<h6>More views</h6>'
 			+     '<ul>'
@@ -1395,6 +1396,7 @@ var DbxTopSql = (function () {
 			detailAttempted:   {},
 			detailLoading:     false,
 			selectedPlanIdx:   {},
+			planAnalysisCache: {},
 			formatSql:         true,
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
 			includeAseWait250: loadPref('tsq.includeAseWait250', 'false') === 'true',
@@ -3719,17 +3721,58 @@ var DbxTopSql = (function () {
 				return -1;
 			}
 
+			function findMatchedObsForStoredIdx(idx) {
+				for (var j = 0; j < obsPlans.length; j++) {
+					if (matchStoredPlanIdx(obsPlans[j]) === idx) return obsPlans[j];
+				}
+				return null;
+			}
+
+			var planAnalysis = null;
+			var canComparePlans = storedPlans.length > 1
+				&& (vendorKey === 'ase' || vendorKey === 'sqlserver')
+				&& typeof window.DbxPlanCompare !== 'undefined'
+				&& typeof window.DbxPlanCompare.analyzePlans === 'function';
+			if (canComparePlans) {
+				var cachedPa = state.planAnalysisCache[detailKey];
+				if (cachedPa && cachedPa.planCount === storedPlans.length && cachedPa.vendorKey === vendorKey) {
+					planAnalysis = cachedPa.analysis;
+				} else {
+					try {
+						var compareEntries = storedPlans.map(function (sp, idx) {
+							var mObs = findMatchedObsForStoredIdx(idx);
+							return {
+								planText:   sp && sp.planText ? sp.planText : '',
+								planId:     sp && sp.planId   ? sp.planId   : '',
+								planKey:    sp && sp.planKey  ? sp.planKey  : '',
+								source:     sp && sp.source   ? sp.source   : '',
+								sampleTime: sp && sp.sampleTime ? sp.sampleTime : '',
+								obsAvgMs:   mObs ? mObs.avgElapsedMs : null,
+								obsExecs:   mObs ? mObs.execs        : null,
+								obsAvgLio:  (mObs && mObs.execs > 0) ? (mObs.lio / mObs.execs) : null,
+								queryHash:  sel.statementId || '',
+								sqlText:    sel.sqlText || ''
+							};
+						});
+						planAnalysis = window.DbxPlanCompare.analyzePlans(vendorKey, compareEntries);
+						state.planAnalysisCache[detailKey] = { vendorKey: vendorKey, planCount: storedPlans.length, analysis: planAnalysis };
+					} catch (pcErr) {
+						planAnalysis = null;
+					}
+				}
+			}
+
 			function formatStoredPlanLabel(sp, idx, total) {
 				var key = (sp && sp.planKey) ? String(sp.planKey) : ('Plan ' + (idx + 1));
 				// Shorten long hex handles (e.g. 0x05000700... -> 0x05000700..abcd)
 				if (/^0x[0-9a-f]{18,}$/i.test(key)) {
 					key = key.slice(0, 12) + '..' + key.slice(-4);
 				}
+				var shapeTag = (planAnalysis && planAnalysis.plans && planAnalysis.plans[idx] && planAnalysis.plans[idx].shapeLetter)
+					? ('[' + planAnalysis.plans[idx].shapeLetter + '] ')
+					: '';
 				// Enrich with observed avg latency & execs if matched to an observed plan row
-				var matchedObs = null;
-				for (var j = 0; j < obsPlans.length; j++) {
-					if (matchStoredPlanIdx(obsPlans[j]) === idx) { matchedObs = obsPlans[j]; break; }
-				}
+				var matchedObs = findMatchedObsForStoredIdx(idx);
 				var extraParts = [];
 				if (matchedObs) {
 					extraParts.push('avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
@@ -3740,7 +3783,15 @@ var DbxTopSql = (function () {
 				} else if (sp && sp.sampleTime) {
 					extraParts.push(String(sp.sampleTime).slice(5, 16));
 				}
-				return 'Plan ' + (idx + 1) + '/' + total + ': ' + key + (extraParts.length ? ' (' + extraParts.join(', ') + ')' : '');
+				return 'Plan ' + (idx + 1) + '/' + total + ' ' + shapeTag + key + (extraParts.length ? ' (' + extraParts.join(', ') + ')' : '');
+			}
+
+			if (planAnalysis && planAnalysis.plans) {
+				for (var pai = 0; pai < planAnalysis.plans.length; pai++) {
+					if (planAnalysis.plans[pai]) {
+						planAnalysis.plans[pai].label = formatStoredPlanLabel(storedPlans[pai], pai, storedPlans.length);
+					}
+				}
 			}
 
 			var activePlanIdx = 0;
@@ -3826,13 +3877,22 @@ var DbxTopSql = (function () {
 				var sp0Src = (storedPlans[0] && storedPlans[0].source) ? (' from ' + storedPlans[0].source) : '';
 				planActionsHtml = '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the captured execution plan' + esc(sp0Src) + ' in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Execution Plan</button>';
 			} else if (storedPlans.length > 1 && canShowplanPage) {
+				var compareControlsHtml = '';
+				if (planAnalysis && planAnalysis.validCount >= 2) {
+					var vBadgeCls = planAnalysis.verdictLevel === 'warn' ? 'tsq-badge tsq-badge-warn' : 'tsq-badge';
+					var vBadgeStyle = planAnalysis.verdictLevel === 'info' ? ' style="border-color:var(--tsq-accent,#0d6efd);color:var(--tsq-accent,#0d6efd);"' : '';
+					compareControlsHtml = '<span class="' + vBadgeCls + '"' + vBadgeStyle + ' title="' + esc(planAnalysis.verdictTip || planAnalysis.verdictLabel) + '">'
+						+ esc(planAnalysis.verdictLabel) + '</span>'
+						+ '<button type="button" id="' + uid + '_comparePlans" class="tsq-btn" title="Compare two captured execution plans side-by-side (structure, timing/PreQueryTime, table/index access, operator tree, compile parameters, and LLM compare)"><i class="fa fa-columns"></i> Compare</button>';
+				}
 				planActionsHtml = '<select id="' + uid + '_planSel" class="tsq-select tsq-plan-select" title="Choose which captured execution plan to inspect (also switches inline SQL Param Values and LLM Advice to the selected plan)">'
 					+ storedPlans.map(function (sp, idx) {
 						return '<option value="' + idx + '"' + (idx === activePlanIdx ? ' selected' : '') + '>'
 							+ esc(formatStoredPlanLabel(sp, idx, storedPlans.length)) + '</option>';
 					}).join('')
 					+ '</select>'
-					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab)"><i class="fa fa-sitemap"></i> View Plan</button>';
+					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab)"><i class="fa fa-sitemap"></i> View Plan</button>'
+					+ compareControlsHtml;
 			} else if (detail && storedPlans.length === 0) {
 				var noPlanTip = isQueryStoreSrc
 					? 'No execution plan XML was stored in Query Store (or MonDdlStorage) for this statement in the selected window'
@@ -3949,6 +4009,7 @@ var DbxTopSql = (function () {
 				retryDetBtn.addEventListener('click', function () {
 					delete state.detailCache[detailKey];
 					delete state.detailAttempted[detailKey];
+					delete state.planAnalysisCache[detailKey];
 					fetchDetail(sel, detailKey);
 					renderInspector();
 				});
@@ -3966,6 +4027,29 @@ var DbxTopSql = (function () {
 			if (openPlanBtn && storedPlans.length > 0) {
 				openPlanBtn.addEventListener('click', function () {
 					openStoredPlanAt(activePlanIdx);
+				});
+			}
+
+			var comparePlansBtn = el('comparePlans');
+			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
+				comparePlansBtn.addEventListener('click', function () {
+					window.DbxPlanCompare.openModal({
+						vendor:          vendorKey,
+						analysis:        planAnalysis,
+						title:           'Compare Execution Plans \u2014 ' + (sel.statementId || ''),
+						subtitle:        [state.srv, sel.dbname].filter(Boolean).join(' / '),
+						sqlText:         sel.sqlText || sel.sqlTextPreview || '',
+						srv:             state.srv,
+						dbname:          sel.dbname || '',
+						dbVendor:        state.data ? state.data.dbVendor : '',
+						dbmsVersion:     (detail && detail.dbmsVersion) || (state.data && state.data.dbmsVersion) || '',
+						sampleTime:      resolveSampleTime(),
+						ddlContext:      (detail && detail.ddlContext) ? detail.ddlContext : undefined,
+						workloadData:    buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), activeDetail),
+						workloadProfile: buildWorkloadProfileText(state.data || {}, sel, currentViewContext(), activeDetail),
+						origin:          'Top SQL Explorer',
+						llmEnabled:      state.llmEnabled
+					});
 				});
 			}
 
