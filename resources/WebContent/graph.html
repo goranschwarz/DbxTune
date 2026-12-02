@@ -198,6 +198,7 @@ at pc:
 /*			right: 20px;*/
 			right: 0px;
 			top: 85px;
+			z-index: 900;
 			transition: background 0.25s;
 
 			/* for button */
@@ -330,6 +331,7 @@ at pc:
 			position: fixed;
 			right: 0px;
 			top: 120px;
+			z-index: 900;
 			transition: background 0.25s;
 			outline: blue;
 			border: none;
@@ -353,6 +355,7 @@ at pc:
 			position: fixed;
 			right: 0px;
 			top: 190px;
+			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
 			border: none;
@@ -455,6 +458,7 @@ at pc:
 			position: fixed;
 			right: 0px;
 			top: 225px;
+			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
 			border: none;
@@ -605,6 +609,7 @@ at pc:
 			position: fixed;
 			right: 0px;
 			top: 155px;
+			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
 			border: none;
@@ -1025,6 +1030,16 @@ at pc:
         }
 
 		.dbx-history-container-class {
+			position: relative;
+			background: rgba(52, 58, 64, 0.92);
+			border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+		}
+
+		#dbx-history-slider-text-div {
+			padding-top: 4px;
+		}
+		#dbx-history-slider-text-div p {
+			margin-bottom: 2px;
 		}
 
 		.dbx-history-container-div {
@@ -1046,7 +1061,7 @@ at pc:
 		.dbx-panel-below-navbar {
 			position: sticky;
 			top: 56px;
-/*			z-index: 11;*/
+			z-index: 100; /* stay above Chart.js position:relative canvas wrappers when scrolling, below right-edge buttons (900), floating panels (910+) and navbar (1020) */
 
 /*			position: fixed; */
 /*			top: 30;         */
@@ -1089,7 +1104,7 @@ at pc:
 		/*	margin-right: 10px; */
 		/*	margin-left: 10px; */
 			position: relative;
-		/*	z-index: 1;*/
+			z-index: 1;
 
 			-webkit-appearance: none;
 			width: 100%;
@@ -1101,6 +1116,9 @@ at pc:
 			-webkit-transition: .2s;
 			transition: opacity .2s;
 		}
+		.dbx-history-timeline-slider-class:hover {
+			opacity: 1;
+		}
 
 		.dbx-history-timeline-slider-marker {
 			position: absolute;
@@ -1111,7 +1129,8 @@ at pc:
 /*			border-radius: 50%;*/
 			top: 25px;
 			transform: translateY(-50%);
-		/*	z-index: 2;*/
+			z-index: 2;
+			cursor: pointer;
 		}
 		.dbx-history-alarm-marker {
 			position: absolute;
