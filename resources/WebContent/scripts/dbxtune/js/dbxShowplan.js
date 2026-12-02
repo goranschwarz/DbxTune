@@ -521,7 +521,7 @@
 
 			"				<!-- ▶ XML Plan (collapsed by default) -->",
 			"				<details id='dbx-ssp-sect-xml' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; XML Plan</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; XML Plan<span id='dbx-view-ssShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<div style='position:relative;'>",
 			"							<button onclick='dbxCopyCodeBlock(\"dbx-view-ssShowplan-xmlContent\");' style='position:absolute;right:6px;top:6px;z-index:10;font-size:0.75em;padding:1px 8px;cursor:pointer;background:var(--sp-bg-btn);border:1px solid var(--sp-border-btn);border-radius:3px;opacity:0.85;'>Copy</button>",
@@ -637,7 +637,7 @@
 
 			"				<!-- ▶ Raw Plan Text -->",
 			"				<details id='dbx-asp-sect-plan' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text<span id='dbx-view-aseShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='dbxCopyCodeBlock(\"dbx-view-aseShowplan-planContent\");'>Copy Plan Text</button>",
 			"						<pre data-sp-cap='plan'><code id='dbx-view-aseShowplan-planContent' class='line-numbers dbx-view-sqltext-content'></code></pre>",
@@ -773,7 +773,7 @@
 			// The plan text is a table drawn with characters: it is only readable in a fixed-width font and without line wrapping
 			"				<!-- ▶ Raw Plan Text -->",
 			"				<details id='dbx-osp-sect-plan' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text<span id='dbx-view-oraShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='oraShowplanCopyPlan();'>Copy Plan Text</button>",
 			"						<pre data-sp-cap='plan' style='overflow:auto;margin:0;'><code id='dbx-view-oraShowplan-planContent' style='white-space:pre;font-size:0.8rem;'></code></pre>",
@@ -1011,11 +1011,18 @@
 	};
 
 	function formatXml(xml) {
+		if (!xml) return '';
+		// If the XML is already multi-line indented (e.g. ASE show_cached_plan_in_xml uses \n + tabs),
+		// preserve its formatting instead of splitting only on \r\n or double-indenting it.
+		var nlMatches = xml.match(/\n/g);
+		if (nlMatches && nlMatches.length >= 5 && !/>\s*</.test(xml.split('\n')[0])) {
+			return xml.replace(/\r\n/g, '\n');
+		}
 		var formatted = '';
 		var reg = /(>)(<)(\/*)/g;
-		xml = xml.replace(reg, '$1\r\n$2$3');
+		xml = xml.replace(/\r\n/g, '\n').replace(reg, '$1\n$2$3');
 		var pad = 0;
-		jQuery.each(xml.split('\r\n'), function (index, node) {
+		jQuery.each(xml.split('\n'), function (index, node) {
 			var indent = 0;
 			if      (node.match(/.+<\/\w[^>]*>$/))    { indent = 0; }
 			else if (node.match(/^<\/\w/))             { if (pad !== 0) pad -= 1; }
@@ -1027,6 +1034,68 @@
 			pad += indent;
 		});
 		return formatted;
+	}
+
+	function _formatPlanBytes(len) {
+		if (!len || len < 0) return '0 B';
+		if (len < 1024) return len.toLocaleString() + ' B';
+		if (len < 1048576) return (len / 1024).toFixed(1) + ' KB';
+		return (len / 1048576).toFixed(2) + ' MB';
+	}
+
+	function _formatRawPlanSummaryInfo(text, extraParts, fmtTag) {
+		if (!text) return '';
+		var str   = String(text);
+		var lines = str.split(/\r\n|\r|\n/).length;
+		var parts = [];
+		if (Array.isArray(extraParts)) {
+			for (var i = 0; i < extraParts.length; i++) {
+				if (extraParts[i]) parts.push(extraParts[i]);
+			}
+		}
+		parts.push(_formatPlanBytes(str.length));
+		parts.push(lines.toLocaleString() + (lines === 1 ? ' line' : ' lines'));
+		if (fmtTag) parts.push(fmtTag);
+		return ' (' + parts.join(' \u00b7 ') + ')';
+	}
+
+	function _formatAseXmlForDisplay(rawText) {
+		if (!rawText) return '';
+		var extracted = (typeof AseShowplan !== 'undefined' && AseShowplan.extractXml)
+			? AseShowplan.extractXml(rawText)
+			: null;
+		if (!extracted) return formatXml(rawText);
+		var out = [];
+		if (extracted.preamble) out.push(extracted.preamble);
+		out.push(formatXml(extracted.xml).trim());
+		if (extracted.postamble) out.push(extracted.postamble);
+		return out.join('\n');
+	}
+
+	function _aseUpdateRawPlanInfo(displayedText, isXml, parsed) {
+		var el = document.getElementById('dbx-view-aseShowplan-rawPlanInfo');
+		if (!el) return;
+		var txt = displayedText || '';
+		var extra = [];
+		if (isXml) {
+			var parsedCnt = (parsed && Array.isArray(parsed.plans)) ? parsed.plans.length : 0;
+			var totalCnt  = (parsed && parsed.totalPlanElements)
+				? parsed.totalPlanElements
+				: (txt ? (txt.match(/<plan(?:\s|>)/gi) || []).length : 0);
+			if (totalCnt > 0) {
+				if (parsedCnt > 0 && parsedCnt !== totalCnt) {
+					extra.push(totalCnt + ' plans (' + parsedCnt + ' parsed)');
+				} else {
+					extra.push(totalCnt + (totalCnt === 1 ? ' plan' : ' plans'));
+				}
+			}
+			el.textContent = _formatRawPlanSummaryInfo(txt, extra, 'XML');
+		} else {
+			if (parsed && Array.isArray(parsed.statements) && parsed.statements.length > 1) {
+				extra.push(parsed.statements.length + ' statements');
+			}
+			el.textContent = _formatRawPlanSummaryInfo(txt, extra, 'sp_showplan');
+		}
 	}
 
 	// -------------------------------------------------------------------------
@@ -1315,6 +1384,7 @@
 	// across Redraw/orientation-toggle/etc. re-renders of the SAME plan, which all re-parse from
 	// _aseShowplanLastPlanText and would otherwise silently snap back to plan 0.
 	var _aseShowplanSelectedPlanIndex = 0;
+	var _aseShowplanPreferredPlanId   = '';
 	// Left-to-right, compact-layout, SVG-line-connectors are now the defaults (all three started as
 	// opt-in experiments, all three were confirmed as improvements over the originals - see
 	// dbxShowplanAse.js's render()/reorderCompactByVa()/tuckLeavesNearParent() comments for the
@@ -1505,6 +1575,20 @@
 				parsed = AseShowplan.parseXml(planText);
 			} else {
 				parsed = AseShowplan.parseText(planText);
+				// Auto-recover if a caller passed isXml=false for an XML plan that carried a non-XML
+				// preamble (e.g. "select show_cached_plan_in_xml(...)\n-----\n<?xml ...>").
+				if (!parsed && AseShowplan.extractXml && AseShowplan.extractXml(planText)) {
+					var xmlRetry = AseShowplan.parseXml(planText);
+					if (xmlRetry) {
+						parsed = xmlRetry;
+						isXml  = true;
+						_aseShowplanLastIsXml = true;
+						$('#dbx-view-aseShowplan-plan-summary').html('&#128202; Graphical Plan (Cached Plan XML)');
+						var $retryPlanEl = $('#dbx-view-aseShowplan-planContent');
+						$retryPlanEl.text(_formatAseXmlForDisplay(planText));
+						$retryPlanEl.attr('class', 'language-xml line-numbers dbx-view-sqltext-content');
+					}
+				}
 			}
 		} catch (ex) {
 			parsed = null;
@@ -1513,6 +1597,7 @@
 		// Stashed for renderAseAnalysisSection()'s Runtime block, which is called back from inside
 		// AseShowplan.render() below and so cannot be handed the parse result directly.
 		_aseShowplanLastParsed = parsed;
+		_aseUpdateRawPlanInfo($('#dbx-view-aseShowplan-planContent').text() || planText, isXml, parsed);
 
 		// parseXml()/parseText() return null (rather than throwing) when the input just isn't
 		// recognized - see AseShowplan.getLastParseError() for why in that case.
@@ -1535,6 +1620,15 @@
 				var planSelectRow = document.getElementById('dbx-view-aseShowplan-planSelectRow');
 				var planSelectEl  = document.getElementById('dbx-view-aseShowplan-planSelect');
 				if (parsed.plans && parsed.plans.length > 1) {
+					if (_aseShowplanPreferredPlanId) {
+						for (var pi = 0; pi < parsed.plans.length; pi++) {
+							if (parsed.plans[pi] && String(parsed.plans[pi].planId || '') === String(_aseShowplanPreferredPlanId)) {
+								_aseShowplanSelectedPlanIndex = pi;
+								break;
+							}
+						}
+						_aseShowplanPreferredPlanId = '';
+					}
 					if (_aseShowplanSelectedPlanIndex >= parsed.plans.length) _aseShowplanSelectedPlanIndex = 0;
 					if (planSelectEl) {
 						planSelectEl.innerHTML = parsed.plans.map(function (p, i) {
@@ -1767,16 +1861,24 @@
 			return;
 		}
 		if (!planText) return;
+		if (isXml === undefined || isXml === null) {
+			isXml = (typeof AseShowplan !== 'undefined' && AseShowplan.extractXml)
+				? Boolean(AseShowplan.extractXml(planText))
+				: /(?:<\?xml\b|<query(?:\s|>))/i.test(planText);
+		}
 
 		$('#dbx-view-aseShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-aseShowplan-plan-summary', $dlg).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
 
+		var displayedPlanText = isXml ? _formatAseXmlForDisplay(planText) : _aseStripHtmlWrapper(planText);
 		var $planEl = $('#dbx-view-aseShowplan-planContent', $dlg);
-		$planEl.text(isXml ? formatXml(planText) : _aseStripHtmlWrapper(planText));
+		$planEl.text(displayedPlanText);
 		$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
+		_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
 		$('#dbx-view-aseShowplan-sqlContent', $dlg).text(_aseStripHtmlWrapper(sqlText) || '');
 		_autoFormatSql(aseShowplanFormatSql);
 		_aseShowplanSelectedPlanIndex = 0; // new plan loaded - default back to the worst-total-time one
+		_aseShowplanPreferredPlanId   = (meta && meta.selectedPlanId) ? String(meta.selectedPlanId) : '';
 		// NOT rendered here if the dialog isn't already open - see the matching, more detailed
 		// comment on the show.bs.modal handler above: measuring box positions/sizes against a still-
 		// hidden container produces overlapping boxes and invisible (zero-length) connector lines.
@@ -2246,6 +2348,7 @@
 		_oraShowplanSetVendor(meta && meta.dbVendor);
 		$('#dbx-view-oraShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-oraShowplan-planContent', $dlg).text(planText);
+		$('#dbx-view-oraShowplan-rawPlanInfo', $dlg).text(_formatRawPlanSummaryInfo(planText));
 		$('#dbx-view-oraShowplan-sqlContent',  $dlg).text(sqlText || '');
 		_oraShowplanSqlText      = sqlText || '';
 		_oraShowplanSrv          = (meta && meta.srv)          ? meta.srv          : '';
@@ -2650,7 +2753,9 @@ function _initGlobalEscClose() {
 			$('#dbx-view-ssShowplan-objectName', this).text(data.objectname);
 			_ssShowplanSetPlaceholder('Loading plan...');
 			$('#dbx-view-ssShowplan-analysis',   this).hide();
-			$('#dbx-view-ssShowplan-xmlContent', this).text(formatXml(data.tooltip));
+			var formattedSsXml = formatXml(data.tooltip);
+			$('#dbx-view-ssShowplan-xmlContent', this).text(formattedSsXml);
+			$('#dbx-view-ssShowplan-rawPlanInfo', this).text(_formatRawPlanSummaryInfo(formattedSsXml));
 			$('#dbx-view-ssShowplan-sqlContent', this).text(ssShowplanGetSql(data.sqltext));
 			_autoFormatSql(ssShowplanFormatSql);
 			ssShowplanSetPlanType(data.tooltip);
@@ -2853,9 +2958,11 @@ function _initGlobalEscClose() {
 			$('#dbx-view-aseShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-aseShowplan-plan-summary', this).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
 
+			var displayedPlanText = isXml ? _formatAseXmlForDisplay(data.plan) : _aseStripHtmlWrapper(data.plan);
 			var $planEl = $('#dbx-view-aseShowplan-planContent', this);
-			$planEl.text(isXml ? formatXml(data.plan) : _aseStripHtmlWrapper(data.plan));
+			$planEl.text(displayedPlanText);
 			$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
+			_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
 			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(data.sqltext) || '');
 			_autoFormatSql(aseShowplanFormatSql);
 			// NOT rendered here - show.bs.modal fires before the modal is actually visible (still
@@ -2870,6 +2977,7 @@ function _initGlobalEscClose() {
 			_aseShowplanLastPlanText = data.plan;
 			_aseShowplanLastIsXml    = isXml;
 			_aseShowplanSelectedPlanIndex = 0; // new plan loaded - default back to the worst-total-time one
+			_aseShowplanPreferredPlanId   = '';
 
 			var tiSect = document.getElementById('dbx-asp-sect-tableinfo');
 			var tiBody = document.getElementById('dbx-asp-tableinfo-body');
@@ -3026,6 +3134,7 @@ function _initGlobalEscClose() {
 			_oraShowplanSetVendor(data.dbvendor);
 			$('#dbx-view-oraShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-oraShowplan-planContent', this).text(plan);
+			$('#dbx-view-oraShowplan-rawPlanInfo', this).text(_formatRawPlanSummaryInfo(plan));
 			$('#dbx-view-oraShowplan-sqlContent', this).text(data.sqltext || '');
 			_oraShowplanSqlText      = data.sqltext || '';
 			_oraShowplanSrv          = data.srv || '';
@@ -3532,7 +3641,9 @@ function _initGlobalEscClose() {
 
 		_ssShowplanSetPlaceholder('Loading plan...');
 		$('#dbx-view-ssShowplan-analysis',   $dlg).hide();
-		$('#dbx-view-ssShowplan-xmlContent', $dlg).text(formatXml(xmlText));
+		var formattedSsXml = formatXml(xmlText);
+		$('#dbx-view-ssShowplan-xmlContent', $dlg).text(formattedSsXml);
+		$('#dbx-view-ssShowplan-rawPlanInfo', $dlg).text(_formatRawPlanSummaryInfo(formattedSsXml));
 		$('#dbx-view-ssShowplan-sqlContent', $dlg).text(ssShowplanGetSql(sqlText || ''));
 		_autoFormatSql(ssShowplanFormatSql);
 		ssShowplanSetPlanType(xmlText);

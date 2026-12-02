@@ -48,7 +48,7 @@ window.AseShowplan = (function () {
 		scanType: true, indId: true, indexName: true, scanOrder: true, positioning: true,
 		scanCoverage: true, dataIOSizeInKB: true, dataBufReplStrategy: true, updateMode: true,
 		i2Name: true, ascDesc: true, sortType: true, groupBy: true, joinType: true, joinPred: true,
-		indexIOSizeInKB: true, indexBufReplStrategy: true
+		indexIOSizeInKB: true, indexBufReplStrategy: true, lavaContext: true
 	};
 
 	function xmlText(el) {
@@ -179,6 +179,40 @@ window.AseShowplan = (function () {
 		return node;
 	}
 
+	// Strips non-XML preambles/postambles that commonly surround ASE XML plans:
+	//   - MonDdlStorage stores "select show_cached_plan_in_xml(ssqlid, 0, 0)\n-----\n<?xml ..."
+	//   - isql / SqlW pastes often include a query header and trailing "(1 row affected)"
+	//   - AseConnectionUtils HTML wrappers wrap content in "<html>...<pre>...</pre></html>"
+	// Returns { xml, preamble, postamble } when an ASE XML payload (<?xml or <query>) is found,
+	// or null otherwise. Exposed on window.AseShowplan so dbxShowplan.js can share the exact rule.
+	function extractXml(rawText) {
+		if (!rawText || typeof rawText !== 'string') return null;
+		var s = rawText;
+		var preOpen = s.match(/^[\s\S]*?<pre\b[^>]*>/i);
+		if (preOpen) {
+			var afterPre = s.slice(preOpen[0].length);
+			var preCloseIdx = afterPre.search(/<\/pre>/i);
+			s = preCloseIdx >= 0 ? afterPre.slice(0, preCloseIdx) : afterPre;
+		}
+		var startMatch = s.match(/(?:<\?xml\b|<query(?:\s|>))/i);
+		if (!startMatch) return null;
+
+		var startIdx = startMatch.index;
+		var preamble = s.slice(0, startIdx).trim();
+		var body     = s.slice(startIdx);
+		var postamble = '';
+
+		// Trim trailing non-XML lines after the closing </query> tag (e.g. "(1 row affected)")
+		var lowerBody = body.toLowerCase();
+		var closeIdx  = lowerBody.lastIndexOf('</query>');
+		if (closeIdx >= 0) {
+			var endIdx = closeIdx + '</query>'.length;
+			postamble = body.slice(endIdx).trim();
+			body = body.slice(0, endIdx);
+		}
+		return { xml: body.trim(), preamble: preamble, postamble: postamble };
+	}
+
 	// ASE can cache several distinct compiled plans for the very same statement (e.g. one compiled
 	// per differing literal/parameter values, or after auto-recompiles) - show_cached_plan_in_xml
 	// then emits several sibling <plan> elements under one <query>, each with its own <planId>,
@@ -191,69 +225,104 @@ window.AseShowplan = (function () {
 	function parseXml(xmlString) {
 		lastParseError = null;
 		if (!xmlString || !xmlString.trim()) { lastParseError = 'Plan text is empty'; return null; }
-		// A leading blank line/whitespace before "<?xml ...?>" is otherwise a fatal parse error -
-		// the XML spec only allows the declaration as the very first thing in the document - but
-		// it's harmless and common in captured plans, so strip it rather than failing on it.
-		xmlString = xmlString.trim();
+		var extracted = extractXml(xmlString);
+		var cleanXml  = extracted ? extracted.xml : xmlString.trim();
 		try {
-			var xmlDoc = $.parseXML(xmlString);
+			var xmlDoc = $.parseXML(cleanXml);
 			var $doc   = $(xmlDoc);
 			var $plans = $doc.find('plan');
-			if (!$plans.length) { lastParseError = 'No <plan> element found in the XML plan'; return null; }
+			var totalPlanElements = $plans.length;
 
 			var statementId = $doc.find('statementId').first().text() || undefined;
 			var label = 'Statement' + (statementId ? ' ' + statementId : '');
 
 			var plans = [];
-			for (var i = 0; i < $plans.length; i++) {
-				var $plan = $plans.eq(i);
-				var $opTree = $plan.children('opTree').first();
-				if (!$opTree.length) continue; // malformed <plan> - skip rather than fail the whole doc
+			if ($plans.length) {
+				for (var i = 0; i < $plans.length; i++) {
+					var $plan = $plans.eq(i);
+					var $opTree = $plan.children('opTree').first();
+					if (!$opTree.length) continue; // malformed or unexecuted <plan> - skip rather than fail the whole doc
 
-				var rootEl = xmlFirstChildByTagIgnoreOrder($opTree[0]);
-				if (!rootEl) continue;
-				var root = buildXmlNode(rootEl);
+					var rootEl = xmlFirstChildByTagIgnoreOrder($opTree[0]);
+					if (!rootEl) continue;
+					var root = buildXmlNode(rootEl);
 
-				var meta = {};
-				meta.planId       = $plan.children('planId').first().text() || undefined;
-				meta.execCount    = $plan.children('execCount').first().text() || undefined;
-				meta.avgTime      = $plan.children('avgTime').first().text() || undefined;
-				meta.avgExecTime  = $plan.children('avgExecTime').first().text() || undefined;
+					var meta = {};
+					meta.planId       = $plan.children('planId').first().text() || undefined;
+					meta.planStatus   = ($plan.children('planStatus').first().text() || '').trim() || undefined;
+					meta.planSharing  = ($plan.children('planSharing').first().text() || '').trim() || undefined;
+					meta.execCount    = $plan.children('execCount').first().text() || undefined;
+					meta.maxTime      = $plan.children('maxTime').first().text() || undefined;
+					meta.avgTime      = $plan.children('avgTime').first().text() || undefined;
+					meta.avgExecTime  = $plan.children('avgExecTime').first().text() || undefined;
 
-				var estTotals = $opTree.children('est').first();
-				var actTotals = $opTree.children('act').first();
-				if (estTotals.length) {
-					meta.estTotalLio = estTotals.find('> totalLio').first().text() || undefined;
-					meta.estTotalPio = estTotals.find('> totalPio').first().text() || undefined;
+					var estTotals = $opTree.children('est').first();
+					var actTotals = $opTree.children('act').first();
+					if (estTotals.length) {
+						meta.estTotalLio = estTotals.find('> totalLio').first().text() || undefined;
+						meta.estTotalPio = estTotals.find('> totalPio').first().text() || undefined;
+					}
+					if (actTotals.length) {
+						meta.actTotalLio = actTotals.find('> totalLio').first().text() || undefined;
+						meta.actTotalPio = actTotals.find('> totalPio').first().text() || undefined;
+					}
+
+					// execCount * avgTime approximates this plan variant's total real-world cost - the
+					// basis for both the default selection and the sort order offered to the user (the
+					// plan actually costing the most time overall is more actionable than the one that
+					// merely happens to be listed first in the XML).
+					var execCountNum = parseFloat(meta.execCount);
+					var avgTimeNum   = parseFloat(meta.avgTime);
+					var totalTimeUs  = (!isNaN(execCountNum) && !isNaN(avgTimeNum)) ? execCountNum * avgTimeNum : 0;
+
+					plans.push({
+						planId: meta.planId,
+						planStatus: meta.planStatus,
+						planSharing: meta.planSharing,
+						execCount: isNaN(execCountNum) ? undefined : execCountNum,
+						avgTimeUs: isNaN(avgTimeNum) ? undefined : avgTimeNum,
+						totalTimeUs: totalTimeUs,
+						statements: [ { label: label, meta: meta, steps: [ { label: null, root: root } ] } ]
+					});
 				}
-				if (actTotals.length) {
-					meta.actTotalLio = actTotals.find('> totalLio').first().text() || undefined;
-					meta.actTotalPio = actTotals.find('> totalPio').first().text() || undefined;
+				if (!plans.length) { lastParseError = 'No usable <opTree> found in any <plan> element'; return null; }
+			} else {
+				// Session-level showplan_in_xml(-1) puts <opTree> directly under <query> without a <plan> wrapper.
+				var $directOpTrees = $doc.find('opTree');
+				if (!$directOpTrees.length) { lastParseError = 'No <plan> or <opTree> element found in the XML plan'; return null; }
+				totalPlanElements = $directOpTrees.length;
+				for (var j = 0; j < $directOpTrees.length; j++) {
+					var $ot = $directOpTrees.eq(j);
+					var rEl = xmlFirstChildByTagIgnoreOrder($ot[0]);
+					if (!rEl) continue;
+					var dMeta = {};
+					var dEst = $ot.children('est').first();
+					var dAct = $ot.children('act').first();
+					if (dEst.length) {
+						dMeta.estTotalLio = dEst.find('> totalLio').first().text() || undefined;
+						dMeta.estTotalPio = dEst.find('> totalPio').first().text() || undefined;
+					}
+					if (dAct.length) {
+						dMeta.actTotalLio = dAct.find('> totalLio').first().text() || undefined;
+						dMeta.actTotalPio = dAct.find('> totalPio').first().text() || undefined;
+					}
+					plans.push({
+						planId: undefined,
+						execCount: undefined,
+						avgTimeUs: undefined,
+						totalTimeUs: 0,
+						statements: [ { label: label, meta: dMeta, steps: [ { label: null, root: buildXmlNode(rEl) } ] } ]
+					});
 				}
-
-				// execCount * avgTime approximates this plan variant's total real-world cost - the
-				// basis for both the default selection and the sort order offered to the user (the
-				// plan actually costing the most time overall is more actionable than the one that
-				// merely happens to be listed first in the XML).
-				var execCountNum = parseFloat(meta.execCount);
-				var avgTimeNum   = parseFloat(meta.avgTime);
-				var totalTimeUs  = (!isNaN(execCountNum) && !isNaN(avgTimeNum)) ? execCountNum * avgTimeNum : 0;
-
-				plans.push({
-					planId: meta.planId,
-					execCount: isNaN(execCountNum) ? undefined : execCountNum,
-					avgTimeUs: isNaN(avgTimeNum) ? undefined : avgTimeNum,
-					totalTimeUs: totalTimeUs,
-					statements: [ { label: label, meta: meta, steps: [ { label: null, root: root } ] } ]
-				});
+				if (!plans.length) { lastParseError = 'No usable operator found inside <opTree>'; return null; }
 			}
-			if (!plans.length) { lastParseError = 'No usable <opTree> found in any <plan> element'; return null; }
 
 			plans.sort(function (a, b) { return b.totalTimeUs - a.totalTimeUs; });
 
 			return {
 				format: 'xml',
-				rawText: xmlString,
+				rawText: cleanXml,
+				totalPlanElements: totalPlanElements,
 				plans: plans,
 				statements: plans[0].statements
 			};
@@ -2497,6 +2566,7 @@ window.AseShowplan = (function () {
 	}
 
 	return {
+		extractXml: extractXml,
 		parseXml: parseXml,
 		parseText: parseText,
 		render: render,

@@ -22,6 +22,7 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 
+import com.dbxtune.central.controllers.ShowplanAseServlet;
 import com.dbxtune.central.llm.LlmServerContextBuilder;
 import com.dbxtune.mgt.controllers.TopSqlServlet.DayConnection;
 import com.dbxtune.mgt.controllers.TopSqlServlet.DayResolution;
@@ -1610,6 +1611,177 @@ public class TopSqlServletTest
 		qsPrioConn.closeNoThrow();
 	}
 
+	@SuppressWarnings("unchecked")
+	private static void testAseMultiPlanBadgesSplittingAndShowplan()
+	throws Exception
+	{
+		DbxConnection conn = openMemH2("tsq_ase_multiplan");
+		String multiPlanXmlWithPreamble =
+				"select show_cached_plan_in_xml(1673519759, 0, 0)\n"
+				+ "------------------------------------------------------------------\n"
+				+ "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+				+ "<query>\n"
+				+ "  <statementId>1673519759</statementId>\n"
+				+ "  <text><![CDATA[\n"
+				+ "    SQL Text: SELECT m.\"staff_id\", m.\"Namn\" FROM \"Maklare\" m WHERE m.\"xID\" = ?\n"
+				+ "  ]]></text>\n"
+				+ "  <plan>\n"
+				+ "    <planId>12044754</planId>\n"
+				+ "    <planStatus> available </planStatus>\n"
+				+ "    <planSharing> notShareable </planSharing>\n"
+				+ "    <execCount>100</execCount>\n"
+				+ "    <maxTime>200000</maxTime>\n"
+				+ "    <avgTime>50000</avgTime>\n"
+				+ "    <compileParameters><parameter><name></name><number>1</number><type>INT4</type><value>101</value></parameter></compileParameters>\n"
+				+ "    <execParameters><parameter><name></name><number>1</number><type>INT4</type><value>102</value></parameter></execParameters>\n"
+				+ "    <opTree><Emit><VA>1</VA><IndexScan><VA>0</VA><objName>Maklare</objName></IndexScan></Emit></opTree>\n"
+				+ "  </plan>\n"
+				+ "  <plan>\n"
+				+ "    <planId>12049999</planId>\n"
+				+ "    <planStatus> available </planStatus>\n"
+				+ "    <planSharing> notShareable </planSharing>\n"
+				+ "    <execCount>400</execCount>\n"
+				+ "    <maxTime>1800000</maxTime>\n"
+				+ "    <avgTime>450000</avgTime>\n"
+				+ "    <compileParameters><parameter><name></name><number>1</number><type>INT4</type><value>901</value></parameter></compileParameters>\n"
+				+ "    <execParameters><parameter><name></name><number>1</number><type>INT4</type><value>902</value></parameter></execParameters>\n"
+				+ "    <opTree><Emit><VA>1</VA><TableScan><VA>0</VA><objName>Maklare</objName></TableScan></Emit></opTree>\n"
+				+ "  </plan>\n"
+				+ "  <plan>\n"
+				+ "    <planId>12050001</planId>\n"
+				+ "    <planStatus> not executed </planStatus>\n"
+				+ "    <planSharing> notShareable </planSharing>\n"
+				+ "    <execCount>0</execCount>\n"
+				+ "    <avgTime>0</avgTime>\n"
+				+ "  </plan>\n"
+				+ "</query>\n"
+				+ "(1 row affected)\n";
+
+		try (Statement st = conn.createStatement())
+		{
+			// 1. MonSqlCapStatements WITH PlanID + SsqlId + ProcName (2 plans with >2x regression + plan change)
+			st.execute("CREATE TABLE \"MonSqlCapStatements\" ("
+					+ "\"StartTime\" TIMESTAMP, \"EndTime\" TIMESTAMP, \"ErrorStatus\" INT, \"DBName\" VARCHAR(32),"
+					+ "\"ProcName\" VARCHAR(128), \"NormJavaSqlHashCode\" BIGINT, \"SsqlId\" INT, \"PlanID\" INT,"
+					+ "\"SQLText\" CLOB, \"Elapsed_ms\" BIGINT, \"CpuTime\" BIGINT, \"WaitTime\" BIGINT,"
+					+ "\"LogicalReads\" BIGINT, \"PhysicalReads\" BIGINT, \"PagesModified\" BIGINT,"
+					+ "\"SortCount\" BIGINT, \"WorkTables\" BIGINT, \"QueryOptimizationTime\" BIGINT, \"RowsAffected\" BIGINT)");
+			// Fast plan 12044754 runs at 10:05..10:15 (avg 50ms), then stops; slow plan 12049999 starts at 10:30 (avg 450ms)
+			st.execute("INSERT INTO \"MonSqlCapStatements\" VALUES ('2026-12-02 10:05:00','2026-12-02 10:05:01',0,'PML','*sq1673519759_1478182518ss*',-1291056430,1673519759,12044754,'SELECT m.\"staff_id\" FROM \"Maklare\" m WHERE m.\"xID\" = ?',50,20,30,100,0,0,0,0,0,1)");
+			st.execute("INSERT INTO \"MonSqlCapStatements\" VALUES ('2026-12-02 10:10:00','2026-12-02 10:10:01',0,'PML','*sq1673519759_1478182518ss*',-1291056430,1673519759,12044754,'SELECT m.\"staff_id\" FROM \"Maklare\" m WHERE m.\"xID\" = ?',50,20,30,100,0,0,0,0,0,1)");
+			st.execute("INSERT INTO \"MonSqlCapStatements\" VALUES ('2026-12-02 10:30:00','2026-12-02 10:30:01',0,'PML','*sq1673519759_1478182518ss*',-1291056430,1673519759,12049999,'SELECT m.\"staff_id\" FROM \"Maklare\" m WHERE m.\"xID\" = ?',450,150,300,5000,10,0,0,0,12,1)");
+			st.execute("INSERT INTO \"MonSqlCapStatements\" VALUES ('2026-12-02 10:35:00','2026-12-02 10:35:01',0,'PML','*sq1673519759_1478182518ss*',-1291056430,1673519759,12049999,'SELECT m.\"staff_id\" FROM \"Maklare\" m WHERE m.\"xID\" = ?',450,150,300,5000,10,0,0,0,0,1)");
+
+			// 2. CmStmntCacheDetails_diff (only 1 SSQLID row, but MonDdlStorage XML has multiple <plan> blocks, plus a 2nd SSQLID for same Hashkey)
+			st.execute("CREATE TABLE \"CmStmntCacheDetails_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"DBName\" VARCHAR(32), \"ObjectName\" VARCHAR(128),"
+					+ "\"Hashkey\" BIGINT, \"SSQLID\" BIGINT, \"sqltext\" CLOB, \"UseCountDiff\" BIGINT,"
+					+ "\"TotalElapsedTimeDiff\" DOUBLE, \"TotalCpuTimeDiff\" DOUBLE, \"TotalLioDiff\" BIGINT, \"TotalPioDiff\" BIGINT)");
+			st.execute("INSERT INTO \"CmStmntCacheDetails_diff\" VALUES ('2026-12-02 10:10:00',0,'PML','*sq1673519759_1478182518ss*',1478182518,1673519759,'SELECT m.\"staff_id\" FROM \"Maklare\" m WHERE m.\"xID\" = ?',500,95000,30000,250000,20)");
+			// Zero-padded Hashkey lookup test (only numeric Hashkey 760168282 exists; MonDdlStorage has *ss0263775051_0760168282ss*)
+			st.execute("INSERT INTO \"CmStmntCacheDetails_diff\" VALUES ('2026-12-02 10:15:00',0,'PML','*ss0263775051_0760168282ss*',760168282,263775051,'SELECT * FROM orders WHERE id = ?',10,500,200,1000,0)");
+
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(64), \"owner\" VARCHAR(64), \"objectName\" VARCHAR(128),"
+					+ "\"type\" VARCHAR(16), \"source\" VARCHAR(64), \"sampleTime\" TIMESTAMP,"
+					+ "\"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			try (java.sql.PreparedStatement ps = conn.prepareStatement(
+					"INSERT INTO \"MonDdlStorage\" VALUES ('statement_cache','ssql',?,'SS','CmStmntCacheDetails','2026-12-02 10:35:00','',?)"))
+			{
+				ps.setString(1, "*sq1673519759_1478182518ss*");
+				ps.setString(2, multiPlanXmlWithPreamble);
+				ps.executeUpdate();
+
+				ps.setString(1, "*ss0263775051_0760168282ss*");
+				ps.setString(2, "select show_cached_plan_in_xml(263775051, 0, 0)\n----\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+						+ "<query><statementId>263775051</statementId><text><![CDATA[SQL Text: SELECT * FROM orders WHERE id = ?]]></text>"
+						+ "<plan><planId>4968929</planId><execCount>10</execCount><avgTime>50000</avgTime><opTree><Emit><VA>0</VA></Emit></opTree></plan></query>");
+				ps.executeUpdate();
+			}
+		}
+
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-02", conn, true));
+
+		// A. ASE sqlcap: PlanID tracking, planChangeSupported=true, planLabel="plans", regression, planChanges, storedPlanCount
+		TopSqlRequest capReq = new TopSqlRequest();
+		capReq.source = "sqlcap"; capReq.includeActive = false;
+		capReq.startTs = Timestamp.valueOf("2026-12-02 10:00:00");
+		capReq.endTs   = Timestamp.valueOf("2026-12-02 11:00:00");
+		Map<String, Object> capRes = TopSqlServlet.executeTopSql(days, "AseTune", capReq);
+		assertEquals(true,    capRes.get("planChangeSupported"), "ASE sqlcap with PlanID enables planChangeSupported");
+		assertEquals("plans", capRes.get("planLabel"),           "ASE sqlcap with PlanID uses planLabel='plans'");
+		assertTrue(((List<String>) capRes.get("supportedAngles")).contains("planchange"), "ASE sqlcap includes planchange angle");
+		List<Map<String, Object>> capStmts = (List<Map<String, Object>>) capRes.get("statements");
+		assertEquals(1, capStmts.size(), "ASE sqlcap returns 1 grouped statement");
+		Map<String, Object> capRow = capStmts.get(0);
+		assertEquals(2,    capRow.get("planCount"),        "ASE sqlcap observed 2 distinct PlanIDs");
+		assertEquals(true, capRow.get("hasMultiplePlans"), "ASE sqlcap hasMultiplePlans=true");
+		assertEquals(true, capRow.get("planRegressed"),    "ASE sqlcap flags 9x latency regression between PlanIDs");
+		assertEquals(3,    capRow.get("storedPlanCount"),  "ASE sqlcap enriched storedPlanCount=3 from MonDdlStorage");
+		List<Map<String, Object>> capPlanChanges = (List<Map<String, Object>>) capRow.get("planChanges");
+		assertEquals(1, capPlanChanges.size(), "ASE sqlcap detected 1 plan change (12044754 -> 12049999)");
+		assertEquals("12044754", capPlanChanges.get(0).get("fromPlan"), "ASE planChange fromPlan=12044754");
+		assertEquals("12049999", capPlanChanges.get(0).get("toPlan"),   "ASE planChange toPlan=12049999");
+		assertEquals(true,       capPlanChanges.get(0).get("slower"),   "ASE planChange slower=true");
+
+		// B. ASE cache: storedPlanCount enrichment even when only 1 SSQLID exists
+		TopSqlRequest cacheReq = new TopSqlRequest();
+		cacheReq.source = "cache"; cacheReq.includeActive = false;
+		cacheReq.startTs = Timestamp.valueOf("2026-12-02 10:00:00");
+		cacheReq.endTs   = Timestamp.valueOf("2026-12-02 11:00:00");
+		Map<String, Object> cacheRes = TopSqlServlet.executeTopSql(days, "AseTune", cacheReq);
+		assertEquals(false,           cacheRes.get("planChangeSupported"), "ASE cache keeps planChangeSupported=false");
+		assertEquals("cached copies", cacheRes.get("planLabel"),           "ASE cache keeps planLabel='cached copies'");
+		List<Map<String, Object>> cacheStmts = (List<Map<String, Object>>) cacheRes.get("statements");
+		Map<String, Object> cacheRow1 = cacheStmts.stream().filter(s -> "1478182518".equals(s.get("statementId"))).findFirst().orElseThrow();
+		assertEquals(3, cacheRow1.get("storedPlanCount"), "ASE cache enriched storedPlanCount=3 from MonDdlStorage");
+
+		// C. ASE detail: preamble stripped, multi-<plan> split (skips unexecuted plan without <opTree>), sorted worst total time first, per-plan planParams
+		TopSqlRequest detReq = new TopSqlRequest();
+		detReq.action      = "detail";
+		detReq.source      = "sqlcap";
+		detReq.dbname      = "PML";
+		detReq.statementId = "-1291056430";
+		detReq.planHandle  = "*sq1673519759_1478182518ss*";
+		detReq.startTs     = Timestamp.valueOf("2026-12-02 10:00:00");
+		detReq.endTs       = Timestamp.valueOf("2026-12-02 11:00:00");
+		Map<String, Object> det = TopSqlServlet.executeStatementDetail(days, "AseTune", detReq);
+		List<Map<String, Object>> detPlans = (List<Map<String, Object>>) det.get("plans");
+		assertEquals(2, detPlans.size(), "ASE detail splits 2 usable <plan> blocks (skips unexecuted plan without <opTree>)");
+		assertEquals("12049999",        detPlans.get(0).get("planId"),  "ASE detail Plan 1 is worst total time (12049999: 400 * 450ms)");
+		assertEquals("planId=12049999", detPlans.get(0).get("planKey"), "ASE detail Plan 1 planKey");
+		assertEquals(400L,              detPlans.get(0).get("execCount"), "ASE detail Plan 1 execCount=400");
+		assertNear(450.0, ((Number) detPlans.get(0).get("avgTimeMs")).doubleValue(), 0.1, "ASE detail Plan 1 avgTimeMs=450");
+		assertTrue(((String) detPlans.get(0).get("planText")).startsWith("<?xml"), "ASE detail Plan 1 XML preamble stripped");
+		assertTrue(!((String) detPlans.get(0).get("planText")).contains("12044754"), "ASE detail Plan 1 contains only Plan 1 XML");
+		assertEquals("12044754",        detPlans.get(1).get("planId"),  "ASE detail Plan 2 is 12044754");
+		assertTrue(!((String) detPlans.get(1).get("planText")).contains("12049999"), "ASE detail Plan 2 contains only Plan 2 XML");
+		List<Map<String, Object>> p1Params = (List<Map<String, Object>>) detPlans.get(0).get("planParams");
+		List<Map<String, Object>> p2Params = (List<Map<String, Object>>) detPlans.get(1).get("planParams");
+		assertEquals("901", p1Params.get(0).get("compile"), "ASE detail Plan 1 has its own compile parameter (901)");
+		assertEquals("101", p2Params.get(0).get("compile"), "ASE detail Plan 2 has its own compile parameter (101)");
+
+		// D. ASE cache detail lookup by numeric Hashkey alone (10-digit zero-padded matching)
+		TopSqlRequest padReq = new TopSqlRequest();
+		padReq.action      = "detail";
+		padReq.source      = "cache";
+		padReq.dbname      = "PML";
+		padReq.statementId = "760168282";
+		padReq.planHandle  = ""; // empty -> must match *ss0263775051_0760168282ss* via 10-digit padded Hashkey!
+		Map<String, Object> padDet = TopSqlServlet.executeStatementDetail(days, "AseTune", padReq);
+		List<Map<String, Object>> padPlans = (List<Map<String, Object>>) padDet.get("plans");
+		assertEquals(1, padPlans.size(), "ASE cache numeric Hashkey matches zero-padded *ss..._0760168282ss* in MonDdlStorage");
+		assertEquals("4968929", padPlans.get(0).get("planId"), "Zero-padded Hashkey match extracted planId=4968929");
+
+		// E. ShowplanAseServlet preamble XML detection, embedded CDATA SQL extraction, and selectedPlanId forwarding
+		String html = ShowplanAseServlet.createShowplanOutput(multiPlanXmlWithPreamble, null, "Adaptive Server Enterprise", null, "PROD_A2_ASE", "PML", null, null, null, "12049999");
+		assertTrue(html.contains("/(?:<\\?xml\\b|<query(?:\\s|>))/i.test(plan)"), "ShowplanAseServlet uses preamble-tolerant XML regex");
+		assertTrue(html.contains("SELECT m.\\\"staff_id\\\""), "ShowplanAseServlet extracted SQL text from XML CDATA when sql param was null");
+		assertTrue(html.contains("aseShowplanSelectedPlanId = '12049999'"), "ShowplanAseServlet forwards selectedPlanId to showAseShowplanDialog");
+
+		conn.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -1623,6 +1795,7 @@ public class TopSqlServletTest
 			testChattyNPlusOne();
 			testFileBackedH2LargeClobPlans();
 			testCustomCompareWaitStatsProcsAndPlanParams();
+			testAseMultiPlanBadgesSplittingAndShowplan();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

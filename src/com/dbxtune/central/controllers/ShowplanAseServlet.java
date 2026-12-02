@@ -33,6 +33,7 @@ import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.cache.XmlPlanAseUtils;
 import com.dbxtune.central.controllers.HtmlStatic.PageSection;
 import com.dbxtune.utils.HtmlUtils;
 import com.dbxtune.utils.StringUtil;
@@ -115,10 +116,15 @@ extends HttpServlet
 				"            var qs = new URLSearchParams(window.location.hash.replace(/^#/, '')); \n" +
 				"            var plan = qs.get('plan'); \n" +
 				"            if (!plan) return; \n" +
-				"            var isXml = qs.get('isXml') === 'true'; \n" +
+				"            var explicitIsXml = qs.get('isXml'); \n" +
+				"            var isXml; \n" +
+				"            if (explicitIsXml === 'true') isXml = true; \n" +
+				"            else if (explicitIsXml === 'false') isXml = false; \n" +
+				"            else isXml = /(?:<\\?xml\\b|<query(?:\\s|>))/i.test(plan); \n" +
 				"            var sql = qs.get('sql') || ''; \n" +
 				"            var srv = qs.get('srv') || ''; \n" +
 				"            var dbname = qs.get('dbname') || ''; \n" +
+				"            var selectedPlanId = qs.get('selectedPlanId') || ''; \n" +
 				// Execution statistics from the Daily Summary Report - this dialog has its own "Get LLM
 				// Optimization Advice" section, which would otherwise lose the workload profile.
 				"            var workloadData = qs.get('workloadData') || ''; \n" +
@@ -132,7 +138,7 @@ extends HttpServlet
 				"            document.getElementById('srv').value = srv; \n" +
 				"            document.getElementById('dbname').value = dbname; \n" +
 				"            aseShowplanPasteCheckSqlText(); \n" +
-				"            showAseShowplanDialog(plan, sql, isXml, '', { srv: srv, dbname: dbname, workloadData: workloadData, dbmsVersion: dbmsVersion }); \n" +
+				"            showAseShowplanDialog(plan, sql, isXml, '', { srv: srv, dbname: dbname, workloadData: workloadData, dbmsVersion: dbmsVersion, selectedPlanId: selectedPlanId }); \n" +
 				"        })(); \n" +
 				"    </script> \n" +
 				HtmlStatic.getJavaScriptAtEnd(true) +
@@ -251,7 +257,7 @@ extends HttpServlet
 				"            var sqlText  = document.getElementById('sql').value; \n" +
 				"            var details  = document.getElementById('ase-showplan-sqltext-details'); \n" +
 				"            var summary  = document.getElementById('ase-showplan-sqltext-summary'); \n" +
-				"            var hasSql   = planText.indexOf('---- BEGIN: SQL Statement Executed') >= 0; \n" +
+				"            var hasSql   = planText.indexOf('---- BEGIN: SQL Statement Executed') >= 0 || /<text>[\\s\\S]*?<!\\[CDATA\\[/i.test(planText); \n" +
 				"            if (hasSql) { \n" +
 				"                summary.innerHTML = 'SQL Text (optional) &mdash; <span style=\"color:#0f5132;\">already found in the plan</span>'; \n" +
 				"            } else if (planText.trim() === '') { \n" +
@@ -319,8 +325,9 @@ extends HttpServlet
 		// Execution statistics harvested from the Daily Summary Report - the plan viewer has its own
 		// "Get LLM Optimization Advice" section, which would otherwise lose the workload profile.
 		String workloadData = request.getParameter("workloadData");
-		String dbmsVersion  = request.getParameter("dbmsVersion"); // recorded by the Daily Summary Report, for the same section
-		String savedContext = request.getParameter("savedContext"); // from a saved LLM request, for the same section
+		String dbmsVersion    = request.getParameter("dbmsVersion");    // recorded by the Daily Summary Report, for the same section
+		String savedContext   = request.getParameter("savedContext");   // from a saved LLM request, for the same section
+		String selectedPlanId = request.getParameter("selectedPlanId"); // optional: pre-select this <planId> in a multi-plan XML
 
 		if (_logger.isDebugEnabled())
 			_logger.debug("/showplan/ase: received request from: remoteHost='" + remoteHost + "', remoteAddr='" + remoteAddr + "', remotePort='" + remotePort + "', remoteUser='" + remoteUser + "'.");
@@ -332,7 +339,7 @@ extends HttpServlet
 			return;
 		}
 
-		String formattedOutput = createShowplanOutput(payload, sql, dbVendor, isXml, srv, dbname, workloadData, dbmsVersion, savedContext);
+		String formattedOutput = createShowplanOutput(payload, sql, dbVendor, isXml, srv, dbname, workloadData, dbmsVersion, savedContext, selectedPlanId);
 
 		response.setContentType("text/html; charset=UTF-8");
 		response.setCharacterEncoding("UTF-8");
@@ -372,6 +379,11 @@ extends HttpServlet
 	 * @param savedContext what a saved LLM request sent (JSON), forwarded to the same section (may be null)
 	 */
 	public static String createShowplanOutput(String payload, String sql, String dbVendor, String isXml, String srv, String dbname, String workloadData, String dbmsVersion, String savedContext)
+	{
+		return createShowplanOutput(payload, sql, dbVendor, isXml, srv, dbname, workloadData, dbmsVersion, savedContext, null);
+	}
+
+	public static String createShowplanOutput(String payload, String sql, String dbVendor, String isXml, String srv, String dbname, String workloadData, String dbmsVersion, String savedContext, String selectedPlanId)
 	{
 		// A leading blank line/whitespace before "<?xml ...?>" (common in pasted/captured plans) is
 		// otherwise a fatal error to any XML parser - the spec only allows the declaration as the
@@ -488,11 +500,12 @@ extends HttpServlet
 				"        const aseShowplanWorkload = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, "")) + "'; \n" +
 				"        const aseShowplanDbmsVersion = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion, "")) + "'; \n" +
 				"        const aseShowplanSavedContext = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, "")) + "'; \n" +
+				"        const aseShowplanSelectedPlanId = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(selectedPlanId, "")) + "'; \n" +
 				"        var isXml; \n" +
 				"        if (explicitIsXml === 'true') isXml = true; \n" +
 				"        else if (explicitIsXml === 'false') isXml = false; \n" +
-				"        else isXml = /^\\s*<\\?xml|^\\s*<query>/i.test(plan.replace(/^[\\s\\S]*?<pre>/i, '')); \n" +
-				"        showAseShowplanDialog(plan, aseShowplanSql, isXml, '', { srv: aseShowplanSrv, dbname: aseShowplanDbname, workloadData: aseShowplanWorkload, dbmsVersion: aseShowplanDbmsVersion, savedContext: aseShowplanSavedContext }); \n" +
+				"        else isXml = /(?:<\\?xml\\b|<query(?:\\s|>))/i.test(plan); \n" +
+				"        showAseShowplanDialog(plan, aseShowplanSql, isXml, '', { srv: aseShowplanSrv, dbname: aseShowplanDbname, workloadData: aseShowplanWorkload, dbmsVersion: aseShowplanDbmsVersion, savedContext: aseShowplanSavedContext, selectedPlanId: aseShowplanSelectedPlanId }); \n" +
 				"    </script> \n" +
 				HtmlStatic.getJavaScriptAtEnd(true) +
 				"</body> \n" +
@@ -517,20 +530,31 @@ extends HttpServlet
 		String endMarker   = "---- END: SQL Statement Executed";
 
 		int beginIdx = planText.indexOf(beginMarker);
-		if (beginIdx < 0)
-			return null;
+		if (beginIdx >= 0)
+		{
+			int contentStart = planText.indexOf('\n', beginIdx);
+			if (contentStart >= 0)
+			{
+				contentStart++; // skip past the newline itself
+				int endIdx = planText.indexOf(endMarker, contentStart);
+				if (endIdx >= 0)
+				{
+					String sql = planText.substring(contentStart, endIdx).trim();
+					if (StringUtil.hasValue(sql))
+						return sql;
+				}
+			}
+		}
 
-		int contentStart = planText.indexOf('\n', beginIdx);
-		if (contentStart < 0)
-			return null;
-		contentStart++; // skip past the newline itself
+		// Also extract embedded SQL from ASE show_cached_plan_in_xml <text><![CDATA[SQL Text: ...]]></text>
+		if (planText.contains("<![CDATA["))
+		{
+			String xmlSql = XmlPlanAseUtils.getSqlStatement(planText);
+			if (StringUtil.hasValue(xmlSql))
+				return xmlSql;
+		}
 
-		int endIdx = planText.indexOf(endMarker, contentStart);
-		if (endIdx < 0)
-			return null;
-
-		String sql = planText.substring(contentStart, endIdx).trim();
-		return StringUtil.hasValue(sql) ? sql : null;
+		return null;
 	}
 
 	/**

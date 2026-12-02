@@ -42,6 +42,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -314,6 +315,7 @@ extends HttpServlet
 
 		final Set<String>                      seenCompileKeys = new HashSet<>();
 		final Map<String, PlanAgg>             planMap         = new LinkedHashMap<>();
+		int                                    storedPlanCount = 0; // ASE: cached <plan> count found in MonDdlStorage for top-N rows
 		final Map<Integer, Double>             bucketElapMs    = new HashMap<>();
 		final Map<Integer, Double>             bucketCpuMs     = new HashMap<>();
 		final Map<Integer, Double>             bucketWaitMs    = new HashMap<>();
@@ -365,7 +367,7 @@ extends HttpServlet
 			if (StringUtil.hasValue(planHandleVal) && StringUtil.isNullOrBlank(planHandle))
 				planHandle = planHandleVal;
 
-			if (StringUtil.hasValue(planIdVal) && !"0".equals(planIdVal) && !"0x0000000000000000".equalsIgnoreCase(planIdVal))
+			if (StringUtil.hasValue(planIdVal) && !"0".equals(planIdVal) && !"-1".equals(planIdVal) && !"0x0000000000000000".equalsIgnoreCase(planIdVal))
 			{
 				PlanAgg pa = planMap.computeIfAbsent(planIdVal, k -> {
 					PlanAgg x = new PlanAgg();
@@ -438,7 +440,7 @@ extends HttpServlet
 			if (v[M_COMPMS]        > 0d) bucketCompMs .merge(b, v[M_COMPMS],                  Double::sum);
 			if (v[M_ROWS]          > 0d) bucketRows   .merge(b, Math.round(v[M_ROWS]),        Long::sum);
 
-			if (StringUtil.hasValue(planIdVal) && !"0".equals(planIdVal) && !"0x0000000000000000".equalsIgnoreCase(planIdVal))
+			if (StringUtil.hasValue(planIdVal) && !"0".equals(planIdVal) && !"-1".equals(planIdVal) && !"0x0000000000000000".equalsIgnoreCase(planIdVal))
 			{
 				PlanAgg pa = planMap.computeIfAbsent(planIdVal, k -> {
 					PlanAgg x = new PlanAgg();
@@ -1329,7 +1331,7 @@ extends HttpServlet
 			sup.add("planchange");
 		else
 			spec.angleNotes.put("planchange", "ase".equals(spec.vendorKey)
-					? "The statement cache has no plan hash (SSQLID is a cached copy of the statement), so plan changes cannot be seen"
+					? "Statement Cache (CmStmntCacheDetails) tracks SSQLID, not PlanID; switch Source to SQL Capture (MonSqlCapStatements) to see per-PlanID plan changes"
 					: "No plan id is recorded for this DBMS (" + spec.tableName + "), so plan changes cannot be seen");
 		if (req.cmpStartTs != null)
 		{
@@ -1531,6 +1533,8 @@ extends HttpServlet
 			if (StringUtil.isNullOrBlank(sa.planHandle))
 				sa.planHandle = vendorPlanHandle(spec, sa.statementId, sa.topPlanId, sa.objectName);
 		}
+		if ("ase".equals(spec.vendorKey) && !topList.isEmpty())
+			enrichAseStoredPlanCounts(dayConns, spec, topList);
 
 		boolean multiDayLabels = spanMs > 18L * 3600_000L;
 		List<Map<String, Object>> timelineOut = new ArrayList<>(bucketCount);
@@ -2627,7 +2631,15 @@ extends HttpServlet
 					d.dbExpr   = col(cols, "dbname");
 					d.objExpr  = p;
 					d.keyExpr  = k.toString();
-					d.planExpr = col(cols, "ssqlid");
+					String planIdCol = col(cols, "planid");
+					String ssqlIdCol = col(cols, "ssqlid");
+					if (planIdCol != null && ssqlIdCol != null)
+						d.planExpr = "CASE WHEN " + planIdCol + " > 0 THEN " + planIdCol + " WHEN " + ssqlIdCol + " > 0 THEN " + ssqlIdCol + " ELSE 0 END";
+					else if (planIdCol != null)
+						d.planExpr = planIdCol;
+					else
+						d.planExpr = ssqlIdCol;
+					d.handleExpr = p != null ? ("CASE WHEN " + p + " LIKE '*%' THEN " + p + " ELSE NULL END") : null;
 					setText(d, conn, spec.dccBaseTable, cols, "sqltext",     false);
 					setText(d, conn, spec.dccBaseTable, cols, "normsqltext", true);   // used when sqltext is empty
 
@@ -2649,13 +2661,23 @@ extends HttpServlet
 					d.extraSum.put("workTables", col(cols, "worktables"));
 					String err = col(cols, "errorstatus");
 					activity = err == null ? null : err + " = 0";
+					if (planIdCol != null)
+					{
+						spec.planLabel           = "plans";
+						spec.planChangeSupported = true;
+					}
+					else
+					{
+						spec.planLabel = "cached copies";
+					}
 				}
 				else
 				{
-					d.dbExpr   = col(cols, "dbname");
-					d.objExpr  = col(cols, "objectname");
-					d.keyExpr  = col(cols, "hashkey", "objectname");
-					d.planExpr = col(cols, "ssqlid");
+					d.dbExpr     = col(cols, "dbname");
+					d.objExpr    = col(cols, "objectname");
+					d.keyExpr    = col(cols, "hashkey", "objectname");
+					d.planExpr   = col(cols, "ssqlid");
+					d.handleExpr = d.objExpr;
 					setText(d, conn, spec.dccBaseTable, cols, "sqltext", false);
 
 					String el  = col(cols, "totalelapsedtimediff");
@@ -2679,8 +2701,8 @@ extends HttpServlet
 					creation = col(cols, "cacheddate");
 					activity = gt0(d.m[M_EXECS]);
 					spec.angleNotes.put("write", "The statement cache (monCachedStatement) has no write counters");
+					spec.planLabel = "cached copies"; // SSQLID: one cached copy of the statement, not a plan hash
 				}
-				spec.planLabel = "cached copies"; // SSQLID: one cached copy of the statement, not a plan hash
 				break;
 			}
 			case "oracle":
@@ -3077,9 +3099,10 @@ extends HttpServlet
 					String key = nullToEmpty(idx.getHexOrString(rs, "k_key"));
 					if (key.isEmpty())
 						continue;
-					String db = nullToEmpty(idx.getString(rs, "k_db"));
+					String db     = nullToEmpty(idx.getString(rs, "k_db"));
+					String rowObj = nullToEmpty(idx.getString(rs, "k_obj"));
 					StatementAgg sa = getOrCreateStmt(stmtMap, seenDatabases, db, key,
-							nullToEmpty(idx.getString(rs, "k_user")), nullToEmpty(idx.getString(rs, "k_obj")), "", "");
+							nullToEmpty(idx.getString(rs, "k_user")), rowObj, "", "");
 					if (sa.rawKey == null)
 						sa.rawKey = idx.getObject(rs, "k_key");
 
@@ -3091,7 +3114,9 @@ extends HttpServlet
 					long      lMs     = l == null ? 0 : l.getTime();
 					double[]  v       = readMeasures(idx, rs);
 					String    planId  = nullToEmpty(idx.getHexOrString(rs, "k_plan"));
-					String    handle  = d.handleExpr != null ? nullToEmpty(idx.getHexOrString(rs, "k_handle")) : vendorPlanHandle(spec, key, planId, sa.objectName);
+					String    handle  = d.handleExpr != null
+							? nullToEmpty(idx.getHexOrString(rs, "k_handle"))
+							: vendorPlanHandle(spec, key, planId, rowObj.isEmpty() ? sa.objectName : rowObj);
 					boolean   hasNew  = idx.getLong(rs, "k_new") > 0;
 					boolean   crInWin = hasNew || idx.getLong(rs, "k_crnew") > 0;
 
@@ -3755,6 +3780,8 @@ extends HttpServlet
 		int planCount = Math.max(1, sa.planMap.size());
 		m.put("planCount",        planCount);
 		m.put("hasMultiplePlans", sa.planMap.size() > 1);
+		if (sa.storedPlanCount > 0)
+			m.put("storedPlanCount", sa.storedPlanCount);
 		m.put("inFlight",         sa.inFlight);
 		m.put("newlyCompiled",    sa.newlyCompiled);
 
@@ -4534,13 +4561,20 @@ extends HttpServlet
 		// For Query Store, only fall back to MonDdlStorage when Query Store had no plan XML stored.
 		if (!isQueryStore || plansFound.isEmpty())
 		{
-			for (int i = dayConns.size() - 1; i >= 0; i--)
+			if ("ase".equals(spec.vendorKey))
 			{
-				DbxConnection conn = dayConns.get(i).conn;
-				if (conn == null || !hasTable(conn, "MonDdlStorage"))
-					continue;
+				lookupAsePlansInDdlStorage(dayConns, spec, req, seenPlans, plansFound);
+			}
+			else
+			{
+				for (int i = dayConns.size() - 1; i >= 0; i--)
+				{
+					DbxConnection conn = dayConns.get(i).conn;
+					if (conn == null || !hasTable(conn, "MonDdlStorage"))
+						continue;
 
-				lookupPlansInDdlStorage(conn, req.statementId, req.planHandle, seenPlans, plansFound);
+					lookupPlansInDdlStorage(conn, req.statementId, req.planHandle, seenPlans, plansFound);
+				}
 			}
 		}
 
@@ -4638,7 +4672,7 @@ extends HttpServlet
 		{
 			out.put("waitStats",       aseWaitStats);
 			out.put("waitStatsSource", "ASE SQL Capture (MonSqlCapWaitInfo)");
-			out.put("waitStatsNote",   "Approximate SPID/KPID wait events correlated within +/-1s of statement execution (same method as DSR; avg is per wait event).");
+			out.put("waitStatsNote",   "SPID-level waits from MonSqlCapWaitInfo correlated within +/-1s of statement execution (ASE monSysStatement does not record per-statement WaitEventIDs). Can include waits from other statements or idle time (e.g. [250]) on that SPID -- be skeptical and use as guidance only (avg is per wait event).");
 		}
 		out.put("tables",        tablesFound);
 		out.put("ddlContext",    ddlContext != null ? ddlContext.trim() : "");
@@ -5810,6 +5844,686 @@ extends HttpServlet
 				_logger.debug("lookupPlansInDdlStorage failed for key='" + k + "': " + ex.getMessage());
 			}
 		}
+	}
+
+	private static final int MAX_ASE_EXPANDED_PLANS = 20;
+
+	/**
+	 * Lightweight batch enrichment for top-N ASE statements: queries MonDdlStorage (statement_cache)
+	 * by exact cached objectName (*ss...* / *sq...*) to count how many cached &lt;plan&gt; entries exist,
+	 * populating {@link StatementAgg#storedPlanCount} for left-side badges.
+	 */
+	private static void enrichAseStoredPlanCounts(List<DayConnection> dayConns, VendorSpec spec, List<StatementAgg> topList)
+	{
+		if (dayConns == null || dayConns.isEmpty() || topList == null || topList.isEmpty())
+			return;
+
+		Map<String, List<StatementAgg>> objLowToStmts = new LinkedHashMap<>();
+		for (StatementAgg sa : topList)
+		{
+			Set<String> names = new LinkedHashSet<>();
+			if (StringUtil.hasValue(sa.objectName) && sa.objectName.startsWith("*"))
+				names.add(sa.objectName.trim());
+			if (StringUtil.hasValue(sa.planHandle) && sa.planHandle.startsWith("*"))
+				names.add(sa.planHandle.trim());
+			for (PlanAgg pa : sa.planMap.values())
+			{
+				if (StringUtil.hasValue(pa.planHandle) && pa.planHandle.startsWith("*"))
+					names.add(pa.planHandle.trim());
+			}
+			for (String nm : names)
+				objLowToStmts.computeIfAbsent(nm.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(sa);
+		}
+		if (objLowToStmts.isEmpty())
+			return;
+
+		Map<StatementAgg, Set<String>> planIdsByStmt = new IdentityHashMap<>();
+		Map<StatementAgg, Integer>     anonCntByStmt = new IdentityHashMap<>();
+		Set<String> resolvedObjLow = new HashSet<>();
+
+		for (int d = dayConns.size() - 1; d >= 0 && resolvedObjLow.size() < objLowToStmts.size(); d--)
+		{
+			DbxConnection conn = dayConns.get(d).conn;
+			if (conn == null || !hasTable(conn, "MonDdlStorage"))
+				continue;
+
+			List<String> pending = new ArrayList<>();
+			for (String k : objLowToStmts.keySet())
+				if (!resolvedObjLow.contains(k))
+					pending.add(k);
+			if (pending.isEmpty())
+				break;
+
+			// Batch IN query in chunks of 40
+			for (int off = 0; off < pending.size(); off += 40)
+			{
+				List<String> chunk = pending.subList(off, Math.min(pending.size(), off + 40));
+				StringBuilder ph = new StringBuilder();
+				for (int i = 0; i < chunk.size(); i++)
+				{
+					if (i > 0) ph.append(',');
+					ph.append('?');
+				}
+				String sql = conn.quotifySqlString(
+						"SELECT [objectName], [extraInfoText] FROM [MonDdlStorage]"
+						+ " WHERE LOWER([dbname]) = LOWER(?) AND LOWER([objectName]) IN (" + ph + ")");
+				try (PreparedStatement ps = conn.prepareStatement(sql))
+				{
+					ps.setString(1, PersistentCounterHandler.STATEMENT_CACHE_NAME);
+					for (int i = 0; i < chunk.size(); i++)
+						ps.setString(i + 2, chunk.get(i));
+					try (ResultSet rs = ps.executeQuery())
+					{
+						while (rs.next())
+						{
+							String objName = rs.getString(1);
+							if (objName == null)
+								continue;
+							String objLow = objName.trim().toLowerCase(Locale.ROOT);
+							if (!resolvedObjLow.add(objLow))
+								continue;
+
+							String extTxt = readClobOrString(rs, 2);
+							if (StringUtil.isNullOrBlank(extTxt))
+								continue;
+
+							List<String> ids = extractAseXmlPlanIdsFast(extTxt);
+							int blkCnt = ids.isEmpty() ? countAseXmlPlanBlocks(extTxt) : ids.size();
+							if (blkCnt <= 0)
+								continue;
+
+							List<StatementAgg> stmts = objLowToStmts.get(objLow);
+							if (stmts == null)
+								continue;
+							for (StatementAgg sa : stmts)
+							{
+								if (!ids.isEmpty())
+									planIdsByStmt.computeIfAbsent(sa, k -> new LinkedHashSet<>()).addAll(ids);
+								else
+									anonCntByStmt.merge(sa, blkCnt, Integer::sum);
+							}
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("TopSqlServlet.enrichAseStoredPlanCounts failed: " + ex.getMessage());
+				}
+			}
+		}
+
+		for (StatementAgg sa : topList)
+		{
+			Set<String> ids = planIdsByStmt.get(sa);
+			int cnt = (ids != null ? ids.size() : 0) + anonCntByStmt.getOrDefault(sa, 0);
+			if (cnt > 0)
+				sa.storedPlanCount = cnt;
+		}
+	}
+
+	/**
+	 * ASE-specific MonDdlStorage plan lookup:
+	 *  1. Collects all statement-cache object names (*ss...* / *sq...*) from planHandle, objectName,
+	 *     and (for sqlcap) MonSqlCapStatements.ProcName; also matches 10-digit zero-padded SSQLID/Hashkey patterns.
+	 *  2. Strips the "select show_cached_plan_in_xml(...)\n-----\n" preamble stored in MonDdlStorage.
+	 *  3. Splits multi-&lt;plan&gt; ASE XML documents into individual selectable single-&lt;plan&gt; XML entries sorted
+	 *     by worst total cached time (execCount * avgTime) descending, with per-plan planId and timing metadata.
+	 */
+	private static void lookupAsePlansInDdlStorage(
+			List<DayConnection> dayConns,
+			VendorSpec spec,
+			TopSqlRequest req,
+			Set<String> seenPlans,
+			List<Map<String, Object>> plansFound)
+	{
+		Set<String> exactNames  = new LinkedHashSet<>();
+		Set<String> numericKeys = new LinkedHashSet<>();
+
+		if (StringUtil.hasValue(req.planHandle))
+		{
+			for (String part : req.planHandle.split(","))
+			{
+				String p = part.trim();
+				if (p.isEmpty()) continue;
+				if (p.startsWith("*"))
+					exactNames.add(p);
+				else if (isPositiveNumeric(p))
+					numericKeys.add(p);
+				else
+					exactNames.add(p);
+				if (exactNames.size() + numericKeys.size() >= 15)
+					break;
+			}
+		}
+		if (StringUtil.hasValue(req.objectName) && req.objectName.trim().startsWith("*"))
+			exactNames.add(req.objectName.trim());
+		if (StringUtil.hasValue(req.statementId))
+		{
+			String sid = req.statementId.trim();
+			if (sid.startsWith("*"))
+				exactNames.add(sid);
+			else if (isPositiveNumeric(sid))
+				numericKeys.add(sid);
+		}
+
+		// For ASE sqlcap, gather any additional *ss/*sq ProcName entries mapped to this normalized SQL hash
+		if ("sqlcap".equals(spec.selectedSource) && StringUtil.hasValue(req.statementId) && exactNames.size() < 10)
+			collectAseSqlCapStmtCacheNames(dayConns, req, exactNames, 10);
+
+		List<Map<String, Object>> rawRows = new ArrayList<>();
+		Set<String> seenObjLow = new HashSet<>();
+
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "MonDdlStorage"))
+				continue;
+
+			Map<String, String> cols = getTableColumnsCi(conn, "MonDdlStorage");
+			boolean hasOptdiag = cols.containsKey("optdiagtext");
+			String selCols = "SELECT [objectName], [source], [sampleTime], [objectText], [extraInfoText]"
+					+ (hasOptdiag ? ", [optdiagText]" : "")
+					+ " FROM [MonDdlStorage]";
+
+			// 1. Exact objectName matches (*ss...* / *sq...*)
+			if (!exactNames.isEmpty())
+			{
+				String sqlExact = conn.quotifySqlString(
+						selCols + " WHERE LOWER([dbname]) = LOWER(?) AND (LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?)) LIMIT 10");
+				for (String k : exactNames)
+				{
+					if (seenObjLow.contains(k.toLowerCase(Locale.ROOT)))
+						continue;
+					queryRawAseDdlRows(conn, sqlExact, hasOptdiag, seenObjLow, rawRows, k, k + "_%");
+				}
+			}
+
+			// 2. For ASE Statement Cache (Hashkey / SSQLID) or when no exact match was found,
+			//    match ASE's zero-padded naming convention: *ss<10-digit-SSQLID>_<10-digit-Hashkey>ss* / *sq...*
+			if (("cache".equals(spec.selectedSource) || rawRows.isEmpty()) && !numericKeys.isEmpty())
+			{
+				String sqlPad = conn.quotifySqlString(
+						selCols + " WHERE LOWER([dbname]) = LOWER(?) AND ("
+						+ "   LOWER([objectName]) = LOWER(?)"
+						+ "   OR LOWER([objectName]) LIKE LOWER(?)"
+						+ "   OR LOWER([objectName]) LIKE LOWER(?)"
+						+ "   OR LOWER([objectName]) LIKE LOWER(?)"
+						+ " ) LIMIT 10");
+				for (String nk : numericKeys)
+				{
+					String pad10 = formatAsePad10(nk);
+					if (pad10 == null)
+						continue;
+					queryRawAseDdlRows(conn, sqlPad, hasOptdiag, seenObjLow, rawRows,
+							nk, "*ss" + pad10 + "_%", "*sq" + pad10 + "_%", "%_" + pad10 + "ss*");
+				}
+			}
+		}
+
+		if (rawRows.isEmpty())
+			return;
+
+		List<Map<String, Object>> expanded = expandAseXmlPlans(rawRows);
+		for (Map<String, Object> pm : expanded)
+		{
+			String dedup = StringUtil.hasValue((String) pm.get("planId"))
+					? ("ase_plan_" + pm.get("planId"))
+					: String.valueOf(pm.get("planKey"));
+			if (seenPlans.add(dedup))
+				plansFound.add(pm);
+		}
+	}
+
+	private static void collectAseSqlCapStmtCacheNames(List<DayConnection> dayConns, TopSqlRequest req, Set<String> outNames, int limit)
+	{
+		for (int i = dayConns.size() - 1; i >= 0 && outNames.size() < limit; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "MonSqlCapStatements"))
+				continue;
+
+			Map<String, String> capCols = getTableColumnsCi(conn, "MonSqlCapStatements");
+			String p   = col(capCols, "procname");
+			String st  = col(capCols, "starttime");
+			String db  = col(capCols, "dbname");
+			String n   = col(capCols, "normjavasqlhashcode");
+			String j   = col(capCols, "javasqlhashcode");
+			String h   = col(capCols, "hashkey");
+			if (p == null || st == null)
+				continue;
+
+			StringBuilder kExpr = new StringBuilder("CASE");
+			for (String c : new String[] { n, j, h })
+				if (c != null)
+					kExpr.append(" WHEN ").append(c).append(" IS NOT NULL AND ").append(c).append(" NOT IN (-1, 0) THEN CAST(").append(c).append(" AS VARCHAR)");
+			kExpr.append(" ELSE ").append(p).append(" END");
+
+			boolean filterDb   = StringUtil.hasValue(req.dbname) && db != null;
+			boolean filterTime = req.startTs != null && req.endTs != null;
+			String sql = "SELECT DISTINCT " + p
+					+ " FROM [MonSqlCapStatements]"
+					+ " WHERE (" + kExpr + ") = ?"
+					+ (filterTime ? " AND " + st + " >= ? AND " + st + " <= ?" : "")
+					+ "   AND " + p + " LIKE '*%'"
+					+ (filterDb ? " AND LOWER(" + db + ") = LOWER(?)" : "")
+					+ " LIMIT " + limit;
+			try (PreparedStatement ps = prepare(conn, sql))
+			{
+				int idx = 1;
+				ps.setString(idx++, req.statementId);
+				if (filterTime)
+				{
+					ps.setTimestamp(idx++, req.startTs);
+					ps.setTimestamp(idx++, req.endTs);
+				}
+				if (filterDb)
+					ps.setString(idx++, req.dbname);
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next() && outNames.size() < limit)
+					{
+						String pn = rs.getString(1);
+						if (StringUtil.hasValue(pn) && pn.trim().startsWith("*"))
+							outNames.add(pn.trim());
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("TopSqlServlet.collectAseSqlCapStmtCacheNames failed: " + ex.getMessage());
+			}
+		}
+	}
+
+	private static void queryRawAseDdlRows(
+			DbxConnection conn,
+			String sql,
+			boolean hasOptdiag,
+			Set<String> seenObjLow,
+			List<Map<String, Object>> outRows,
+			String... patterns)
+	{
+		try (PreparedStatement ps = conn.prepareStatement(sql))
+		{
+			ps.setString(1, PersistentCounterHandler.STATEMENT_CACHE_NAME);
+			for (int i = 0; i < patterns.length; i++)
+				ps.setString(i + 2, patterns[i]);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				while (rs.next())
+				{
+					String objName = rs.getString(1);
+					if (objName == null)
+						continue;
+					String objLow = objName.trim().toLowerCase(Locale.ROOT);
+					if (!seenObjLow.add(objLow))
+						continue;
+					String objTxt = readClobOrString(rs, 4);
+					String extTxt = readClobOrString(rs, 5);
+					String optTxt = hasOptdiag ? readClobOrString(rs, 6) : "";
+					String planText = StringUtil.hasValue(extTxt) ? extTxt
+							: (StringUtil.hasValue(optTxt) ? optTxt : objTxt);
+					if (StringUtil.isNullOrBlank(planText))
+						continue;
+
+					Map<String, Object> row = new LinkedHashMap<>();
+					row.put("planKey",    objName.trim());
+					row.put("source",     nullToEmpty(rs.getString(2)));
+					Timestamp st = rs.getTimestamp(3);
+					row.put("sampleTime", st != null ? new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(st) : "");
+					row.put("planText",   planText);
+					outRows.add(row);
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("queryRawAseDdlRows failed: " + ex.getMessage());
+		}
+	}
+
+	private static boolean isPositiveNumeric(String s)
+	{
+		if (s == null || s.isEmpty() || s.length() > 18)
+			return false;
+		for (int i = 0; i < s.length(); i++)
+		{
+			char c = s.charAt(i);
+			if (c < '0' || c > '9')
+				return false;
+		}
+		try { return Long.parseLong(s) > 0L; }
+		catch (NumberFormatException ex) { return false; }
+	}
+
+	private static String formatAsePad10(String numStr)
+	{
+		if (!isPositiveNumeric(numStr))
+			return null;
+		try
+		{
+			long v = Long.parseLong(numStr);
+			return String.format(Locale.ROOT, "%010d", v);
+		}
+		catch (NumberFormatException ex)
+		{
+			return null;
+		}
+	}
+
+	/**
+	 * Strips any non-XML preamble (such as {@code select show_cached_plan_in_xml(...)\n-----\n})
+	 * and trailing text after {@code </query>} from an ASE XML plan. Returns null if not an ASE XML plan.
+	 */
+	static String stripAseXmlPreamble(String rawText)
+	{
+		if (StringUtil.isNullOrBlank(rawText))
+			return null;
+		String lower = rawText.toLowerCase(Locale.ROOT);
+		int xmlPos   = lower.indexOf("<?xml");
+		int queryPos = findTagStartCi(lower, "query", 0);
+		int start;
+		if (xmlPos >= 0 && (queryPos < 0 || xmlPos < queryPos))
+			start = xmlPos;
+		else if (queryPos >= 0)
+			start = queryPos;
+		else
+			return null;
+
+		int endClose = lower.lastIndexOf("</query>");
+		if (endClose > start)
+			return rawText.substring(start, endClose + "</query>".length()).trim();
+		return rawText.substring(start).trim();
+	}
+
+	private static int findTagStartCi(String lowerXml, String tagLower, int fromIdx)
+	{
+		String needle = "<" + tagLower;
+		int pos = fromIdx;
+		while (pos >= 0 && pos < lowerXml.length())
+		{
+			int idx = lowerXml.indexOf(needle, pos);
+			if (idx < 0)
+				return -1;
+			int after = idx + needle.length();
+			if (after < lowerXml.length())
+			{
+				char ch = lowerXml.charAt(after);
+				if (ch == '>' || Character.isWhitespace(ch))
+					return idx;
+			}
+			pos = after;
+		}
+		return -1;
+	}
+
+	private static int countAseXmlPlanBlocks(String rawText)
+	{
+		String clean = stripAseXmlPreamble(rawText);
+		if (clean == null)
+			return 0;
+		String lower = clean.toLowerCase(Locale.ROOT);
+		int scanFrom = lower.indexOf("</text>");
+		scanFrom = scanFrom >= 0 ? scanFrom + "</text>".length() : 0;
+		int count = 0;
+		int pos = scanFrom;
+		while (true)
+		{
+			int pStart = findTagStartCi(lower, "plan", pos);
+			if (pStart < 0)
+				break;
+			int pEnd = lower.indexOf("</plan>", pStart);
+			count++;
+			pos = pEnd >= 0 ? (pEnd + "</plan>".length()) : (pStart + 5);
+		}
+		return count;
+	}
+
+	private static List<String> extractAseXmlPlanIdsFast(String rawText)
+	{
+		List<String> ids = new ArrayList<>();
+		String clean = stripAseXmlPreamble(rawText);
+		if (clean == null)
+			return ids;
+		String lower = clean.toLowerCase(Locale.ROOT);
+		int scanFrom = lower.indexOf("</text>");
+		scanFrom = scanFrom >= 0 ? scanFrom + "</text>".length() : 0;
+		int pos = scanFrom;
+		while (true)
+		{
+			int pStart = findTagStartCi(lower, "plan", pos);
+			if (pStart < 0)
+				break;
+			int pEnd = lower.indexOf("</plan>", pStart);
+			int blockEnd = pEnd >= 0 ? (pEnd + "</plan>".length()) : clean.length();
+			String block = clean.substring(pStart, blockEnd);
+			String pid = extractXmlSimpleTagValue(block, "planId");
+			if (StringUtil.hasValue(pid))
+				ids.add(pid);
+			pos = blockEnd;
+		}
+		return ids;
+	}
+
+	private static String extractXmlSimpleTagValue(String xml, String tagName)
+	{
+		String lower = xml.toLowerCase(Locale.ROOT);
+		String tagLow = tagName.toLowerCase(Locale.ROOT);
+		int s = findTagStartCi(lower, tagLow, 0);
+		if (s < 0)
+			return "";
+		int gt = xml.indexOf('>', s);
+		if (gt < 0)
+			return "";
+		int e = lower.indexOf("</" + tagLow + ">", gt + 1);
+		if (e < 0)
+			return "";
+		return xml.substring(gt + 1, e).trim();
+	}
+
+	private static double parseDoubleSafe(String s)
+	{
+		if (StringUtil.isNullOrBlank(s))
+			return -1d;
+		try { return Double.parseDouble(s.trim()); }
+		catch (NumberFormatException ex) { return -1d; }
+	}
+
+	private static long parseLongSafe(String s)
+	{
+		if (StringUtil.isNullOrBlank(s))
+			return -1L;
+		try { return Long.parseLong(s.trim()); }
+		catch (NumberFormatException ex) { return -1L; }
+	}
+
+	private static String shortenAseStmtCacheName(String objectName)
+	{
+		if (StringUtil.isNullOrBlank(objectName))
+			return "";
+		String s = objectName.trim();
+		if (s.startsWith("*") && s.endsWith("ss*") && s.length() > 4)
+			s = s.substring(1, s.length() - 3);
+		int under = s.indexOf('_');
+		if (under > 3)
+		{
+			// Strip leading zeros from SSQLID prefix: sq0001673519 -> sq1673519
+			String pfx = s.substring(0, 2);
+			String num = s.substring(2, under).replaceFirst("^0+(?!$)", "");
+			return pfx + num;
+		}
+		return s;
+	}
+
+	private static class AseExpandedPlan
+	{
+		String objName;
+		String source;
+		String sampleTime;
+		String planId;
+		String planStatus;
+		String planSharing;
+		long   execCount   = -1L;
+		double avgTimeUs   = -1d;
+		double maxTimeUs   = -1d;
+		double totalTimeUs = 0d;
+		boolean hasOpTree;
+		int    origOrder;
+		String planText;
+	}
+
+	/**
+	 * Cleans preambles and splits multi-&lt;plan&gt; ASE {@code show_cached_plan_in_xml} rows into
+	 * individual standalone XML plan entries sorted by worst total cached time descending.
+	 */
+	static List<Map<String, Object>> expandAseXmlPlans(List<Map<String, Object>> rawRows)
+	{
+		List<AseExpandedPlan> all = new ArrayList<>();
+		Set<String> distinctObjNames = new LinkedHashSet<>();
+		int seq = 0;
+
+		for (Map<String, Object> row : rawRows)
+		{
+			String objName    = nullToEmpty((String) row.get("planKey"));
+			String source     = nullToEmpty((String) row.get("source"));
+			String sampleTime = nullToEmpty((String) row.get("sampleTime"));
+			String rawText    = nullToEmpty((String) row.get("planText"));
+
+			String cleanXml = stripAseXmlPreamble(rawText);
+			if (cleanXml == null)
+			{
+				// Classic sp_showplan text or non-XML entry: pass through as-is
+				AseExpandedPlan ep = new AseExpandedPlan();
+				ep.objName    = objName;
+				ep.source     = source;
+				ep.sampleTime = sampleTime;
+				ep.planText   = rawText;
+				ep.hasOpTree  = true;
+				ep.origOrder  = seq++;
+				all.add(ep);
+				continue;
+			}
+
+			String lower = cleanXml.toLowerCase(Locale.ROOT);
+			int scanFrom = lower.indexOf("</text>");
+			scanFrom = scanFrom >= 0 ? scanFrom + "</text>".length() : 0;
+
+			List<int[]> planSpans = new ArrayList<>();
+			int pos = scanFrom;
+			while (true)
+			{
+				int pStart = findTagStartCi(lower, "plan", pos);
+				if (pStart < 0)
+					break;
+				int pEnd = lower.indexOf("</plan>", pStart);
+				if (pEnd < 0)
+					break;
+				int closeEnd = pEnd + "</plan>".length();
+				planSpans.add(new int[] { pStart, closeEnd });
+				pos = closeEnd;
+			}
+
+			if (planSpans.isEmpty())
+			{
+				// Session showplan_in_xml or XML without <plan> wrapper: keep clean XML as single entry
+				AseExpandedPlan ep = new AseExpandedPlan();
+				ep.objName    = objName;
+				ep.source     = source;
+				ep.sampleTime = sampleTime;
+				ep.planText   = cleanXml;
+				ep.hasOpTree  = true;
+				ep.origOrder  = seq++;
+				all.add(ep);
+				continue;
+			}
+
+			distinctObjNames.add(objName);
+			String header = cleanXml.substring(0, planSpans.get(0)[0]).trim();
+			List<AseExpandedPlan> rowPlans = new ArrayList<>(planSpans.size());
+			boolean anyHasOpTree = false;
+
+			for (int[] sp : planSpans)
+			{
+				String block = cleanXml.substring(sp[0], sp[1]).trim();
+				String blockLow = block.toLowerCase(Locale.ROOT);
+				AseExpandedPlan ep = new AseExpandedPlan();
+				ep.objName     = objName;
+				ep.source      = source;
+				ep.sampleTime  = sampleTime;
+				ep.planId      = extractXmlSimpleTagValue(block, "planId");
+				ep.planStatus  = extractXmlSimpleTagValue(block, "planStatus");
+				ep.planSharing = extractXmlSimpleTagValue(block, "planSharing");
+				ep.execCount   = parseLongSafe(extractXmlSimpleTagValue(block, "execCount"));
+				ep.avgTimeUs   = parseDoubleSafe(extractXmlSimpleTagValue(block, "avgTime"));
+				ep.maxTimeUs   = parseDoubleSafe(extractXmlSimpleTagValue(block, "maxTime"));
+				ep.totalTimeUs = (ep.execCount > 0L && ep.avgTimeUs > 0d) ? (ep.execCount * ep.avgTimeUs) : 0d;
+				ep.hasOpTree   = findTagStartCi(blockLow, "optree", 0) >= 0;
+				ep.origOrder   = seq++;
+				ep.planText    = header + "\n\t" + block + "\n</query>";
+				if (ep.hasOpTree)
+					anyHasOpTree = true;
+				rowPlans.add(ep);
+			}
+
+			for (AseExpandedPlan ep : rowPlans)
+			{
+				if (!anyHasOpTree || ep.hasOpTree)
+					all.add(ep);
+			}
+		}
+
+		// Sort worst total cached time first (matching dbxShowplanAse.js)
+		all.sort((a, b) -> {
+			int cmp = Double.compare(b.totalTimeUs, a.totalTimeUs);
+			if (cmp != 0) return cmp;
+			cmp = Double.compare(b.avgTimeUs, a.avgTimeUs);
+			if (cmp != 0) return cmp;
+			cmp = Long.compare(b.execCount, a.execCount);
+			if (cmp != 0) return cmp;
+			return Integer.compare(a.origOrder, b.origOrder);
+		});
+
+		boolean multiObj = distinctObjNames.size() > 1;
+		List<Map<String, Object>> out = new ArrayList<>();
+		Set<String> seenIds = new HashSet<>();
+
+		for (AseExpandedPlan ep : all)
+		{
+			if (out.size() >= MAX_ASE_EXPANDED_PLANS)
+				break;
+			if (StringUtil.hasValue(ep.planId) && !seenIds.add(ep.planId))
+				continue;
+
+			String planKey;
+			if (StringUtil.hasValue(ep.planId))
+				planKey = multiObj
+						? (shortenAseStmtCacheName(ep.objName) + " / planId=" + ep.planId)
+						: ("planId=" + ep.planId);
+			else
+				planKey = ep.objName;
+
+			Map<String, Object> pm = new LinkedHashMap<>();
+			pm.put("planKey", planKey);
+			if (StringUtil.hasValue(ep.planId))
+				pm.put("planId", ep.planId);
+			if (StringUtil.hasValue(ep.objName) && ep.objName.startsWith("*"))
+				pm.put("ssqlObjectName", ep.objName);
+			if (ep.execCount >= 0L)
+				pm.put("execCount", ep.execCount);
+			if (ep.avgTimeUs >= 0d)
+				pm.put("avgTimeMs", round2(ep.avgTimeUs / 1000.0));
+			if (ep.maxTimeUs >= 0d)
+				pm.put("maxTimeMs", round1(ep.maxTimeUs / 1000.0));
+			if (StringUtil.hasValue(ep.planStatus))
+				pm.put("planStatus", ep.planStatus);
+			if (StringUtil.hasValue(ep.planSharing))
+				pm.put("planSharing", ep.planSharing);
+			pm.put("source",     ep.source);
+			pm.put("sampleTime", ep.sampleTime);
+			pm.put("planText",   ep.planText);
+			out.add(pm);
+		}
+		return out;
 	}
 
 	private static void lookupPlanInActiveStatements(
