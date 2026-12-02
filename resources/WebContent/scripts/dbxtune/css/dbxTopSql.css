@@ -151,6 +151,150 @@
 	border-color: var(--tsq-primary);
 }
 
+/* Source picker dropdown + per-entry floating tooltip (works reliably in Chrome/Edge/Firefox/Safari) */
+.tsq-src-dd {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.tsq-src-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	cursor: pointer;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.tsq-src-btn:hover {
+	border-color: var(--tsq-primary);
+}
+
+.tsq-src-caret {
+	font-size: 10px;
+	color: var(--tsq-muted);
+	line-height: 1;
+}
+
+.tsq-src-menu {
+	display: none;
+	position: fixed;
+	z-index: 10050;
+	min-width: 260px;
+	max-width: min(440px, calc(100vw - 16px));
+	background-color: var(--tsq-card);
+	color: var(--tsq-fg);
+	border: 1px solid var(--tsq-border);
+	border-radius: 6px;
+	padding: 4px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.tsq-src-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	width: 100%;
+	text-align: left;
+	background: transparent;
+	color: var(--tsq-fg);
+	border: none;
+	border-radius: 4px;
+	padding: 6px 8px;
+	font-size: 12px;
+	line-height: 1.35;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.tsq-src-item-main {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.tsq-src-item-chk {
+	display: inline-block;
+	width: 12px;
+	text-align: center;
+	color: var(--tsq-primary);
+	flex-shrink: 0;
+}
+
+.tsq-src-item-info {
+	color: var(--tsq-muted);
+	font-size: 11px;
+	flex-shrink: 0;
+	opacity: 0.8;
+}
+
+.tsq-src-item:hover,
+.tsq-src-item:focus-visible {
+	background-color: var(--tsq-row-hover);
+	color: var(--tsq-fg);
+	outline: none;
+}
+
+.tsq-src-item:hover .tsq-src-item-info,
+.tsq-src-item:focus-visible .tsq-src-item-info {
+	color: var(--tsq-primary);
+	opacity: 1;
+}
+
+.tsq-src-item.active {
+	background-color: var(--tsq-row-sel);
+	color: var(--tsq-fg);
+	font-weight: 600;
+}
+
+.tsq-src-tip {
+	display: none;
+	position: fixed;
+	z-index: 10096;
+	pointer-events: none;
+	width: max-content;
+	max-width: min(430px, calc(100vw - 16px));
+	background-color: var(--tsq-tt-bg);
+	color: var(--tsq-tt-fg);
+	border: 1px solid rgba(255, 255, 255, 0.18);
+	border-radius: 6px;
+	padding: 8px 11px;
+	font-size: 12px;
+	line-height: 1.48;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+}
+
+.tsq-src-tip-title {
+	font-weight: 700;
+	color: #ffd700;
+	margin-bottom: 4px;
+}
+
+.tsq-src-tip-from {
+	font-size: 11px;
+	color: #9ec5fe;
+	margin-bottom: 5px;
+	word-break: break-word;
+}
+
+.tsq-src-tip-desc {
+	color: var(--tsq-tt-fg);
+	white-space: normal;
+}
+
+.tsq-src-prov {
+	cursor: help;
+}
+
+.tsq-src-prov code {
+	text-decoration: underline dotted;
+	text-underline-offset: 2px;
+}
+
 .tsq-seg {
 	display: inline-flex;
 	align-items: center;
@@ -477,7 +621,7 @@
 /* Tables -- explicit row & cell colors in both themes so global dbxcentral.css never clashes */
 .tsq-table-wrap {
 	overflow-x: auto;
-	max-height: 640px;
+	max-height: 1500px;
 	overflow-y: auto;
 }
 
