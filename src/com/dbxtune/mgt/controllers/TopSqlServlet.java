@@ -4611,6 +4611,35 @@ extends HttpServlet
 		String ddlContext    = vendorTi[0];
 		String tableInfoHtml = vendorTi[1];
 
+		// If lookupTablesInDdlStorage found MonDdlStorage rows that parsedTables did not resolve directly
+		// (e.g. 2-part 'db.tab' or mismatched owner prefix), retry vendor formatting with the exact stored names.
+		if (!tablesFound.isEmpty())
+		{
+			Set<String> unresolvedExact = new LinkedHashSet<>();
+			for (Map<String, Object> t : tablesFound)
+			{
+				String objName = String.valueOf(t.getOrDefault("objectName", "")).trim();
+				if (objName.isEmpty() || vendorResolvedBare.contains(objName.toLowerCase(Locale.ROOT)))
+					continue;
+				String db  = String.valueOf(t.getOrDefault("dbname", "")).trim();
+				String own = String.valueOf(t.getOrDefault("owner",  "")).trim();
+				if (StringUtil.hasValue(db) && StringUtil.hasValue(own))
+					unresolvedExact.add(db + "." + own + "." + objName);
+				else if (StringUtil.hasValue(db))
+					unresolvedExact.add(db + ".." + objName);
+				else
+					unresolvedExact.add(objName);
+			}
+			if (!unresolvedExact.isEmpty())
+			{
+				String[] retryTi = resolveVendorTableInfo(dayConns, spec, req.dbname, unresolvedExact, vendorResolvedBare);
+				if (StringUtil.hasValue(retryTi[0]))
+					ddlContext = StringUtil.hasValue(ddlContext) ? (ddlContext + "\n\n" + retryTi[0]) : retryTi[0];
+				if (StringUtil.hasValue(retryTi[1]))
+					tableInfoHtml = StringUtil.hasValue(tableInfoHtml) ? (tableInfoHtml + "\n" + retryTi[1]) : retryTi[1];
+			}
+		}
+
 		// Append fallback DDL for any tables in MonDdlStorage not formatted by *Abstract (e.g. HANA or plain CREATE TABLE rows)
 		if (!tablesFound.isEmpty())
 		{
@@ -4624,8 +4653,15 @@ extends HttpServlet
 				String extTxt = (String) t.get("extraInfoText");
 				if (StringUtil.isNullOrBlank(objTxt) && StringUtil.isNullOrBlank(extTxt))
 					continue;
-				extraDdl.append("-- Object: ").append(t.get("dbname")).append(".").append(t.get("owner")).append(".").append(objName).append("\n");
-				if (StringUtil.hasValue(objTxt)) extraDdl.append(objTxt.trim()).append("\n\n");
+				String fullName = t.get("dbname") + "." + t.get("owner") + "." + objName;
+				extraDdl.append("-- Object: ").append(fullName).append("\n");
+				if (StringUtil.hasValue(objTxt))
+				{
+					String formattedObj = "ase".equals(spec.vendorKey)
+							? AseAbstract.formatObjectTextAsDdl(fullName, objTxt, null)
+							: null;
+					extraDdl.append(StringUtil.hasValue(formattedObj) ? formattedObj.trim() : objTxt.trim()).append("\n\n");
+				}
 				if (StringUtil.hasValue(extTxt)) extraDdl.append(extTxt.trim()).append("\n\n");
 			}
 			String extraStr = extraDdl.toString().trim();
@@ -5328,7 +5364,7 @@ extends HttpServlet
 	private static final Pattern XML_ATTR_DB_PATTERN    = Pattern.compile("\\bDatabase=\"\\[?([^\"\\]]+)\\]?\"", Pattern.CASE_INSENSITIVE);
 	private static final Pattern XML_ATTR_SCH_PATTERN   = Pattern.compile("\\bSchema=\"\\[?([^\"\\]]+)\\]?\"", Pattern.CASE_INSENSITIVE);
 	private static final Pattern XML_ATTR_TAB_PATTERN   = Pattern.compile("\\bTable=\"\\[?([^\"\\]]+)\\]?\"", Pattern.CASE_INSENSITIVE);
-	private static final Pattern ASE_XML_TAB_PATTERN    = Pattern.compile("<TableName>\\s*([^<]+?)\\s*</TableName>", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ASE_XML_TAB_PATTERN    = Pattern.compile("<(?:objName|TableName)>\\s*([^<]+?)\\s*</(?:objName|TableName)>", Pattern.CASE_INSENSITIVE);
 
 	private static Set<String> extractCandidateTables(
 			VendorSpec spec,
@@ -5390,13 +5426,13 @@ extends HttpServlet
 							out.add(tab);
 					}
 				}
-				else if ("ase".equals(spec.vendorKey) && planText.contains("<TableName>"))
+				else if ("ase".equals(spec.vendorKey) && (planText.contains("<objName>") || planText.contains("<TableName>")))
 				{
 					Matcher m = ASE_XML_TAB_PATTERN.matcher(planText);
 					while (m.find())
 					{
 						String tab = m.group(1).trim();
-						if (!tab.isEmpty() && !tab.startsWith("#") && !tab.startsWith("@") && !tab.startsWith("Worktable"))
+						if (!tab.isEmpty() && !tab.startsWith("#") && !tab.startsWith("@") && !tab.toLowerCase(Locale.ROOT).startsWith("worktable"))
 							out.add(tab);
 					}
 				}
@@ -5537,6 +5573,7 @@ extends HttpServlet
 				continue;
 
 			Set<String> resolvedThisDay = new LinkedHashSet<>();
+			boolean isAse = DbUtils.isProductName(spec.dbVendorName, DbUtils.DB_PROD_NAME_SYBASE_ASE);
 			for (String tab : remaining)
 			{
 				Set<String> single = Collections.singleton(tab);
@@ -5544,18 +5581,42 @@ extends HttpServlet
 				boolean has3PartDb = tab.indexOf('.') > 0 && tab.indexOf('.') != tab.lastIndexOf('.');
 				String lookupDb = has3PartDb ? "" : effectiveDb;
 
-				String pt = callVendorTablePlainText(conn, spec.dbVendorName, lookupDb, single);
-				String usedDb = lookupDb;
-				if (StringUtil.isNullOrBlank(pt) && StringUtil.hasValue(lookupDb))
+				String pt;
+				String ht;
+				if (isAse)
 				{
-					pt = callVendorTablePlainText(conn, spec.dbVendorName, "", single);
-					if (StringUtil.hasValue(pt))
-						usedDb = "";
+					// Single-pass ASE lookup: builds plain-text DDL/sizes and HTML table from the same AseTableInfo set
+					String[] pair = callAseTablePlainTextAndHtml(conn, lookupDb, single);
+					pt = pair[0];
+					ht = pair[1];
 				}
+				else
+				{
+					pt = callVendorTablePlainText(conn, spec.dbVendorName, lookupDb, single);
+					String usedDb = lookupDb;
+					if (StringUtil.isNullOrBlank(pt) && StringUtil.hasValue(lookupDb))
+					{
+						pt = callVendorTablePlainText(conn, spec.dbVendorName, "", single);
+						if (StringUtil.hasValue(pt))
+							usedDb = "";
+					}
+					ht = "";
+					if (StringUtil.hasValue(pt))
+					{
+						ht = callVendorTableHtml(conn, spec.dbVendorName, usedDb, single);
+						// If currentDbname filtered out all rows (empty tbody), retry without dbname restriction
+						if (StringUtil.hasValue(usedDb) && !htmlHasTableDataRows(ht))
+						{
+							String retryHt = callVendorTableHtml(conn, spec.dbVendorName, "", single);
+							if (htmlHasTableDataRows(retryHt))
+								ht = retryHt;
+						}
+					}
+				}
+
 				if (StringUtil.hasValue(pt))
 				{
 					plainSb.append(pt.trim()).append("\n\n");
-					String ht = callVendorTableHtml(conn, spec.dbVendorName, usedDb, single);
 					if (StringUtil.hasValue(ht))
 						htmlSb.append(ht.trim()).append("\n");
 					resolvedThisDay.add(tab);
@@ -5573,6 +5634,27 @@ extends HttpServlet
 		}
 
 		return new String[] { plainSb.toString().trim(), htmlSb.toString().trim() };
+	}
+
+	private static boolean htmlHasTableDataRows(String html)
+	{
+		if (StringUtil.isNullOrBlank(html))
+			return false;
+		String lo = html.toLowerCase(Locale.ROOT);
+		return lo.contains("<td") || lo.contains("<li");
+	}
+
+	private static String[] callAseTablePlainTextAndHtml(DbxConnection conn, String dbname, Set<String> tableList)
+	{
+		try
+		{
+			return AseAbstract.getTableInfoPlainTextAndHtml(conn, dbname, tableList, true, "qs-tableinfo");
+		}
+		catch (Exception ex)
+		{
+			_logger.warn("TopSqlServlet.callAseTablePlainTextAndHtml failed for dbname='" + dbname + "', tables=" + tableList + ": " + ex.getMessage(), ex);
+		}
+		return new String[] { "", "" };
 	}
 
 	private static String callVendorTablePlainText(DbxConnection conn, String dbVendor, String dbname, Set<String> tableList)
@@ -5594,7 +5676,7 @@ extends HttpServlet
 		}
 		catch (Exception ex)
 		{
-			_logger.debug("TopSqlServlet.callVendorTablePlainText failed for vendor='" + dbVendor + "', tables=" + tableList + ": " + ex.getMessage());
+			_logger.warn("TopSqlServlet.callVendorTablePlainText failed for vendor='" + dbVendor + "', tables=" + tableList + ": " + ex.getMessage(), ex);
 		}
 		return "";
 	}
@@ -5618,7 +5700,7 @@ extends HttpServlet
 		}
 		catch (Exception ex)
 		{
-			_logger.debug("TopSqlServlet.callVendorTableHtml failed for vendor='" + dbVendor + "', tables=" + tableList + ": " + ex.getMessage());
+			_logger.warn("TopSqlServlet.callVendorTableHtml failed for vendor='" + dbVendor + "', tables=" + tableList + ": " + ex.getMessage(), ex);
 		}
 		return "";
 	}

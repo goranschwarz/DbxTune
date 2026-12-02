@@ -1782,6 +1782,189 @@ public class TopSqlServletTest
 		conn.closeNoThrow();
 	}
 
+	/**
+	 * Verifies Sybase ASE Table Information rendering (qs-tableinfo HTML table) and LLM DDL
+	 * transformation (CREATE TABLE + CREATE INDEX -- size) across all real-world ASE edge cases:
+	 *   1. Full tables + GB unit + index sharing the table name (scrapeIndexInfo NPE guard)
+	 *   2. Missing CmObjectActivity_diff (must NOT discard table info)
+	 *   3. Empty CmSummary_abs / asePageSize <= 0 (must NOT throw / by zero)
+	 *   4. Untrimmed CHAR(2) type = 'U '
+	 *   5. Cross-DB statement dbname != MonDdlStorage.dbname (must NOT hide HTML tbody rows)
+	 *   6. Missing/failed sp_spaceused extraInfoText (sp_help-only fallback still transforms DDL + HTML)
+	 *   7. ASE XML plan <objName> table extraction (ignoring Worktable1)
+	 *   8. Mismatched 2-part owner prefix retried via exact MonDdlStorage dbname.owner.objectName
+	 */
+	@SuppressWarnings("unchecked")
+	private static void testAseTableInformationAndDdlTransform() throws Exception
+	{
+		String spHelpOrders = ""
+				+ " Name   Owner Object_type Object_status Create_date        \n"
+				+ " ------ ----- ----------- ------------- -------------------\n"
+				+ " Orders dbo   user table  -- none --    Jan  1 2025 12:00AM\n"
+				+ "\n"
+				+ " Column_name Type     Length Prec Scale Nulls Identity Base_type\n"
+				+ " ----------- -------- ------ ---- ----- ----- -------- ---------\n"
+				+ " id          int           4 NULL NULL      0        1 NULL     \n"
+				+ " cust_id     int           4 NULL NULL      0        0 NULL     \n"
+				+ " status      varchar      20 NULL NULL      1        0 NULL     \n"
+				+ "\n"
+				+ "Object has the following indexes\n"
+				+ " \n"
+				+ " index_name     index_keys index_description    index_max_rows_per_page index_fillfactor index_reservepagegap index_created       index_local  plldegree disabled\n"
+				+ " -------------- ---------- -------------------- ----------------------- ---------------- -------------------- ------------------- ------------ --------- --------\n"
+				+ " Orders         id         nonclustered, unique                       0                0                    0 Jan  1 2025 12:00AM Global Index         0        0\n"
+				+ " ix_orders_cust cust_id    nonclustered                               0                0                    0 Jan  1 2025 12:00AM Global Index         0        0\n"
+				+ " index_ptn_name   index_ptn_seg index_ptn_comp    \n"
+				+ " ---------------- ------------- ------------------\n"
+				+ " Orders_1001      default       inherit from index\n"
+				+ " ix_orders_cust_2 default       inherit from index\n"
+				+ "No defined keys for this object.\n"
+				+ " name       type       partition_type partitions partition_keys\n"
+				+ " ---------- ---------- -------------- ---------- --------------\n"
+				+ " dbo.Orders base table roundrobin              1 NULL          \n"
+				+ " \n"
+				+ " partition_name partition_id compression_level pages row_count segment create_date        \n"
+				+ " -------------- ------------ ----------------- ----- --------- ------- -------------------\n"
+				+ " Orders_1001            1001 none               1600     66932 default Jan  1 2025 12:00AM\n"
+				+ "Lock scheme Datarows\n";
+
+		String spSpaceusedOrders = ""
+				+ " index_name     size    reserved unused\n"
+				+ " -------------- ------- -------- ------\n"
+				+ " Orders         2048 KB 2304 KB  256 KB\n"
+				+ " ix_orders_cust 1 GB    1050 MB  26 MB \n"
+				+ " name   rowtotal reserved data     index_size unused\n"
+				+ " ------ -------- -------- -------- ---------- ------\n"
+				+ " Orders 66932    36084 KB 26776 KB 8760 KB    532 KB\n";
+
+		String ddlMonDdl = "CREATE TABLE \"MonDdlStorage\" ("
+				+ "\"dbname\" VARCHAR(64), \"owner\" VARCHAR(64), \"objectName\" VARCHAR(255), \"type\" VARCHAR(20), "
+				+ "\"crdate\" TIMESTAMP, \"sampleTime\" TIMESTAMP, \"source\" VARCHAR(64), \"dependParent\" VARCHAR(64), "
+				+ "\"dependLevel\" INT, \"dependList\" VARCHAR(1500), \"objectText\" CLOB, \"dependsText\" CLOB, "
+				+ "\"optdiagText\" CLOB, \"extraInfoText\" CLOB)";
+
+		// Case 1: Full tables + GB unit + index named same as table ('Orders')
+		DbxConnection c1 = openMemH2("tsq_ase_ti_full");
+		try (Statement st = c1.createStatement())
+		{
+			st.execute(ddlMonDdl);
+			st.execute("CREATE TABLE \"CmSummary_abs\" (\"asePageSize\" INT)");
+			st.execute("INSERT INTO \"CmSummary_abs\" VALUES (16384)");
+			st.execute("CREATE TABLE \"CmObjectActivity_diff\" ("
+					+ "\"DBName\" VARCHAR(64), \"ObjectName\" VARCHAR(255), \"IndexName\" VARCHAR(255), \"IndexID\" INT, "
+					+ "\"ObjectCacheDate\" TIMESTAMP, \"RowsInsUpdDel\" BIGINT, \"RowsInserted\" BIGINT, \"RowsUpdated\" BIGINT, "
+					+ "\"RowsDeleted\" BIGINT, \"OptSelectCount\" BIGINT, \"UsedCount\" BIGINT, \"Operations\" BIGINT, "
+					+ "\"Scans\" BIGINT, \"LogicalReads\" BIGINT, \"PhysicalReads\" BIGINT, \"APFReads\" BIGINT)");
+			st.execute("CREATE TABLE \"CmObjectActivity_abs\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"DBName\" VARCHAR(64), \"ObjectName\" VARCHAR(255), \"IndexName\" VARCHAR(255), "
+					+ "\"RowsInsUpdDel\" BIGINT, \"RowsInserted\" BIGINT, \"RowsUpdated\" BIGINT, \"RowsDeleted\" BIGINT, "
+					+ "\"OptSelectCount\" BIGINT, \"UsedCount\" BIGINT, \"Operations\" BIGINT, \"Scans\" BIGINT, "
+					+ "\"LogicalReads\" BIGINT, \"PhysicalReads\" BIGINT, \"APFReads\" BIGINT)");
+			try (java.sql.PreparedStatement ps = c1.prepareStatement(
+					"INSERT INTO \"MonDdlStorage\" VALUES ('PML', 'dbo', 'Orders', 'U', '2025-01-01 00:00:00', '2026-12-02 10:00:00', 'DDL', '', 0, '', ?, '', '', ?)"))
+			{
+				ps.setString(1, spHelpOrders);
+				ps.setString(2, spSpaceusedOrders);
+				ps.executeUpdate();
+			}
+		}
+		List<DayConnection> days1 = Collections.singletonList(new DayConnection("2026-12-02", c1, true));
+		TopSqlRequest r1 = new TopSqlRequest();
+		r1.action = "detail"; r1.dbname = "PML"; r1.sqlTextHint = "SELECT * FROM dbo.Orders WHERE cust_id = 42";
+		Map<String, Object> d1 = TopSqlServlet.executeStatementDetail(days1, "AseTune", r1);
+		String ddl1  = (String) d1.get("ddlContext");
+		String html1 = (String) d1.get("tableInfoHtml");
+		assertTrue(html1.contains("<table class='qs-tableinfo'>"), "ASE Case 1: renders HTML qs-tableinfo table");
+		assertTrue(html1.contains("<td>Orders</td>") && html1.contains("<td>ix_orders_cust</td>"), "ASE Case 1: HTML contains table & index rows");
+		assertTrue(!html1.contains("<pre class='tsq-sql-box'"), "ASE Case 1: no raw <pre> fallback");
+		assertTrue(ddl1.contains("Table: PML.dbo.Orders (rows=66932, size=34.7 MB, indexCount=2)"), "ASE Case 1: LLM DDL header has rows/size/indexCount");
+		assertTrue(ddl1.contains("CREATE TABLE PML.dbo.Orders ("), "ASE Case 1: LLM DDL transformed sp_help to CREATE TABLE");
+		assertTrue(ddl1.contains("CREATE UNIQUE NONCLUSTERED INDEX Orders ON Orders (id) -- 2 MB"), "ASE Case 1: index named same as table parsed without NPE and includes size");
+		assertTrue(ddl1.contains("CREATE NONCLUSTERED INDEX ix_orders_cust ON Orders (cust_id) -- 1024 MB"), "ASE Case 1: GB unit converted to 1024 MB in LLM DDL");
+		assertTrue(!ddl1.contains("Object_status"), "ASE Case 1: raw sp_help padding is not in LLM DDL");
+
+		// Case 5 (same DB): Cross-DB statement dbname='OtherDb' must still show HTML tbody rows + DDL
+		TopSqlRequest r5 = new TopSqlRequest();
+		r5.action = "detail"; r5.dbname = "OtherDb"; r5.sqlTextHint = "SELECT * FROM Orders WHERE id = 1";
+		Map<String, Object> d5 = TopSqlServlet.executeStatementDetail(days1, "AseTune", r5);
+		assertTrue(((String) d5.get("tableInfoHtml")).contains("<td>Orders</td>"), "ASE Case 5: cross-DB statement keeps HTML table rows (not filtered empty)");
+		assertTrue(((String) d5.get("ddlContext")).contains("CREATE TABLE PML.dbo.Orders ("), "ASE Case 5: cross-DB statement keeps transformed DDL");
+
+		// Case 8 (same DB): 2-part 'PML.Orders' (mismatched owner) retries exact MonDdlStorage name
+		TopSqlRequest r8 = new TopSqlRequest();
+		r8.action = "detail"; r8.dbname = "OtherDb"; r8.sqlTextHint = "SELECT * FROM PML.Orders WHERE id = 1";
+		Map<String, Object> d8 = TopSqlServlet.executeStatementDetail(days1, "AseTune", r8);
+		assertTrue(((String) d8.get("tableInfoHtml")).contains("<table class='qs-tableinfo'>") && !((String) d8.get("tableInfoHtml")).contains("<pre class='tsq-sql-box'"),
+				"ASE Case 8: 2-part db.table retries exact MonDdlStorage name and renders HTML table");
+		assertTrue(((String) d8.get("ddlContext")).contains("CREATE TABLE PML.dbo.Orders ("), "ASE Case 8: 2-part db.table transforms DDL");
+
+		// Case 7 (same DB): ASE XML plan <objName> extracts Orders (ignores Worktable1) when sqlTextHint is blank
+		try (Statement st = c1.createStatement())
+		{
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ('statement_cache', 'dbo', '*ss0000000001_0000000777ss*', 'SS', '2026-12-02 10:00:00', '2026-12-02 10:00:00', 'SC', '', 0, '', "
+					+ "'<?xml version=\"1.0\"?><query><plan><planId>77</planId><opTree><IndexScan><objName>Orders</objName></IndexScan><WorkTable><objName>Worktable1</objName></WorkTable></opTree></plan></query>', '', '', '')");
+		}
+		TopSqlRequest r7 = new TopSqlRequest();
+		r7.action = "detail"; r7.source = "cache"; r7.dbname = "PML"; r7.statementId = "777"; r7.planHandle = "*ss0000000001_0000000777ss*"; r7.sqlTextHint = "";
+		Map<String, Object> d7 = TopSqlServlet.executeStatementDetail(days1, "AseTune", r7);
+		List<String> parsed7 = (List<String>) d7.get("parsedTables");
+		assertTrue(parsed7.contains("Orders") && !parsed7.contains("Worktable1"), "ASE Case 7: extracts <objName>Orders</objName> and skips Worktable1");
+		assertTrue(((String) d7.get("tableInfoHtml")).contains("<table class='qs-tableinfo'>"), "ASE Case 7: XML-extracted table renders HTML table");
+		assertTrue(((String) d7.get("ddlContext")).contains("CREATE TABLE PML.dbo.Orders ("), "ASE Case 7: XML-extracted table transforms DDL");
+		c1.closeNoThrow();
+
+		// Case 2 + 3 + 4 combined: Missing CmObjectActivity_diff, EMPTY CmSummary_abs (0 rows), untrimmed type='U '
+		DbxConnection c2 = openMemH2("tsq_ase_ti_no_oa_empty_sum");
+		try (Statement st = c2.createStatement())
+		{
+			st.execute(ddlMonDdl);
+			st.execute("CREATE TABLE \"CmSummary_abs\" (\"asePageSize\" INT)"); // exists but 0 rows -> -1/1024 was 0 (/ by zero)!
+			// Intentionally NO CmObjectActivity_diff and NO CmObjectActivity_abs!
+			try (java.sql.PreparedStatement ps = c2.prepareStatement(
+					"INSERT INTO \"MonDdlStorage\" VALUES ('PML', 'dbo', 'Orders', 'U ', '2025-01-01 00:00:00', '2026-12-02 10:00:00', 'DDL', '', 0, '', ?, '', '', ?)"))
+			{
+				ps.setString(1, spHelpOrders);
+				ps.setString(2, spSpaceusedOrders);
+				ps.executeUpdate();
+			}
+		}
+		TopSqlRequest r2 = new TopSqlRequest();
+		r2.action = "detail"; r2.dbname = "PML"; r2.sqlTextHint = "SELECT * FROM Orders";
+		Map<String, Object> d2 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-02", c2, true)), "AseTune", r2);
+		String ddl2  = (String) d2.get("ddlContext");
+		String html2 = (String) d2.get("tableInfoHtml");
+		assertTrue(html2.contains("<table class='qs-tableinfo'>") && html2.contains("<td>Orders</td>") && !html2.contains("<pre class='tsq-sql-box'"),
+				"ASE Cases 2/3/4: renders HTML table without CmObjectActivity_diff, with empty CmSummary_abs, and with type='U '");
+		assertTrue(ddl2.contains("CREATE TABLE PML.dbo.Orders (") && ddl2.contains("-- 2 MB") && ddl2.contains("-- 1024 MB"),
+				"ASE Cases 2/3/4: transforms DDL with table/index sizes cleanly");
+		c2.closeNoThrow();
+
+		// Case 6: Missing/failed sp_spaceused extraInfoText, valid sp_help objectText
+		DbxConnection c6 = openMemH2("tsq_ase_ti_no_spaceused");
+		try (Statement st = c6.createStatement())
+		{
+			st.execute(ddlMonDdl);
+			st.execute("CREATE TABLE \"CmSummary_abs\" (\"asePageSize\" INT)");
+			st.execute("INSERT INTO \"CmSummary_abs\" VALUES (16384)");
+			try (java.sql.PreparedStatement ps = c6.prepareStatement(
+					"INSERT INTO \"MonDdlStorage\" VALUES ('PML', 'dbo', 'Orders', 'U', '2025-01-01 00:00:00', '2026-12-02 10:00:00', 'DDL', '', 0, '', ?, '', '', 'sp_spaceused: failed: Msg 123')"))
+			{
+				ps.setString(1, spHelpOrders);
+				ps.executeUpdate();
+			}
+		}
+		TopSqlRequest r6 = new TopSqlRequest();
+		r6.action = "detail"; r6.dbname = "PML"; r6.sqlTextHint = "SELECT * FROM Orders";
+		Map<String, Object> d6 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-02", c6, true)), "AseTune", r6);
+		String ddl6  = (String) d6.get("ddlContext");
+		String html6 = (String) d6.get("tableInfoHtml");
+		assertTrue(html6.contains("<table class='qs-tableinfo'>") && html6.contains("<td>Orders</td>") && !html6.contains("<pre class='tsq-sql-box'"),
+				"ASE Case 6: sp_help-only table still renders HTML qs-tableinfo table (no raw <pre> dump)");
+		assertTrue(ddl6.contains("CREATE TABLE PML.dbo.Orders (") && ddl6.contains("CREATE UNIQUE NONCLUSTERED INDEX Orders ON Orders (id)") && ddl6.contains("rows=66932"),
+				"ASE Case 6: sp_help-only table transforms to CREATE TABLE + CREATE INDEX DDL with partition row_count");
+		c6.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -1796,6 +1979,7 @@ public class TopSqlServletTest
 			testFileBackedH2LargeClobPlans();
 			testCustomCompareWaitStatsProcsAndPlanParams();
 			testAseMultiPlanBadgesSplittingAndShowplan();
+			testAseTableInformationAndDdlTransform();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}
