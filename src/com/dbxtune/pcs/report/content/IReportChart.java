@@ -40,6 +40,9 @@ public interface IReportChart
 
 	String getProblem();
 
+	/** true if all values in the chart are 0 (or near zero) */
+	boolean isAllDataValuesNearZero();
+
 	Exception getException();
 
 	IReportChart create();

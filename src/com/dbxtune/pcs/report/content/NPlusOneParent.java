@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Finds the <b>parent</b> of a possible N+1 <i>child</i> statement: the statement whose rows per sample follow the child's executions per sample.
@@ -34,24 +36,34 @@ import com.dbxtune.utils.Configuration;
  */
 public class NPlusOneParent
 {
+	@PropDoc(level = Level.PUBLIC, desc = "Chatty Statements (all DBMS): N+1 statements set the section's Issue Level to FYI. false = they are still marked and listed, but not flagged (a known pattern you live with).")
+	public static final String  PROPKEY_fyi            = "DailySummaryReport.NPlusOne.fyi";
+	public static final boolean DEFAULT_fyi            = true;
+
+	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the minimum Pearson correlation between the child's executions per sample and a candidate parent's rows per sample (0.0 - 1.0).")
 	public static final String  PROPKEY_minCorrelation = "DailySummaryReport.NPlusOne.parent.minCorrelation";
 	public static final double  DEFAULT_minCorrelation = 0.9;
 
+	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the lowest accepted ratio of child executions per parent row (about 1.0 for a real N+1).")
 	public static final String  PROPKEY_minExecPerRow  = "DailySummaryReport.NPlusOne.parent.minExecPerParentRow";
 	public static final double  DEFAULT_minExecPerRow  = 0.5;
 
+	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the highest accepted ratio of child executions per parent row (about 1.0 for a real N+1).")
 	public static final String  PROPKEY_maxExecPerRow  = "DailySummaryReport.NPlusOne.parent.maxExecPerParentRow";
 	public static final double  DEFAULT_maxExecPerRow  = 1.5;
 
 	// The "N" in N+1: child executions per parent EXECUTION. Statements executed in lockstep (same transaction, 1 row each) have 1.0
+	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the minimum child executions per parent execution (the N). Statements that only run together in one transaction have 1.0.")
 	public static final String  PROPKEY_minFanOut      = "DailySummaryReport.NPlusOne.parent.minExecPerParentExec";
 	public static final double  DEFAULT_minFanOut      = 2.0;
 
 	// Samples (or Query Store intervals) where BOTH the child executed and the parent returned rows
+	@PropDoc(level = Level.ADVANCED, unit = "samples", desc = "N+1 parent search: the minimum number of samples (or Query Store intervals) where both the child executed and the parent returned rows.")
 	public static final String  PROPKEY_minSamples     = "DailySummaryReport.NPlusOne.parent.minSamples";
 	public static final int     DEFAULT_minSamples     = 4;
 
 	// sum(|childExec - ratio * parentRows|) / sum(childExec) over all samples: 0 = exactly proportional
+	@PropDoc(level = Level.ADVANCED, desc = "N+1 parent search: the highest accepted error of the proportional fit (child executions = ratio * parent rows, summed over all samples); 0 = exactly proportional.")
 	public static final String  PROPKEY_maxFitError    = "DailySummaryReport.NPlusOne.parent.maxFitError";
 	public static final double  DEFAULT_maxFitError    = 0.15;
 

@@ -48,7 +48,7 @@ window.AseShowplan = (function () {
 		scanType: true, indId: true, indexName: true, scanOrder: true, positioning: true,
 		scanCoverage: true, dataIOSizeInKB: true, dataBufReplStrategy: true, updateMode: true,
 		i2Name: true, ascDesc: true, sortType: true, groupBy: true, joinType: true, joinPred: true,
-		indexIOSizeInKB: true, indexBufReplStrategy: true
+		indexIOSizeInKB: true, indexBufReplStrategy: true, lavaContext: true
 	};
 
 	function xmlText(el) {
@@ -179,6 +179,40 @@ window.AseShowplan = (function () {
 		return node;
 	}
 
+	// Strips non-XML preambles/postambles that commonly surround ASE XML plans:
+	//   - MonDdlStorage stores "select show_cached_plan_in_xml(ssqlid, 0, 0)\n-----\n<?xml ..."
+	//   - isql / SqlW pastes often include a query header and trailing "(1 row affected)"
+	//   - AseConnectionUtils HTML wrappers wrap content in "<html>...<pre>...</pre></html>"
+	// Returns { xml, preamble, postamble } when an ASE XML payload (<?xml or <query>) is found,
+	// or null otherwise. Exposed on window.AseShowplan so dbxShowplan.js can share the exact rule.
+	function extractXml(rawText) {
+		if (!rawText || typeof rawText !== 'string') return null;
+		var s = rawText;
+		var preOpen = s.match(/^[\s\S]*?<pre\b[^>]*>/i);
+		if (preOpen) {
+			var afterPre = s.slice(preOpen[0].length);
+			var preCloseIdx = afterPre.search(/<\/pre>/i);
+			s = preCloseIdx >= 0 ? afterPre.slice(0, preCloseIdx) : afterPre;
+		}
+		var startMatch = s.match(/(?:<\?xml\b|<query(?:\s|>))/i);
+		if (!startMatch) return null;
+
+		var startIdx = startMatch.index;
+		var preamble = s.slice(0, startIdx).trim();
+		var body     = s.slice(startIdx);
+		var postamble = '';
+
+		// Trim trailing non-XML lines after the closing </query> tag (e.g. "(1 row affected)")
+		var lowerBody = body.toLowerCase();
+		var closeIdx  = lowerBody.lastIndexOf('</query>');
+		if (closeIdx >= 0) {
+			var endIdx = closeIdx + '</query>'.length;
+			postamble = body.slice(endIdx).trim();
+			body = body.slice(0, endIdx);
+		}
+		return { xml: body.trim(), preamble: preamble, postamble: postamble };
+	}
+
 	// ASE can cache several distinct compiled plans for the very same statement (e.g. one compiled
 	// per differing literal/parameter values, or after auto-recompiles) - show_cached_plan_in_xml
 	// then emits several sibling <plan> elements under one <query>, each with its own <planId>,
@@ -191,69 +225,104 @@ window.AseShowplan = (function () {
 	function parseXml(xmlString) {
 		lastParseError = null;
 		if (!xmlString || !xmlString.trim()) { lastParseError = 'Plan text is empty'; return null; }
-		// A leading blank line/whitespace before "<?xml ...?>" is otherwise a fatal parse error -
-		// the XML spec only allows the declaration as the very first thing in the document - but
-		// it's harmless and common in captured plans, so strip it rather than failing on it.
-		xmlString = xmlString.trim();
+		var extracted = extractXml(xmlString);
+		var cleanXml  = extracted ? extracted.xml : xmlString.trim();
 		try {
-			var xmlDoc = $.parseXML(xmlString);
+			var xmlDoc = $.parseXML(cleanXml);
 			var $doc   = $(xmlDoc);
 			var $plans = $doc.find('plan');
-			if (!$plans.length) { lastParseError = 'No <plan> element found in the XML plan'; return null; }
+			var totalPlanElements = $plans.length;
 
 			var statementId = $doc.find('statementId').first().text() || undefined;
 			var label = 'Statement' + (statementId ? ' ' + statementId : '');
 
 			var plans = [];
-			for (var i = 0; i < $plans.length; i++) {
-				var $plan = $plans.eq(i);
-				var $opTree = $plan.children('opTree').first();
-				if (!$opTree.length) continue; // malformed <plan> - skip rather than fail the whole doc
+			if ($plans.length) {
+				for (var i = 0; i < $plans.length; i++) {
+					var $plan = $plans.eq(i);
+					var $opTree = $plan.children('opTree').first();
+					if (!$opTree.length) continue; // malformed or unexecuted <plan> - skip rather than fail the whole doc
 
-				var rootEl = xmlFirstChildByTagIgnoreOrder($opTree[0]);
-				if (!rootEl) continue;
-				var root = buildXmlNode(rootEl);
+					var rootEl = xmlFirstChildByTagIgnoreOrder($opTree[0]);
+					if (!rootEl) continue;
+					var root = buildXmlNode(rootEl);
 
-				var meta = {};
-				meta.planId       = $plan.children('planId').first().text() || undefined;
-				meta.execCount    = $plan.children('execCount').first().text() || undefined;
-				meta.avgTime      = $plan.children('avgTime').first().text() || undefined;
-				meta.avgExecTime  = $plan.children('avgExecTime').first().text() || undefined;
+					var meta = {};
+					meta.planId       = $plan.children('planId').first().text() || undefined;
+					meta.planStatus   = ($plan.children('planStatus').first().text() || '').trim() || undefined;
+					meta.planSharing  = ($plan.children('planSharing').first().text() || '').trim() || undefined;
+					meta.execCount    = $plan.children('execCount').first().text() || undefined;
+					meta.maxTime      = $plan.children('maxTime').first().text() || undefined;
+					meta.avgTime      = $plan.children('avgTime').first().text() || undefined;
+					meta.avgExecTime  = $plan.children('avgExecTime').first().text() || undefined;
 
-				var estTotals = $opTree.children('est').first();
-				var actTotals = $opTree.children('act').first();
-				if (estTotals.length) {
-					meta.estTotalLio = estTotals.find('> totalLio').first().text() || undefined;
-					meta.estTotalPio = estTotals.find('> totalPio').first().text() || undefined;
+					var estTotals = $opTree.children('est').first();
+					var actTotals = $opTree.children('act').first();
+					if (estTotals.length) {
+						meta.estTotalLio = estTotals.find('> totalLio').first().text() || undefined;
+						meta.estTotalPio = estTotals.find('> totalPio').first().text() || undefined;
+					}
+					if (actTotals.length) {
+						meta.actTotalLio = actTotals.find('> totalLio').first().text() || undefined;
+						meta.actTotalPio = actTotals.find('> totalPio').first().text() || undefined;
+					}
+
+					// execCount * avgTime approximates this plan variant's total real-world cost - the
+					// basis for both the default selection and the sort order offered to the user (the
+					// plan actually costing the most time overall is more actionable than the one that
+					// merely happens to be listed first in the XML).
+					var execCountNum = parseFloat(meta.execCount);
+					var avgTimeNum   = parseFloat(meta.avgTime);
+					var totalTimeUs  = (!isNaN(execCountNum) && !isNaN(avgTimeNum)) ? execCountNum * avgTimeNum : 0;
+
+					plans.push({
+						planId: meta.planId,
+						planStatus: meta.planStatus,
+						planSharing: meta.planSharing,
+						execCount: isNaN(execCountNum) ? undefined : execCountNum,
+						avgTimeUs: isNaN(avgTimeNum) ? undefined : avgTimeNum,
+						totalTimeUs: totalTimeUs,
+						statements: [ { label: label, meta: meta, steps: [ { label: null, root: root } ] } ]
+					});
 				}
-				if (actTotals.length) {
-					meta.actTotalLio = actTotals.find('> totalLio').first().text() || undefined;
-					meta.actTotalPio = actTotals.find('> totalPio').first().text() || undefined;
+				if (!plans.length) { lastParseError = 'No usable <opTree> found in any <plan> element'; return null; }
+			} else {
+				// Session-level showplan_in_xml(-1) puts <opTree> directly under <query> without a <plan> wrapper.
+				var $directOpTrees = $doc.find('opTree');
+				if (!$directOpTrees.length) { lastParseError = 'No <plan> or <opTree> element found in the XML plan'; return null; }
+				totalPlanElements = $directOpTrees.length;
+				for (var j = 0; j < $directOpTrees.length; j++) {
+					var $ot = $directOpTrees.eq(j);
+					var rEl = xmlFirstChildByTagIgnoreOrder($ot[0]);
+					if (!rEl) continue;
+					var dMeta = {};
+					var dEst = $ot.children('est').first();
+					var dAct = $ot.children('act').first();
+					if (dEst.length) {
+						dMeta.estTotalLio = dEst.find('> totalLio').first().text() || undefined;
+						dMeta.estTotalPio = dEst.find('> totalPio').first().text() || undefined;
+					}
+					if (dAct.length) {
+						dMeta.actTotalLio = dAct.find('> totalLio').first().text() || undefined;
+						dMeta.actTotalPio = dAct.find('> totalPio').first().text() || undefined;
+					}
+					plans.push({
+						planId: undefined,
+						execCount: undefined,
+						avgTimeUs: undefined,
+						totalTimeUs: 0,
+						statements: [ { label: label, meta: dMeta, steps: [ { label: null, root: buildXmlNode(rEl) } ] } ]
+					});
 				}
-
-				// execCount * avgTime approximates this plan variant's total real-world cost - the
-				// basis for both the default selection and the sort order offered to the user (the
-				// plan actually costing the most time overall is more actionable than the one that
-				// merely happens to be listed first in the XML).
-				var execCountNum = parseFloat(meta.execCount);
-				var avgTimeNum   = parseFloat(meta.avgTime);
-				var totalTimeUs  = (!isNaN(execCountNum) && !isNaN(avgTimeNum)) ? execCountNum * avgTimeNum : 0;
-
-				plans.push({
-					planId: meta.planId,
-					execCount: isNaN(execCountNum) ? undefined : execCountNum,
-					avgTimeUs: isNaN(avgTimeNum) ? undefined : avgTimeNum,
-					totalTimeUs: totalTimeUs,
-					statements: [ { label: label, meta: meta, steps: [ { label: null, root: root } ] } ]
-				});
+				if (!plans.length) { lastParseError = 'No usable operator found inside <opTree>'; return null; }
 			}
-			if (!plans.length) { lastParseError = 'No usable <opTree> found in any <plan> element'; return null; }
 
 			plans.sort(function (a, b) { return b.totalTimeUs - a.totalTimeUs; });
 
 			return {
 				format: 'xml',
-				rawText: xmlString,
+				rawText: cleanXml,
+				totalPlanElements: totalPlanElements,
 				plans: plans,
 				statements: plans[0].statements
 			};
@@ -854,6 +923,9 @@ window.AseShowplan = (function () {
 		// The generic half comes from dbxShowplanGraph.js, shared with the SQL Server pane so the two
 		// look identical and a styling fix lands once.
 		+ DbxShowplanGraph.propsCss('ase-plan')
+		+ DbxShowplanGraph.heatBarCss('ase-plan')
+		+ DbxShowplanGraph.hotspotBarCss('ase-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('ase-plan')
 		// The clicked operator stays visibly marked while the pane describes it - otherwise there is
 		// no way to tell which box the pane is showing once the pointer has moved away.
 		+ '.ase-plan-box.ase-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
@@ -1642,7 +1714,21 @@ window.AseShowplan = (function () {
 		if (_propsTarget) renderPropertiesInto(_propsTarget, node);
 	}
 
-	function renderNode(node) {
+	function computeStepHeatCtx(root) {
+		var totActLio = 0, totEstLio = 0, maxActRows = 0;
+		DbxShowplanGraph.walkPlanNodes(root, function (n) {
+			var m = n.metrics || {};
+			if (m.actLio  > 0) totActLio  += m.actLio;
+			if (m.estLio  > 0) totEstLio  += m.estLio;
+			if (m.actRows > maxActRows) maxActRows = m.actRows;
+		});
+		if (totActLio  > 0) return { mode: 'actLio',  denom: totActLio,  label: 'Actual LIO share' };
+		if (totEstLio  > 0) return { mode: 'estLio',  denom: totEstLio,  label: 'Estimated LIO share' };
+		if (maxActRows > 0) return { mode: 'actRows', denom: maxActRows, label: 'Actual rows (relative to max)' };
+		return null;
+	}
+
+	function renderNode(node, heatCtx) {
 		var $li  = $('<li></li>');
 		var warn = isEstActWarn(node.metrics || {});
 		var $box = $('<div class="ase-plan-box"></div>');
@@ -1715,6 +1801,15 @@ window.AseShowplan = (function () {
 			$box.append($filter);
 		}
 
+		if (heatCtx && node.metrics) {
+			var hv = node.metrics[heatCtx.mode];
+			if (hv !== undefined && hv >= 0 && heatCtx.denom > 0) {
+				var hpct = Math.min(100, (hv * 100) / heatCtx.denom);
+				var htip = heatCtx.label + ': ' + (hpct < 1 && hpct > 0 ? hpct.toFixed(1) : Math.round(hpct)) + '% (' + fmtNum(hv) + ')';
+				DbxShowplanGraph.appendHeatBar($box, 'ase-plan', hpct, htip);
+			}
+		}
+
 		// Hover shows the same info as a transient tooltip; click pins it open (and click again to
 		// close). The two never stack - hovering while a pinned panel is already open is a no-op.
 		// The panel now lives on <body> rather than inside the box, so the old "did the click land
@@ -1747,7 +1842,7 @@ window.AseShowplan = (function () {
 		if (node.children && node.children.length) {
 			var $childUl = $('<ul></ul>');
 			node.children.forEach(function (child) {
-				$childUl.append(renderNode(child));
+				$childUl.append(renderNode(child, heatCtx));
 			});
 			$li.append($childUl);
 		}
@@ -2405,6 +2500,102 @@ window.AseShowplan = (function () {
 		});
 	}
 
+	function collectAseHotspots(stepRoots) {
+		var highLio = [], tableScans = [], reformats = [], badEst = [], filters = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			var obj = p.objName || '';
+			return (n.op || n.label || 'Op') + (obj ? ' (' + obj + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'VA ' + n.props.va : '';
+		}
+		stepRoots.forEach(function (root) {
+			var hctx = computeStepHeatCtx(root);
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (hctx && (hctx.mode === 'actLio' || hctx.mode === 'estLio')) {
+					var v = m[hctx.mode];
+					if (v > 0 && hctx.denom > 0) {
+						var pct = (v * 100) / hctx.denom;
+						if (pct >= 20) {
+							var lLvl = pct >= 60 ? 3 : pct >= 40 ? 2 : 1;
+							highLio.push({ node: n, idLabel: id, score: pct, val: v, isAct: hctx.mode === 'actLio',
+								markerLevel: lLvl,
+								markerTip: (hctx.mode === 'actLio' ? 'High LIO: ' : 'High Est LIO: ') + fmtPercent(pct) + ' (' + fmtNum(v) + ')',
+								text: tag + ' \u00B7 ' + fmtPercent(pct) + ' (' + fmtNum(v) + (hctx.mode === 'actLio' ? ' Act LIO)' : ' Est LIO)') });
+						}
+					}
+				}
+				if (/^Table\s*Scan$/i.test(n.op || '') || (p.scanType && /table\s*scan/i.test(p.scanType))) {
+					tableScans.push({ node: n, idLabel: id, score: (m.actLio || m.estLio || m.actRows || m.estRows || 1),
+						markerLevel: 2, markerTip: 'Table Scan' + (m.actLio ? ' (' + fmtNum(m.actLio) + ' LIO)' : ''),
+						text: tag + (m.actLio ? ' \u00B7 ' + fmtNum(m.actLio) + ' LIO' : '') });
+				}
+				if (/^Store\s*Index$|^STORE$/i.test(n.op || '')) {
+					reformats.push({ node: n, idLabel: id, score: (m.actRows || m.estRows || 1),
+						markerLevel: 3, markerTip: 'Dynamic worktable / reformatting',
+						text: tag + ' \u00B7 dynamic worktable / reformatting' });
+				}
+				if (isEstActWarn(m)) {
+					var ratio = (m.estRows > 0 && m.actRows > 0) ? Math.max(m.actRows / m.estRows, m.estRows / m.actRows) : 1e9;
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff,
+						text: tag + ' \u00B7 ' + ediff });
+				}
+				var red = inputRowReductionPercent(n);
+				if (red !== undefined && red >= 50) {
+					var inR = (n.children && n.children.length === 1 && n.children[0].metrics) ? (n.children[0].metrics.actRows || 0) : 0;
+					if (inR >= 100) {
+						var rInt = Math.round(red);
+						var fLvl = rInt >= 95 ? 3 : rInt >= 80 ? 2 : 1;
+						filters.push({ node: n, idLabel: id, score: inR * (red / 100), red: rInt, markerLevel: fLvl,
+							markerTip: 'High filter: ' + rInt + '% of input rows removed',
+							text: tag + ' \u00B7 ' + rInt + '% filtered' });
+					}
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= 1000) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[highLio, tableScans, reformats, badEst, filters, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (highLio.length) {
+			pills.push({ icon: '\uD83D\uDCBF', label: highLio[0].isAct ? 'High LIO' : 'High Est LIO',
+				markerKind: 'io', severity: highLio[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(highLio[0].node) + ' ' + fmtPercent(highLio[0].score), items: highLio });
+		}
+		if (reformats.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Reformat / Worktable', markerKind: 'spill', severity: 'crit',
+				summary: tagFor(reformats[0].node), items: reformats });
+		}
+		if (tableScans.length) {
+			pills.push({ icon: '\u26A0', label: 'Table Scan', markerKind: 'warn', severity: 'warn',
+				summary: tagFor(tableScans[0].node), items: tableScans });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
+		}
+		if (filters.length) {
+			pills.push({ icon: '\u25BD', label: 'High Filter', markerKind: 'filter', severity: 'warn',
+				summary: tagFor(filters[0].node) + ' (' + filters[0].red + '%)', items: filters });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -2444,7 +2635,8 @@ window.AseShowplan = (function () {
 				if (useLineConnectors) treesForLineDrawing.push($tree);
 				if (useCompactLayout) treesForCompactTuck.push($tree);
 				var $rootUl = $('<ul></ul>');
-				$rootUl.append(renderNode(step.root));
+				var heatCtx = computeStepHeatCtx(step.root);
+				$rootUl.append(renderNode(step.root, heatCtx));
 				$tree.append($rootUl);
 				if (useCompactLayout) reorderCompactByVa($tree[0]);
 				$wrap.append($tree);
@@ -2459,6 +2651,10 @@ window.AseShowplan = (function () {
 		$wrap.on('click', function () { _panels.closeAll(); });
 
 		$container.append($wrap);
+
+		var aseHotspots = collectAseHotspots(stepRoots);
+		DbxShowplanGraph.applyOperatorMarkers('ase-plan', aseHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ase-plan', aseHotspots, selectNode);
 
 		// Whole-plan findings (deferred updates, reformatting, runtime plan adjustments, optimizer
 		// timeouts, ...) - reported into the dialog's separate "Plan Analysis" section (dbxShowplan.js),
@@ -2497,6 +2693,7 @@ window.AseShowplan = (function () {
 	}
 
 	return {
+		extractXml: extractXml,
 		parseXml: parseXml,
 		parseText: parseText,
 		render: render,

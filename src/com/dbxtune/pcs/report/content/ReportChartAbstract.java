@@ -84,6 +84,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class ReportChartAbstract implements IReportChart
 {
@@ -124,10 +126,12 @@ public abstract class ReportChartAbstract implements IReportChart
 	public final static int CHART_WIDTH_SHORT_MSG  = 780;
 
 	/** The chart images: "xchart" (default, the newer look) or "jfreechart" (the old look). Chart.js in the full report is not affected */
+	@PropDoc(level = Level.ADVANCED, desc = "How the report's chart images are drawn: `xchart` (the newer look) or `jfreechart` (the old look). The interactive Chart.js charts in the full report are not affected.")
 	public static final String PROPKEY_IMAGE_RENDERER     = "DailySummaryReport.chart.image.renderer";
 	public static final String DEFAULT_IMAGE_RENDERER     = "xchart";
 
 	/** JPEG quality of the XChart images (0.0 - 1.0) */
+	@PropDoc(level = Level.ADVANCED, desc = "JPEG quality of the XChart chart images, 0.0 - 1.0: higher is sharper but makes a bigger report.")
 	public static final String PROPKEY_IMAGE_JPEG_QUALITY = "DailySummaryReport.chart.image.jpeg.quality";
 	public static final double DEFAULT_IMAGE_JPEG_QUALITY = 0.75;
 
@@ -164,6 +168,7 @@ public abstract class ReportChartAbstract implements IReportChart
 		new Color(0x4f46e5), new Color(0x0d9488), new Color(0xb45309), new Color(0x7c3aed), new Color(0x475569) };
 
 	/** Max data points per serie in the full report's Chart.js charts; more points are downsampled (MIN and MAX per bucket). 0 = off (all points) */
+	@PropDoc(level = Level.ADVANCED, unit = "points", desc = "Max data points per series in the full report's Chart.js charts; more points are downsampled (min and max per bucket, so peaks stay). 0 = all points.")
 	public static final String PROPKEY_CHARTJS_MAX_POINTS = "DailySummaryReport.chartJs.maxPoints";
 	public static final int    DEFAULT_CHARTJS_MAX_POINTS = CHART_WIDTH_FULL_MSG; // about one point per pixel
 	

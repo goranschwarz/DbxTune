@@ -36,6 +36,8 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class XmlPlanCacheAse 
 extends XmlPlanCache
@@ -51,6 +53,7 @@ extends XmlPlanCache
 	/** when was the last message written */
 	private static long _lastWriteRejectPlanTime = -1; // System.currentTimeMillis(); 
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.")
 	public static final String  PROPKEY_xmlPlan_writeRejectTimeThreshold   = "XmlPlanCacheAse.writeRejectTimeThreshold";
 	public static final int     DEFAULT_xmlPlan_writeRejectTimeThreshold   = 1 * 60 * 60 * 1000; // Write Message: Every Hour
 

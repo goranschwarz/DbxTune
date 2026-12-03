@@ -48,6 +48,8 @@ import com.dbxtune.alarm.events.postgres.AlarmEventPgDeadlock;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgInsufficientResources;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgInternalError;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgSystemError;
+import com.dbxtune.cache.DbmsObjectIdCache;
+import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
 import com.dbxtune.cache.XmlPlanCache;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cloud.CloudLogEntry;
@@ -57,6 +59,9 @@ import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.CountersModelAppend;
+import com.dbxtune.config.dbms.DbmsConfigManager;
+import com.dbxtune.config.dbms.IDbmsConfig;
+import com.dbxtune.config.dbms.IDbmsConfigEntry;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.config.dict.PostgresErrorCodeDictionary;
@@ -72,6 +77,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -281,6 +288,7 @@ extends CountersModelAppend
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX                = CM_NAME;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When Postgres writes both a CSV and a JSON log (`log_destination` has `csvlog` and `jsonlog`): read the JSON log. false = read the CSV log. Decided when the Counter Model is initialized.")
 	public static final String  PROPKEY_sample_JsonOverCsv  = PROP_PREFIX + ".sample.json.over.csv";
 	public static final boolean DEFAULT_sample_JsonOverCsv  = false;
 
@@ -305,6 +313,26 @@ extends CountersModelAppend
 
 	private long _prevSampleTimeMs            = 0;
 	private long _lastSampleIntervalMs        = 0;
+
+	/** Count of auto_explain plans seen in this session that had no Query Identifier (neither in plan text nor in row query_id) */
+	private volatile long _autoExplainMissingQueryIdCount = 0;
+
+	public long getAutoExplainMissingQueryIdCount()
+	{
+		return _autoExplainMissingQueryIdCount;
+	}
+
+	public boolean isUsingCloudLog()
+	{
+		return UseLogType.CLOUD.equals(_useLogType) || isCloudLoggingEnabled();
+	}
+
+	@Override
+	public synchronized void clear(ClearOption... clearOptions)
+	{
+		super.clear(clearOptions);
+		_autoExplainMissingQueryIdCount = 0;
+	}
 
 //TODO;	// look for 'execution plans', 'long running SQL Statements' and SEND/STORE them in PCS 
 
@@ -491,6 +519,112 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("log_time");
+	}
+
+	@Override
+	public List<String> getConfigWarnings()
+	{
+		long srvVer = isRuntimeInitialized() ? getServerVersion() : 0;
+		return getAutoExplainConfigWarnings(false, srvVer, isUsingCloudLog(), isActive(), _autoExplainMissingQueryIdCount);
+	}
+
+	/**
+	 * Build advisory warnings when PostgreSQL {@code auto_explain} is active (or has emitted plans
+	 * missing a Query Identifier) with settings that prevent PostgresTune from storing plans in
+	 * {@code MonDdlStorage} or matching them in {@code CmActiveStatements.query_plan}.
+	 */
+	static List<String> getAutoExplainConfigWarnings(boolean forActiveStatements, long srvVersion, boolean isCloudLog, boolean cmErrorLogActive, long skippedMissingQueryIdCount)
+	{
+		List<String> warnings = new ArrayList<>();
+
+		boolean hasVerboseWarning        = false;
+		boolean hasComputeQueryIdWarning = false;
+		boolean autoExplainActive        = false;
+
+		if (DbmsConfigManager.hasInstance())
+		{
+			IDbmsConfig cfg = DbmsConfigManager.getInstance();
+			if (cfg != null && cfg.isInitialized())
+			{
+				String minDurStr = getPgConfigVal(cfg, "auto_explain.log_min_duration");
+				long   minDurMs  = StringUtil.parseLong(minDurStr, -1);
+
+				if (minDurStr != null && minDurMs >= 0)
+				{
+					autoExplainActive = true;
+					boolean pg14Plus = (srvVersion == 0 || srvVersion >= Ver.ver(14));
+
+					if (forActiveStatements && !cmErrorLogActive)
+					{
+						warnings.add(
+								"auto_explain is active (auto_explain.log_min_duration = " + minDurMs + " ms), but CmErrorLog is disabled, "
+								+ "so execution plans cannot be collected into MonDdlStorage or column 'query_plan'.\n"
+								+ "Fix: Enable CmErrorLog (configure csvlog/jsonlog + pg_read_server_files, or Cloud Logging on GCP Cloud SQL).");
+					}
+
+					String logVerbose = getPgConfigVal(cfg, "auto_explain.log_verbose");
+					if (pg14Plus && "off".equalsIgnoreCase(logVerbose))
+					{
+						hasVerboseWarning = true;
+						String skippedNote = skippedMissingQueryIdCount > 0
+								? " (" + skippedMissingQueryIdCount + " plan(s) skipped due to missing Query Identifier)"
+								: "";
+						String impact = isCloudLog || skippedMissingQueryIdCount > 0
+								? "execution plans have no Query Identifier and are NOT stored in MonDdlStorage or CmActiveStatements.query_plan."
+								: "PostgreSQL omits 'Query Identifier' from the logged plan text (Cloud SQL / stderr logs cannot store plans in MonDdlStorage or CmActiveStatements.query_plan, and PEV2 will not show the Query Identifier).";
+						warnings.add(
+								"auto_explain is active (log_min_duration = " + minDurMs + " ms), but auto_explain.log_verbose is 'off'" + skippedNote + ": " + impact + "\n"
+								+ "Fix: Set auto_explain.log_verbose = on (ALTER SYSTEM SET auto_explain.log_verbose = on; SELECT pg_reload_conf(); or Cloud SQL flag auto_explain.log_verbose=on).");
+					}
+
+					String computeQueryId = getPgConfigVal(cfg, "compute_query_id");
+					String preloadLibs    = getPgConfigVal(cfg, "shared_preload_libraries");
+					boolean hasPgss       = preloadLibs != null && preloadLibs.contains("pg_stat_statements");
+					if (pg14Plus && ("off".equalsIgnoreCase(computeQueryId) || (!hasPgss && "auto".equalsIgnoreCase(computeQueryId))))
+					{
+						hasComputeQueryIdWarning = true;
+						warnings.add(
+								"auto_explain is active (log_min_duration = " + minDurMs + " ms), but compute_query_id is '" + computeQueryId + "'"
+								+ (!hasPgss && "auto".equalsIgnoreCase(computeQueryId) ? " and pg_stat_statements is not loaded" : "")
+								+ ": statements have no query_id, so execution plans are NOT stored in MonDdlStorage or matched in CmActiveStatements.query_plan.\n"
+								+ "Fix: Set compute_query_id = on (or 'auto' with pg_stat_statements loaded).");
+					}
+
+					String logLevel = getPgConfigVal(cfg, "auto_explain.log_level");
+					if (!forActiveStatements && StringUtil.hasValue(logLevel) && !"log".equalsIgnoreCase(logLevel))
+					{
+						warnings.add(
+								"auto_explain.log_level is '" + logLevel + "' instead of 'log': execution plans may not reach the server log or may be missed by CmErrorLog and DSR Error Log analytics.\n"
+								+ "Fix: Set auto_explain.log_level = 'log'.");
+					}
+				}
+			}
+		}
+
+		// Runtime fallback: even if auto_explain was loaded per-session (not in global pg_settings),
+		// warn whenever CmErrorLog actually dropped plans because no Query Identifier was present.
+		if (skippedMissingQueryIdCount > 0 && !hasVerboseWarning && !hasComputeQueryIdWarning)
+		{
+			warnings.add(
+					skippedMissingQueryIdCount + " auto_explain plan(s) could not be stored in MonDdlStorage or CmActiveStatements.query_plan "
+					+ "because no Query Identifier was found in the plan text or log row"
+					+ (autoExplainActive ? "" : " (auto_explain may be loaded per-session)") + ".\n"
+					+ "Fix: Set auto_explain.log_verbose = on and compute_query_id = on (or 'auto' with pg_stat_statements loaded).");
+		}
+
+		return warnings.isEmpty() ? null : warnings;
+	}
+
+	private static String getPgConfigVal(IDbmsConfig cfg, String name)
+	{
+		IDbmsConfigEntry entry = cfg.getDbmsConfigEntry(name);
+		return entry == null ? null : entry.getConfigValue();
+	}
+
+	@Override
 	public void addMonTableDictForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String name = "pg_srv_errorlog";
@@ -499,7 +633,7 @@ extends CountersModelAppend
 			MonTablesDictionary mtd = MonTablesDictionaryManager.getInstance();
 			mtd.addTable(name, "Reading the errorlog via SQL.");
 			
-			mtd.addColumn(name, "log_name"          ,       "<html>Time stamp with milliseconds</html>");
+			mtd.addColumn(name, "log_time"          ,       "<html>Time stamp with milliseconds</html>");
 			mtd.addColumn(name, "user_name"         ,       "<html>User name</html>");
 			mtd.addColumn(name, "database_name"     ,       "<html>Database name</html>");
 			mtd.addColumn(name, "process_id"        ,       "<html>Process ID</html>");
@@ -606,11 +740,11 @@ extends CountersModelAppend
 				+ "    ,cast(NULL as varchar(15)                ) AS sql_state_code \n"
 				+ "    ,cast(NULL as varchar(60)                ) AS sql_state_code_desc \n"
 				+ "    ,cast(NULL as text                       ) AS message \n"
-				+ "    ,cast(NULL as varchar(512)               ) AS detail \n"
+				+ "    ,cast(NULL as text                       ) AS detail \n"
 				+ "    ,cast(NULL as varchar(512)               ) AS hint \n"
 				+ "    ,cast(NULL as varchar(4000)              ) AS internal_query \n"
 				+ "    ,cast(NULL as int                        ) AS internal_query_pos \n"
-				+ "    ,cast(NULL as varchar(512)               ) AS context \n"
+				+ "    ,cast(NULL as varchar(4000)              ) AS context \n"
 				+ "    ,cast(NULL as varchar(4000)              ) AS query \n"
 				+ "    ,cast(NULL as bigint                     ) AS query_pos \n"
 				+ "    ,cast(NULL as varchar(128)               ) AS location \n"
@@ -637,9 +771,12 @@ extends CountersModelAppend
 
 			// NOTE: This is called BEFORE checkDependsOnOther() (which disables the CM if the login can't read the log), and inside a transaction:
 			//       a "permission denied" must not abort the transaction (then every CM that is initialized after this one fails), so: in a savepoint.
+			//       Also check catalog EXECUTE privilege first so PostgreSQL does not log "ERROR: permission denied for function pg_current_logfile".
 			if (conn != null)
 			{
-				_pg_current_logfile = PostgresCmUtils.getFirstString(conn, sql); // pg_current_logfile('csvlog')
+				_pg_current_logfile = PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)")
+						? PostgresCmUtils.getFirstString(conn, sql) // pg_current_logfile('csvlog' / 'jsonlog')
+						: null;
 				if (_pg_current_logfile == null)
 					_logger.debug("Problems getting current logfile name using SQL=|" + sql + "| (no permission, or no such log). The check of the requirements tells why.");
 			}
@@ -713,7 +850,7 @@ extends CountersModelAppend
 			andTimestampGtLastSample = "  AND log_time > '" + prevSample.toString() + "' \n";
 
 			if ( UseLogType.JSON.equals(_useLogType) )
-				andTimestampGtLastSample = "  AND entry->>'timestamp' > '" + prevSample.toString() + "' \n";
+				andTimestampGtLastSample = "  AND cast(entry->>'timestamp' as timestamp(3) with time zone) > '" + prevSample.toString() + "' \n";
 		}
 		
 		String sql = ""
@@ -734,11 +871,11 @@ extends CountersModelAppend
 			    + "    ,cast(sql_state_code         as varchar(15 ) ) AS sql_state_code \n"
 			    + "    ,cast(''                     as varchar(60)  ) AS sql_state_code_desc \n"
 			    + "    ,                                                 message \n"
-			    + "    ,cast(detail                 as varchar(512) ) AS detail \n"
+			    + "    ,                                                 detail \n"
 			    + "    ,cast(hint                   as varchar(512) ) AS hint \n"
 			    + "    ,cast(internal_query         as varchar(4000)) AS internal_query \n"
 			    + "    ,                                                 internal_query_pos \n"
-			    + "    ,cast(context                as varchar(512) ) AS context \n"
+			    + "    ,cast(context                as varchar(4000)) AS context \n"
 			    + "    ,cast(query                  as varchar(4000)) AS query \n"
 			    + "    ,                                                 query_pos \n"
 			    + "    ,cast(location               as varchar(128) ) AS location \n"
@@ -778,11 +915,11 @@ extends CountersModelAppend
 				+ "    ,cast(''                          as varchar(60)                ) AS sql_state_code_desc \n"
 //				+ "    ,cast(entry->>'message'           as varchar(4000)              ) AS message \n" // ADD in localCalculation()
 				+ "    ,cast(entry->>'message'           as text                       ) AS message \n" // ADD in localCalculation()
-				+ "    ,cast(entry->>'detail'            as varchar(512)               ) AS detail \n"
+				+ "    ,cast(entry->>'detail'            as text                       ) AS detail \n"
 				+ "    ,cast(entry->>'hint'              as varchar(512)               ) AS hint \n"
 				+ "    ,cast(entry->>'internal_query'    as varchar(4000)              ) AS internal_query \n"
 				+ "    ,cast(entry->>'internal_position' as int                        ) AS internal_query_pos \n"
-				+ "    ,cast(entry->>'context'           as varchar(512)               ) AS context \n"
+				+ "    ,cast(entry->>'context'           as varchar(4000)              ) AS context \n"
 				+ "    ,cast(entry->>'statement'         as varchar(4000)              ) AS query \n"
 				+ "    ,cast(entry->>'cursor_position'   as bigint                     ) AS query_pos \n"
 				+ "    ,cast(cast(entry->>'func_name' as varchar(128)) || ' ' || cast(entry->>'file_name' as varchar(128)) || ':' || cast(entry->>'file_line_num' as int) as varchar(128)) AS location  \n"
@@ -910,6 +1047,7 @@ extends CountersModelAppend
 		int pos__sql_state_code_desc = newSample.findColumn("sql_state_code_desc");
 		int pos__pg_current_logfile  = newSample.findColumn("pg_current_logfile");
 		int pos__message             = newSample.findColumn("message");
+		int pos__query_id            = newSample.findColumn("query_id");
 
 		boolean countForTrendGraphs  = !isFirstTimeSample();
 
@@ -953,7 +1091,8 @@ extends CountersModelAppend
 					String trimmedMsg = message.trim();
 					if (trimmedMsg.startsWith("duration: "))
 					{
-						handleLogMessage_duration(message);
+						String rowQueryId = (pos__query_id != -1) ? newSample.getValueAsString(r, pos__query_id) : null;
+						handleLogMessage_duration(message, rowQueryId);
 						if (countForTrendGraphs)
 							_lastSampleSlowQueriesCount++;
 					}
@@ -988,8 +1127,9 @@ extends CountersModelAppend
 	/**
 	 * Break-out the logic so we don't have to do EVERYTHING in localCalculation()
 	 * @param message
+	 * @param rowQueryId Fallback query_id from the errorlog row (when auto_explain.log_verbose is off)
 	 */
-	private void handleLogMessage_duration(String message)
+	private void handleLogMessage_duration(String message, String rowQueryId)
 	{
 		// If NO PCS, get out of here
 //		if ( ! PersistentCounterHandler.hasInstance() )
@@ -999,25 +1139,45 @@ extends CountersModelAppend
 		// duration: 11011.113 ms  plan:\n{..."Query Text": "select pg_sleep(11)\n",\n "Plan": {...}
 
 //		boolean isFrom_logMinDurationStatement = message.indexOf(" execute : ") != -1;
-		boolean isFrom_autoExaplain            = message.indexOf(" plan:\n")    != -1;
+		boolean isFrom_autoExaplain            = message.indexOf(" plan:\n") != -1 || message.indexOf(" plan:\r\n") != -1;
 
 		if (isFrom_autoExaplain)
 		{
-			// Parse and get QueryId, then store the plan in PCS DDL Storage as StatementCache entry
+			// Parse and get QueryId, then store the plan in PCS DDL Storage as StatementCache entry.
+			// Note: 'Query Identifier' is only emitted in auto_explain output on PG 14+ when both
+			//       compute_query_id and auto_explain.log_verbose are enabled. Fall back to the row's
+			//       'query_id' column (present in CSV/JSON logs on PG 14+ even when log_verbose=off).
 			String queryId = getQueryIdentifier(message);
-
-			// Send it to the PCS DDL Storage
-			if (PersistentCounterHandler.hasInstance())
+			if (StringUtil.isNullOrBlank(queryId) && StringUtil.hasValue(rowQueryId) && !"0".equals(rowQueryId.trim()))
 			{
-				String pcsMessage = CM_NAME + "|" + message;
-				PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+				queryId = rowQueryId.trim();
 			}
-			
-			// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)
-			if (XmlPlanCache.hasInstance())
+
+			if (StringUtil.hasValue(queryId) && !"0".equals(queryId))
 			{
-				XmlPlanCache.getInstance().setPlan(queryId, message);
+				// Send it to the PCS DDL Storage
+				if (PersistentCounterHandler.hasInstance())
+				{
+					String pcsMessage = CM_NAME + "|" + message;
+					PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+				}
+				
+				// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)
+				if (XmlPlanCache.hasInstance())
+				{
+					XmlPlanCache.getInstance().setPlan(queryId, message);
 //XmlPlanCache.getInstance().printStatistics();
+				}
+			}
+			else
+			{
+				_autoExplainMissingQueryIdCount++;
+				if (_autoExplainMissingQueryIdCount == 1)
+				{
+					_logger.warn("CmErrorLog: Received an auto_explain execution plan with no Query Identifier (neither in the plan text nor in the log row's query_id column). "
+							+ "The plan cannot be stored in MonDdlStorage or matched in CmActiveStatements.query_plan. "
+							+ "Fix: enable 'auto_explain.log_verbose = on' and 'compute_query_id = on' (or 'auto' with pg_stat_statements loaded).");
+				}
 			}
 //System.out.println("handleLogMessage_duration(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", queryId='" + queryId + "', plan=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().getPlan(queryId) : "-no-XmlPlanInstance-" ));
 //			TODO; // In CmActiveStatements get from PcsReader (hopefully backed by some "some cache" at least the QueryId)
@@ -1061,7 +1221,7 @@ extends CountersModelAppend
 			{
 				char ch = tmp.charAt(c);
 
-				if (ch == ' ' || ch == ',' || ch == '<' || ch == '\n' || ch == '\r')
+				if (ch == ' ' || ch == ',' || ch == '<' || ch == '"' || ch == '\n' || ch == '\r')
 					break;
 
 				queryId += ch;
@@ -1368,7 +1528,7 @@ extends CountersModelAppend
 		// CHECK CSV requirements
 		if ( UseLogType.CSV.equals(_useLogType) )
 		{
-			if (hasCsvLog && hasJsonLog && preferJsonOverCsv)
+			if (hasCsvLog && hasJsonLog && ! preferJsonOverCsv)
 			{
 				_logger.info("Both CSV and JSON logger was found. The decision to use CSV over JSON was made, you can override this by setting property: " + PROPKEY_sample_JsonOverCsv + "=true");
 			}
@@ -1376,8 +1536,10 @@ extends CountersModelAppend
 			// NOTE: The initialization runs in ONE transaction (AutoCommit off): a failing statement aborts it, and then every CM initialized after this one fails
 			//       (seen: CmPgReplication fell back to the pre-10 SQL). So everything that can fail is done in a SAVEPOINT.
 
-			// Get CSV log name
-			_pg_current_logfile = PostgresCmUtils.getFirstString(conn, "select pg_current_logfile('csvlog')");
+			// Get CSV log name (check catalog EXECUTE privilege first to avoid server-side permission denied log entry)
+			_pg_current_logfile = PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)")
+					? PostgresCmUtils.getFirstString(conn, "select pg_current_logfile('csvlog')")
+					: null;
 			_pg_data_directory  = PostgresCmUtils.getFirstString(conn, "select current_setting('data_directory')");
 			if (StringUtil.isNullOrBlank(_pg_current_logfile))
 			{
@@ -1426,6 +1588,36 @@ extends CountersModelAppend
 		// CHECK JSON requirements
 		if ( UseLogType.JSON.equals(_useLogType) )
 		{
+			// Check catalog EXECUTE privileges first so PostgreSQL does not log
+			// "ERROR: permission denied for function pg_read_file" in the server error log.
+			if ( ! PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_read_file(text)")
+			  || ! PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile(text)") )
+			{
+				String username = "<currentUserName>";
+				if (conn.getConnPropOrDefault() != null)
+					username = conn.getConnPropOrDefault().getUsername();
+
+				setActive(false, 
+						"You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' \n" +
+						"Fix: GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username + " \n" +
+						"Fix: GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username + " \n" +
+						""); 
+
+				_logger.info("FIX: GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username);
+				_logger.info("FIX: GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username);
+
+				TabularCntrPanel tcp = getTabPanel();
+				if (tcp != null)
+				{
+					tcp.setToolTipText(
+							"<html>You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' <br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
+							"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
+							"</html>");
+				}
+				return false; // <<<<<------ GET OUT OF HERE
+			}
+
 			sql = "select pg_read_file('postmaster.pid'), pg_current_logfile('jsonlog'), current_setting('data_directory')";
 			Savepoint savepoint = null; // a failure must not abort the initialization transaction (see the CSV part)
 			try (Statement stmnt = conn.createStatement())
@@ -1478,8 +1670,8 @@ extends CountersModelAppend
 					{
 						tcp.setToolTipText(
 								"<html>You currently do not have execution permissions on 'pg_read_file' or 'pg_current_logfile' <br>" +
-								"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + username + "</code><br>" +
-								"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + username + "</code><br>" +
+								"Fix: <code>GRANT EXECUTE ON FUNCTION pg_read_file(text)       TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
+								"Fix: <code>GRANT EXECUTE ON FUNCTION pg_current_logfile(text) TO " + StringEscapeUtils.escapeHtml4(username) + "</code><br>" +
 								"</html>");
 					}
 				}
@@ -1539,7 +1731,7 @@ extends CountersModelAppend
 			}
 		}
 		
-		if (cellValue != null && StringUtil.equalsAny(colName, "message", "hint", "context", "query"))
+		if (cellValue != null && StringUtil.equalsAny(colName, "message", "detail", "hint", "context", "query"))
 		{
 			return "<html><pre>" + StringEscapeUtils.escapeHtml4(cellValue + "") + "</pre></html>";
 		}
@@ -1609,7 +1801,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// InternalErrors
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InternalErrors"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InternalErrors") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_InternalErrors, DEFAULT_alarm_InternalErrors))
 			{
 				// PG: XX000 == internal_error
 				// PG: XX001 == data_corrupted
@@ -1643,7 +1835,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// SystemError (errors external to PostgreSQL itself)
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("SystemErrors"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("SystemErrors") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_SystemErrors, DEFAULT_alarm_SystemErrors))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1669,7 +1861,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// InsufficientResources
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InsufficientResources"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("InsufficientResources") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_InsufficientResources, DEFAULT_alarm_InsufficientResources))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1696,7 +1888,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// DeadlockDetected
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("Deadlocks"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("Deadlocks") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_Deadlocks, DEFAULT_alarm_Deadlocks))
 			{
 				String stateCodeDesc = PostgresErrorCodeDictionary.getInstance().getDescriptionPlain(sql_state_code);
 
@@ -1707,9 +1899,10 @@ extends CountersModelAppend
 					String detail = message;
 					if (findColumn("detail") != -1)
 						detail = (String) row.get(findColumn("detail"));
-					
+
 					String extendedDescText = "";
-					String extendedDescHtml = StringUtil.toHtmlTable(row, this.getColumnNames());
+					String extendedDescHtml = buildDeadlockAlarmHtml(row, lastRefreshRows, log_time, message, detail)
+							+ StringUtil.toHtmlTable(row, this.getColumnNames());
 
 					AlarmEvent ae = new AlarmEventPgDeadlock(this, sql_state_code, stateCodeDesc, detail, log_time);
 					ae.setExtendedDescription(extendedDescText, extendedDescHtml);
@@ -1724,7 +1917,7 @@ extends CountersModelAppend
 			//-------------------------------------------------------
 			// AlterSystem
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("AlterSystem"))
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("AlterSystem") && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_AlterSystem, DEFAULT_alarm_AlterSystem))
 			{
 				// Try to parse the "config_param" and it's "value"
 				//message -->> execute : ALTER SYSTEM SET shared_buffers TO '1317MB'
@@ -1803,6 +1996,135 @@ extends CountersModelAppend
 
 	} // end: method
 
+	/**
+	 * Build the deadlock timeline PNG (plus lookup SQL, if any) for a <code>40P01</code> row so
+	 * <code>AlarmEventPgDeadlock</code> shows the visual deadlock timeline above the raw row table.
+	 */
+	static String buildDeadlockAlarmHtml(CountersModel cm, List<Object> row, List<List<Object>> sampleRows,
+			Timestamp logTime, String message, String detail,
+			String pidCol, String userCol, String dbCol, String appCol, String hostCol, String queryCol, String sevCol)
+	{
+		if (StringUtil.isNullOrBlank(detail))
+			return "";
+
+		try
+		{
+			Integer pid  = getRowInt   (cm, row, pidCol);
+			String  user = getRowString(cm, row, userCol);
+			String  db   = getRowString(cm, row, dbCol);
+			String  app  = getRowString(cm, row, appCol);
+			String  host = getRowString(cm, row, hostCol);
+			String  ctx  = getRowString(cm, row, "context");
+			String  hint = getRowString(cm, row, "hint");
+			String  qry  = getRowString(cm, row, queryCol);
+
+			PostgresDeadlock dl = PostgresDeadlock.parseRow(logTime, pid, user, db, app, host, message, detail, ctx, hint, qry, PostgresDeadlock.DEFAULT_DEADLOCK_TIMEOUT_MS);
+
+			// Attach any log_lock_waits durations seen in the same refresh batch
+			int sevPos = cm.findColumn(sevCol);
+			int msgPos = cm.findColumn("message");
+			if (sampleRows != null && sevPos != -1 && msgPos != -1)
+			{
+				java.util.regex.Pattern lwPat = java.util.regex.Pattern.compile(
+						"^process\\s+(\\d+)\\s+(still\\s+waiting\\s+for|acquired|avoided\\s+deadlock\\s+for)\\s+\\S+\\s+on\\s+.+?\\s+after\\s+([0-9.]+)\\s*ms",
+						java.util.regex.Pattern.CASE_INSENSITIVE);
+				for (List<Object> sr : sampleRows)
+				{
+					Object sevObj = sr.get(sevPos);
+					Object msgObj = sr.get(msgPos);
+					if (sevObj != null && "LOG".equalsIgnoreCase(sevObj.toString()) && msgObj != null)
+					{
+						java.util.regex.Matcher m = lwPat.matcher(msgObj.toString().trim());
+						if (m.find())
+						{
+							int    lwPid      = StringUtil.parseInt(m.group(1), 0);
+							boolean isAcq     = m.group(2).toLowerCase().startsWith("acquired");
+							double waitMs     = Double.parseDouble(m.group(3));
+							dl.applyMeasuredLockWait(lwPid, waitMs, isAcq);
+						}
+					}
+				}
+			}
+
+			// Resolve numeric relation/database OIDs from DbmsObjectIdCache if active
+			if (DbmsObjectIdCache.hasInstance())
+			{
+				final DbmsObjectIdCache cache = DbmsObjectIdCache.getInstance();
+				dl.resolveObjects(new PostgresDeadlock.OidResolver()
+				{
+					@Override
+					public String resolveDbName(long dbOid)
+					{
+						try { return cache.getDBName(dbOid); }
+						catch (Throwable ignore) { return null; }
+					}
+
+					@Override
+					public String resolveRelationName(long dbOid, long relOid)
+					{
+						try
+						{
+							ObjectInfo info = cache.getByObjectId(dbOid, relOid);
+							if (info == null || StringUtil.isNullOrBlank(info.getObjectName()))
+								return null;
+							return StringUtil.hasValue(info.getSchemaName())
+									? info.getSchemaName() + "." + info.getObjectName()
+									: info.getObjectName();
+						}
+						catch (Throwable ignore) { return null; }
+					}
+				});
+			}
+
+			StringBuilder sb = new StringBuilder();
+			sb.append(PostgresDeadlockTimelinePainter.toHtmlImg(dl, 1)).append("<br>\n");
+			String lookupSql = dl.getWaitResourceSql();
+			if (lookupSql != null)
+			{
+				sb.append("<b>SQL to look up what the sessions waited for</b> (as it is now):\n")
+				  .append("<pre style='font-size:11px; margin:2px 0 8px 0;'>")
+				  .append(StringEscapeUtils.escapeHtml4(lookupSql))
+				  .append("</pre>\n");
+			}
+			else
+			{
+				sb.append("<br>\n");
+			}
+			return sb.toString();
+		}
+		catch (Throwable ex)
+		{
+			_logger.debug("Could not render Postgres deadlock timeline image for alarm: " + ex);
+			return "";
+		}
+	}
+
+	private String buildDeadlockAlarmHtml(List<Object> row, List<List<Object>> sampleRows, Timestamp logTime, String message, String detail)
+	{
+		return buildDeadlockAlarmHtml(this, row, sampleRows, logTime, message, detail,
+				"process_id", "user_name", "database_name", "application_name", "connection_from", "query", "error_severity");
+	}
+
+	private static String getRowString(CountersModel cm, List<Object> row, String colName)
+	{
+		int pos = cm.findColumn(colName);
+		if (pos == -1 || pos >= row.size())
+			return null;
+		Object v = row.get(pos);
+		return v == null ? null : v.toString();
+	}
+
+	private static Integer getRowInt(CountersModel cm, List<Object> row, String colName)
+	{
+		int pos = cm.findColumn(colName);
+		if (pos == -1 || pos >= row.size())
+			return null;
+		Object v = row.get(pos);
+		if (v instanceof Number)
+			return ((Number) v).intValue();
+		return v == null ? null : StringUtil.parseInt(v.toString(), 0);
+	}
+
 	public static final String  PROPKEY_alarm_InternalErrors        = CM_NAME + ".alarm.system.on.InternalErrors";
 	public static final boolean DEFAULT_alarm_InternalErrors        = true;
 
@@ -1827,7 +2149,7 @@ extends CountersModelAppend
 		list.add(new CmSettingsHelper("InternalErrors"        , PROPKEY_alarm_InternalErrors       , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_InternalErrors        , DEFAULT_alarm_InternalErrors        ), DEFAULT_alarm_InternalErrors        , "On Error Codes XX000='internal_error', XX001='data_corrupted', XX002='index_corrupted': send 'AlarmEventPgInternalError'." ));
 		list.add(new CmSettingsHelper("SystemErrors"          , PROPKEY_alarm_SystemErrors         , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_SystemErrors          , DEFAULT_alarm_SystemErrors          ), DEFAULT_alarm_SystemErrors          , "On Error Codes 58000='system_error', 58030='io_error', 58P01='undefined_file', 58P02='duplicate_file': send 'AlarmEventPgSystemError'." ));
 		list.add(new CmSettingsHelper("InsufficientResources" , PROPKEY_alarm_InsufficientResources, Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_InsufficientResources , DEFAULT_alarm_InsufficientResources ), DEFAULT_alarm_InsufficientResources , "On Error Codes 53000='insufficient_resources', 53100='disk_full', 53200='out_of_memory', 53300='too_many_connections', 53400='configuration_limit_exceeded': send 'AlarmEventPgInsufficientResources'." ));
-		list.add(new CmSettingsHelper("DeadlockDetected"      , PROPKEY_alarm_Deadlocks            , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_Deadlocks             , DEFAULT_alarm_Deadlocks             ), DEFAULT_alarm_Deadlocks             , "On Error Codes 40P01='deadlock_detected': send 'AlarmEventPgDeadlock'." ));
+		list.add(new CmSettingsHelper("Deadlocks"             , PROPKEY_alarm_Deadlocks            , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_Deadlocks             , DEFAULT_alarm_Deadlocks             ), DEFAULT_alarm_Deadlocks             , "On Error Codes 40P01='deadlock_detected': send 'AlarmEventPgDeadlock'." ));
 		list.add(new CmSettingsHelper("AlterSystem"           , PROPKEY_alarm_AlterSystem          , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_AlterSystem           , DEFAULT_alarm_AlterSystem           ), DEFAULT_alarm_AlterSystem           , "If we see 'ALTER SYSTEM SET ...' , send 'AlarmEventConfigChanges'." ));
 
 		return list;

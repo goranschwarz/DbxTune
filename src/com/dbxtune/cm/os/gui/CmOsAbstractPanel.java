@@ -47,7 +47,9 @@ import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.gui.swing.GTable;
 import com.dbxtune.hostmon.HostMonitor.OsVendor;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the CmOsAbstract tab (graphs, table rendering).")
 public abstract class CmOsAbstractPanel
 extends TabularCntrPanel
 {

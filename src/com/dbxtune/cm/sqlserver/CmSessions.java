@@ -75,6 +75,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.cm.CmHighlighterDescriptor;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class CmSessions
 extends CountersModel
@@ -2050,9 +2052,11 @@ extends CountersModel
 	private static final Map<String, Long> _lockedTableDataDenied = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final long LOCKED_TABLE_DATA_DENIED_RETRY_MS = 4 * 60 * 60_000; // 4 hour
 
+	@PropDoc(level = Level.ADVANCED, desc = "When a session waits on a KEY lock: read the locked row (`SELECT ... (NOLOCK) WHERE %%lockres%% = ...`) and show it in the wait resource info. Needs SELECT permission on the table.")
 	public static final String  PROPKEY_ON_WAIT_RESOURCE__KEY__GET_LOCKED_TABLE_DATA = "CmSessions.onWaitResource.KEY.getLockedTableData";
 	public static final boolean DEFAULT_ON_WAIT_RESOURCE__KEY__GET_LOCKED_TABLE_DATA = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When a session waits on a PAGE resource: look up which object and index the page belongs to (`sys.dm_db_page_info` from SQL Server 2019, otherwise `dbcc page`). Turned off for the connection if it is not permitted.")
 	public static final String  PROPKEY_ON_WAIT_RESOURCE__GET_PAGE_INFO = "CmSessions.onWaitResource.getPageInfo";
 	public static final boolean DEFAULT_ON_WAIT_RESOURCE__GET_PAGE_INFO = true;
 

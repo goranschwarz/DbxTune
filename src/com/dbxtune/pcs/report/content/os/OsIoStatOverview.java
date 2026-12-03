@@ -35,6 +35,7 @@ import com.dbxtune.pcs.report.content.SparklineHelper.SparkLineParams;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OsIoStatOverview extends OsAbstract
 {
@@ -119,6 +120,7 @@ public class OsIoStatOverview extends OsAbstract
 	}
 
 
+	@PropDoc(desc = "Daily Summary Report, OS disk IO overview: comma separated device name prefixes that are left out (for example `sd` skips `sda`, `sdb`...). Empty = all devices.")
 	public static final String PROPKEY_SKIP_DEVICE_NAMES  = OsIoStatOverview.class.getSimpleName() + ".skip.device.names";
 //	public static final String DEFAULT_SKIP_DEVICE_NAMES  = "";
 	public static final String DEFAULT_SKIP_DEVICE_NAMES  = "sd";
@@ -170,7 +172,7 @@ public class OsIoStatOverview extends OsAbstract
 					if ( ! str.endsWith("%") )
 						str = str + "%";
 
-					sql_skipDeviceNames = "  and [Instance] not like '" + str + "' \n";
+					sql_skipDeviceNames += "  and [Instance] not like '" + str.replace("'", "''") + "' \n";
 				}
 			}
 
@@ -347,7 +349,7 @@ public class OsIoStatOverview extends OsAbstract
 					if ( ! str.endsWith("%") )
 						str = str + "%";
 
-					sql_skipDeviceNames = "  and [device] not like '" + str + "' \n";
+					sql_skipDeviceNames += "  and [device] not like '" + str.replace("'", "''") + "' \n";
 				}
 			}
 

@@ -44,6 +44,7 @@ import com.dbxtune.Version;
 import com.dbxtune.central.pcs.H2DbFileUpgrader.Result;
 import com.dbxtune.central.pcs.H2DbFileUpgrader.Status;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.H2FileFormat;
 import com.dbxtune.utils.Logging;
 import com.dbxtune.utils.StringUtil;
@@ -148,7 +149,7 @@ public class H2DbFileUpgradeTool
 		}
 		else
 		{
-			String dirName = cmd.getOptionValue('R', System.getProperty("DBXTUNE_SAVE_DIR", System.getenv("DBXTUNE_SAVE_DIR")));
+			String dirName = cmd.getOptionValue('R', System.getProperty(DbxEnvironment.DBXTUNE_SAVE_DIR, System.getenv(DbxEnvironment.DBXTUNE_SAVE_DIR)));
 			if (StringUtil.isNullOrBlank(dirName))
 				dirName = System.getProperty("user.home") + File.separatorChar + ".dbxtune" + File.separatorChar + "dbxc" + File.separatorChar + "data";
 

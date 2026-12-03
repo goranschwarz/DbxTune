@@ -22,6 +22,7 @@ package com.dbxtune.cm.sqlserver;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.CounterControllerAse;
 import com.dbxtune.ICounterController;
@@ -311,6 +312,14 @@ extends CountersModel
 		pkCols.add("file_id");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "dbname",
+			"file_id",     "devicename");
 	}
 
 	@Override

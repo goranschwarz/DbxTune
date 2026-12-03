@@ -23,6 +23,7 @@ package com.dbxtune.mgt.controllers;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -225,7 +226,7 @@ extends HttpServlet
 		
 		try
 		{
-			String requestBody = IOUtils.toString(req.getReader());
+			String requestBody = IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8);
 //System.out.println("---- requestBody: " + requestBody);
 			if (StringUtil.isNullOrBlank(requestBody))
 				throw new IOException("RequestBody is empty, expecting a JSON String to be passed.");

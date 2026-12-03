@@ -36,9 +36,11 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.logging.log4j.LogManager;
@@ -112,6 +114,25 @@ public abstract class PersistWriterBase
 	*/
 	/** when DDL is "created" we do not need to do this again */
 	private List<String> _saveDdlIsCalled = new LinkedList<String>();
+
+	/** Number of immediate saveDdl() attempts per CM before backing off on repeated non-severe errors */
+	public static final int  DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES = 3;
+	/** Default backoff interval (ms) between periodic saveDdl() retries for a CM with a persistent non-severe DDL error */
+	public static final long DEFAULT_DDL_FAIL_BACKOFF_MS            = 30L * 60L * 1000L; // 30 minutes
+
+	private long _ddlFailBackoffMs = DEFAULT_DDL_FAIL_BACKOFF_MS;
+
+	/** Tracks consecutive non-severe DDL failures per CM so broken DDL does not flood logs every sample */
+	private Map<String, DdlFailureState> _ddlFailureMap = new HashMap<>();
+
+	protected static class DdlFailureState
+	{
+		int    failCount;
+		long   lastAttemptMs;
+		long   nextRetryMs;
+		String columnSignature;
+		String lastError;
+	}
 
 //	private int _inserts      = 0;
 //	private int _updates      = 0;
@@ -366,10 +387,12 @@ public abstract class PersistWriterBase
 	{
 		_logger.info("Clearing the in-memory cache, which tells us if a specific table has been created or not.");
 		_saveDdlIsCalled.clear();
+		_ddlFailureMap.clear();
 	}
 	public void clearIsDdlCreatedCache(String tabName)
 	{
 		_saveDdlIsCalled.remove(tabName);
+		_ddlFailureMap.remove(tabName);
 	}
 
 	@Override
@@ -392,12 +415,109 @@ public abstract class PersistWriterBase
 		String tabName = cm.getName();
 
 		_saveDdlIsCalled.add(tabName);
+		_ddlFailureMap.remove(tabName);
 	}
 
 //	@Override
 	public void markDdlAsCreated(String tabName)
 	{
 		_saveDdlIsCalled.add(tabName);
+		_ddlFailureMap.remove(tabName);
+	}
+
+	public long getDdlFailBackoffMs()
+	{
+		return _ddlFailBackoffMs;
+	}
+
+	public void setDdlFailBackoffMs(long backoffMs)
+	{
+		_ddlFailBackoffMs = Math.max(0L, backoffMs);
+	}
+
+	protected String buildDdlColumnSignature(CountersModel cm)
+	{
+		if (cm == null)
+			return "";
+		ResultSetMetaData rsmd = cm.getResultSetMetaData();
+		if (rsmd == null)
+			return "";
+		try
+		{
+			int cols = rsmd.getColumnCount();
+			StringBuilder sb = new StringBuilder(cols * 24);
+			sb.append(cols);
+			for (int c = 1; c <= cols; c++)
+			{
+				sb.append('|').append(rsmd.getColumnLabel(c)).append(':').append(rsmd.getColumnType(c));
+			}
+			return sb.toString();
+		}
+		catch (SQLException ignore)
+		{
+			return "";
+		}
+	}
+
+	protected boolean shouldSkipDdlDueToBackoff(CountersModel cm)
+	{
+		if (cm == null)
+			return false;
+		DdlFailureState state = _ddlFailureMap.get(cm.getName());
+		if (state == null)
+			return false;
+		if (state.failCount < DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES)
+			return false;
+
+		String sig = buildDdlColumnSignature(cm);
+		if ( ! sig.equals(state.columnSignature) )
+		{
+			// CM column metadata changed: reset backoff and retry immediately
+			_ddlFailureMap.remove(cm.getName());
+			return false;
+		}
+
+		return System.currentTimeMillis() < state.nextRetryMs;
+	}
+
+	protected int recordDdlFailure(CountersModel cm, Throwable cause)
+	{
+		if (cm == null)
+			return 0;
+
+		long now = System.currentTimeMillis();
+		String key = cm.getName();
+		String sig = buildDdlColumnSignature(cm);
+		DdlFailureState state = _ddlFailureMap.get(key);
+		if (state == null || !sig.equals(state.columnSignature))
+		{
+			state = new DdlFailureState();
+			state.columnSignature = sig;
+			_ddlFailureMap.put(key, state);
+		}
+
+		state.failCount++;
+		state.lastAttemptMs = now;
+		state.lastError = (cause == null ? "" : cause.toString());
+		if (state.failCount >= DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES)
+		{
+			state.nextRetryMs = now + getDdlFailBackoffMs();
+		}
+		return state.failCount;
+	}
+
+	protected void clearDdlFailure(CountersModel cm)
+	{
+		if (cm != null)
+			_ddlFailureMap.remove(cm.getName());
+	}
+
+	protected int getDdlFailureCount(CountersModel cm)
+	{
+		if (cm == null)
+			return 0;
+		DdlFailureState state = _ddlFailureMap.get(cm.getName());
+		return (state == null ? 0 : state.failCount);
 	}
 
 	@Override

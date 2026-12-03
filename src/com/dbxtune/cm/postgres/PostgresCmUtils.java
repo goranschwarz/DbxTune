@@ -61,10 +61,16 @@ public class PostgresCmUtils
 
 		for (String viewName : viewNames)
 		{
-			if (canExecute(conn, "select 1 from " + viewName + " limit 1"))
+			String viewLower = viewName.trim().toLowerCase();
+			boolean readable;
+			if ("pg_ls_waldir()".equals(viewLower) && !hasFunctionPrivilege(conn, "pg_catalog.pg_ls_waldir()"))
+				readable = false;
+			else
+				readable = canExecute(conn, "select 1 from " + viewName + " limit 1");
+
+			if (readable)
 				continue;
 
-			String viewLower = viewName.toLowerCase();
 			String msg = "The login can't read '" + viewName + "'.";
 			String fix;
 			if (viewLower.startsWith("pg_read_file") || viewLower.startsWith("pg_read_binary_file") || viewLower.startsWith("pg_current_logfile"))
@@ -82,6 +88,30 @@ public class PostgresCmUtils
 		}
 
 		return true;
+	}
+
+	/**
+	 * Can the current login execute this function according to PostgreSQL's catalog ACLs?
+	 * <p>
+	 * Uses {@code to_regprocedure(...)} and {@code has_function_privilege(...)} so PostgreSQL checks
+	 * {@code pg_proc} metadata without invoking the function -- avoiding {@code ERROR: permission denied for function ...}
+	 * entries in the PostgreSQL server error log.
+	 *
+	 * @param conn          Active database connection
+	 * @param funcSignature Function signature with argument types, e.g. {@code "pg_catalog.pg_read_file(text, bigint, bigint)"}
+	 * @return true if the function exists and the current login has EXECUTE privilege
+	 */
+	public static boolean hasFunctionPrivilege(DbxConnection conn, String funcSignature)
+	{
+		if (conn == null || funcSignature == null)
+			return false;
+
+		String escaped = funcSignature.replace("'", "''");
+		String sql = "select case when to_regprocedure('" + escaped + "') is not null "
+				+ "then has_function_privilege(to_regprocedure('" + escaped + "'), 'EXECUTE') "
+				+ "else false end";
+		String val = getFirstString(conn, sql);
+		return "t".equalsIgnoreCase(val) || "true".equalsIgnoreCase(val);
 	}
 
 	/**

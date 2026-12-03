@@ -141,6 +141,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("Time");
+	}
+
+	@Override
 	public String[] getDependsOnConfigForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		return NEED_CONFIG;

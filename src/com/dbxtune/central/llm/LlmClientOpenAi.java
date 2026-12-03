@@ -26,6 +26,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -50,6 +51,8 @@ public class LlmClientOpenAi
 extends LlmClientAbstract
 {
 	public static final String TYPE          = "openai";
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, OpenAI type: the HTTP header for the API key. `Authorization` (default) sends `Bearer <key>`; any other header gets the key as it is (Azure OpenAI: `api-key`).")
+	public static final String PROPKEY_PART_authHeader = "authHeader";
 	public static final String DEFAULT_MODEL = "gpt-4o";
 	public static final String DEFAULT_URL   = "https://api.openai.com/v1";
 
@@ -66,7 +69,7 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(getApiKey()) || StringUtil.hasValue(cfg(key("url")));
+		return StringUtil.hasValue(getApiKey()) || StringUtil.hasValue(cfg(key(PROPKEY_PART_url)));
 	}
 
 	@Override
@@ -108,7 +111,7 @@ extends LlmClientAbstract
 					.POST(HttpRequest.BodyPublishers.ofString(om.writeValueAsString(body), StandardCharsets.UTF_8));
 			if (StringUtil.hasValue(getApiKey()))
 			{
-				String authHeader = cfg(key("authHeader"), "Authorization").trim();
+				String authHeader = cfg(key(PROPKEY_PART_authHeader), "Authorization").trim();
 				builder.header(authHeader, "Authorization".equalsIgnoreCase(authHeader) ? "Bearer " + getApiKey() : getApiKey());
 			}
 			applyExtraHeaders(builder, model);

@@ -44,6 +44,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -124,6 +125,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.sybase.jdbcx.SybConnection;
 import com.sybase.jdbcx.SybMessageHandler;
@@ -317,6 +320,7 @@ implements Cloneable, ITableTooltip
 	private int _aseError_2714_actionThreshold = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_aseError_2714_actionThreshold, DEFAULT_aseError_2714_actionThreshold);
 
 	
+	@PropDoc(level = Level.ADVANCED, unit = "count", restartRequired = true, desc = "ASE: after this many 'Msg 2714, There is already an object named #xxx' errors in a Counter Model, the DBMS connection is marked to be re-connected.")
 	public static final String 	PROPKEY_aseError_2714_actionThreshold = "CounterModel.ase.error.2714.action.threshold";
 	public static final int     DEFAULT_aseError_2714_actionThreshold = 5;
 
@@ -2109,6 +2113,151 @@ implements Cloneable, ITableTooltip
 	}
 
 	/**
+	 * Default candidate display columns (case-insensitive) for common numeric/ID PK columns
+	 * when a CM has not explicitly overridden {@link #getPkRewriteColumns()}.
+	 */
+	private static final Map<String, String[]> DEFAULT_PK_DISPLAY_CANDIDATES;
+	static
+	{
+		Map<String, String[]> m = new HashMap<>();
+		m.put("dbid",            new String[] { "DBName", "DbName", "dbname", "datname", "DB_NAME" });
+		m.put("database_id",     new String[] { "DBName", "DbName", "dbname" });
+		m.put("datid",           new String[] { "datname", "dbname" });
+		m.put("reldatabase",     new String[] { "dbname", "datname" });
+		m.put("objectid",        new String[] { "ObjectName", "TableName" });
+		m.put("object_id",       new String[] { "ObjectName", "TableName", "OBJECT_NAME" });
+		m.put("data_object_id",  new String[] { "OBJECT_NAME" });
+		m.put("relid",           new String[] { "relname", "relation_name", "tablename" });
+		m.put("relfilenode",     new String[] { "relation_name", "relname" });
+		m.put("indexid",         new String[] { "IndexName" });
+		m.put("index_id",        new String[] { "IndexName", "INDEX_NAME" });
+		m.put("indexrelid",      new String[] { "indexrelname" });
+		m.put("partitionid",     new String[] { "PartitionName" });
+		m.put("partition_id",    new String[] { "PartitionName", "PARTITION_NAME" });
+		m.put("owneruserid",     new String[] { "OwnerName", "UserName" });
+		m.put("userid",          new String[] { "usename", "UserName", "username" });
+		m.put("usesysid",        new String[] { "usename" });
+		m.put("file_id",         new String[] { "LogicalName", "devicename", "FILE_NAME", "filename" });
+		m.put("devicenumber",    new String[] { "deviceName", "DeviceName" });
+		m.put("segmentnumber",   new String[] { "segmentName", "SegmentName" });
+		m.put("cacheid",         new String[] { "CacheName" });
+		m.put("moduleid",        new String[] { "ModuleName" });
+		m.put("allocatorid",     new String[] { "AllocatorName" });
+		m.put("operationid",     new String[] { "OperationName" });
+		m.put("waiteventid",     new String[] { "WaitEventDesc" });
+		m.put("event_id",        new String[] { "EVENT" });
+		m.put("statisticid",     new String[] { "Statistic" });
+		m.put("funcid",          new String[] { "funcname" });
+		m.put("tbsp_id",         new String[] { "TBSP_NAME" });
+		m.put("ts_id",           new String[] { "TABLESPACE_NAME", "TBSP_NAME" });
+		m.put("con_id",          new String[] { "CON_NAME" });
+		DEFAULT_PK_DISPLAY_CANDIDATES = Collections.unmodifiableMap(m);
+	}
+
+	/**
+	 * Helper for subclasses overriding {@link #getPkRewriteColumns()}: builds an ordered
+	 * {@code pkCol -> displayCol} map preserving {@code pkList} order, applying the supplied
+	 * {@code pkCol, displayCol} pairs (matched case-insensitively) and mapping any remaining
+	 * PK columns to themselves.
+	 */
+	protected static Map<String, String> buildPkRewriteColumns(List<String> pkList, String... pkToDisplayPairs)
+	{
+		if (pkList == null || pkList.isEmpty())
+			return null;
+
+		Map<String, String> overridesLc = new HashMap<>();
+		if (pkToDisplayPairs != null)
+		{
+			for (int i = 0; i + 1 < pkToDisplayPairs.length; i += 2)
+			{
+				if (pkToDisplayPairs[i] != null && pkToDisplayPairs[i + 1] != null)
+					overridesLc.put(pkToDisplayPairs[i].toLowerCase(), pkToDisplayPairs[i + 1]);
+			}
+		}
+
+		Map<String, String> map = new LinkedHashMap<>();
+		for (String pkCol : pkList)
+		{
+			if (pkCol == null)
+				continue;
+			String disp = overridesLc.get(pkCol.toLowerCase());
+			map.put(pkCol, disp != null ? disp : pkCol);
+		}
+		return map;
+	}
+
+	/**
+	 * Resolves {@link #getPkRewriteColumns()} against the actual columns present in a sample/query,
+	 * matching column names case-insensitively and applying curated ID-&gt;Name fallbacks for any
+	 * PK columns not explicitly overridden by the CM.
+	 *
+	 * @param availableColumns column names present in the result set (may be null)
+	 * @return LinkedHashMap&lt;pkColName, actualDisplayColName&gt;, or null if {@link #getPk()} is empty
+	 */
+	public Map<String, String> resolvePkRewriteColumns(Collection<String> availableColumns)
+	{
+		Map<String, String> base = getPkRewriteColumns();
+		if (base == null || base.isEmpty())
+			return null;
+		if (availableColumns == null || availableColumns.isEmpty())
+			return base;
+
+		Map<String, String> availByLc = new LinkedHashMap<>();
+		for (String col : availableColumns)
+		{
+			if (col != null)
+				availByLc.putIfAbsent(col.toLowerCase(), col);
+		}
+		Set<String> pkLcSet = new HashSet<>();
+		for (String pkCol : base.keySet())
+		{
+			if (pkCol != null)
+				pkLcSet.add(pkCol.toLowerCase());
+		}
+
+		Map<String, String> resolved = new LinkedHashMap<>();
+		for (Map.Entry<String, String> e : base.entrySet())
+		{
+			String pkCol     = e.getKey();
+			String mappedCol = e.getValue();
+			if (pkCol == null)
+				continue;
+
+			String pkLc   = pkCol.toLowerCase();
+			String target = null;
+
+			if (mappedCol != null && !pkCol.equalsIgnoreCase(mappedCol))
+			{
+				// Explicit override from subclass: match case-insensitively against available columns
+				target = availByLc.get(mappedCol.toLowerCase());
+			}
+			else
+			{
+				// Default identity mapping: try curated ID -> readable Name fallback candidates
+				String[] candidates = DEFAULT_PK_DISPLAY_CANDIDATES.get(pkLc);
+				if (candidates != null)
+				{
+					for (String cand : candidates)
+					{
+						String candLc = cand.toLowerCase();
+						if (!pkLcSet.contains(candLc) && availByLc.containsKey(candLc))
+						{
+							target = availByLc.get(candLc);
+							break;
+						}
+					}
+				}
+			}
+
+			if (target == null)
+				target = availByLc.getOrDefault(pkLc, pkCol);
+
+			resolved.put(pkCol, target);
+		}
+		return resolved;
+	}
+
+	/**
 	 * Get a readable PK value Map<br>
 	 * This can/will be used by tooltip to show "readable" values instead if ID fields.<br>
 	 * Example: DBID -> DBName
@@ -2117,7 +2266,48 @@ implements Cloneable, ITableTooltip
 	 */
 	public Map<String, String> getPkRewriteMap(int modelRow)
 	{
-		return null;
+		int colCnt = getColumnCount();
+		if (colCnt <= 0)
+			return null;
+
+		List<String> availCols = new ArrayList<>(colCnt);
+		for (int c = 0; c < colCnt; c++)
+			availCols.add(getColumnName(c));
+
+		Map<String, String> rewriteCols = resolvePkRewriteColumns(availCols);
+		if (rewriteCols == null || rewriteCols.isEmpty())
+			return null;
+
+		boolean hasAnyRewrite = false;
+		for (Map.Entry<String, String> e : rewriteCols.entrySet())
+		{
+			if (!e.getKey().equalsIgnoreCase(e.getValue()))
+			{
+				hasAnyRewrite = true;
+				break;
+			}
+		}
+		if (!hasAnyRewrite)
+			return null;
+
+		Map<String, String> map = new LinkedHashMap<>();
+		for (Map.Entry<String, String> e : rewriteCols.entrySet())
+		{
+			String pkCol      = e.getKey();
+			String displayCol = e.getValue();
+			String val        = getAbsString(modelRow, displayCol);
+			if (!pkCol.equalsIgnoreCase(displayCol) && StringUtil.isNullOrBlank(val))
+			{
+				String rawVal = getAbsString(modelRow, pkCol);
+				if (StringUtil.hasValue(rawVal))
+				{
+					map.put(pkCol, rawVal);
+					continue;
+				}
+			}
+			map.put(displayCol, val);
+		}
+		return map;
 	}
 
 	/**
@@ -2132,7 +2322,7 @@ implements Cloneable, ITableTooltip
 	 * is loaded (e.g. from a stateless REST endpoint that has its own copy of the row data).
 	 * <p>
 	 * Default implementation: identity map (every PK column maps to itself, i.e. no rewrite).
-	 * Override alongside {@link #getPkRewriteMap(int)} when a CM wants to expose readable names.
+	 * Override using {@link #buildPkRewriteColumns(List, String...)} when a CM wants to expose readable names.
 	 * @return LinkedHashMap&lt;pkColName, displayColName&gt;, or null if {@link #getPk()} is empty
 	 */
 	public Map<String, String> getPkRewriteColumns()
@@ -2145,6 +2335,37 @@ implements Cloneable, ITableTooltip
 		for (String pkCol : pkList)
 			map.put(pkCol, pkCol);
 		return map;
+	}
+
+	/**
+	 * Optional column names to pin ("stick") to the left edge when scrolling horizontally
+	 * in the Web UI Counter Details table, for CMs that have no Primary Key (such as
+	 * {@link CountersModelAppend} errorlog tables) or want extra sticky columns beyond
+	 * {@link #getPk()} / {@link #getPkRewriteColumns()}.
+	 *
+	 * @return list of column names (matched case-insensitively against result columns), or {@code null}
+	 */
+	public List<String> getStickyColumns()
+	{
+		return null;
+	}
+
+	/**
+	 * Optional advisory / configuration warning messages for this Counter Model, surfaced as a
+	 * compact amber banner in the Web UI Counter Details view (and in the CM tab hover tooltip).
+	 * <p>
+	 * Unlike {@link #hasNonConfiguredMonitoringHappened()}, these do not log a warning on every
+	 * sample or paint a Swing table watermark; they explain partial functionality (for example,
+	 * Postgres {@code auto_explain.log_verbose = off} preventing plan storage).
+	 * <p>
+	 * Each entry is plain text; an optional trailing {@code \nFix: ...} line is formatted in a
+	 * {@code <code>} block by the Web UI.
+	 *
+	 * @return list of warning messages, or {@code null} / empty if none
+	 */
+	public List<String> getConfigWarnings()
+	{
+		return null;
 	}
 
 	/**
@@ -4343,7 +4564,7 @@ implements Cloneable, ITableTooltip
 				_logger.debug(getName() + ": should be HIDDEN.");
 			_logger.warn("When trying to initialize Counters Model '" + getName() + "', named '" + getDisplayName() + "' in DBMS Version " + getServerVersionStr() + ", I need at least DBMS Version " + getDependsOnVersionStr() + " for that.");
 
-			setActive(false, "This info is only available if DBMS Version is above " + getDependsOnVersionStr());
+			setActive(false, "This info is only available in DBMS Version " + getDependsOnVersionStr() + " or later" + (isRuntimeInitialized() ? " (connected server is " + getServerVersionStr() + ")." : "."));
 
 			TabularCntrPanel tcp = getTabPanel();
 			if (tcp != null)
@@ -4371,7 +4592,7 @@ implements Cloneable, ITableTooltip
 				_logger.debug(getName() + ": should be HIDDEN.");
 			_logger.warn("When trying to initialize Counters Model '" + getName() + ")', named '" + getDisplayName() + "' in DBMS Cluster Edition Version " + getServerVersionStr() + ", I need at least DBMS Cluster Edition Version " + getDependsOnCeVersionStr() + " for that.");
 
-			setActive(false, "This info is only available if DBMS Cluster Edition Server Version is above " + getDependsOnCeVersionStr());
+			setActive(false, "This info is only available in DBMS Cluster Edition Version " + getDependsOnCeVersionStr() + " or later" + (isRuntimeInitialized() ? " (connected server is " + getServerVersionStr() + ")." : "."));
 
 			TabularCntrPanel tcp = getTabPanel();
 			if (tcp != null)
@@ -6834,18 +7055,23 @@ implements Cloneable, ITableTooltip
 	//----------------------------------------------------------------------------------------------------------
 	// ALARM HANDLING
 	//----------------------------------------------------------------------------------------------------------
+	@PropDoc(level = Level.ADVANCED, desc = "Check alarms for this Counter Model at all (both the system defined and the user defined alarms).")
 	public static final String  PROPKEY_ALARM_isAlarmsEnabled = "<CMNAME>.alarm.enabled";
 	public static final boolean DEFAULT_ALARM_isAlarmsEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Check the system defined alarms of this Counter Model (the `<CM_NAME>.alarm.system.if.*` settings).")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsEnabled = "<CMNAME>.alarm.system.enabled";
 	public static final boolean DEFAULT_ALARM_isSystemAlarmsEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Enable or disable one system defined alarm of this Counter Model (the name after `enabled.` is the alarm / column it checks).")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsForColumnEnabled = "<CMNAME>.alarm.system.enabled.<COLNAME>";
 	public static final boolean DEFAULT_ALARM_isSystemAlarmsForColumnEnabled = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "When this alarm is checked: a cron expression (minute hour day-of-month month day-of-week). `* * * * *` = always. A leading `!` means NOT within, example: `!* 22-23 * * *` = not between 22:00 and 23:59.")
 	public static final String  PROPKEY_ALARM_isSystemAlarmsForColumnInTimeRange = "<CMNAME>.alarm.system.enabled.<COLNAME>.timeRange.cron";
 	public static final String  DEFAULT_ALARM_isSystemAlarmsForColumnInTimeRange = "* * * * *";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Check the user defined alarms of this Counter Model (alarms written as Java source in `resources/alarm-handler-src`).")
 	public static final String  PROPKEY_ALARM_isUserdefinedAlarmsEnabled = "<CMNAME>.alarm.userdefined.enabled";
 	public static final boolean DEFAULT_ALARM_isUserdefinedAlarmsEnabled = true;
 
@@ -9504,19 +9730,34 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	}
 
 //	public static final String PROPKEY_isEnabled                      = "isEnabled";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: which values the tab shows (absolute, difference or rate).")
 	public static final String PROPKEY_currentDataSource              = "currentDataSource";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: hide rows where all difference counters are zero.")
 	public static final String PROPKEY_filterAllZeroDiffCounters      = "filterAllZeroDiffCounters";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Pause the data collection of this Counter Model (it is not sampled until it is set back to false).")
 	public static final String PROPKEY_sampleDataIsPaused             = "sampleDataIsPaused";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: sample this Counter Model also when its tab is not visible.")
 	public static final String PROPKEY_sampleDataInBackground         = "sampleDataInBackground";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "A counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead.")
 	public static final String PROPKEY_negativeDiffCountersToZero     = "negativeDiffCountersToZero";
+	@PropDoc(prefix = "<CM_NAME>.", desc = "Save (record) the counters of this Counter Model in the recording database (PCS), so they can be viewed later and sent to DbxCentral. Which values are saved: see `persistCounters.abs`, `.diff` and `.rate`.",
+			related = { "<CM_NAME>.persistCounters.abs", "<CM_NAME>.persistCounters.diff", "<CM_NAME>.persistCounters.rate" })
 	public static final String PROPKEY_persistCounters                = "persistCounters";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the absolute values (the values as the DBMS reports them).")
 	public static final String PROPKEY_persistCounters_abs            = "persistCounters.abs";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the difference values (this sample minus the previous sample).")
 	public static final String PROPKEY_persistCounters_diff           = "persistCounters.diff";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the rate values (the difference per second).")
 	public static final String PROPKEY_persistCounters_rate           = "persistCounters.rate";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Use the postpone time (`postponeTime`) or not: false = sample on every sample interval, without changing the postpone time.")
 	public static final String PROPKEY_postponeIsEnabled              = "postponeIsEnabled";
+	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "Sample this Counter Model at most every N seconds (it skips the samples in between). 0 = on every sample. Example: `600` = every 10 minutes, `86400` = once a day (in the GUI field you can also write `10m` or `24h`). Used for heavy queries that do not need to run on every sample.")
 	public static final String PROPKEY_postponeTime                   = "postponeTime";
+	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "How long to wait for the DBMS to deliver the result of this Counter Model's query before it is cancelled. Empty = the Counter Model's default.")
 	public static final String PROPKEY_queryTimeout                   = "queryTimeout";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, tools = "ase", desc = "Sample the Counter Model even when the ASE configuration it needs (for example 'enable monitoring') is not set (some columns are then empty or zero).")
 	public static final String PROPKEY_nonConfiguredMonitoringAllowed = "nonConfiguredMonitoringAllowed";
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: highlight rows that are new in the difference/rate values.")
 	public static final String PROPKEY_highlightNewDateOrRateRows     = "highlightNewDateOrRateRows";
 
 

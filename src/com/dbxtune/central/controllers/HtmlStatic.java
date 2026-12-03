@@ -183,6 +183,7 @@ public class HtmlStatic
 		writer.println("        <li class='nav-item dropdown" + toolsActive + "'> ");
 		writer.println("          <a class='nav-link dropdown-toggle' href='#' id='dbx-tools-menu' role='button' data-bs-toggle='dropdown' aria-haspopup='true' aria-expanded='false'>Tools" + toolsExtraSpan + "</a> ");
 		writer.println("          <div class='dropdown-menu' aria-labelledby='dbx-tools-menu'> ");
+		writer.println("            <a class='dropdown-item' href='/top-sql.html'>&#128293; Top SQL Explorer</a> ");
 		writer.println("            <div class='dbx-dropdown-submenu'> ");
 		writer.println("              <a class='dropdown-item' href='#'>&#128202; Showplan</a> ");
 		writer.println("              <div class='dropdown-menu'> ");
@@ -198,6 +199,11 @@ public class HtmlStatic
 		writer.println("              <a class='dropdown-item' href='#'>&#128274; Deadlock</a> ");
 		writer.println("              <div class='dropdown-menu'> ");
 		writer.println("                <a class='dropdown-item' href='/deadlock/sqlserver'>SQL Server</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/ase'>SAP ASE (Sybase)</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/postgres'>Postgres</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/oracle'>Oracle</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/mysql'>MySQL</a> ");
+		writer.println("                <a class='dropdown-item' href='/deadlock/db2'>Db2</a> ");
 		writer.println("              </div> ");
 		writer.println("            </div> ");
 		writer.println("            <a class='dropdown-item' href='/llm-ai-advice.html'>&#129302; LLM/AI Advice</a> ");

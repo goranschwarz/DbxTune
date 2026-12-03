@@ -35,6 +35,7 @@ import com.dbxtune.pcs.report.content.SparklineHelper.DataSource;
 import com.dbxtune.pcs.report.content.SparklineHelper.SparkLineParams;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OracleWaitStats
 extends OracleAbstract
@@ -98,6 +99,7 @@ extends OracleAbstract
 		return false; // even if we found entries, do NOT indicate this as a Problem or Issue
 	}
 
+	@PropDoc(unit = "minutes", desc = "Daily Summary Report, Oracle wait statistics: the chart sums the user sessions' wait time per wait class into periods of this many minutes.")
 	public static final String PROPKEY_SamplePeriodInMinutes = "DailySummaryReport.OracleWaitStats.samplePeriodInminutes";
 	public static final int    DEFAULT_SamplePeriodInMinutes = 10;
 

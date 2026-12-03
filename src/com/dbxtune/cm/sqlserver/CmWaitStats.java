@@ -66,6 +66,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.MathUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -161,6 +163,7 @@ extends CountersModel
 //	public static final String  PROPKEY_sqlSkipFilterWaitTypes       = CM_NAME + ".sql.skip.filter.waitTypes";
 //	public static final String  DEFAULT_sqlSkipFilterWaitTypes       = null;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Leave out the default skip list of wait types (benign/idle waits) already in the SQL (`wait_type NOT IN (...)`). false = all wait types are fetched.")
 	public static final String  PROPKEY_sqlSkipFilterEnabled         = CM_NAME + ".sql.skip.filter.enabled";
 	public static final boolean DEFAULT_sqlSkipFilterEnabled         = true;
 
@@ -324,10 +327,12 @@ extends CountersModel
 	private Set<String> _inLocalGraphsSkipSet = new HashSet<>();
 	private Set<String> _inTrendGraphsSkipSet = new HashSet<>();
 	
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Comma separated list of wait types that are not shown in the Counter Model's local graph (the column SkipInLocalGraphs, also changed from the table in the GUI).")
 	public static final String  PROPKEY_LocalGraphsSkipSet            = CM_NAME + ".local.graph.skip.set";
 //	public static final String  DEFAULT_LocalGraphsSkipSet           = "OLEDB, SLEEP_TASK, LAZYWRITER_SLEEP, BROKER_TO_FLUSH, SQLTRACE_INCREMENTAL_FLUSH_SLEEP, REQUEST_FOR_DEADLOCK_SEARCH";
 	public static final String  DEFAULT_LocalGraphsSkipSet           = getDefaultLocalGraphsSkipCsv();
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Comma separated list of wait types that are not included in the trend graphs (the column SkipInTrendGraphs, also changed from the table in the GUI).")
 	public static final String  PROPKEY_TrendGraphsSkipSet            = CM_NAME + ".trend.graph.skip.set";
 //	public static final String  DEFAULT_TrendGraphsSkipSet           = "OLEDB, SLEEP_TASK, LAZYWRITER_SLEEP, BROKER_TO_FLUSH, SQLTRACE_INCREMENTAL_FLUSH_SLEEP, REQUEST_FOR_DEADLOCK_SEARCH";
 	public static final String  DEFAULT_TrendGraphsSkipSet           = getDefaultTrendGraphsSkipCsv();

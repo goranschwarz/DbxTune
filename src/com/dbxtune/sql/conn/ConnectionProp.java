@@ -28,6 +28,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.ssh.SshTunnelInfo;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.StringUtil;
 
 public class ConnectionProp
@@ -80,6 +81,7 @@ implements Cloneable
 		_appVersion    = cp._appVersion;
 		
 		_sshTunnelInfo = cp._sshTunnelInfo;
+		_sqlInit       = cp._sqlInit;
 	}
 
 	@Override
@@ -193,14 +195,14 @@ implements Cloneable
 		StringBuilder sb = new StringBuilder();
 		sb.append("_username")     .append("=").append(_username)     .append(", ");
 
-		if (_logger.isDebugEnabled() || System.getProperty("DbxConnection.connect.nogui.print", "false").equalsIgnoreCase("true"))
+		if (_logger.isDebugEnabled() || System.getProperty(DbxEnvironment.DBXCONNECTION_NOGUI_PRINT, "false").equalsIgnoreCase("true"))
 			sb.append("_password") .append("=").append(_password)     .append(", ");
 		else
 			sb.append("_password") .append("=").append("*secret*")    .append(", ");
 		
 		// NOTE: The key "password" may also be in: _urlOptions ... this needs to be removed 
 		String urlOptionsStr = "";
-		if (_logger.isDebugEnabled() || System.getProperty("DbxConnection.connect.nogui.print", "false").equalsIgnoreCase("true"))
+		if (_logger.isDebugEnabled() || System.getProperty(DbxEnvironment.DBXCONNECTION_NOGUI_PRINT, "false").equalsIgnoreCase("true"))
 		{
 			urlOptionsStr = _urlOptions + ""; // This will include any password in _urlOptions
 		}

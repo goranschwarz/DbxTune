@@ -50,6 +50,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OsCpuUsageOverview extends OsAbstract
 {
@@ -278,9 +279,11 @@ public class OsCpuUsageOverview extends OsAbstract
 		}
 	}
 
+	@PropDoc(unit = "rows", desc = "Daily Summary Report, OS CPU usage: number of rows in the top CPU consuming processes table, per process id.")
 	public static final String PROPKEY_topCpuProcessCountByPid   = "DailySummaryReport.OsCpuUsageOverview.topCpuProcessCount.byPid";
 	public static final int    DEFAULT_topCpuProcessCountByPid   = 60;
 	
+	@PropDoc(unit = "rows", desc = "Daily Summary Report, OS CPU usage: number of rows in the top CPU consuming processes table, grouped by process name.")
 	public static final String PROPKEY_topCpuProcessCountByName  = "DailySummaryReport.OsCpuUsageOverview.topCpuProcessCount.byName";
 	public static final int    DEFAULT_topCpuProcessCountByName  = 30;
 	

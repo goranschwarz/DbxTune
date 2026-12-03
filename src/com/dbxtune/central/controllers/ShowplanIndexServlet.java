@@ -84,8 +84,8 @@ extends HttpServlet
 				"      <div class='card shadow-sm mb-3'> \n" +
 				"        <div class='card-body'> \n" +
 				"          <h5 class='card-title'>PostgreSQL</h5> \n" +
-				"          <p class='card-text'>Paste an <code>EXPLAIN (ANALYZE, FORMAT JSON)</code> plan. Rendered with <a href='https://github.com/dalibo/pev2' target='_blank' rel='noopener'>pev2</a>.</p> \n" +
-				"          <a class='btn btn-primary' href='/showplan/postgres.html'>Open Postgres Showplan Viewer</a> \n" +
+				"          <p class='card-text'>Paste an <code>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</code> or plain-text <code>EXPLAIN</code> plan. Rendered with DbxTune's own graphical plan viewer (with a switch to <a href='https://github.com/dalibo/pev2' target='_blank' rel='noopener'>pev2</a>).</p> \n" +
+				"          <a class='btn btn-primary' href='/showplan/postgres'>Open Postgres Showplan Viewer</a> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
 				" \n" +

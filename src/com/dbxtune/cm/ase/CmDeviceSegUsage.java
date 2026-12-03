@@ -22,6 +22,7 @@ package com.dbxtune.cm.ase;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -150,6 +151,15 @@ extends CountersModel
 		pkCols.add("SegmentNumber");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"DBID",          "dbname",
+			"DeviceNumber",  "deviceName",
+			"SegmentNumber", "segmentName");
 	}
 
 	@Override

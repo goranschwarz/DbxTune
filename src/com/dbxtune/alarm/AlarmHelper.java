@@ -37,6 +37,7 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AlarmHelper
 {
@@ -142,11 +143,15 @@ public class AlarmHelper
 		}
 	}
 
+	@PropDoc(desc = "A comma separated list of values that must exist in column `<COL_NAME>` of Counter Model `<CM_NAME>`. If any of them is missing, the alarm `AlarmEventMissingMandatoryContent` is sent. Empty = no check.")
 	public static final String  PROPKEY_alarm_MandatoryColNameContent = "<CM_NAME>.alarm.system.mandatory.contentList.forColName.<COL_NAME>";
 	public static final String  DEFAULT_alarm_MandatoryColNameContent = "";
 
+	@PropDoc(desc = "The mandatory content check of `<CM_NAME>` / `<COL_NAME>` is only done for the servers whose name matches this regexp (blank = all servers). After this rule the skip rule is evaluated.")
 	public static final String  PROPKEY_alarm_MandatoryColNameContentForSrv    = "<CM_NAME>.alarm.system.mandatory.contentList.forColName.<COL_NAME>.for.srv";
 	public static final String  DEFAULT_alarm_MandatoryColNameContentForSrv    = "";
+
+	@PropDoc(desc = "The mandatory content check of `<CM_NAME>` / `<COL_NAME>` is not done for the servers whose name matches this regexp. Before this rule the for/keep rule is evaluated.")
 	public static final String  PROPKEY_alarm_MandatoryColNameContentSkipSrv   = "<CM_NAME>.alarm.system.mandatory.contentList.forColName.<COL_NAME>.skip.srv";
 	public static final String  DEFAULT_alarm_MandatoryColNameContentSkipSrv   = "";
 

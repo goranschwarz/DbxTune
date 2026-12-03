@@ -36,6 +36,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoOracle;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Copies the log of the Oracle Scheduler (the runs of the jobs) into the PCS, so the Daily Summary Report (OracleJobScheduler)
@@ -62,6 +63,7 @@ extends DbmsExtractorAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "days", desc = "Job Scheduler: how many days of the Oracle Scheduler job log (runs, errors) are copied into the recording at database rollover (and by the Job Scheduler report). Less than 1 = the default.")
 	public static final String PROPKEY_daysToCopy = "OracleJobSchedulerExtractor.daysToCopy";
 	public static final int    DEFAULT_daysToCopy = 30;
 

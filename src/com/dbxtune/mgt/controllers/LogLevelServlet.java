@@ -22,6 +22,7 @@ package com.dbxtune.mgt.controllers;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -111,7 +112,7 @@ extends HttpServlet
 		if ( ! isAuthorized )
 			return;
 
-		String requestBody = IOUtils.toString(req.getReader());
+		String requestBody = IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8);
 
 		Map<String, Object> result = setLogLevels(requestBody, "the NO-GUI Management interface (remote=" + req.getRemoteAddr() + ")");
 		if ( ! "success".equals(result.get("status")) )

@@ -24,6 +24,7 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -252,6 +253,14 @@ extends CountersModel
 		pkCols.add("plan_handle");
 		
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DbName",
+			"object_id",   "ObjectName");
 	}
 
 	/**

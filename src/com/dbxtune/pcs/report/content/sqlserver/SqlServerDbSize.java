@@ -49,34 +49,44 @@ import com.dbxtune.utils.SpaceFullPredictor;
 import com.dbxtune.utils.SpaceFullPredictor.PredictionResult;
 import com.dbxtune.utils.SpaceFullPredictor.SourceDataSize;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlServerDbSize 
 extends SqlServerAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).")
 	public static final String PROPKEY_DaysToFull_data_error   = "SqlServerDbSize.alarm.DaysToFull.data.error";
 	public static final int    DEFAULT_DaysToFull_data_error   = 7;
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is marked WARNING in the report (no alarm).")
 	public static final String PROPKEY_DaysToFull_data_warning = "SqlServerDbSize.alarm.DaysToFull.data.warning";
 	public static final int    DEFAULT_DaysToFull_data_warning = 14;
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).")
 	public static final String PROPKEY_DaysToFull_log_error     = "SqlServerDbSize.alarm.DaysToFull.log.error";
 	public static final int    DEFAULT_DaysToFull_log_error     = 7;
 
+	@PropDoc(unit = "days", desc = "Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is marked WARNING in the report (no alarm).")
 	public static final String PROPKEY_DaysToFull_log_warning   = "SqlServerDbSize.alarm.DaysToFull.log.warning";
 	public static final int    DEFAULT_DaysToFull_log_warning   = 14;
 
 	/** This is a CSV list of names... The list can contain regular expressions */
+	@PropDoc(desc = "Daily Summary Report, database space forecast: comma separated database names (regexp allowed) that never raise a space full alarm. Empty = none skipped.")
 	public static final String PROPKEY_DaysToFull_SkipDbnames   = "SqlServerDbSize.alarm.DaysToFull.skip.dbnames";
 	public static final String DEFAULT_DaysToFull_SkipDbnames   = "";
 	
+	@PropDoc(desc = "Daily Summary Report, database space forecast: raise an alarm for each database predicted to be full within the CRITICAL days. `false` = only shown in the report.")
 	public static final String  PROPKEY_DaysToFull_alarmIsEnable = "SqlServerDbSize.alarm.DaysToFull.enable";
 	public static final boolean DEFAULT_DaysToFull_alarmIsEnable = false;
 
+	@PropDoc(level = Level.ADVANCED, unit = "days", desc = "Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.")
 	public static final String PROPKEY_DaysToFull_historicalDays = "SqlServerDbSize.dbxCentral.DaysToFull.days";
 	public static final int    DEFAULT_DaysToFull_historicalDays = 30;
 
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.")
 	public static final String PROPKEY_DaysToFull_sampleMinutes = "SqlServerDbSize.dbxCentral.DaysToFull.sampleMinutes";
 	public static final int    DEFAULT_DaysToFull_sampleMinutes = 60;
 

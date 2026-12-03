@@ -4,26 +4,35 @@ rem mode con:cols=800 lines=3000
 
 set STARTDIR=%~dp0
 set APP_NAME=%1
+set "ORIG_CWD=%CD%"
+set "QUIET_MODE=0"
+set "CLI_HEADLESS="
+if /i "%DBXTUNE_QUIET%"=="1" set "QUIET_MODE=1"
+if /i "%DBXTUNE_QUIET%"=="true" set "QUIET_MODE=1"
+if /i "%APP_NAME%"=="sqlwc" set "QUIET_MODE=1"
+if /i "%APP_NAME%"=="sqlwc" set "CLI_HEADLESS=-Djava.awt.headless=true"
 rem ------------------------------------------------------------------------
 rem --- move all (except the first) cmdline parameters into ARGS
 rem ------------------------------------------------------------------------
 shift
 set "CMDLINE_ARGS="
 :parse_cmd_line
-if "%~1" neq "" (
+if [%1] neq [] (
   set CMDLINE_ARGS=%CMDLINE_ARGS% %1
   shift
   goto :parse_cmd_line
 )
 if defined CMDLINE_ARGS set CMDLINE_ARGS=%CMDLINE_ARGS:~1%
-echo Passed cmdline parameters: %CMDLINE_ARGS%
+if not "%QUIET_MODE%"=="1" echo Passed cmdline parameters: %CMDLINE_ARGS%
 
 rem ------------------------------------------------------------------------
 rem --- Check if CMDLINE_ARGS contains --createAppDir
 rem ------------------------------------------------------------------------
 set "createAppDirFlag=0"
-for %%i in (%CMDLINE_ARGS%) do (
-  echo %%i | findstr /C:"--createAppDir" >nul && set "createAppDirFlag=1"
+if not "%QUIET_MODE%"=="1" (
+  for %%i in (%CMDLINE_ARGS%) do (
+    echo %%i | findstr /C:"--createAppDir" >nul && set "createAppDirFlag=1"
+  )
 )
 
 
@@ -88,6 +97,13 @@ IF "%APP_NAME%" == "ase" (
 	set JAVA_START_PARAMS=
 	set SPLASH=-splash:lib/sqlw_splash.jpg
 
+) ELSE IF /I "%APP_NAME%" == "sqlwc" (
+	set JAVA_START_CLASS=com.dbxtune.tools.sqlwc.SqlCommandLine
+	set JAVA_START_PARAMS=
+	set SPLASH=
+	set QUIET_MODE=1
+	set CLI_HEADLESS=-Djava.awt.headless=true
+
 ) ELSE IF "%APP_NAME%" == "tailw" (
 	set JAVA_START_CLASS=com.dbxtune.tools.tailw.LogTailWindow
 	set JAVA_START_PARAMS=
@@ -147,6 +163,16 @@ rem	set JAVA_START_CLASS=com.dbxtune.central.pcs.H2CentralDbCopy2
 	set JAVA_START_PARAMS=
 	set SPLASH=
 
+) ELSE IF /I "%APP_NAME%" == "dbxConfUpdate" (
+	set JAVA_START_CLASS=com.dbxtune.utils.DbxConfUpdater
+	set JAVA_START_PARAMS=
+	set SPLASH=
+
+) ELSE IF /I "%APP_NAME%" == "confUpdate" (
+	set JAVA_START_CLASS=com.dbxtune.utils.DbxConfUpdater
+	set JAVA_START_PARAMS=
+	set SPLASH=
+
 ) ELSE IF "%APP_NAME%" == "h2srv" (
 	set JAVA_START_CLASS=org.h2.tools.Server
 	set JAVA_START_PARAMS=-tcp -tcpAllowOthers -ifExists
@@ -203,12 +229,14 @@ rem	set JAVA_START_CLASS=com.dbxtune.central.pcs.H2CentralDbCopy2
 	echo " db2         - DB2 LUW (Linux Unix Windows)"
 	echo ""            
 	echo " sqlw        - SQL Window a JDBC Query Tool"
+	echo " sqlwc       - SQL Command Line (headless CLI version of sqlw)"
 	echo " central     - A Component for multiple instances"
 	echo "               If you want some central Web based view"
 	echo " dbxcdbcopy  - Copy a DBX Cental db to a new destination (used to migrate to a new DBMS)"
 	echo " h2upgrade   - Upgrade H2 database files (recordings/Central DB) written by an older H2 version"
 	echo " dbxPassword - Manage Encrypted Passwords"
 	echo " dbxPasswordUpgrade - Upgrade the encrypted password file from v1 to v2"
+	echo " dbxConfUpdate - Upgrade or create config files in ~/.dbxtune/dbxc/conf/ from release templates"
 	echo " loadgen     - Load generator for test servers (SQL Server, ASE, Postgres, Oracle)"
 	echo ""
 
@@ -216,7 +244,7 @@ rem	set JAVA_START_CLASS=com.dbxtune.central.pcs.H2CentralDbCopy2
 	exit 1
 )
 
-title "%APP_NAME%-console"
+if not "%QUIET_MODE%"=="1" title "%APP_NAME%-console"
 
 
 rem ------------------------------------------------------------------------
@@ -238,16 +266,20 @@ rem set DBXTUNE_USER_ENV_FILE=%USERPROFILE%\.dbxtune\DBXTUNE.env.bat
 rem set DBXTUNE_USER_ENV_FILE=%USERPROFILE%\.dbxtune\DBXTUNE.env.bat
 IF NOT DEFINED DBXTUNE_USER_ENV_FILE set DBXTUNE_USER_ENV_FILE=%USERPROFILE%\.dbxtune\DBXTUNE.env.bat
 if exist "%DBXTUNE_USER_ENV_FILE%" (
-	echo .
-	echo -----------------------------------------------------------------------
-	echo Sourcing local environment from: %DBXTUNE_USER_ENV_FILE%
-	echo -----------------------------------------------------------------------
+	if not "%QUIET_MODE%"=="1" (
+		echo .
+		echo -----------------------------------------------------------------------
+		echo Sourcing local environment from: %DBXTUNE_USER_ENV_FILE%
+		echo -----------------------------------------------------------------------
+	)
 	call "%DBXTUNE_USER_ENV_FILE%"
 ) else (
-	echo .
-	echo -----------------------------------------------------------------------
-	echo NOTE: you can setup local environment in file: %DBXTUNE_USER_ENV_FILE%
-	echo -----------------------------------------------------------------------
+	if not "%QUIET_MODE%"=="1" (
+		echo .
+		echo -----------------------------------------------------------------------
+		echo NOTE: you can setup local environment in file: %DBXTUNE_USER_ENV_FILE%
+		echo -----------------------------------------------------------------------
+	)
 )
 
 rem ------------------------------------------------------------------------
@@ -255,11 +287,13 @@ rem --- If we start any of the Collectors in NO-GUI mode
 rem --- Then use environment variables from DbxCentral ... (set in next section)
 rem ------------------------------------------------------------------------
 if "%useDbxCentralEnv%"=="" set useDbxCentralEnv=0
-for %%c in (%*) do (
-	echo(%%c|findstr /r /c:"^-n"        >nul && ( set useDbxCentralEnv=1 )
-	echo(%%c|findstr /r /c:"^-n.*"      >nul && ( set useDbxCentralEnv=1 )
-	echo(%%c|findstr /r /c:"^--noGui"   >nul && ( set useDbxCentralEnv=1 )
-	echo(%%c|findstr /r /c:"^--noGui.*" >nul && ( set useDbxCentralEnv=1 )
+if not "%QUIET_MODE%"=="1" (
+	for %%c in (%*) do (
+		echo(%%c|findstr /r /c:"^-n"        >nul && ( set useDbxCentralEnv=1 )
+		echo(%%c|findstr /r /c:"^-n.*"      >nul && ( set useDbxCentralEnv=1 )
+		echo(%%c|findstr /r /c:"^--noGui"   >nul && ( set useDbxCentralEnv=1 )
+		echo(%%c|findstr /r /c:"^--noGui.*" >nul && ( set useDbxCentralEnv=1 )
+	)
 )
 
 rem #------------------------------------------------------------------------
@@ -372,45 +406,50 @@ rem --- get JVM Parameters from file:
 rem ------------------------------------------------------------------------
 IF "%APP_NAME%" == "sqlw" (
 	set DBXTUNE_JVM_PARAMETER_FILE=%HOMEDRIVE%%HOMEPATH%\.dbxtune\.sqlw_jvm_settings.properties
+) ELSE IF /I "%APP_NAME%" == "sqlwc" (
+	if exist "%HOMEDRIVE%%HOMEPATH%\.dbxtune\.sqlwc_jvm_settings.properties" (
+		set DBXTUNE_JVM_PARAMETER_FILE=%HOMEDRIVE%%HOMEPATH%\.dbxtune\.sqlwc_jvm_settings.properties
+	) else (
+		set DBXTUNE_JVM_PARAMETER_FILE=%HOMEDRIVE%%HOMEPATH%\.dbxtune\.dbxtune_jvm_settings.properties
+	)
 ) ELSE (
 	set DBXTUNE_JVM_PARAMETER_FILE=%HOMEDRIVE%%HOMEPATH%\.dbxtune\.dbxtune_jvm_settings.properties
 )
 if exist "%DBXTUNE_JVM_PARAMETER_FILE%" (
-	echo .
-	echo -----------------------------------------------------------------------
-	echo Reading DBXTUNE_JVM_PARAMETER_FILE: %DBXTUNE_JVM_PARAMETER_FILE%
-	echo -----------------------------------------------------------------------
+	if not "%QUIET_MODE%"=="1" (
+		echo .
+		echo -----------------------------------------------------------------------
+		echo Reading DBXTUNE_JVM_PARAMETER_FILE: %DBXTUNE_JVM_PARAMETER_FILE%
+		echo -----------------------------------------------------------------------
+	)
 	setlocal disabledelayedexpansion
 	FOR /F "tokens=1* delims==" %%i IN ("%DBXTUNE_JVM_PARAMETER_FILE%") DO (
-		echo     Found parameter '%%i' which is set to '%%j'
+		if not "%QUIET_MODE%"=="1" echo     Found parameter '%%i' which is set to '%%j'
 		set "%%i=%%j"
 	)
 ) else (
-	echo .
-	echo The DBXTUNE_JVM_PARAMETER_FILE: %DBXTUNE_JVM_PARAMETER_FILE% did NOT EXIST
+	if not "%QUIET_MODE%"=="1" (
+		echo .
+		echo The DBXTUNE_JVM_PARAMETER_FILE: %DBXTUNE_JVM_PARAMETER_FILE% did NOT EXIST
+	)
 )
 
 
 rem ------------------------------------------------------------------------
 rem --- set JVM MEMORY parameters
 rem ------------------------------------------------------------------------
-echo NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS which may be stored in %DBXTUNE_JVM_PARAMETER_FILE%
+if not "%QUIET_MODE%"=="1" echo NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS which may be stored in %DBXTUNE_JVM_PARAMETER_FILE%
 
-set JVM_MEMORY_PARAMS_32=-Xmx1024m -Xms64m
-set JVM_MEMORY_PARAMS_64=-Xmx4096m -Xms64m
-
-IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS_32=%DBXTUNE_JVM_MEMORY_PARAMS%
-IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS_64=%DBXTUNE_JVM_MEMORY_PARAMS%
+rem --- Java 11+ is required, which is 64 bit in practice (32 bit is removed from OpenJDK); a 32 bit JVM can't reserve -Xmx4096m: set DBXTUNE_JVM_MEMORY_PARAMS=-Xmx1024m
+set JVM_MEMORY_PARAMS=-Xmx4096m -Xms64m
+IF DEFINED DBXTUNE_JVM_MEMORY_PARAMS set JVM_MEMORY_PARAMS=%DBXTUNE_JVM_MEMORY_PARAMS%
 
 
 rem ------------------------------------------------------------------------
 rem --- set JVM GARBAGE COLLECTION parameters
 rem ------------------------------------------------------------------------
-set JVM_GC_PARAMS_32=
-set JVM_GC_PARAMS_64=
-
-IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS_32=%DBXTUNE_JVM_GC_PARAMS%
-IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS_64=%DBXTUNE_JVM_GC_PARAMS%
+set JVM_GC_PARAMS=
+IF DEFINED DBXTUNE_JVM_GC_PARAMS set JVM_GC_PARAMS=%DBXTUNE_JVM_GC_PARAMS%
 
 
 rem ------------------------------------------------------------------------
@@ -445,9 +484,11 @@ rem ------------------------------------------------------------------------
 rem --- remove the SPLASH if -n or -noGui command line switch is specified
 rem --- You got to "love" DOS for being CRYPTICAL... or NOT...
 rem ------------------------------------------------------------------------
-for %%c in (%*) do (
-	echo(%%c|findstr /r /c:"^-n.*"      >nul && ( set SPLASH= )
-	echo(%%c|findstr /r /c:"^--noGui.*" >nul && ( set SPLASH= )
+if not "%QUIET_MODE%"=="1" (
+	for %%c in (%*) do (
+		echo(%%c|findstr /r /c:"^-n.*"      >nul && ( set SPLASH= )
+		echo(%%c|findstr /r /c:"^--noGui.*" >nul && ( set SPLASH= )
+	)
 )
 
 rem ------------------------------------------------------------------------
@@ -521,6 +562,7 @@ set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\cron-utils-9.2.1.jar
 rem    set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\schemacrawler-16.22.2.jar  --------------------------------
 set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\sql-formatter-2.0.5.jar
 set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\freemarker-2.3.35.jar
+set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\jline-3.30.17.jar
 
 rem set CLASSPATH=%CLASSPATH%;%DBXTUNE_HOME%\lib\tomcat\*
 
@@ -550,15 +592,15 @@ rem ------------------------------------------------------------------------
 set PATH=%DBXTUNE_HOME%\lib\jdbc_drivers\sqlserver_auth\x64;%PATH%
 
 
-echo .
-echo -----------------------------------------------------------------------
-echo Checking if Java is installed and Java VERSION.
-echo -----------------------------------------------------------------------
-
-rem ------------------------------------------------------------------------
-rem --- Just for informational purposes, print out the Java Version we are using
-rem ------------------------------------------------------------------------
-java -version
+if not "%QUIET_MODE%"=="1" (
+	echo .
+	echo -----------------------------------------------------------------------
+	echo Checking if Java is installed and Java VERSION.
+	echo -----------------------------------------------------------------------
+	java -version
+) else (
+	java -version >nul 2>&1
+)
 IF %ERRORLEVEL% NEQ 0 GOTO no_java
 
 
@@ -610,21 +652,12 @@ rem -- IF %ERRORLEVEL% NEQ 0 GOTO to_low_java_version
 
 
 rem ------------------------------------------------------------------------
-rem --- SET memory parameters, if 64 bit java: add more memory
+rem --- Memory parameters (set above: DBXTUNE_JVM_MEMORY_PARAMS / DBXTUNE_JVM_GC_PARAMS)
 rem ------------------------------------------------------------------------
-java com.dbxtune.utils.JavaBitness
-set JavaBitness=%ERRORLEVEL%
-rem ---echo Java Bitness: %JavaBitness%
-
-set JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS_32%
-set JVM_GC_PARAMS=%JVM_GC_PARAMS_32%
-if %JavaBitness% == 64 (
-	set JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS_64%
-	set JVM_GC_PARAMS=%JVM_GC_PARAMS_64%
-	echo NOTE: Java is a 64 bit, %APP_NAME% will be allowed to use more memory
+if not "%QUIET_MODE%"=="1" (
+	echo JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS%
+	echo JVM_GC_PARAMS=%JVM_GC_PARAMS%
 )
-echo JVM_MEMORY_PARAMS=%JVM_MEMORY_PARAMS%
-echo JVM_GC_PARAMS=%JVM_GC_PARAMS%
 
 
 
@@ -652,21 +685,39 @@ rem ------------------------------------------------------------------------
 rem --- START: just call java, it should have been added to the path priviously
 rem --- pushd \\192.168.0.130\xxx\yyy     if it's a UNC path like the example, pushd will map a network drive, which will be unmounted at popd
 rem ------------------------------------------------------------------------
-pushd %DBXTUNE_HOME%
+set "DID_PUSHD=0"
+if not "%QUIET_MODE%"=="1" (
+	pushd %DBXTUNE_HOME%
+	set "DID_PUSHD=1"
+)
 rem echo CLASSPATH=%CLASSPATH%
+
+rem --- DBXTUNE_DRYRUN=1: only print the java command line (with a marker DbxCentral looks for), do not start java
+set "DRYRUN_PREFIX="
+if /i "%DBXTUNE_DRYRUN%"=="true" set DBXTUNE_DRYRUN=1
+if "%DBXTUNE_DRYRUN%"=="1" set "DRYRUN_PREFIX=DBXTUNE_DRYRUN_CMD: "
+set "JAVA_RC=0"
 :restart_dbxtune
 
-echo .
-echo -----------------------------------------------------------------------
-echo Starting %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
-echo -----------------------------------------------------------------------
-echo java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
-echo -----------------------------------------------------------------------
-     java %jvmNoGuiSwitch% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+if not "%QUIET_MODE%"=="1" (
+	echo .
+	echo -----------------------------------------------------------------------
+	echo Starting %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+	echo -----------------------------------------------------------------------
+	echo %DRYRUN_PREFIX%java %jvmNoGuiSwitch% %CLI_HEADLESS% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" -DDBXTUNE_ORIG_CWD="%ORIG_CWD%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+	echo -----------------------------------------------------------------------
+) else if "%DBXTUNE_DRYRUN%"=="1" (
+	echo %DRYRUN_PREFIX%java %jvmNoGuiSwitch% %CLI_HEADLESS% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" -DDBXTUNE_ORIG_CWD="%ORIG_CWD%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+)
+if "%DBXTUNE_DRYRUN%"=="1" goto exit_dbxtune_dryrun
+java %jvmNoGuiSwitch% %CLI_HEADLESS% %JVM_MEMORY_PARAMS% %JVM_GC_PARAMS% %JVM_OOM_PARAMS% %JVM_PARAMS% %JVM_DEBUG_PROPS% -Duser.language=en -Dsybase.home="%SYBASE%" -DSYBASE="%SYBASE%" -DAPPL_HOME="%APPL_HOME%" -DDBXTUNE_HOME="%DBXTUNE_HOME%" -DDBXTUNE_SAVE_DIR="%DBXTUNE_SAVE_DIR%" -DDBXTUNE_ORIG_CWD="%ORIG_CWD%" %DBXTUNE_SYSTEM_PROPS% %EXTRA% %DEBUG_OPTIONS% %SPLASH% %JAVA_START_CLASS% %JAVA_START_PARAMS% %CMDLINE_ARGS%
+set "JAVA_RC=%ERRORLEVEL%"
 
-IF %ERRORLEVEL% EQU 8 GOTO restart_dbxtune
+IF %JAVA_RC% EQU 8 GOTO restart_dbxtune
 
-IF %ERRORLEVEL% NEQ 0 GOTO unexpected_error
+IF %JAVA_RC% NEQ 0 (
+	if not "%QUIET_MODE%"=="1" GOTO unexpected_error
+)
 goto exit_dbxtune
 
 
@@ -746,8 +797,13 @@ echo -----------------------------------------------------------------------
 pause
 goto exit_dbxtune
 
+:exit_dbxtune_dryrun
+if "%DID_PUSHD%"=="1" popd
+endlocal
+exit /b 0
+
 :exit_dbxtune
-popd
+if "%DID_PUSHD%"=="1" popd
 
 rem ------------------------------------------------------------------------
 rem --- If we should leave the CMD prompt open or close it on exit 
@@ -756,4 +812,4 @@ IF NOT "%DBXTUNE_PAUSE_ON_EXIT%"=="" (
 	pause
 )
 
-endlocal
+endlocal & exit /b %JAVA_RC%

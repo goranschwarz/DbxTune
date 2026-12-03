@@ -37,6 +37,8 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class TempdbUsagePerSpid
 {
@@ -47,6 +49,7 @@ public class TempdbUsagePerSpid
 	
 	private int _queryTimeout = 3;
 	
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: print the tempdb usage per session to stdout on every refresh.")
 	public static final String  PROPKEY_debugOnRefreshPrintInfo = "TempdbUsagePerSpid.debug.on.refresh.print.info";
 	public static final boolean DEFAULT_debugOnRefreshPrintInfo = false;
 //	public static final boolean DEFAULT_debugOnRefreshPrintInfo = true;

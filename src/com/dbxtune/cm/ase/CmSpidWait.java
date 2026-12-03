@@ -243,6 +243,13 @@ extends CountersModel
 	}
 
 	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"WaitEventID", "WaitEventDesc");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		DbmsVersionInfoSybaseAse aseVersionInfo = (DbmsVersionInfoSybaseAse) versionInfo;

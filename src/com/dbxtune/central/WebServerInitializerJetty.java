@@ -234,7 +234,20 @@ public class WebServerInitializerJetty
 		webapp.addServlet(LlmAdviceLogServlet.class,                  "/admin/llm-log");                    // Saved "LLM Optimization Advice" requests (admin only)
 		webapp.addServlet(LlmAdviceLogServlet.class,                  "/llm-log");                          // ONE saved request, for any user (the link under each answer) - 'view' only
 		webapp.addServlet(LogLevelAdminServlet.class,                 "/admin/log-level");                  // View/Change Log4j log levels in DbxCentral and the Collectors (admin only)
+		webapp.addServlet(ConfUpdateAdminServlet.class,               "/admin/conf-update");                // Check/Diff/Upgrade/Create config files in CONF_DIR (admin only)
+		webapp.addServlet(ServerAdminServlet.class,                   "/admin/server-admin");               // DBMS Servers: SERVER_LIST rows, Add/Edit server, start/stop collectors (admin only)
 		webapp.addServlet(H2WriterStatServlet.class,                  "/h2ws");
+
+		// H2 Console inside our own web server, so it's protected by the '/admin/*' login (admin only)
+		// Can open any H2 database on this host (DbxCentral PCS, Collector recordings, ...)
+		// H2ConsoleServlet wraps org.h2.server.web.WebServlet to pre-fill login properties (?srvName= / ?url= / DbxCentral default)
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_admin_h2Console_enabled, DbxTuneCentral.DEFAULT_admin_h2Console_enabled))
+		{
+			ServletHolder h2Console = new ServletHolder("H2Console", H2ConsoleServlet.class);
+			h2Console.setInitParameter("webAllowOthers", "true"); // Browsers are remote; Jetty does the authentication
+			h2Console.setInitParameter("ifExists"      , "true"); // Do NOT create a new database on a misspelled URL
+			webapp.addServlet(h2Console, "/admin/h2console/*");
+		}
 
 		// NavBar: Desktop App
 		webapp.addServlet(DownloadServlet.class,                      "/download-local-dbxtune");           // Download the "public" or "local" DbxTune.zip this server is Using (so we can install it at any client)
@@ -252,6 +265,11 @@ public class WebServerInitializerJetty
 		webapp.addServlet(ShowplanMySqlServlet.class,                 "/showplan/mysql");                   // Local MySQL graphical Execution Plan Implementation (the JSON of EXPLAIN FORMAT=JSON)
 		webapp.addServlet(ShowplanDb2Servlet.class,                   "/showplan/db2");                     // Local Db2 graphical Execution Plan Implementation (the explain tables, as Db2Tune records them)
 		webapp.addServlet(DeadlockSqlServerServlet.class,             "/deadlock/sqlserver");               // SQL Server Deadlock Viewer: paste a deadlock report (Tools menu, and the 'view' link in the DSR)
+		webapp.addServlet(DeadlockAseServlet.class,                   "/deadlock/ase");                     // SAP ASE Deadlock Viewer: paste an ASE deadlock log or monDeadLock output
+		webapp.addServlet(DeadlockPostgresServlet.class,              "/deadlock/postgres");                // Postgres Deadlock Viewer: paste a 40P01 deadlock log (Tools menu, and the 'view' link in the DSR)
+		webapp.addServlet(DeadlockOracleServlet.class,                "/deadlock/oracle");                  // Oracle Deadlock Viewer: paste an ORA-00060 .trc deadlock dump
+		webapp.addServlet(DeadlockMySqlServlet.class,                 "/deadlock/mysql");                   // MySQL / MariaDB Deadlock Viewer: paste SHOW ENGINE INNODB STATUS or error_log deadlock lines
+		webapp.addServlet(DeadlockDb2Servlet.class,                   "/deadlock/db2");                     // IBM Db2 Deadlock Viewer: paste <db2_lock_event> XML or db2evmonfmt text
 		webapp.addServlet(LoadPageProgress.class,                     "/lpp/*");                            // Load Page Progress
 		webapp.addServlet(LetsEncryptAcmeChallengeServlet.class,      "/.well-known/acme-challenge/*");
 
@@ -282,11 +300,18 @@ public class WebServerInitializerJetty
 		webapp.addServlet(GraphDescriptionController.class,           "/api/graph/description");
 		webapp.addServlet(GraphDataController.class,                  "/api/graph/data");
 		webapp.addServlet(HealthCheckController.class,                "/api/healthcheck");
+		webapp.addServlet(new ServletHolder("PropertyCatalogPage", PropertyCatalogServlet.class), PropertyCatalogServlet.PAGE_PATH); // Property Dictionary: what each config key means (page)
+		webapp.addServlet(new ServletHolder("PropertyCatalogApi",  PropertyCatalogServlet.class), PropertyCatalogServlet.API_PATH);  // .. same, as JSON
 		webapp.addServlet(ChartBroadcastWebSocketServlet.class,       "/api/chart/broadcast-ws");           // Notifies WebBrowser that we have received new data for a Collector
 		webapp.addServlet(UserDefinedContentServlet.class,            "/api/udc");                          // User defined Content in -- NavBar: Servers
 		webapp.addServlet(UserDefinedActionServlet.class,             "/api/udaction");                     // User defined Actions in -- NavBar: Servers
 		webapp.addServlet(SpaceForecastServlet.class,                 "/api/space/forecast");               // Get a Space Forecast (for example: used by Daily Summary Reports)
 		webapp.addServlet(SqlServerDeadlockParseServlet.class,        "/api/sqlserver/deadlock-parse");     // SQL Server: a CmDeadlocks row's DeadlockXml as JSON (Counter Details: Row Detail draws it)
+		webapp.addServlet(AseDeadlockParseServlet.class,              "/api/ase/deadlock-parse");           // SAP ASE: monDeadLock / errorlog deadlock as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(PostgresDeadlockParseServlet.class,         "/api/postgres/deadlock-parse");      // Postgres: a 40P01 deadlock log / CmErrorLog row as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(OracleDeadlockParseServlet.class,           "/api/oracle/deadlock-parse");        // Oracle: an ORA-00060 trace dump as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(MySqlDeadlockParseServlet.class,            "/api/mysql/deadlock-parse");         // MySQL/MariaDB: InnoDB deadlock dump as JSON (Deadlock Viewer & Row Detail draw it)
+		webapp.addServlet(Db2DeadlockParseServlet.class,              "/api/db2/deadlock-parse");           // IBM Db2: locking event XML / db2evmonfmt text as JSON (Deadlock Viewer & Row Detail draw it)
 		webapp.addServlet(NoGuiShutdownServlet.class,                 "/api/mgt/shutdown");                 // Shutdown DbxCentral or a Collector -- Needs: TokenAuthentication
 		webapp.addServlet(NoGuiRestartServlet.class,                  "/api/mgt/restart");                  // Restart  DbxCentral or a Collector -- Needs: TokenAuthentication
 
@@ -307,9 +332,11 @@ public class WebServerInitializerJetty
 		webapp.addServlet(ProxyDdlStorageServlet.class,               "/api/cc/mgt/ddl-storage");           // Get DDL Information from the Collector instance
 		webapp.addServlet(ProxyRecordingDatabasesServlet.class,       "/api/cc/mgt/recording-databases");   // Get what PCS Databases that the Collector holds
 		webapp.addServlet(ProxyQueryStoreServlet.class,               "/api/cc/mgt/query-store");           // SQL Server: Extract/Get Query Store  Information from the Collector instance
+		webapp.addServlet(ProxyTopSqlServlet.class,                   "/api/cc/mgt/top-sql");               // Vendor-generic: Top SQL Statements over last X hours (across daily H2 rollovers)
 		webapp.addServlet(ProxyTableInfoServlet.class,                "/api/cc/mgt/table-info");            // Vendor-generic: Get Table/Index Info from DDL Storage from the Collector instance
 		webapp.addServlet(ProxyDeadlockServlet.class,                 "/api/cc/mgt/deadlock");              // SQL Server: Extract/Get Deadlock     Information from the Collector instance
 		webapp.addServlet(ProxyJobSchedulerServlet.class,             "/api/cc/mgt/job-scheduler");         // SQL Server: Extract/Get JobScheduler Information from the Collector instance
+		webapp.addServlet(ProxyExecSqlServlet.class,                  "/api/cc/mgt/exec-sql");              // Admin: SQL Query Tool -- execute ad-hoc SQL on the monitored DBMS (via the Collector)
 
 		// Async-supported servlets -- NOT SURE THI IS USED ANYMORE - We started to use WebSockets MANY years ago
 //		ServletHolder sseBroadcast = new ServletHolder("ChartBroadcastServlet", ChartBroadcastServlet.class);
@@ -324,7 +351,11 @@ public class WebServerInitializerJetty
 		// OAUTH (AD-Login, Google Login, etc)
 		webapp.addServlet(OAuthStartServlet.class,                    "/oauth/start");
 		webapp.addServlet(OAuthCallbackServlet.class,                 "/oauth/callback");
-		webapp.addServlet(OAuthProtectedResourceServlet.class,        "/.well-known/oauth-protected-resource");
+
+		// RFC 9728 Protected Resource Metadata (root + path-scoped for /mcp per MCP v2)
+		ServletHolder oauthPrm = new ServletHolder("OAuthProtectedResourceServlet", OAuthProtectedResourceServlet.class);
+		webapp.addServlet(oauthPrm, "/.well-known/oauth-protected-resource");
+		webapp.addServlet(oauthPrm, "/.well-known/oauth-protected-resource/mcp");
 
 		// OAuthStubServlet maps to multiple URL patterns
 		ServletHolder oauthStub = new ServletHolder("OAuthStubServlet", OAuthStubServlet.class);

@@ -245,17 +245,23 @@ extends ProxyHelper
 
 				List<CmHighlighterDescriptor> highlighterDescriptors = cm.getHighlighterDescriptors();
 				String description = cm.getDescription();
+				String problemDesc = cm.getProblemDesc();
+				if (problemDesc != null && problemDesc.trim().isEmpty())
+					problemDesc = null;
 
 				Map<String, Object> cmEntry = new LinkedHashMap<>();
-				cmEntry.put("cmName",      cmName);
-				cmEntry.put("displayName", displayName);
-				cmEntry.put("iconFile",    cm.getIconFile());
-				cmEntry.put("isActive",    cm.isActive());
-				cmEntry.put("isAppend",    cm instanceof CountersModelAppend);
-				cmEntry.put("hasData",     hasData);
-				cmEntry.put("absRows",     absRows);
-				cmEntry.put("diffRows",    diffRows);
-				cmEntry.put("rateRows",    rateRows);
+				cmEntry.put("cmName",           cmName);
+				cmEntry.put("displayName",      displayName);
+				cmEntry.put("iconFile",         cm.getIconFile());
+				cmEntry.put("isActive",         cm.isActive());
+				cmEntry.put("isPersistEnabled", cm.isPersistCountersEnabled());
+				cmEntry.put("isPaused",         cm.isDataPollingPaused());
+				cmEntry.put("isAppend",         cm instanceof CountersModelAppend);
+				cmEntry.put("hasData",          hasData);
+				cmEntry.put("absRows",          absRows);
+				cmEntry.put("diffRows",         diffRows);
+				cmEntry.put("rateRows",         rateRows);
+				if (problemDesc            != null) cmEntry.put("problemDesc",            problemDesc);
 				if (description            != null) cmEntry.put("description",            description);
 				if (highlighterDescriptors != null) cmEntry.put("highlighterDescriptors", highlighterDescriptors);
 				cmsList.add(cmEntry);

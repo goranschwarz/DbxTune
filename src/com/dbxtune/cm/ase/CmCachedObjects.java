@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -245,6 +246,17 @@ extends CountersModel
 		pkCols.add("CacheID");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"DBID",        "DBName",
+			"OwnerUserID", "OwnerName",
+			"ObjectID",    "ObjectName",
+			"PartitionID", "PartitionName",
+			"CacheID",     "CacheName");
 	}
 
 	@Override

@@ -66,6 +66,8 @@ import com.dbxtune.utils.MovingAverageChart;
 import com.dbxtune.utils.MovingAverageCounterManager;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.InvalidPatternException;
 import it.sauronsoftware.cron4j.SchedulingPattern;
@@ -92,40 +94,52 @@ public class H2WriterStat
 	// implements singleton pattern
 	private static H2WriterStat _instance = null;
 
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "No OS load average alarms from the H2 writer statistics this long after the process started.")
 	public static final String      PROPKEY_alarmDisabledAtStartupForXMinutes = "H2WriterStat.alarm.disabled.at.startup.for.x.minutes";
 	public static final int         DEFAULT_alarmDisabledAtStartupForXMinutes = 10;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Sample the OS load average with the H2 writer statistics (and raise the `H2WriterStat.alarm.osLoadAverage.*` alarms). false = no load average and no alarms.")
 	public static final String      PROPKEY_sampleOsLoadAverage   = "H2WriterStat.sample.osLoadAverage";
 	public static final boolean     DEFAULT_sampleOsLoadAverage   = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverage` when the 1 minute OS load average is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverage1m  = "H2WriterStat.alarm.osLoadAverage.1m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverage1m  = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverage` when the 5 minute OS load average is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverage5m  = "H2WriterStat.alarm.osLoadAverage.5m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverage5m  = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverage` when the 15 minute OS load average is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverage15m = "H2WriterStat.alarm.osLoadAverage.15m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverage15m = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverage` when the 30 minute OS load average is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverage30m = "H2WriterStat.alarm.osLoadAverage.30m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverage30m = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverage` when the 60 minute OS load average is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverage60m = "H2WriterStat.alarm.osLoadAverage.60m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverage60m = 99.0; // more or less DISABLED
 
 	// The below is alarms for ADJUSTED values meaning: Adjusted = LoadAverage / numOfProcs
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverageAdjusted` when the 1 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverageAdjusted1m  = "H2WriterStat.alarm.osLoadAverage.adjusted.1m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverageAdjusted1m  = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverageAdjusted` when the 5 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.")
 	public static final String      PROPKEY_AlarmOsLoadAverageAdjusted5m  = "H2WriterStat.alarm.osLoadAverage.adjusted.5m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverageAdjusted5m  = 99.0; // more or less DISABLED
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverageAdjusted` when the 15 minute OS load average divided by the number of CPUs is above this value.")
 	public static final String      PROPKEY_AlarmOsLoadAverageAdjusted15m = "H2WriterStat.alarm.osLoadAverage.adjusted.15m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverageAdjusted15m = 4.0;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverageAdjusted` when the 30 minute OS load average divided by the number of CPUs is above this value.")
 	public static final String      PROPKEY_AlarmOsLoadAverageAdjusted30m = "H2WriterStat.alarm.osLoadAverage.adjusted.30m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverageAdjusted30m = 3.0;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm `AlarmEventOsLoadAverageAdjusted` when the 60 minute OS load average divided by the number of CPUs is above this value.")
 	public static final String      PROPKEY_AlarmOsLoadAverageAdjusted60m = "H2WriterStat.alarm.osLoadAverage.adjusted.60m.gt";
 	public static final Double      DEFAULT_AlarmOsLoadAverageAdjusted60m = 2.5;
 

@@ -42,7 +42,7 @@ public class ReportContent
 	private String _contentHtml;
 	private File   _contentFile;
 	private File   _lastSavedReportFile;
-	private IReportEntry.IssueLevel _issueLevel = IReportEntry.IssueLevel.ISSUE;
+	private IReportEntry.IssueLevel _issueLevel = IReportEntry.IssueLevel.ERROR;
 
 	public String getServerName()   { return _serverName  == null ? "" : _serverName; }
 //	public String getReportAsText() { return _contentText == null ? "" : _contentText; }
@@ -76,7 +76,7 @@ public class ReportContent
 	}
 
 	
-	/** NONE = Nothing To Report (NTR), FYI = For Your Information, ISSUE = something to act on */
+	/** NONE = Nothing To Report (NTR), FYI = For Your Information, WARNING = warning to look into, ERROR = something urgent to act on */
 	public void setIssueLevel(IReportEntry.IssueLevel level)
 	{
 		_issueLevel = level;

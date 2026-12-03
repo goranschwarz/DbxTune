@@ -77,6 +77,8 @@ import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -167,20 +169,24 @@ extends CmSummaryAbstract
 	//------------------------------------------------------------
 	// Implementation
 	//------------------------------------------------------------
-	boolean getRootBlockerSpids = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_rootBlockerSpids, DEFAULT_sample_rootBlockerSpids);
 
 	// Below is used when setting "CLIENT PROPERTY" get/setClientProperty(PROPKEY_deadlockCountOverRecordingPeriod, deadlockCount)
+	@PropDoc(level = Level.INTERNAL, desc = "Not a configuration property: the name of an in-memory client property that holds the deadlock count since the last recording database rollover.")
 	public static final String  PROPKEY_clientProp_deadlockCountOverRecordingPeriod = "CmSummary.clientProp.deadlockCountOverRecordingPeriod";
 	
+	@PropDoc(level = Level.ADVANCED, desc = "When there are lock waits: also get the list of root blocker SPIDs (the sessions at the head of the blocking chains).")
 	public static final String  PROPKEY_sample_rootBlockerSpids       = "CmSummary.sample.rootBlockerSpids";
 	public static final boolean DEFAULT_sample_rootBlockerSpids       = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Ignore transactions in tempdb when the oldest open transaction (oldestOpenTranInSec) is calculated.")
 	public static final String  PROPKEY_oldestOpenTran_discard_tempdb = "CmSummary.oldestOpenTran.discard.tempdb";
 	public static final boolean DEFAULT_oldestOpenTran_discard_tempdb = false;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Get the columns suspectPageCount and suspectPageErrors from `msdb.dbo.suspect_pages` (not on Azure SQL Database). false = they are -1.")
 	public static final String  PROPKEY_suspectPageCount_isEnabled    = "CmSummary.suspectPageCount.enabled";
 	public static final boolean DEFAULT_suspectPageCount_isEnabled    = true;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Get the tempdb space usage per session on every sample (needs VIEW SERVER STATE). It is used by other Counter Models to show tempdb usage per SPID.")
 	public static final String  PROPKEY_sample_tempdbSpidUsage        = "CmSummary.sample.tempdb.spid.usage";
 	public static final boolean DEFAULT_sample_tempdbSpidUsage        = true;
 	

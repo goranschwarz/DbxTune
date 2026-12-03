@@ -69,6 +69,8 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.sybase.jdbcx.SybMessageHandler;
 
 public class SqlCaptureBrokerAse 
@@ -150,49 +152,63 @@ extends SqlCaptureBrokerAbstract
 
 //	private SqlCaptureDetails _sqlCaptureDetails = new SqlCaptureDetails();
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_deferredQueueAge   = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.deferredQueueAge";
 	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_deferredQueueAge   = 30;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "ms", desc = "SQL Capture (ASE): how often a warning is written to the log when a statement, SQL text or plan text pipe was full when read (the ASE `pipe max messages` configuration may be too low).")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_overflowMsgTimeThreshold   = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.overflowMsgTimeThreshold";
 	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_overflowMsgTimeThreshold   = 1 * 60 * 60 * 1000; // Write Message: Every Hour
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_removeStaticSqlText = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.removeStaticSqlText";
 	public static final boolean DEFAULT_sqlCap_ase_sqlTextAndPlan_removeStaticSqlText = true;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_removeStaticSqlText_printMsgTimeThreshold = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.removeStaticSqlText.printMsgTimeThreshold";
 	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_removeStaticSqlText_printMsgTimeThreshold = 1 * 60 * 60 * 1000; // Write Message: Every Hour
 //	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_removeStaticSqlText_printMsgTimeThreshold = 5 * 60 * 1000; // Write Message: Every 5 minute
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): also save a normalized version of the SQL text (constants replaced), so equal statements can be grouped. The tables found while normalizing are sent to the DDL Storage.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_storeNormalizedSqlText     = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.storeNormalizedSqlText";
 //	public static final boolean DEFAULT_sqlCap_ase_sqlTextAndPlan_storeNormalizedSqlText     = false;
 	public static final boolean DEFAULT_sqlCap_ase_sqlTextAndPlan_storeNormalizedSqlText     = true;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_storeNormalizedSqlTextHash = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.storeNormalizedSqlTextHash";
 	public static final boolean DEFAULT_sqlCap_ase_sqlTextAndPlan_storeNormalizedSqlTextHash = false;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "seconds", desc = "SQL Capture (ASE): how often the cached SQL and plan text of sessions that no longer exist in ASE (logged out) are removed from memory.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_removeUnusedSlotsThresholdInSeconds = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.removeUnusedSlotsThresholdInSeconds";
 	public static final long    DEFAULT_sqlCap_ase_sqlTextAndPlan_removeUnusedSlotsThresholdInSeconds = 60 * 5;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "seconds", desc = "SQL Capture (ASE): how often SQL Capture statistics (added SQL text, normalize counts, ...) are written to the log.")
 	public static final String  PROPKEY_sqlCap_ase_statisticsReportEveryXSecond = "PersistentCounterHandler.sqlCapture.ase.statisticsReportEveryXSecond";
 	public static final long    DEFAULT_sqlCap_ase_statisticsReportEveryXSecond = 60 * 10; // 10 minutes
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "SQL Capture (ASE): how many of the latest batches (SQL text and plan) are kept in memory per session, so a statement can still find its SQL text.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_batchIdEntry_keepCount = "PersistentCounterHandler.sqlCapture.ase.batchIdEntry.keepCount";
 //	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_batchIdEntry_keepCount = 2;
 	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_batchIdEntry_keepCount = 20; // 20 should be WAY to much, it's just for testing...
 	//NOTE: if we have a keep count higher than 1 or 2, then we should do LOW ON MEMORY to first remove all with a keep-count > 1 or similar...
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "characters", desc = "SQL Capture (ASE): length of the start of the SQL text used for the short length and short hash code columns (to group statements that start the same).")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_sqlText_shortLength = "PersistentCounterHandler.sqlCapture.ase.sqlText.shortLength";
 	public static final int     DEFAULT_sqlCap_ase_sqlTextAndPlan_sqlText_shortLength = 256 * 3; // 768
 
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: write every captured statement that is saved to the log.")
 	public static final String  PROPKEY_sqlCap_ase_sqlTextAndPlan_printPcsAdd = "PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.printPcsAdd";
 	public static final boolean DEFAULT_sqlCap_ase_sqlTextAndPlan_printPcsAdd = false;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): also sample information about the active sessions (monProcess: login, application, ...), saved with the captured statements.")
 	public static final String  PROPKEY_sqlCap_ase_spidInfo_sample     = "PersistentCounterHandler.sqlCapture.ase.spidInfo.sample";
 	public static final boolean DEFAULT_sqlCap_ase_spidInfo_sample     = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): also sample the wait events (monProcessWaits) of the active sessions. Only used when `PersistentCounterHandler.sqlCapture.ase.spidInfo.sample` is `true`.")
 	public static final String  PROPKEY_sqlCap_ase_spidWaitInfo_sample = "PersistentCounterHandler.sqlCapture.ase.spidWaitInfo.sample";
 	public static final boolean DEFAULT_sqlCap_ase_spidWaitInfo_sample = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "SQL Capture (ASE): how many of the latest statements that ended with an error are kept in memory, to be shown in the alarms of CmSqlStatement.")
 	public static final String  PROPKEY_sqlCap_ase_onStatementError_SqlText_queueSize = "PersistentCounterHandler.sqlCapture.ase.onStatementError.sqlText.queueSize";
 	public static final int     DEFAULT_sqlCap_ase_onStatementError_SqlText_queueSize = 30;
 
@@ -1683,28 +1699,34 @@ extends SqlCaptureBrokerAbstract
 	}
 
 	public static final String  CFGNAME_aseConfig_sql_text_pipe_active        = "sql text pipe active";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_sql_text_pipe_active        = "SqlCapture.ase.config.sql_text_pipe_active";
 	public static final int     DEFAULT_aseConfig_sql_text_pipe_active        = 1;
 
 	public static final String  CFGNAME_aseConfig_sql_text_pipe_max_messages  = "sql text pipe max messages";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_sql_text_pipe_max_messages  = "SqlCapture.ase.config.sql_text_pipe_max_messages";
 	public static final int     DEFAULT_aseConfig_sql_text_pipe_max_messages  = 1000;
 
 
 	public static final String  CFGNAME_aseConfig_statement_pipe_active       = "statement pipe active";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_statement_pipe_active       = "SqlCapture.ase.config.statement_pipe_active";
 	public static final int     DEFAULT_aseConfig_statement_pipe_active       = 1;
 
 	public static final String  CFGNAME_aseConfig_statement_pipe_max_messages = "statement pipe max messages";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_statement_pipe_max_messages = "SqlCapture.ase.config.statement_pipe_max_messages";
 	public static final int     DEFAULT_aseConfig_statement_pipe_max_messages = 5000;
 
 
 	public static final String  CFGNAME_aseConfig_plan_text_pipe_active       = "plan text pipe active";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe active` (0 = plans are not needed). When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_plan_text_pipe_active       = "SqlCapture.ase.config.plan_text_pipe_active";
 	public static final int     DEFAULT_aseConfig_plan_text_pipe_active       = 0; // or 1
 
 	public static final String  CFGNAME_aseConfig_plan_text_pipe_max_messages = "plan text pipe max messages";
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.")
 	public static final String  PROPKEY_aseConfig_plan_text_pipe_max_messages = "SqlCapture.ase.config.plan_text_pipe_max_messages";
 	public static final int     DEFAULT_aseConfig_plan_text_pipe_max_messages = 0; // or 15000
 

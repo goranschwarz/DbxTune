@@ -54,6 +54,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class PersistentCounterHandler 
@@ -68,106 +70,138 @@ implements Runnable
 	*/
 	public static final String STATEMENT_CACHE_NAME = "statement_cache";
 
+	@PropDoc(desc = "DDL Storage: look up the definition (DDL, size, indexes) of the objects seen in the samples (tables, procedures, statement cache entries) and save it in the recording.")
 	public static final String  PROPKEY_ddl_doDdlLookupAndStore                  = "PersistentCounterHandler.ddl.doDdlLookupAndStore";
 	public static final boolean DEFAULT_ddl_doDdlLookupAndStore                  = true;
                                                                                  
+	@PropDoc(desc = "DDL Storage: look up database objects (tables, views, procedures, ...).")
 	public static final String  PROPKEY_ddl_enabledForDatabaseObjects            = "PersistentCounterHandler.ddl.enabledForDatabaseObjects";
 	public static final boolean DEFAULT_ddl_enabledForDatabaseObjects            = true;
                                                                                  
+	@PropDoc(desc = "DDL Storage: look up statement cache entries (their SQL text and query plan).")
 	public static final String  PROPKEY_ddl_enabledForStatementCache             = "PersistentCounterHandler.ddl.enabledForStatementCache";
 	public static final boolean DEFAULT_ddl_enabledForStatementCache             = true;
                                                                                  
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: write a warning in the log when more objects than this wait to be looked up.")
 	public static final String  PROPKEY_ddl_warnDdlInputQueueSizeThresh          = "PersistentCounterHandler.ddl.warnDdlInputQueueSizeThresh";
 	public static final int     DEFAULT_ddl_warnDdlInputQueueSizeThresh          = 100;
                                                                                  
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: write a warning in the log when more looked up objects than this wait to be saved.")
 	public static final String  PROPKEY_ddl_warnDdlStoreQueueSizeThresh          = "PersistentCounterHandler.ddl.warnDdlStoreQueueSizeThresh";
 	public static final int     DEFAULT_ddl_warnDdlStoreQueueSizeThresh          = 100;
                                                                                  
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "DDL Storage: pause between two lookups, to keep the extra load on the DBMS low.")
 	public static final String  PROPKEY_ddl_afterDdlLookupSleepTimeInMs          = "PersistentCounterHandler.ddl.afterDdlLookupSleepTimeInMs";
 	public static final int     DEFAULT_ddl_afterDdlLookupSleepTimeInMs          = 250;
                                                                                  
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: also get the optimizer statistics of the looked up tables.")
 	public static final String  PROPKEY_ddl_doGetStatistics                      = "PersistentCounterHandler.ddl.doGetStatistics";
 	public static final boolean DEFAULT_ddl_doGetStatistics                      = false;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: write lookup statistics (counts, times) to the log every hour.")
 	public static final String  PROPKEY_ddl_statistics_printHourly               = "PersistentCounterHandler.ddl.statistics.print.hourly";
 	public static final boolean DEFAULT_ddl_statistics_printHourly               = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: write lookup statistics (counts, times) to the log once a day.")
 	public static final String  PROPKEY_ddl_statistics_printDaily                = "PersistentCounterHandler.ddl.statistics.print.daily";
 	public static final boolean DEFAULT_ddl_statistics_printDaily                = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: also save what a looked up object depends on (sp_depends).")
 	public static final String  PROPKEY_ddl_doSpDepends                          = "PersistentCounterHandler.ddl.doSpDepends";
 	public static final boolean DEFAULT_ddl_doSpDepends                          = false;
 
+	@PropDoc(desc = "DDL Storage: also look up the objects that a looked up object uses (for example the tables a procedure reads).")
 	public static final String  PROPKEY_ddl_addDependantObjectsToDdlInQueue      = "PersistentCounterHandler.ddl.addDependantObjectsToDdlInQueue";
 	public static final boolean DEFAULT_ddl_addDependantObjectsToDdlInQueue      = true;
                                                                                  
+	@PropDoc(level = Level.ADVANCED, desc = "Write a warning in the log when more samples than this wait to be saved in the recording (the recording database is too slow).")
 	public static final String  PROPKEY_warnQueueSizeThresh                      = "PersistentCounterHandler.warnQueueSizeThresh";
 	public static final int     DEFAULT_warnQueueSizeThresh                      = 2;
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "DDL Storage: how often the lookup connection to the DBMS is checked (and reconnected).")
 	public static final String  PROPKEY_ddl_connCheckPeriod                      = "PersistentCounterHandler.ddl.connCheckPeriod";
 	public static final long    DEFAULT_ddl_connCheckPeriod                      = 5 * 60 * 1000; // 5 minutes
 //	public static final long    DEFAULT_ddl_connCheckPeriod                      = 10 * 1000; // test.. 10 seconds...
                                                                                  
 
 
+	@PropDoc(tools = "ase", desc = "SQL Capture: save the executed SQL statements (from monSysStatement, monSysSQLText and monSysPlanText) in the recording. Needs the ASE 'statement pipe' configuration.")
 	public static final String  PROPKEY_sqlCap_doSqlCaptureAndStore              = "PersistentCounterHandler.sqlCapture.doSqlCaptureAndStore";
 	public static final boolean DEFAULT_sqlCap_doSqlCaptureAndStore              = false;
                                                                                  
 //	public static final String  PROPKEY_sqlCap_xxx                               = "PersistentCounterHandler.sqlCapture.xxx-not-yet-used";
 //	public static final boolean DEFAULT_sqlCap_xxx                               = true;
                                                                                  
+	@PropDoc(tools = "ase", desc = "SQL Capture: also save the SQL text of the statements (monSysSQLText).")
 	public static final String  PROPKEY_sqlCap_doSqlText                         = "PersistentCounterHandler.sqlCapture.doSqlText";
 	public static final boolean DEFAULT_sqlCap_doSqlText                         = true;
                                                                                  
+	@PropDoc(tools = "ase", desc = "SQL Capture: also save the statement statistics (monSysStatement: execution time, reads, CPU, ...).")
 	public static final String  PROPKEY_sqlCap_doStatementInfo                   = "PersistentCounterHandler.sqlCapture.doStatementInfo";
 	public static final boolean DEFAULT_sqlCap_doStatementInfo                   = true;
                                                                                  
+	@PropDoc(tools = "ase", desc = "SQL Capture: also save the query plans (monSysPlanText). Can be a lot of data.")
 	public static final String  PROPKEY_sqlCap_doPlanText                        = "PersistentCounterHandler.sqlCapture.doPlanText";
 	public static final boolean DEFAULT_sqlCap_doPlanText                        = false;
                                                                                  
+	@PropDoc(tools = "ase", unit = "ms", desc = "SQL Capture: how often the statement pipes are read. The pipes have a fixed size: when they are read too seldom, statements are lost.")
 	public static final String  PROPKEY_sqlCap_sleepTimeInMs                     = "PersistentCounterHandler.sqlCapture.sleepTimeInMs";
 	public static final int     DEFAULT_sqlCap_sleepTimeInMs                     = 1000;
 	                                                                             
+	@PropDoc(level = Level.ADVANCED, tools = "ase", unit = "ms", desc = "SQL Capture: how often the capture connection to the DBMS is checked (and reconnected).")
 	public static final String  PROPKEY_sqlCap_connCheckPeriod                   = "PersistentCounterHandler.sqlCapture.connCheckPeriod";
 	public static final long    DEFAULT_sqlCap_connCheckPeriod                   = 5 * 60 * 1000; // 5 minutes
 //	public static final long    DEFAULT_sqlCap_connCheckPeriod                   = 10 * 1000; // test.. 10 seconds...
                                                                                  
+	@PropDoc(level = Level.ADVANCED, tools = "ase", desc = "SQL Capture: an extra SQL where clause for the statements to save (empty = no extra filter).")
 	public static final String  PROPKEY_sqlCap_saveStatement_whereClause         = "PersistentCounterHandler.sqlCapture.saveStatement.where.clause";
 	public static final String  DEFAULT_sqlCap_saveStatement_whereClause         = ""; // "" = do not use any where caluse
 
+	@PropDoc(tools = "ase", unit = "ms", desc = "SQL Capture: only save statements that ran longer than this (and are above the other 'saveStatement.gt' limits). Statements with an error are always saved. -1 = save all.")
 	public static final String  PROPKEY_sqlCap_saveStatement_gt_execTime         = "PersistentCounterHandler.sqlCapture.saveStatement.gt.execTime";
 	public static final int     DEFAULT_sqlCap_saveStatement_gt_execTime         = -1; // -1 = save everything
 
+	@PropDoc(tools = "ase", unit = "pages", desc = "SQL Capture: only save statements with more logical reads than this (and above the other 'saveStatement.gt' limits). -1 = save all.")
 	public static final String  PROPKEY_sqlCap_saveStatement_gt_logicalReads     = "PersistentCounterHandler.sqlCapture.saveStatement.gt.logicalReads";
 	public static final int     DEFAULT_sqlCap_saveStatement_gt_logicalReads     = -1; // -1 = save everything
 
+	@PropDoc(tools = "ase", unit = "pages", desc = "SQL Capture: only save statements with more physical reads than this (and above the other 'saveStatement.gt' limits). -1 = save all.")
 	public static final String  PROPKEY_sqlCap_saveStatement_gt_physicalReads    = "PersistentCounterHandler.sqlCapture.saveStatement.gt.physicalReads";
 	public static final int     DEFAULT_sqlCap_saveStatement_gt_physicalReads    = -1; // -1 = save everything
 
+	@PropDoc(tools = "ase", desc = "SQL Capture: send the procedures and statement cache entries of the saved statements to the DDL Storage, so their definition is saved too.")
 	public static final String  PROPKEY_sqlCap_sendDdlForLookup                  = "PersistentCounterHandler.sqlCapture.sendDdlForLookup";
 	public static final boolean DEFAULT_sqlCap_sendDdlForLookup                  = true;
                                                                                  
+	@PropDoc(tools = "ase", unit = "ms", desc = "SQL Capture: only send objects to the DDL Storage for statements that ran longer than this. -1 = always.")
 	public static final String  PROPKEY_sqlCap_sendDdlForLookup_gt_execTime      = "PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.execTime";
 	public static final int     DEFAULT_sqlCap_sendDdlForLookup_gt_execTime      = -1; // -1 = always send
 
+	@PropDoc(tools = "ase", unit = "pages", desc = "SQL Capture: only send objects to the DDL Storage for statements with more logical reads than this. -1 = always.")
 	public static final String  PROPKEY_sqlCap_sendDdlForLookup_gt_logicalReads  = "PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.logicalReads";
 	public static final int     DEFAULT_sqlCap_sendDdlForLookup_gt_logicalReads  = -1; // -1 = always send
 
+	@PropDoc(tools = "ase", unit = "pages", desc = "SQL Capture: only send objects to the DDL Storage for statements with more physical reads than this. -1 = always.")
 	public static final String  PROPKEY_sqlCap_sendDdlForLookup_gt_physicalReads = "PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.physicalReads";
 	public static final int     DEFAULT_sqlCap_sendDdlForLookup_gt_physicalReads = -1; // -1 = always send
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_sqlCap_sendSizeThreshold                 = "PersistentCounterHandler.sqlCapture.sendSizeThreshold";
 	public static final int     DEFAULT_sqlCap_sendSizeThreshold                 = 1000;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): discard what is already in the statement pipes (monSysStatement, monSysSQLText, monSysPlanText) at the first poll, so old statements from before the start are not saved.")
 	public static final String  PROPKEY_sqlCap_clearBeforeFirstPoll              = "PersistentCounterHandler.sqlCapture.clearBeforeFirstPoll";
 	public static final boolean DEFAULT_sqlCap_clearBeforeFirstPoll              = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture: the GUI status bar shows the number of captured entries that wait to be saved in red when it is above this.")
 	public static final String  PROPKEY_sqlCap_warnStoreQueueSizeThresh          = "PersistentCounterHandler.sqlCapture.warnStoreQueueSizeThresh";
 	public static final int     DEFAULT_sqlCap_warnStoreQueueSizeThresh          = 5000;
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Capture (ASE): keep capturing even when some monitoring configuration is missing; the ASE messages about it (Msg 12052, 12036) are ignored. `false` = those messages are raised as errors.")
 	public static final String  PROPKEY_sqlCap_isNonConfiguredMonitoringAllowed  = "PersistentCounterHandler.sqlCapture.isNonConfiguredMonitoringAllowed";
 	public static final boolean DEFAULT_sqlCap_isNonConfiguredMonitoringAllowed  = true;
 
+	@PropDoc(desc = "Where the recorded samples are written: a comma separated list of writer classes. Example: `com.dbxtune.pcs.PersistWriterJdbc` (the local recording database) and `com.dbxtune.pcs.PersistWriterToDbxCentral` (send to DbxCentral).")
 	public static final String  PROPKEY_WriterClass                              = "PersistentCounterHandler.WriterClass";
 //	public static final String  DEFAULT_WriterClass                              = null; // no default
 
@@ -1157,6 +1191,45 @@ implements Runnable
 		}
 	}
 
+	/**
+	 * Check if {@code (dbname, objectName)} is already stored in the JDBC {@code MonDdlStorage} table.
+	 * Uses the O(1) in-memory cache of {@link PersistWriterJdbc} (returns {@code false} if no JDBC writer is configured).
+	 */
+	public boolean isDdlDetailsStoredInJdbc(String dbname, String objectName)
+	{
+		PersistWriterJdbc writer = getPersistWriterJdbc();
+		if (writer == null)
+			return false;
+		return writer.isDdlDetailsStored(dbname, objectName);
+	}
+
+	/**
+	 * Read back stored {@code extraInfoText} (for example an execution plan stored under
+	 * {@link #STATEMENT_CACHE_NAME}) from {@code MonDdlStorage}.
+	 *
+	 * @return stored {@code extraInfoText}, or {@code null} if not stored / unavailable
+	 */
+	public String getDdlDetailsExtraInfoText(String dbname, String objectName)
+	{
+		if (StringUtil.isNullOrBlank(dbname) || StringUtil.isNullOrBlank(objectName))
+			return null;
+
+		for (IPersistWriter pw : _writerClasses)
+		{
+			try
+			{
+				String text = pw.getDdlDetailsExtraInfoText(dbname, objectName);
+				if (StringUtil.hasValue(text))
+					return text;
+			}
+			catch (Throwable t)
+			{
+				_logger.debug("getDdlDetailsExtraInfoText(): writer '" + pw.getName() + "' failed for dbname='" + dbname + "', objectName='" + objectName + "': " + t.getMessage());
+			}
+		}
+		return null;
+	}
+
 
 	/**
 	 * Use all installed writers to store the DDL information
@@ -1254,9 +1327,21 @@ implements Runnable
 					// only call saveDdl() the first time...
 					if ( ! pw.isDdlCreated(cm) )
 					{
-						if (pw.saveDdl(cm))
+						try
 						{
-							pw.markDdlAsCreated(cm);
+							if (pw.saveDdl(cm))
+							{
+								pw.markDdlAsCreated(cm);
+							}
+						}
+						catch (PersistWriterSevereException ex)
+						{
+							// Severe/connection storage failure (disk full, shutdown, closed DB): abort this writer for this sample
+							throw ex;
+						}
+						catch (RuntimeException ex)
+						{
+							_logger.error("Unexpected RuntimeException in saveDdl() for CM '" + (cm == null ? "null" : cm.getName()) + "' in Persistent Writer named '" + pw.getName() + "'. Skipping this CM and continuing with remaining CMs.", ex);
 						}
 					}
 				}
@@ -1270,7 +1355,19 @@ implements Runnable
 				// SAVE-COUNTERS
 				for (CountersModel cm : cont.getCounterObjects())
 				{
-					pw.saveCounters(cm);
+					try
+					{
+						pw.saveCounters(cm);
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						// Severe/connection storage failure: abort this writer for this sample
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveCounters() for CM '" + (cm == null ? "null" : cm.getName()) + "' in Persistent Writer named '" + pw.getName() + "'. Skipping this CM and continuing with remaining CMs.", ex);
+					}
 				}
 
 				

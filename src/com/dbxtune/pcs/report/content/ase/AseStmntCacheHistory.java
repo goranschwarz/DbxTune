@@ -38,11 +38,13 @@ import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlTableProducer;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AseStmntCacheHistory extends AseAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(unit = "rows", desc = "Daily Summary Report, Statement Cache history: number of rows shown in the table.")
 	public static final String PROPKEY_top = "DailySummaryReport.AseStmntCacheHistory.top.rows";
 	public static final int    DEFAULT_top = 50;
 

@@ -100,7 +100,7 @@ extends HttpServlet
 
 			// get Data
 			List<DbxAlarmActive> list = reader.getAlarmActive(srv);
-			// 'alarmAction=REPORT' (property '<AlarmEventClass>.action') is only recorded (alarm history, Daily Summary Report): not an active alarm here (null = older collector = ALARM)
+			// 'alarmAction=REPORT/ACCEPTED' (property '<AlarmEventClass>.action') is only recorded (alarm history, Daily Summary Report): not an active alarm here (null = older collector = ALARM)
 			if ( ! includeReport )
 				list.removeIf(alarm -> alarm.getAlarmAction() != null && ! "ALARM".equals(alarm.getAlarmAction()));
 

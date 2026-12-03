@@ -35,6 +35,7 @@ import com.dbxtune.cm.oracle.CmArchiveDest;
 import com.dbxtune.cm.oracle.CmBufferPool;
 import com.dbxtune.cm.oracle.CmDataFiles;
 import com.dbxtune.cm.oracle.CmDataGuard;
+import com.dbxtune.cm.oracle.CmDeadlocks;
 import com.dbxtune.cm.oracle.CmIndexUsage;
 import com.dbxtune.cm.oracle.CmInvalidObjects;
 import com.dbxtune.cm.oracle.CmLatch;
@@ -89,6 +90,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class CounterControllerOracle 
@@ -141,6 +143,7 @@ extends CounterControllerAbstract
 		CmResourceLimit     .create(counterController, guiController);
 		CmRmanBackup        .create(counterController, guiController);
 		CmErrorLog          .create(counterController, guiController);
+		CmDeadlocks         .create(counterController, guiController);
 		CmUserAccounts      .create(counterController, guiController);
 		CmPdbs              .create(counterController, guiController);
 		CmSchedulerJobs     .create(counterController, guiController);
@@ -465,6 +468,7 @@ extends CounterControllerAbstract
 	//==================================================================
 	// BEGIN: Extract "things" on "Recording Database Rollover"
 	//==================================================================
+	@PropDoc(desc = "Before the recording database rolls over: copy the log of the Oracle Scheduler jobs into the recording, for the Daily Summary Report.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureJobScheduler = "OracleTune.onPcsDatabaseRollover.captureJobScheduler";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureJobScheduler = true;
 

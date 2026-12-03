@@ -57,6 +57,7 @@ import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class SqlServerConfig
@@ -138,12 +139,15 @@ extends DbmsConfigAbstract
 
 
 
+	@PropDoc(unit = "percent", desc = "Config check: `max server memory (MB)` below this percent of the physical memory is reported as probably too low.")
 	public static final String PROPKEY_memory_warning_threshold_lt_percentOfPhysicalMemory = "DbmsConfigIssue.memory.warning.threshold.lt.percentOfPhysicalMemory";
 	public static final double DEFAULT_memory_warning_threshold_lt_percentOfPhysicalMemory = 70.0;
 
+	@PropDoc(unit = "percent", desc = "Config check: `max server memory (MB)` above this percent of the physical memory is reported as probably too high.")
 	public static final String PROPKEY_memory_warning_threshold_gt_percentOfPhysicalMemory = "DbmsConfigIssue.memory.warning.threshold.gt.percentOfPhysicalMemory";
 	public static final double DEFAULT_memory_warning_threshold_gt_percentOfPhysicalMemory = 95.0;
 
+	@PropDoc(unit = "days", desc = "Config check: warn when the build date of the SQL Server version (from `@@version`) is older than this many days (install a later Cumulative Update).")
 	public static final String PROPKEY_version_days = "DbmsConfigIssue.version.days";
 //	public static final long   DEFAULT_version_days = 730; // 2 years
 	public static final long   DEFAULT_version_days = 1095; // 3 years

@@ -111,7 +111,7 @@ extends HostMonitor
 	{
 		HostMonitorMetaData[] mdArr = new HostMonitorMetaData[2];
 
-		mdArr[0] = new MonitorMeminfoLinux().createMetaData();
+		mdArr[0] = new MonitorDiskSpaceAllOs().createMetaData();
 		mdArr[1] = new MonitorDiskSpaceCloud().createMetaData();
 
 		return mdArr;

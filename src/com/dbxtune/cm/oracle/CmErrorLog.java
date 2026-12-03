@@ -176,6 +176,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("LOG_TIME");
+	}
+
+	@Override
 	public void reset()
 	{
 		super.reset();
@@ -472,20 +478,29 @@ extends CountersModelAppend
 			}
 
 			//-------------------------------------------------------
-			// Deadlock: ORA-00060: Deadlock detected. Two (or more) sessions waited for each other, and Oracle rolled back the statement of one of them
+			// Deadlock: ORA-00060: Deadlock detected. Two (or more) sessions waited for each other, and Oracle rolled back the statement of one of them.
+			// When CmDeadlocks is active and captured the trace from V$DIAG_TRACE_FILE_CONTENTS, CmDeadlocks sends the enriched alarm with timeline PNG;
+			// otherwise CmErrorLog sends this fallback alert-log alarm so no ORA-00060 is ever lost.
 			//-------------------------------------------------------
-			if (checkDeadlock && deadlockPattern.matcher(messageText).find())
+			if (deadlockPattern.matcher(messageText).find())
 			{
-				if (debugPrint || _logger.isDebugEnabled())
-					System.out.println("##### sendAlarmRequest(" + getName() + "): Deadlock: MESSAGE_TEXT='" + StringUtil.truncate(messageText.replace('\n', ' '), 120, true, null) + "'.");
+				CountersModel cmDl = getCounterController() == null ? null : getCounterController().getCmByName(CmDeadlocks.CM_NAME);
+				if (cmDl instanceof CmDeadlocks && cmDl.isActive() && ((CmDeadlocks) cmDl).hasCapturedDeadlocksInLastSample())
+					continue;
 
-				AlarmEvent ae = new AlarmEventErrorLogEntry(this, AlarmEvent.Severity.WARNING, "ORA-00060", alarmText);
-				ae.setExtendedDescription(extendedDescText, extendedDescHtml);
+				if (checkDeadlock)
+				{
+					if (debugPrint || _logger.isDebugEnabled())
+						System.out.println("##### sendAlarmRequest(" + getName() + "): Deadlock: MESSAGE_TEXT='" + StringUtil.truncate(messageText.replace('\n', ' '), 120, true, null) + "'.");
 
-				// Information about how to disable this alarm
-				ae.createAlarmOptionsMessage(this, "Deadlock");
+					AlarmEvent ae = new AlarmEventErrorLogEntry(this, AlarmEvent.Severity.INFO, "ORA-00060", alarmText);
+					ae.setExtendedDescription(extendedDescText, extendedDescHtml);
 
-				AlarmHandler.getInstance().addAlarm(ae);
+					// Information about how to disable this alarm
+					ae.createAlarmOptionsMessage(this, "Deadlock");
+
+					AlarmHandler.getInstance().addAlarm(ae);
+				}
 				continue;
 			}
 

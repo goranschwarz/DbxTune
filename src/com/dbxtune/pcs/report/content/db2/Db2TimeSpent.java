@@ -35,6 +35,7 @@ import com.dbxtune.pcs.report.content.SparklineHelper.DataSource;
 import com.dbxtune.pcs.report.content.SparklineHelper.SparkLineParams;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Where the time of the database went during the day: the waits per kind, and the processing (from CmTimeSpent). Built on MySqlWaitStats.
@@ -99,6 +100,7 @@ extends Db2Abstract
 		return false; // even if we found entries, do NOT indicate this as a Problem or Issue
 	}
 
+	@PropDoc(unit = "minutes", desc = "Daily Summary Report, Db2 time spent: the chart sums the time per metric into periods of this many minutes.")
 	public static final String PROPKEY_SamplePeriodInMinutes = "DailySummaryReport.Db2TimeSpent.samplePeriodInminutes";
 	public static final int    DEFAULT_SamplePeriodInMinutes = 10;
 

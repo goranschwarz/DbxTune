@@ -20,6 +20,7 @@ import org.apache.commons.mail.EmailException;
 import org.apache.commons.mail.HtmlEmail;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Central utility for creating pre-configured {@link HtmlEmail} objects via a fluent builder.
@@ -264,36 +265,47 @@ public class MailUtil
 	public static class MailConfig
 	{
 		/** {@code .smtp.hostname} — SMTP server hostname */
+		@PropDoc(prefix = "mail", desc = "Default SMTP server for all mails. A mail sender (AlarmWriterToMail, ReportSenderToMail, DbxCentral) uses its own setting, and this one when its own is empty.")
 		public static final String SUFFIX_SMTP_HOST         = ".smtp.hostname";
 
 		/** {@code .smtp.port} — SMTP port (-1 = use default) */
+		@PropDoc(prefix = "mail", desc = "Default SMTP port for all mails (used when the sender's own setting is empty). -1 = the standard port.")
 		public static final String SUFFIX_SMTP_PORT         = ".smtp.port";
 
 		/** {@code .ssl.port} — SSL port (-1 = use default) */
+		@PropDoc(prefix = "mail", desc = "Default SSL port for all mails (used when the sender's own setting is empty). -1 = the standard port.")
 		public static final String SUFFIX_SSL_PORT          = ".ssl.port";
 
 		/** {@code .smtp.username} — SMTP authentication username */
+		@PropDoc(prefix = "mail", desc = "Default SMTP user for all mails (used when the sender's own setting is empty).")
 		public static final String SUFFIX_USERNAME          = ".smtp.username";
 
 		/** {@code .smtp.password} — SMTP authentication password */
+		@PropDoc(prefix = "mail", sensitive = true, desc = "Default SMTP password for all mails (used when the sender's own setting is empty).")
 		public static final String SUFFIX_PASSWORD          = ".smtp.password";
 
 		/** {@code .to} — to address */
+		@PropDoc(prefix = "mail", desc = "Default recipient(s) for all mails (used when the sender's own setting is empty), comma separated.")
 		public static final String SUFFIX_TO                = ".to";
 
 		/** {@code .from} — sender address, may include display name: {@code "Name <email>"} */
+		@PropDoc(prefix = "mail", desc = "Default sender address for all mails (used when the sender's own setting is empty).")
 		public static final String SUFFIX_FROM              = ".from";
 
 		/** {@code .ssl.use} — enable SSL-on-connect */
+		@PropDoc(prefix = "mail", desc = "Default for all mails: connect with SSL (used when the sender's own setting is empty).")
 		public static final String SUFFIX_USE_SSL           = ".ssl.use";
 
 		/** {@code .start.tls} — enable STARTTLS (opportunistic) */
+		@PropDoc(prefix = "mail", desc = "Default for all mails: use STARTTLS (used when the sender's own setting is empty).")
 		public static final String SUFFIX_START_TLS         = ".start.tls";
 
 		/** {@code .start.tls.required} — require STARTTLS (fail if not available; useful for O365) */
+		@PropDoc(prefix = "mail", desc = "Default for all mails: require STARTTLS, fail if the server does not offer it (for example Office 365).")
 		public static final String SUFFIX_START_TLS_REQ     = ".start.tls.required";
 
 		/** {@code .smtp.connect.timeout} — socket connection timeout in <b>seconds</b> (-1 = default) */
+		@PropDoc(prefix = "mail", unit = "seconds", desc = "Default for all mails: SMTP connect timeout (used when the sender's own setting is empty). -1 = the default.")
 		public static final String SUFFIX_CONN_TIMEOUT      = ".smtp.connect.timeout";
 
 		/** The prefix that was used when this config was built (informational, may be null). */

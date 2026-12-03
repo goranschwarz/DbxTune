@@ -52,6 +52,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 /**
@@ -93,14 +95,17 @@ extends DbmsConfigAbstract
 	public static final String SCOPE_REGISTRY  = "REGISTRY";
 
 	/** Registry variables that the installation sets: they are never NonDefault (a comma separated list of names) */
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of Db2 registry variables that the installation sets: they are never marked NonDefault.")
 	public static final String PROPKEY_installationRegistry = "Db2Config.nonDefault.registry.installation";
 	public static final String DEFAULT_installationRegistry = "DB2COMM, DB2SYSTEM, DB2INSTPROF, DB2INSTDEF, DB2ADMINSERVER, DB2PATH, DB2_FED_LIBPATH, DB2AUTOSTART";
 
 	/** A check: the total transaction log (primary + secondary) is smaller than this */
+	@PropDoc(unit = "MB", desc = "Config check: report an issue when the total transaction log of a database (primary + secondary log files) is smaller than this.")
 	public static final String PROPKEY_check_minTotalLogMb      = "Db2Config.check.minTotalLogMb";
 	public static final int    DEFAULT_check_minTotalLogMb      = 1024;
 
 	/** A check: no good database backup in this many days */
+	@PropDoc(unit = "days", desc = "Config check: warn when a database has had no good backup for more than this many days.")
 	public static final String PROPKEY_check_maxDaysSinceBackup = "Db2Config.check.maxDaysSinceBackup";
 	public static final int    DEFAULT_check_maxDaysSinceBackup = 7;
 

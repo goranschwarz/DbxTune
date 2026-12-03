@@ -720,6 +720,9 @@ window.OracleShowplan = (function () {
 		+ '@keyframes ora-plan-flash { 0%, 100% { box-shadow: 0 1px 2px var(--sp-shadow); } 20%, 60% { box-shadow: 0 0 0 5px rgba(74,144,217,0.85); } 40%, 80% { box-shadow: 0 1px 2px var(--sp-shadow); } }'
 		+ '.ora-plan-box.ora-plan-flash { animation: ora-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('ora-plan')
+		+ DbxShowplanGraph.heatBarCss('ora-plan')
+		+ DbxShowplanGraph.hotspotBarCss('ora-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('ora-plan')
 		+ '.ora-plan-box.ora-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.ora-plan-prop-raw { font-family: monospace; white-space: pre-wrap; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// --- Oracle's own ---
@@ -1202,6 +1205,7 @@ window.OracleShowplan = (function () {
 		var $box = $('<div class="ora-plan-box"></div>');
 		var warn = isEstActWarn(m);
 		if (warn || (node._boxNotes || []).some(function (n) { return n.severity !== 'info'; })) $box.addClass('ora-plan-warn');
+		node._$box = $box;
 		$box[0].__oraPlanNode = node;   // for drawConnectorLines(), which walks the DOM and not the model
 
 		// The Id is what a "[Node N]" in the Plan Analysis section jumps to (oraShowplanJumpToNode() in dbxShowplan.js)
@@ -1217,8 +1221,10 @@ window.OracleShowplan = (function () {
 					: '')));
 		}
 
-		$box.append($('<div class="ora-plan-icon-row"></div>')
-			.append($('<div class="ora-plan-icon"></div>').attr('style', iconStyleFor(node))));
+		var $iconRow = $('<div class="ora-plan-icon-row"></div>')
+			.append($('<div class="ora-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		node._$iconRow = $iconRow;
+		$box.append($iconRow);
 		$box.append($('<div class="ora-plan-label"></div>').toggleClass('ora-plan-label-long', node.label.length > 24).text(node.label));
 		var subtitle = subtitleFor(node);
 		if (subtitle) $box.append($('<div class="ora-plan-subtitle"></div>').attr('title', subtitle).text(subtitle));
@@ -1275,6 +1281,16 @@ window.OracleShowplan = (function () {
 			$box.append($('<div class="ora-plan-metric ora-plan-note ora-plan-note-' + n.severity + '"></div>')
 				.text((n.severity === 'info' ? 'ℹ ' : '⚠ ') + n.boxNote));
 		});
+
+		if (!node._planInfo && m.starts !== 0) {
+			if (m.activityPct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.activityPct, 'SQL Monitor activity: ' + fmtPct(m.activityPct));
+			} else if (m.ownActTimePct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.ownActTimePct, 'Own actual time: ' + fmtPct(m.ownActTimePct));
+			} else if (m.ownCostPct !== undefined) {
+				DbxShowplanGraph.appendHeatBar($box, 'ora-plan', m.ownCostPct, 'Own cost: ' + fmtPct(m.ownCostPct));
+			}
+		}
 
 		// Hover = the panel as a tooltip. Click = pin it (click again to close), and show the operation in the Properties pane.
 		$box.on('mouseenter', function () {
@@ -1793,6 +1809,101 @@ window.OracleShowplan = (function () {
 		treeEl.insertBefore(overlay, treeEl.firstChild);
 	}
 
+	function collectOracleHotspots(parsed) {
+		var activity = [], slow = [], costly = [], spills = [], badEst = [], alerts = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			return (n.label || n.op || 'Op') + (p.objName ? ' (' + p.objName + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'Id ' + n.props.va : '';
+		}
+		parsed.statements.forEach(function (stmt) {
+			DbxShowplanGraph.walkPlanNodes(stmt.steps[0].root, function (n) {
+				if (n._planInfo || (n.metrics && n.metrics.starts === 0)) return;
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (m.activityPct !== undefined && m.activityPct >= 10) {
+					var aLvl = m.activityPct >= 50 ? 3 : m.activityPct >= 25 ? 2 : 1;
+					activity.push({ node: n, idLabel: id, score: m.activityPct, markerLevel: aLvl,
+						markerTip: 'High SQL Monitor activity: ' + fmtPct(m.activityPct),
+						text: tag + ' \u00B7 ' + fmtPct(m.activityPct) + ' activity' });
+				}
+				if (m.ownActTimePct !== undefined && m.ownActTimePct >= 10) {
+					var tLvl = m.ownActTimePct >= 50 ? 3 : m.ownActTimePct >= 25 ? 2 : 1;
+					slow.push({ node: n, idLabel: id, score: m.ownActTimePct, markerLevel: tLvl,
+						markerTip: 'Slow: ' + (m.actTimeSec !== undefined ? fmtSec(m.actTimeSec) + ' ' : '') + '(' + fmtPct(m.ownActTimePct) + ')',
+						text: tag + ' \u00B7 ' + (m.actTimeSec !== undefined ? fmtSec(m.actTimeSec) + ' ' : '') + '(' + fmtPct(m.ownActTimePct) + ')' });
+				}
+				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
+					var cLvl = m.ownCostPct >= 60 ? 3 : m.ownCostPct >= 40 ? 2 : 1;
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, markerLevel: cLvl,
+						markerTip: 'High cost: ' + fmtPct(m.ownCostPct) + ' of total cost',
+						text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+				}
+				if ((m.tempSpc && m.tempSpc > 0) || (m.actTemp && m.actTemp > 0)) {
+					spills.push({ node: n, idLabel: id, score: (m.actTemp || m.tempSpc || 1),
+						markerLevel: 3, markerTip: 'Temp spill to disk',
+						text: tag + ' \u00B7 Temp spill' });
+				}
+				if (isEstActWarn(m)) {
+					var est = m.estRowsTotal !== undefined ? m.estRowsTotal : m.estRows;
+					var ratio = (est > 0 && m.actRows > 0) ? Math.max(m.actRows / est, est / m.actRows) : 1e9;
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff,
+						text: tag + ' \u00B7 ' + ediff });
+				}
+				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
+				if (warnNotes.length) {
+					var hasErr = warnNotes.some(function (bn) { return bn.severity === 'error'; });
+					alerts.push({ node: n, idLabel: id, score: (hasErr ? 100 : 10) + (m.ownCostPct || 0),
+						markerLevel: hasErr ? 3 : 2, markerTip: warnNotes[0].boxNote,
+						text: tag + ' \u00B7 ' + warnNotes[0].boxNote });
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= (m.actRows !== undefined ? 1000 : 10000)) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[activity, slow, costly, spills, badEst, alerts, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (activity.length) {
+			pills.push({ icon: '\uD83D\uDD25', label: 'High Activity', markerKind: 'activity', severity: activity[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(activity[0].node) + ' ' + fmtPct(activity[0].score), items: activity });
+		}
+		if (slow.length) {
+			pills.push({ icon: '\u23F1', label: 'Slow', markerKind: 'clock', severity: slow[0].score >= 25 ? 'crit' : 'warn',
+				summary: tagFor(slow[0].node) + ' ' + fmtPct(slow[0].score), items: slow });
+		}
+		if (spills.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Temp Spill', markerKind: 'spill', severity: 'crit',
+				summary: tagFor(spills[0].node), items: spills });
+		}
+		if (costly.length) {
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', markerKind: 'cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
+		}
+		if (alerts.length) {
+			pills.push({ icon: '\u26A0', label: 'Plan Alert', markerKind: 'warn', severity: 'warn',
+				summary: tagFor(alerts[0].node), items: alerts });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -1829,6 +1940,10 @@ window.OracleShowplan = (function () {
 		// A click on the empty part of the diagram closes the open panels
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
+
+		var oraHotspots = collectOracleHotspots(parsed);
+		DbxShowplanGraph.applyOperatorMarkers('ora-plan', oraHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ora-plan', oraHotspots, selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 

@@ -240,6 +240,15 @@ extends CountersModel
 		return pkCols;
 	}
 
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"CON_ID",         "CON_NAME",
+			"TS_ID",          "TABLESPACE_NAME",
+			"DATA_OBJECT_ID", "OBJECT_NAME");
+	}
+
 	/** If we can't read the views: disable the CM, and tell what to do about it */
 	@Override
 	public boolean checkDependsOnOther(DbxConnection conn)

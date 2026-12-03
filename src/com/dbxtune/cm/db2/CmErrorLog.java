@@ -160,6 +160,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("TIMESTAMP");
+	}
+
+	@Override
 	public void reset()
 	{
 		super.reset();

@@ -8,8 +8,7 @@
  * 
  * DbxTune is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * the Free Software Foundation, version 3 of the License.
  * 
  * DbxTune is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -25,26 +24,63 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 
+import javax.swing.table.TableModel;
+
 /**
- * NOTE: THIS IS NOT YET IMPLEMENTED AS IT SHOULD BE
+ * Callback interface invoked by {@link SqlScriptExecutor} as SQL batches, result sets,
+ * update counts, warnings, messages, and errors are produced.
  * <p>
- * WORK IN Progress
+ * All methods have default no-op implementations so callers only need to override
+ * the events they care about.
  */
 public interface SqlScriptExecutorCallback
 {
-	void onScriptExecuteStart();
-	void onScriptExecuteEnd  (int execTimeInMs);
+	public enum MessageKind
+	{
+		INFO,
+		PRINT,
+		DBMS_OUTPUT,
+		PIPE,
+		FOREACHDB,
+		SENT_SQL,
+		RPC_RET_CODE,
+		RPC_OUT_PARAM
+	}
 
-	void onBatchExecuteStart(int batchId, String sqlText);
-	void onBatchExecuteEnd  (int batchId, String sqlText, int execTimeInMs);
+	default void onScriptExecuteStart() {}
+	default void onScriptExecuteEnd(long totalExecTimeMs, int batchCount, int errorCount) {}
 
-	void onReadResultSetStart(int batchId, int resultSetId, String sqlText);
-	void processResultSet    (int batchId, int resultSetId, String sqlText, ResultSet rs);
-	void onReadResultSetEnd  (int batchId, int resultSetId, String sqlText, int rowCount, int readTimeInMs);
+	default void onBatchExecuteStart(SqlBatchContext ctx) {}
+	default void onBatchExecuteEnd(SqlBatchContext ctx, long sqlExecTimeMs, long rsReadTimeMs, long totalTimeMs) {}
 
-	void onUpdateCount(int batchId, String sqlText, int rowCount);
-	
-	void onMessage         (int batchId, String sqlText, String sqlMsg);
-	void onWarningMessage  (int batchId, String sqlText, String sqlMsg, SQLWarning sqlw);
-	void onErrorMessage    (int batchId, String sqlText, String sqlMsg, SQLException sqlEx);
+	default void onReadResultSetStart(SqlBatchContext ctx, int resultSetId) {}
+
+	/**
+	 * Process an open {@link ResultSet}. Implementations may either buffer into a
+	 * {@code ResultSetTableModel} or stream directly to an output writer.
+	 *
+	 * @return number of rows read from {@code rs}
+	 */
+	default int processResultSet(SqlBatchContext ctx, int resultSetId, ResultSet rs)
+	throws Exception
+	{
+		int count = 0;
+		while (rs.next())
+			count++;
+		return count;
+	}
+
+	default void onReadResultSetEnd(SqlBatchContext ctx, int resultSetId, int rowCount, long readTimeMs) {}
+
+	/**
+	 * Optional callback for commands (such as {@code go | diff}) that produce an in-memory {@link TableModel}.
+	 */
+	default void onTableModel(SqlBatchContext ctx, TableModel tableModel) {}
+
+	default void onUpdateCount(SqlBatchContext ctx, int rowCount) {}
+
+	default void onMessage(SqlBatchContext ctx, MessageKind kind, String text) {}
+	default void onWarningMessage(SqlBatchContext ctx, String formattedMsg, SQLWarning sqlw) {}
+	default void onErrorMessage(SqlBatchContext ctx, String formattedMsg, SQLException sqlEx) {}
+	default void onCancelled(SqlBatchContext ctx) {}
 }

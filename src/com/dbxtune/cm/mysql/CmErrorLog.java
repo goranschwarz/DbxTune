@@ -158,6 +158,12 @@ extends CountersModelAppend
 	}
 
 	@Override
+	public List<String> getStickyColumns()
+	{
+		return List.of("LogTime");
+	}
+
+	@Override
 	public void reset()
 	{
 		super.reset();
@@ -341,17 +347,47 @@ extends CountersModelAppend
 
 			//-------------------------------------------------------
 			// Deadlock: MY-012468 'Transactions deadlock detected, dumping detailed information.' (the details are in the rows after it, MY-012469)
-			// Only written if innodb_print_all_deadlocks=ON and log_error_verbosity=3
+			// Only written if innodb_print_all_deadlocks=ON and log_error_verbosity=3.
+			// When CmDeadlocks is active, CmDeadlocks sends a single enriched AlarmEventDeadlock with timeline PNG instead of duplicating here.
 			//-------------------------------------------------------
 			if ("MY-012468".equals(errorCode))
 			{
+				CountersModel cmDeadlocks = getCounterController() == null ? null : getCounterController().getCmByName(CmDeadlocks.CM_NAME);
+				if (cmDeadlocks != null && cmDeadlocks.isActive())
+					continue;
+
 				if (checkDeadlock)
 				{
 					if (debugPrint || _logger.isDebugEnabled())
 						System.out.println("##### sendAlarmRequest(" + getName() + "): Deadlock: Message='" + StringUtil.truncate(message.replace('\n', ' '), 120, true, null) + "'.");
 
-					AlarmEvent ae = new AlarmEventErrorLogEntry(this, AlarmEvent.Severity.WARNING, errorCode, alarmText);
-					ae.setExtendedDescription(extendedDescText, extendedDescHtml);
+					// Assemble following MY-012469 lines from this sample if present so the fallback alarm still gets the timeline PNG
+					StringBuilder dlBuf = new StringBuilder(message).append("\n");
+					int rowIdx = lastRefreshRows.indexOf(row);
+					if (rowIdx >= 0)
+					{
+						for (int k = rowIdx + 1; k < lastRefreshRows.size(); k++)
+						{
+							List<Object> nr = lastRefreshRows.get(k);
+							String nc = String.valueOf(nr.get(pos_ErrorCode));
+							if ("MY-012469".equals(nc))
+								dlBuf.append(nr.get(pos_Message) == null ? "" : nr.get(pos_Message).toString()).append("\n");
+							else
+								break;
+						}
+					}
+					String dlText = dlBuf.toString();
+					String dlHtml = "<pre>\n" + StringEscapeUtils.escapeHtml4(dlText) + "\n</pre>";
+					try
+					{
+						List<MySqlDeadlock> parsed = MySqlDeadlock.parseText(dlText, logTime);
+						if (!parsed.isEmpty())
+							dlHtml = MySqlDeadlockTimelinePainter.toHtmlImg(parsed.get(0), 1) + "<br>\n" + dlHtml;
+					}
+					catch (Throwable ignore) {}
+
+					AlarmEvent ae = new AlarmEventErrorLogEntry(this, AlarmEvent.Severity.INFO, errorCode, alarmText);
+					ae.setExtendedDescription(dlText, dlHtml);
 
 					// Information about how to disable this alarm
 					ae.createAlarmOptionsMessage(this, "Deadlock");

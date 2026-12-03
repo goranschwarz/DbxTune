@@ -69,8 +69,8 @@ extends ObjectLookupInspectorAbstract
 	/** Every statement of a lookup gets this many seconds */
 	private static final int QUERY_TIMEOUT_SEC = 30;
 
-	/** The schemas of MySQL itself: their tables are not looked up */
-	private static final Set<String> SYSTEM_SCHEMAS = new LinkedHashSet<>(Arrays.asList("mysql", "sys", "performance_schema", "information_schema"));
+	/** The schemas of MySQL itself (and managed cloud/cluster metadata schemas): their tables are not looked up */
+	private static final Set<String> SYSTEM_SCHEMAS = new LinkedHashSet<>(Arrays.asList("mysql", "sys", "performance_schema", "information_schema", "mysql_innodb_cluster_metadata", "__recycle_bin__"));
 
 	@Override
 	public boolean allowInspection(ObjectLookupQueueEntry entry)

@@ -91,7 +91,7 @@ implements ActionListener
 		_sshPort    .setName("sshPort");
 		_sshUsername.setName("sshUsername");
 		_sshPassword.setName("sshPassword");
-		_sshKeyFile .setName("sskKeyFile");
+		_sshKeyFile .setName("sshKeyFile");
 
 		// tool tip
 		_sshHostname.setToolTipText("What host name should we connect to when polling for Performance Counters.");

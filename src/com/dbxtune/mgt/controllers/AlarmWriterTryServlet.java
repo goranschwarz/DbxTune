@@ -102,7 +102,7 @@ extends HttpServlet
 
 		try
 		{
-			JsonNode root = mapper.readTree(IOUtils.toString(req.getReader()));
+			JsonNode root = mapper.readTree(IOUtils.toString(req.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
 			String op = root.path("op").asText("");
 
 			if ("mailRoutingInfo".equals(op))

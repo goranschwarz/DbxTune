@@ -105,6 +105,7 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.TablePopupFactory;
 
 import net.miginfocom.swing.MigLayout;
@@ -112,6 +113,7 @@ import net.miginfocom.swing.MigLayout;
 //import com.jidesoft.swing.RangeSlider;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of SqlCaptureOfflineView.")
 public class SqlCaptureOfflineView
 extends JFrame
 implements ActionListener, ChangeListener//, MouseListener

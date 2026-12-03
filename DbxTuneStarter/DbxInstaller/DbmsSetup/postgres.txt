@@ -123,6 +123,16 @@ ALTER SYSTEM SET shared_preload_libraries = 'auto_explain', 'pg_stat_statements'
 ALTER SYSTEM SET pg_stat_statements.max   = 10000;             -- default 5000
 ALTER SYSTEM SET pg_stat_statements.track = 'top';             -- default 'top' ('all' also counts statements inside functions)
 
+## OPTIONAL: auto_explain - log execution plans of slow statements into the server log (picked up by CmErrorLog -> MonDdlStorage & CmActiveStatements)
+## Note: auto_explain.log_verbose = on (PG 14+) emits 'Query Identifier' inside the plan text, needed for stderr/Cloud logs and PEV2.
+##       auto_explain.log_analyze = on instruments every query; on high-QPS servers set auto_explain.log_timing = off if CPU overhead shows up.
+## ALTER SYSTEM SET auto_explain.log_min_duration = '5s';      -- e.g. 1000-5000 ms (default -1 = off)
+## ALTER SYSTEM SET auto_explain.log_verbose      = on;        -- emits Query Identifier + output columns
+## ALTER SYSTEM SET auto_explain.log_analyze      = on;        -- actual rows & times
+## ALTER SYSTEM SET auto_explain.log_buffers      = on;        -- per-node buffer & temp spill stats (with log_analyze = on)
+## ALTER SYSTEM SET auto_explain.log_settings     = on;        -- non-default planner settings (PG 12+, zero execution cost)
+## ALTER SYSTEM SET auto_explain.log_format       = 'json';    -- 'json' gives richest PEV2 parsing; 'text' is smaller in raw logs
+
 ## Restart Postgres (shared_preload_libraries needs a restart)
 pg_ctl restart -D <data directory>                             -- or: systemctl restart postgresql...
 

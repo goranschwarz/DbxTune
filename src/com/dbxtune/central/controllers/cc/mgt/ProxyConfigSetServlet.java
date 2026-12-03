@@ -70,7 +70,7 @@ extends ProxyHelper
 		
 
 		// Read request body from the incoming servlet request
-		String requestBody = IOUtils.toString(req.getReader());
+		String requestBody = IOUtils.toString(req.getInputStream(), StandardCharsets.UTF_8);
 		byte[] requestBodyBytes = requestBody.getBytes(StandardCharsets.UTF_8);
 
 		HttpRequest request = HttpRequest.newBuilder()

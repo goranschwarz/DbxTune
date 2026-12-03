@@ -73,9 +73,11 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of TableImportDialog.")
 public class TableImportDialog
 extends JDialog
 implements ActionListener, KeyListener

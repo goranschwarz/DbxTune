@@ -68,8 +68,8 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(cfg(key("url")))
-			|| StringUtil.hasValue(cfg(key("model")))
+		return StringUtil.hasValue(cfg(key(PROPKEY_PART_url)))
+			|| StringUtil.hasValue(cfg(key(PROPKEY_PART_model)))
 			|| StringUtil.commaStrToList(cfg(LlmClientRegistry.PROPKEY_DEFAULT_PROVIDER)).contains(getProviderId());
 	}
 

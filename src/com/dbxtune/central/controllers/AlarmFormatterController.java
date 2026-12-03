@@ -24,12 +24,13 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
 import javax.servlet.ServletException;
-import javax.servlet.ServletOutputStream;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -45,6 +46,8 @@ import com.dbxtune.central.pcs.DbxTuneSample.MissingFieldException;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlQueryString;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class AlarmFormatterController 
@@ -54,6 +57,7 @@ extends HttpServlet
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Template for the message that `/api/alarm/formatter` makes from a JSON alarm. Empty = the mail body template `AlarmWriterToMail.msg.body.template`.")
 	public static final String  PROPKEY_template = "AlarmFormatter.template";
 	public static final String  DEFAULT_template = ""; // If not specified use: AlarmWriterToMail.PROPKEY_msgBodyTemplate, AlarmWriterToMail.DEFAULT_msgBodyTemplate
 	
@@ -65,6 +69,7 @@ extends HttpServlet
 //	{
 ////		JsonObject data = new Gson().fromJson(request.getReader(), JsonObject.class);
 //	}
+	@PropDoc(level = Level.ADVANCED, desc = "Who may call `/api/alarm/formatter`: a comma separated list of regular expressions matched against the caller's IP address. Empty = everybody.")
 	public static final String PROPKEY_HOSTS_ALLOWED = "AlarmFormatter.hosts.allowed";
 	public static final String DEFAULT_HOSTS_ALLOWED = "";
 
@@ -78,7 +83,7 @@ extends HttpServlet
 			InputStream inputStream = request.getInputStream();
 			if ( inputStream != null )
 			{
-				br = new BufferedReader(new InputStreamReader(inputStream));
+				br = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
 				char[] charBuffer = new char[128];
 				int bytesRead = -1;
 				while ((bytesRead = br.read(charBuffer)) > 0)
@@ -170,6 +175,7 @@ extends HttpServlet
 		catch (MissingFieldException ex) 
 		{
 			resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "MissingFieldException: " + ex.getMessage());
+			return;
 			//throw new ServletException(ex.getMessage(), ex);
 		}
 		catch (IOException ex) 
@@ -188,7 +194,9 @@ extends HttpServlet
 		}
 		
 		// Send the formatted text to caller
-		ServletOutputStream out = resp.getOutputStream();
+		resp.setContentType("text/html");
+		resp.setCharacterEncoding("UTF-8");
+		PrintWriter out = resp.getWriter();
 		out.print(formattedOutput);
 		out.flush();
 		out.close();

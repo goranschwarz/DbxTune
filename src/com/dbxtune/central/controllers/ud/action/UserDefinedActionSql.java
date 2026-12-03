@@ -51,6 +51,7 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.OpenSslAesUtil;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.microsoft.sqlserver.jdbc.ISQLServerMessage;
 import com.microsoft.sqlserver.jdbc.ISQLServerMessageHandler;
 import com.microsoft.sqlserver.jdbc.SQLServerError;
@@ -63,10 +64,19 @@ extends UserDefinedActionAbstract
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 //	public static final String PROPKEY_dbms_sql         = "dbms.sql";
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): the user name to log in to the DBMS with (mandatory).")
 	public static final String PROPKEY_dbms_username    = "dbms.username";
+
+	@PropDoc(sensitive = true, desc = "In a user defined action file (`*.ud.action.props`): the password for `dbms.username`. Not set = read from the encrypted password file for the user and `dbms.servername`.")
 	public static final String PROPKEY_dbms_password    = "dbms.password";
+
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): the DBMS server name, replaces `${srvName}` / `${servername}` in `dbms.url` and is used for the password file and the Sybase interfaces file lookup. `FROM_FILENAME` = taken from the file name (field 2).")
 	public static final String PROPKEY_dbms_servername  = "dbms.servername";
+
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): the database name, replaces `${dbname}` in `dbms.url`. `FROM_FILENAME` = taken from the file name (field 3).")
 	public static final String PROPKEY_dbms_dbname      = "dbms.dbname";
+
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): the JDBC URL to connect to (mandatory). Can hold `${srvName}`, `${servername}`, `${dbname}`, `${ifile-hostname}` and `${ifile-port}`.")
 	public static final String PROPKEY_dbms_url         = "dbms.url";
 
 	private enum MsgType

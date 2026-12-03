@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.net.BindException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 import org.apache.commons.lang3.RandomStringUtils;
@@ -37,6 +38,7 @@ import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
+import com.dbxtune.mgt.controllers.ExecSqlServlet;
 import com.dbxtune.mgt.controllers.CmDataServlet;
 import com.dbxtune.mgt.controllers.CmListServlet;
 import com.dbxtune.mgt.controllers.CmForceRefreshServlet;
@@ -44,6 +46,7 @@ import com.dbxtune.mgt.controllers.CmNavSampleServlet;
 import com.dbxtune.mgt.controllers.DbmsConfigServlet;
 import com.dbxtune.mgt.controllers.DdlStorageServlet;
 import com.dbxtune.mgt.controllers.QueryStoreServlet;
+import com.dbxtune.mgt.controllers.TopSqlServlet;
 import com.dbxtune.mgt.controllers.TableInfoServlet;
 import com.dbxtune.mgt.controllers.RecordingDatabasesServlet;
 import com.dbxtune.mgt.controllers.DeadlockServlet;
@@ -61,6 +64,8 @@ import com.dbxtune.mgt.controllers.SqlServerJobSchedulerTimeline;
 import com.dbxtune.mgt.controllers.AlarmWriterTryServlet;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class NoGuiManagementServer
 {
@@ -72,28 +77,46 @@ public class NoGuiManagementServer
 	 * Change this value — and redeploy both sides — if the token is ever compromised.
 	 * Can be overridden via config property: {@code DbxTune.central.registration.token}
 	 */
+	@PropDoc(level = Level.ADVANCED, sensitive = true, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
 	public static final String  PROPKEY_collectorRegToken                      = "DbxTune.central.registration.token";
 	public static final String  DEFAULT_collectorRegToken                      = "DbxTune-CollectorReg-2026-v1";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Start the collector's management HTTP server (REST API under `/api/mgt/...`), used by DbxCentral to read and change the collector's configuration, restart it, run reports, etc.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_START                 = "DbxTune.nogui.management.start";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_START                 = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Address the collector's management HTTP server listens on. `127.0.0.1` = local connections only (DbxCentral on the same host), `0.0.0.0` = all network interfaces.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_listener_address = "DbxTune.nogui.management.http.listener.address";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_listener_address = "127.0.0.1";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "First port the collector's management HTTP server tries; if it is busy the next ports are tried. 0 = any free port.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_listener_port    = "DbxTune.nogui.management.http.listener.port";
 	public static final int     DEFAULT_NOGUI_MANAGEMENT_http_listener_port    = 8900;
 
+	@PropDoc(level = Level.ADVANCED, sensitive = true, restartRequired = true, desc = "Authorization value of the collector's management HTTP server (published in the collector's info file). Blank = a random token is generated at each start.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_token       = "DbxTune.nogui.management.http.auth.token";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_token       = "";
 
+	@PropDoc(level = Level.INTERNAL, sensitive = true, desc = "Internal: set at startup (as a system property) to the generated Basic authorization value, which the management servlets check. Do not set.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic       = "DbxTune.nogui.management.http.auth.basic";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Basic       = "";
 
+	@PropDoc(level = Level.INTERNAL, sensitive = true, desc = "Internal: set at startup (as a system property) to the generated Bearer authorization value, which the management servlets check. Do not set.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer      = "DbxTune.nogui.management.http.auth.bearer";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Bearer      = "";
 
-	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_onStartup_doDump = "DbxTune.nogui.management.http.onStartup.doDump";
+	/** Kill switch: allow DbxCentral's "SQL Query Tool" to run ad-hoc SQL on the monitored DBMS (/api/mgt/exec-sql) */
+	@PropDoc(desc = "Allow DbxCentral's SQL Query Tool to run ad-hoc SQL on the monitored DBMS through this collector (`/api/mgt/exec-sql`). false = turned off.")
+	public static final String  PROPKEY_NOGUI_MANAGEMENT_sqlQueryTool_enabled  = "DbxTune.nogui.management.sqlQueryTool.enabled";
+	public static final boolean DEFAULT_NOGUI_MANAGEMENT_sqlQueryTool_enabled  = true;
+
+	/** SQL Query Tool: also allow it when the Collector's login is an admin (sysadmin, superuser, DBA...). At customers the Collector should NOT use a privileged login */
+	@PropDoc(desc = "Allow DbxCentral's SQL Query Tool also when the collector's DBMS login is privileged (sysadmin, superuser, DBA, ...). Off by default, a collector should not use a privileged login.")
+	public static final String  PROPKEY_NOGUI_MANAGEMENT_sqlQueryTool_allowPrivilegedLogin = "DbxTune.nogui.management.sqlQueryTool.allowPrivilegedLogin";
+	public static final boolean DEFAULT_NOGUI_MANAGEMENT_sqlQueryTool_allowPrivilegedLogin = false;
+
+	@PropDoc(level = Level.INTERNAL, restartRequired = true, desc = "Debug: write the Jetty configuration of the management HTTP server to the log when it starts.")
+	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_onStartup_doDump ="DbxTune.nogui.management.http.onStartup.doDump";
 	public static final boolean DEFAULT_NOGUI_MANAGEMENT_http_onStartup_doDump = false;
 
 	/** Hold the "Jetty server" instance in a NO-GUI mode */
@@ -265,12 +288,14 @@ public class NoGuiManagementServer
 				context.addServlet(new ServletHolder(new DbmsConfigServlet())        , "/mgt/dbms-config");
 				context.addServlet(new ServletHolder(new DdlStorageServlet())        , "/mgt/ddl-storage");
 				context.addServlet(new ServletHolder(new QueryStoreServlet())        , "/mgt/query-store");
+				context.addServlet(new ServletHolder(new TopSqlServlet())            , "/mgt/top-sql");
 				context.addServlet(new ServletHolder(new TableInfoServlet())         , "/mgt/table-info");
 				context.addServlet(new ServletHolder(new RecordingDatabasesServlet()), "/mgt/recording-databases");
 				context.addServlet(new ServletHolder(new DeadlockServlet())          , "/mgt/deadlock");
 				context.addServlet(new ServletHolder(new JobSchedulerServlet())      , "/mgt/job-scheduler");
 				context.addServlet(new ServletHolder(new LogLevelServlet())          , "/mgt/log-level");
 				context.addServlet(new ServletHolder(new AlarmWriterTryServlet())    , "/mgt/writer/try");
+				context.addServlet(new ServletHolder(new ExecSqlServlet())           , "/mgt/exec-sql");   // DbxCentral "SQL Query Tool": ad-hoc SQL on the monitored DBMS
 
 				// I guess the URL would be '/api/mgt/reports/...' Can we change this to '/reports' with another context (or should we do it in another way???)
 				// AND: I guess the below implementations will just "stream" over HTML as the "end-result", or how should we do it ???
@@ -312,6 +337,26 @@ public class NoGuiManagementServer
 					//		.addUserPath(authUser, authPasswd, "/restart")
 					//		.build();
 				}
+				else
+				{
+					// A configured token: "Bearer xxx", "Basic xxx", or a plain secret
+					// (a plain secret is the Bearer token, and the password of user 'admin' for Basic)
+					String token = authorizationToken.trim();
+					if (token.startsWith("Bearer "))
+					{
+						authorizationTokenBearer = token;
+					}
+					else if (token.startsWith("Basic "))
+					{
+						authorizationTokenBasic = token;
+					}
+					else
+					{
+						authorizationTokenBasic  = "Basic "  + Base64.getEncoder().encodeToString(("admin:" + token).getBytes(StandardCharsets.UTF_8));
+						authorizationTokenBearer = "Bearer " + token;
+						authorizationToken       = authorizationTokenBearer; // what is published: DbxCentral sends it as the Authorization header
+					}
+				}
 				// Set System Property, for easy access from Servlets
 				System.setProperty(PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic , authorizationTokenBasic);
 				System.setProperty(PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer, authorizationTokenBearer);
@@ -338,6 +383,7 @@ public class NoGuiManagementServer
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/dbms-config");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/ddl-storage");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/query-store");
+				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/top-sql");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/recording-databases");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/deadlock");
 				_logger.info("Adding servlet: http://" + listnerAddress + ":" + port + "/api/mgt/job-scheduler");

@@ -24,9 +24,12 @@ package com.dbxtune.cm.sqlserver;
 import com.dbxtune.cache.SqlAgentJobInfoCache;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlServerCmUtils
 {
+	@PropDoc(level = Level.ADVANCED, desc = "Add the column context_info_str (the binary `context_info` of the session as a string) in the session/statement Counter Models. Turn off if it causes problems.")
 	public static final String  PROPKEY_context_info_str_enabled = "SqlServerTune.CmAny.context_info_str.enable";
 	public static final boolean DEFAULT_context_info_str_enabled = true;
 
@@ -40,6 +43,7 @@ public class SqlServerCmUtils
 	
 
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Replace the SQL Agent job/step ids in program_name ('SQLAgent - TSQL JobStep (Job 0x... : Step n)') with the job and step names.")
 	public static final String  PROPKEY_resolve_sqlAgentProgramName = "SqlServerTune.CmAny.resolve.sqlAgent.programName.enable";
 	public static final boolean DEFAULT_resolve_sqlAgentProgramName = true;
 	

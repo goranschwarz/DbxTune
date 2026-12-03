@@ -23,6 +23,7 @@ package com.dbxtune.cm.sqlserver;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -253,6 +254,15 @@ extends CountersModel
 		}
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DbName",
+			"object_id",   "TableName",
+			"index_id",    "IndexName");
 	}
 
 	private List<SortOptions> _localSortOptions = null;

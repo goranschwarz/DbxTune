@@ -35,6 +35,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Pushes the local collector info file ({@code SRVNAME.dbxtune}) to DbxCentral
@@ -59,6 +60,7 @@ public class CollectorRegistrationPusher
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(desc = "Base URL of DbxCentral, for example `http://dbxcentral:8080`. When set (and not localhost) the collector pushes its info file to DbxCentral at startup, so DbxCentral can find and manage it. Blank = no push.")
 	public static final String PROPKEY_centralUrl = "DbxTune.central.url";
 
 	/** Seconds between retry attempts when Central is not reachable. */

@@ -74,18 +74,7 @@ extends ReportEntryAbstract
 	 */
 	public static Set<String> getRecordedColumns(DbxConnection conn, String tabName)
 	{
-		Set<String> cols = new HashSet<>();
-		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(conn.quotifySqlString("select * from [" + tabName + "] where 1 = 2")))
-		{
-			java.sql.ResultSetMetaData md = rs.getMetaData();
-			for (int c = 1; c <= md.getColumnCount(); c++)
-				cols.add(md.getColumnLabel(c).toLowerCase());
-		}
-		catch (SQLException ex)
-		{
-			_logger.debug("getRecordedColumns(): table '" + tabName + "' was not found. Caught: " + ex);
-		}
-		return cols;
+		return ReportEntryAbstract.getRecordedColumns(conn, tabName);
 	}
 
 	/**
@@ -323,6 +312,144 @@ extends ReportEntryAbstract
 		};
 		Set<PgTableInfo> tableInfoSet = inst.getTableInformationFromMonDdlStorage(conn, tableList);
 		return inst.getTableInfoAsPlainText(tableInfoSet);
+	}
+
+	private static String tsStr(Timestamp ts)
+	{
+		return ts == null ? null : ts.toString();
+	}
+
+	private static List<String> nullSafeList(List<String> list)
+	{
+		return list == null ? Collections.emptyList() : list;
+	}
+
+	/**
+	 * Static convenience method -- same DDL Storage lookup as {@link #getTableInfoHtml}, but returns the
+	 * underlying numbers as structured fields instead of a rendered HTML blob, so JavaScript callers
+	 * (such as the PostgreSQL Showplan graphical viewer) can compare table/index sizes against thresholds
+	 * and display per-operator DDL tooltips.
+	 *
+	 * <p>Mirrors {@code SqlServerAbstract.getTableInfoFields(...)} / {@code AseAbstract.getTableInfoFields(...)}
+	 * so {@code TableInfoServlet}'s {@code format=json} response has a consistent shape across vendors.
+	 *
+	 * @return Map keyed by the table name exactly as passed in via {@code tableList}. Unfound names
+	 *         get an entry with {@code found=false}.
+	 */
+	public static Map<String, Map<String, Object>> getTableInfoFields(DbxConnection conn, String dbname, Set<String> tableList)
+	{
+		Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+		if (tableList == null || tableList.isEmpty())
+			return result;
+
+		PostgresAbstract inst = new PostgresAbstract(null)
+		{
+			@Override public boolean hasIssueToReport()       { return false; }
+			@Override public String  getSubject()             { return ""; }
+			@Override public boolean hasMinimalMessageText()  { return false; }
+			@Override public boolean hasShortMessageText()    { return false; }
+			@Override public void    writeMessageText(Writer w, IReportEntry.MessageType t) {}
+			@Override public void    create(DbxConnection c, String s, Configuration p, Configuration l) {}
+		};
+
+		String dbFilter = StringUtil.hasValue(dbname) ? dbname.trim() : null;
+		Set<PgTableInfo> tableInfoSet = new LinkedHashSet<>();
+		for (String tableName : tableList)
+		{
+			if (StringUtil.isNullOrBlank(tableName))
+				continue;
+			try
+			{
+				Set<PgTableInfo> found = inst.getTableInformationFromMonDdlStorage(conn, dbFilter, null, tableName);
+				if (found != null && !found.isEmpty())
+					tableInfoSet.addAll(found);
+			}
+			catch (SQLException ignore)
+			{
+				// Already logged inside getTableInformationFromMonDdlStorage(...)
+			}
+		}
+
+		// Index found entries by plain table name, schema.table, and full db.schema.table
+		// (both original case and lower case, since Postgres unquoted identifiers fold to lower case).
+		Map<String, PgTableInfo> byName = new HashMap<>();
+		for (PgTableInfo ti : tableInfoSet)
+		{
+			String tName = ti.getTableName();
+			String sName = ti.getSchemaName();
+			String fName = ti.getFullTableName();
+			if (StringUtil.hasValue(tName))
+			{
+				byName.putIfAbsent(tName, ti);
+				byName.putIfAbsent(tName.toLowerCase(), ti);
+			}
+			if (StringUtil.hasValue(sName) && StringUtil.hasValue(tName))
+			{
+				String st = sName + "." + tName;
+				byName.put(st, ti);
+				byName.put(st.toLowerCase(), ti);
+			}
+			if (StringUtil.hasValue(fName))
+			{
+				byName.put(fName, ti);
+				byName.put(fName.toLowerCase(), ti);
+			}
+		}
+
+		for (String requestedName : tableList)
+		{
+			Map<String, Object> fields = new LinkedHashMap<>();
+			PgTableInfo ti = byName.get(requestedName);
+			if (ti == null && requestedName != null)
+				ti = byName.get(requestedName.toLowerCase());
+			if (ti == null)
+			{
+				fields.put("found", false);
+			}
+			else
+			{
+				fields.put("found",          true);
+				fields.put("tableName",      ti.getFullTableName());
+				fields.put("dbName",         ti.getDbName());
+				fields.put("schemaName",     ti.getSchemaName());
+				fields.put("type",           ti.getType()); // "r" = table, "v" = view, "f" = foreign table
+				fields.put("crDate",         tsStr(ti.getCrDate()));
+				fields.put("sampleTime",     tsStr(ti.getSampleTime()));
+				fields.put("rowTotal",       ti.getRowTotal());
+				fields.put("partitionCount", ti.getPartitionCount());
+				fields.put("totalMb",        ti.getTotalMb());
+				fields.put("dataMb",         ti.getDataMb());
+				fields.put("dataPages",      ti.getDataPages());
+				fields.put("indexMb",        ti.getIndexMb());
+				fields.put("toastMb",        ti.getToastMb());
+				fields.put("indexCount",     ti.getIndexCount());
+				if (ti._autovacuumAdvice != null && ti._autovacuumAdvice.notAnalyzed == null)
+					fields.put("autovacuumVerdict", ti._autovacuumAdvice.getShortVerdict());
+
+				List<Map<String, Object>> indexes = new ArrayList<>();
+				for (PgIndexInfo idx : ti.getIndexList())
+				{
+					Map<String, Object> idxFields = new LinkedHashMap<>();
+					idxFields.put("indexName",   idx.getIndexName());
+					idxFields.put("indexId",     idx.getIndexID());
+					idxFields.put("keys",        nullSafeList(idx.getKeys()));
+					idxFields.put("includeCols", nullSafeList(idx.getIncludeCols()));
+					idxFields.put("description", idx.getOriginDescription() != null ? idx.getDescription() : "");
+					idxFields.put("sizeMb",      idx.getSizeMb());
+					idxFields.put("sizePages",   idx.getSizePages());
+					idxFields.put("rowCount",    idx.getRowCount());
+					idxFields.put("tablespace",  idx.getTableSpace());
+					idxFields.put("idxScans",    idx._abs_idx_scan);
+					idxFields.put("idxTupFetch", idx._abs_idx_tup_fetch);
+					idxFields.put("idxTupRead",  idx._abs_idx_tup_read);
+					indexes.add(idxFields);
+				}
+				fields.put("indexes", indexes);
+			}
+			result.put(requestedName, fields);
+		}
+
+		return result;
 	}
 
 	/**

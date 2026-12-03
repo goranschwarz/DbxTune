@@ -64,6 +64,8 @@ import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -235,7 +237,7 @@ extends CountersModel
 		Configuration conf = Configuration.getCombinedConfiguration();
 		List<CmSettingsHelper> list = new ArrayList<>();
 		
-		list.add(new CmSettingsHelper("Sample MS Resource DB", PROPKEY_sample_MsResourceDb, Boolean.class, conf.getBooleanProperty(PROPKEY_sample_MsResourceDb, DEFAULT_sample_MsResourceDb), DEFAULT_ALARM_isAlarmsEnabled, CmExecQueryStatPerDbPanel.TOOLTIP_sample_resourcedb));
+		list.add(new CmSettingsHelper("Sample MS Resource DB", PROPKEY_sample_MsResourceDb, Boolean.class, conf.getBooleanProperty(PROPKEY_sample_MsResourceDb, DEFAULT_sample_MsResourceDb), DEFAULT_sample_MsResourceDb, CmExecQueryStatPerDbPanel.TOOLTIP_sample_resourcedb));
 
 		return list;
 	}
@@ -1191,9 +1193,11 @@ extends CountersModel
 
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "Disable this Counter Model when it gets more than `CmExecQueryStatPerDb.disable.cm.onTimeoutException.gt.count` query timeouts in sequence. It is enabled again at the next recording database rollover.")
 	public static final String  PROPKEY_disable_cm_onTimeout          = PROP_PREFIX + ".disable.cm.onTimeoutException";
 	public static final boolean DEFAULT_disable_cm_onTimeout          = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "count", desc = "When `CmExecQueryStatPerDb.disable.cm.onTimeoutException` is true: disable the Counter Model after more than this many query timeouts in sequence.")
 	public static final String  PROPKEY_disable_cm_onTimeout_gt_count = PROP_PREFIX + ".disable.cm.onTimeoutException.gt.count";
 	public static final int     DEFAULT_disable_cm_onTimeout_gt_count = 10;
 	

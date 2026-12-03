@@ -90,9 +90,12 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.CollectionUtils;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -223,6 +226,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_monSqlText            = PROP_PREFIX + ".sample.monSqltext";
 	public static final boolean DEFAULT_sample_monSqlText            = true;
 
+	@PropDoc(desc = "For the SPID with the oldest open transaction in a database: also get a summary of the locks it holds.")
 	public static final String  PROPKEY_sample_locks                 = PROP_PREFIX + ".sample.locks";
 	public static final boolean DEFAULT_sample_locks                 = true;
 
@@ -883,34 +887,12 @@ extends CountersModel
 		return map;
 	}
 
-	// Present Database NAME instead of ID for PK tool-tip
+	// Present Database NAME instead of ID for PK tool-tip and sticky DisplayPK
 	@Override
 	public Map<String, String> getPkRewriteColumns()
 	{
-		List<String> pkList = getPk();
-		if (pkList == null)
-			return null;
-
-		Map<String, String> map = new LinkedHashMap<>();
-		for (String pkCol : pkList)
-		{
-			if ("database_id".equals(pkCol)) map.put(pkCol, "DBName");
-			else                             map.put(pkCol, pkCol);
-		}
-		return map;
-	}
-
-	@Override
-	public Map<String, String> getPkRewriteMap(int modelRow)
-	{
-		Map<String, String> rewriteCols = getPkRewriteColumns();
-		if (rewriteCols == null)
-			return null;
-
-		Map<String, String> map = new LinkedHashMap<>();
-		for (String displayCol : rewriteCols.values())
-			map.put(displayCol, getAbsString(modelRow, displayCol));
-		return map;
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DBName");
 	}
 
 	@Override
@@ -3361,7 +3343,7 @@ extends CountersModel
 		CountersModel cm = this;
 		String dbmsSrvName = cm.getServerName();
 
-		boolean debugPrint = System.getProperty("sendAlarmRequest.debug", "false").equalsIgnoreCase("true");
+		boolean debugPrint = System.getProperty(DbxEnvironment.SEND_ALARM_REQUEST_DEBUG, "false").equalsIgnoreCase("true");
 
 		
 		

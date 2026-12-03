@@ -38,6 +38,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.OpenSslAesUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public abstract class UserDefinedChartAbstract
 implements IUserDefinedChart
@@ -48,11 +49,23 @@ implements IUserDefinedChart
 	public static final String PROPKEY_chartType        = "chartType";
 	public static final String PROPKEY_description      = "description";
 	public static final String PROPKEY_refresh          = "refresh";
+
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`): the SQL that fetches the chart's data (mandatory).")
 	public static final String PROPKEY_dbms_sql         = "dbms.sql";
+
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`): the user name to log in to the DBMS with (mandatory).")
 	public static final String PROPKEY_dbms_username    = "dbms.username";
+
+	@PropDoc(sensitive = true, desc = "In a user defined chart file (`*.ud.content.props`): the password for `dbms.username`. Not set = read from the encrypted password file for the user and `dbms.servername`.")
 	public static final String PROPKEY_dbms_password    = "dbms.password";
+
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`): the DBMS server name, replaces `${srvName}` / `${servername}` in `dbms.url` and is used for the password file and the Sybase interfaces file lookup. `FROM_FILENAME` = taken from the file name (field 2).")
 	public static final String PROPKEY_dbms_servername  = "dbms.servername";
+
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`): the database name, replaces `${dbname}` in `dbms.url`. `FROM_FILENAME` = taken from the file name (field 3).")
 	public static final String PROPKEY_dbms_dbname      = "dbms.dbname";
+
+	@PropDoc(desc = "In a user defined chart file (`*.ud.content.props`): the JDBC URL to connect to (mandatory). Can hold `${srvName}`, `${servername}`, `${dbname}`, `${ifile-hostname}` and `${ifile-port}`.")
 	public static final String PROPKEY_dbms_url         = "dbms.url";
 	
 	private String    _name           ;

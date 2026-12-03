@@ -109,7 +109,7 @@ public class AseTopCmObjectActivityTabSize extends AseAbstract
 		int havingAbove = 100;
 
 		_isTableSizeConfigured   = localConf.getBooleanProperty(CmObjectActivity.PROPKEY_sample_tabRowCount, CmObjectActivity.DEFAULT_sample_tabRowCount);
-		_tableSizeDisableTimeStr = localConf.getProperty(CmObjectActivity.PROPKEY_disable_tabRowCount_timestamp, "-not-disabled-");
+		_tableSizeDisableTimeStr = localConf.hasProperty(CmObjectActivity.PROPKEY_disable_tabRowCount_timestamp) ? localConf.getProperty(CmObjectActivity.PROPKEY_disable_tabRowCount_timestamp) : "-not-disabled-";
 //		if (_isTableSizeConfigured)
 //		{
 //			_shortRstm = ResultSetTableModel.createEmpty("TopTableSize.NOT_ENABLED");

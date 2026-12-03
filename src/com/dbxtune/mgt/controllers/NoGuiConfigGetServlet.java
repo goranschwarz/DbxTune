@@ -232,7 +232,10 @@ extends HttpServlet
 			gen.writeStringField("displayName"   , cm.getDisplayName());
 			gen.writeStringField("groupName"     , cm.getGroupName());
 
-			gen.writeObjectField("isCmEnabled"    , cm.isActive());
+			gen.writeObjectField ("isCmEnabled"             , cm.isActive());
+			gen.writeStringField ("problemDesc"             , cm.getProblemDesc());
+			gen.writeBooleanField("isPersistCountersEnabled", cm.isPersistCountersEnabled());
+			gen.writeBooleanField("isPaused"                , cm.isDataPollingPaused());
 
 			gen.writeObjectField("isAlarmEnabled"                 , cm.isAlarmEnabled());
 			gen.writeObjectField("hasSystemAlarms"                , cm.hasSystemAlarms());
@@ -246,6 +249,7 @@ extends HttpServlet
 			gen.writeObjectField("needSrvConfig" , cm.getDependsOnConfig());
 			gen.writeObjectField("needSrvRoles"  , cm.getDependsOnRole());
 			gen.writeStringField("needSrvVersion", cm.getDependsOnVersionStr());
+			gen.writeStringField("srvVersion"    , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : null);
 			gen.writeObjectField("dependsOnCm"   , cm.getDependsOnCm());
 			gen.writeObjectField("sqlInit"       , cm.getSqlInit());
 			gen.writeObjectField("sqlClose"      , cm.getSqlClose());

@@ -162,17 +162,20 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.MovingAverageCounterManager;
 import com.dbxtune.utils.PropPropEntry;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
 //public class MainFrame
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of MainFrame.")
 public abstract class MainFrame
     extends JFrame
     implements 
@@ -3939,7 +3942,7 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 	private void action_openJvmMemoryConfig(ActionEvent e)
 	{
 		// get the file, if not found... give it a default...
-		String filename = System.getenv("DBXTUNE_JVM_PARAMETER_FILE");
+		String filename = System.getenv(DbxEnvironment.DBXTUNE_JVM_PARAMETER_FILE);
 		if (StringUtil.isNullOrBlank(filename))
 		{
 			//-----------------------------------------------------

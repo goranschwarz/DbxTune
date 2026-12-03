@@ -42,6 +42,7 @@ import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Logging;
 import com.dbxtune.utils.OpenSslAesUtil;
 import com.dbxtune.utils.StringUtil;
@@ -545,7 +546,7 @@ public class LoadGen
 	private void loadAllProps(CommandLine cmd)
 	throws Exception
 	{
-		String dbxHome = System.getProperty("DBXTUNE_HOME", System.getenv("DBXTUNE_HOME"));
+		String dbxHome = System.getProperty(DbxEnvironment.DBXTUNE_HOME, System.getenv(DbxEnvironment.DBXTUNE_HOME));
 		if (dbxHome != null)
 			loadProps(dbxHome + File.separator + "conf" + File.separator + "loadgen.properties", false);
 		loadProps(AppDir.getDbxUserHomeDir(true) + "loadgen" + File.separator + "loadgen.properties", false);

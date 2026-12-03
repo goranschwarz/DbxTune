@@ -1,0 +1,5602 @@
+/**
+ * dbxTopSql.js -- Cross-Vendor Top SQL Explorer ("Top SQL for Last X Hours")
+ *
+ * Works in two mount modes:
+ *   1. Standalone full page (/top-sql.html) -> DbxTopSql.initPage('#tsq-app')
+ *   2. Floating panel on graph.html         -> topSqlToggle() / topSqlClose()
+ *
+ * Talks to /api/cc/mgt/top-sql (ProxyTopSqlServlet -> Collector TopSqlServlet).
+ */
+var DbxTopSql = (function () {
+	'use strict';
+
+	var ANGLES = [
+		{
+			id: 'share', label: '\u2605 Overview (Max Share)', short: 'Max Share', isTime: false,
+			tip: 'Weight-free overview (same concept as Daily Summary Report Top SQL Overview): ranks each statement by its LARGEST percentage share across all metrics (Elapsed, CPU, Wait, Logical IO, Physical IO, Writes, Sorts/Temp, Compilations, Executions). Surfaces queries dominating disk reads, spills, or compiles even if their elapsed time is small.'
+		},
+		{
+			id: 'elapsed', label: 'Elapsed Time', short: 'Elapsed', isTime: true,
+			tip: 'Wall-clock execution duration (CPU + Wait/Lock + I/O time) spent in the statement during the selected window.'
+		},
+		{
+			id: 'cpu', label: 'CPU Time', short: 'CPU', isTime: true,
+			tip: 'Active CPU / worker time consumed by the statement during the selected window.'
+		},
+		{
+			id: 'wait', label: 'Wait / Lock', short: 'Wait', isTime: true,
+			tip: 'Time spent waiting (locks, latches, disk I/O waits, or estimated Elapsed minus CPU when per-statement wait counters are not exposed by the DBMS).'
+		},
+		{
+			id: 'lio', label: 'Logical IO', short: 'Logical IO', isTime: false,
+			tip: 'Logical buffer cache reads (pages / shared blocks / buffer gets, or rows examined on MySQL).'
+		},
+		{
+			id: 'pio', label: 'Physical IO', short: 'Phys IO', isTime: false,
+			tip: 'Physical disk reads (pages / blocks read from storage outside the buffer cache).'
+		},
+		{
+			id: 'write', label: 'Writes / WAL', short: 'Writes', isTime: false,
+			tip: 'Pages dirtied/modified, direct writes, WAL volume, or rows modified by the statement.'
+		},
+		{
+			id: 'sort', label: 'Sorts & Temp', short: 'Sort/Temp', isTime: false,
+			tip: 'Sorting and temporary workspace usage (Tempdb spills, temp blocks read/written, worktables, sort overflows, temp disk tables, or plan memory).'
+		},
+		{
+			id: 'compile', label: 'Compilations', short: 'Compiles', isTime: false,
+			tip: 'Query compilations, re-optimizations, parse calls, or statement preparation count/time.'
+		},
+		{
+			id: 'execs', label: 'Executions', short: 'Execs', isTime: false,
+			tip: 'Total number of executions / calls in the window (useful for spotting chatty N+1 query patterns).'
+		},
+		{
+			id: 'regressed', label: 'Regressed', short: 'Regressed', isTime: true,
+			tip: 'Slower per execution than in the Compare period, ranked by the extra time: (avg now - avg then) * executions now. Only statements with enough executions in both periods.'
+		},
+		{
+			id: 'new', label: 'New', short: 'New', isTime: true,
+			tip: 'Statements that ran now but not at all in the compare period (a new release, a new report, or SQL that changed its text), ranked by elapsed time.'
+		},
+		{
+			id: 'gone', label: 'Gone', short: 'Gone', isTime: true,
+			tip: 'The compare period\'s top 20 statements (by elapsed time) that did not run at all now (a job that did not run, removed code, or SQL that changed its text: then it is often Gone + New).'
+		},
+		{
+			id: 'planchange', label: 'Plan Changes', short: 'Plan chg', isTime: true,
+			tip: 'Statements that got a new execution plan during the period, ranked by how much slower the new plan is: (avg after - avg before) * executions after. The change is marked on the timeline.'
+		},
+		{
+			id: 'chatty', label: 'Chatty / N+1', short: 'Chatty', isTime: false,
+			tip: 'Cheap statements that run very often (one network round trip each), ranked by executions. N+1: a statement that runs once per row another statement returns (the parent), as in the Daily Summary Report.'
+		}
+	];
+
+	/** The tabs that need a compare period (in the "Compare to" group) */
+	var CMP_ANGLES = ['regressed', 'new', 'gone'];
+
+	var CMP_TIP = 'Compare the current Period against the same time window yesterday, last week, or any Custom Date/Time (using the same duration as the active Period).\n'
+		+ 'Applies to every tab: shows "then" under Avg / Exec (red when 2x or more slower), and draws the dashed line on the timeline (the selected statement\'s avg per execution then).\n'
+		+ 'Regressed / New / Gone list what changed. Clicking one of them while "none" compares with yesterday.';
+
+	var PERIOD_GROUPS = [
+		{
+			group: 'Recent (Minutes / Hours)',
+			items: [
+				{ key: 'h:0.25', hours: 0.25, label: 'Last 15 min' },
+				{ key: 'h:0.5',  hours: 0.5,  label: 'Last 30 min' },
+				{ key: 'h:1',    hours: 1,    label: 'Last 1 hour' },
+				{ key: 'h:2',    hours: 2,    label: 'Last 2 hours' },
+				{ key: 'h:4',    hours: 4,    label: 'Last 4 hours' },
+				{ key: 'h:6',    hours: 6,    label: 'Last 6 hours' },
+				{ key: 'h:8',    hours: 8,    label: 'Last 8 hours' },
+				{ key: 'h:12',   hours: 12,   label: 'Last 12 hours' },
+				{ key: 'h:24',   hours: 24,   label: 'Last 24 hours (1d)' }
+			]
+		},
+		{
+			group: 'Multi-Day (Stitched PCS)',
+			items: [
+				{ key: 'h:48',  hours: 48,   label: 'Last 2 days (48h)' },
+				{ key: 'h:72',  hours: 72,   label: 'Last 3 days (72h)' },
+				{ key: 'h:120', hours: 120,  label: 'Last 5 days' },
+				{ key: 'h:168', hours: 168,  label: 'Last 7 days' },
+				{ key: 'h:336', hours: 336,  label: 'Last 14 days' },
+				{ key: 'h:720', hours: 720,  label: 'Last 30 days' },
+				{ key: 'all',   hours: null, label: 'All Available Recordings' }
+			]
+		},
+		{
+			group: 'Calendar & Custom',
+			items: [
+				{ key: 'today',     hours: null, label: 'Today (00:00 -> now)' },
+				{ key: 'yesterday', hours: null, label: 'Yesterday (00:00 -> 23:59)' },
+				{ key: 'custom',    hours: null, label: 'Custom Range...' }
+			]
+		}
+	];
+
+	function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+	/** A remembered setting of this browser (localStorage can be missing or throw: then the default) */
+	function loadPref(key, def) {
+		try { var v = window.localStorage.getItem(key); return v === null ? def : v; } catch (e) { return def; }
+	}
+	function savePref(key, val) {
+		try { window.localStorage.setItem(key, val); } catch (e) { /* not remembered */ }
+	}
+
+	function fmtLocalTs(d) {
+		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+			+ ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+	}
+
+	function toDatetimeLocalVal(tsStr) {
+		if (!tsStr || tsStr === 'now') {
+			var now = new Date();
+			return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate())
+				+ 'T' + pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+		}
+		var norm = String(tsStr).trim().replace(' ', 'T');
+		if (norm.length >= 16) return norm.slice(0, 16);
+		if (norm.length === 10) return norm + 'T00:00';
+		return norm;
+	}
+
+	function fromDatetimeLocalVal(inpVal, isEnd) {
+		if (!inpVal) return '';
+		var s = String(inpVal).trim().replace('T', ' ');
+		if (s.length === 16) s += isEnd ? ':59' : ':00';
+		return s;
+	}
+
+	function fmtCompactExecs(v) {
+		var n = Math.round(Number(v) || 0);
+		if (n <= 0) return '';
+		if (n >= 1e6) return (n / 1e6).toFixed(1) + 'Mx';
+		if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'Kx';
+		return n + 'x';
+	}
+
+	function esc(s) {
+		if (s === null || s === undefined) return '';
+		return String(s)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;')
+			.replace(/'/g, '&#39;');
+	}
+
+	function fmtDurationMs(ms) {
+		var n = Number(ms) || 0;
+		if (n <= 0) return '0 ms';
+		if (n < 1000) return n.toFixed(n < 10 ? 2 : 1) + ' ms';
+		var sec = n / 1000;
+		if (sec < 60) return sec.toFixed(2) + ' s';
+		var m = Math.floor(sec / 60);
+		var s = (sec % 60).toFixed(1);
+		if (m < 60) return m + 'm ' + s + 's';
+		var h = Math.floor(m / 60);
+		var rm = m % 60;
+		return h + 'h ' + rm + 'm';
+	}
+
+	function fmtCount(v) {
+		var n = Number(v) || 0;
+		if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+		if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+		if (Math.abs(n) >= 1e4) return (n / 1e3).toFixed(1) + 'K';
+		return Math.round(n).toLocaleString();
+	}
+
+	/** A size in bytes: "512 KB", "964 MB", "1.24 GB" */
+	function fmtBytes(bytes) {
+		var b = Number(bytes) || 0;
+		if (Math.abs(b) >= 1073741824 * 1024) return (b / (1073741824 * 1024)).toFixed(2) + ' TB';
+		if (Math.abs(b) >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+		if (Math.abs(b) >= 1048576 * 10) return Math.round(b / 1048576).toLocaleString() + ' MB';
+		if (Math.abs(b) >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+		if (Math.abs(b) >= 1024) return (b / 1024).toFixed(1) + ' KB';
+		return Math.round(b) + ' B';
+	}
+
+	/** "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...] } from the response), else just the text */
+	function withMb(text, pages, angleId, pg) {
+		if (!pg || !pg.bytes || !Array.isArray(pg.angles) || pg.angles.indexOf(angleId) < 0) return text;
+		if (!(Number(pages) > 0)) return text;
+		return text + ' (' + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
+	}
+
+	/** Vendor-specific DSR label for the Rows KPI card */
+	var ROWS_LABELS = {
+		sqlserver: 'Rows',
+		postgres:  'Rows Returned',
+		ase:       'Rows Affected',
+		oracle:    'Rows Processed',
+		mysql:     'Rows Sent',
+		db2:       'Rows Returned',
+		hana:      'Result Records'
+	};
+
+	/**
+	 * Descriptions for every Top SQL statement source across vendors:
+	 *  - from: origin DBMS view/pipe/extension and PCS recording table
+	 *  - desc: short explanation of how it works (thresholds, normalization/grouping, caveats)
+	 */
+	var SOURCE_META = {
+		'ase:sqlcap': {
+			from: 'ASE MDA statement pipes (monSysStatement, monSysSQLText, monSysPlanText) -> PCS MonSqlCapStatements',
+			desc: 'Continuously captures individual finished SQL executions above the collector\'s configured thresholds (typically > 500 ms elapsed time or logical/physical read limits; faster statements below the threshold are not saved). Normalizes SQL text by replacing literal constants with ?, grouping many literal statements of the same shape into 1 aggregated statement (NormJavaSqlHashCode), along with wait info and plans.'
+		},
+		'ase:cache': {
+			from: 'ASE MDA master..monCachedStatement (Statement Cache) -> PCS CmStmntCacheDetails_diff',
+			desc: 'Periodically samples and diffs cumulative counters for all statements in the ASE statement cache (auto-parameterized ad-hoc SQL and dynamic SQL *ss/*sq), grouped by Hashkey. Captures fast sub-millisecond high-frequency statements that SQL Capture filters out, though stored procedure bodies and statements not cached or evicted from the statement cache are not included.'
+		},
+		'sqlserver:cache': {
+			from: 'SQL Server DMV sys.dm_exec_query_stats (Plan Cache) -> PCS CmExecQueryStats_diff',
+			desc: 'Periodically samples and diffs per-statement execution counters (elapsed, CPU, reads, writes, spills, memory grants) from the SQL Server plan cache, grouped by query_hash so queries of the same shape roll up across plans. Captures fast and frequent statements subject to the collector filter (default: last_logical_reads > 100); counters are lost if a plan is evicted or cleared from cache.'
+		},
+		'sqlserver:procs': {
+			from: 'SQL Server DMV sys.dm_exec_procedure_stats -> PCS CmExecProcedureStats_diff',
+			desc: 'Periodically samples and diffs cumulative execution counters at the stored-procedure level, grouped by object_name. Shows total elapsed, CPU, reads, writes, and executions per procedure rather than splitting work into individual SQL statements inside the procedure.'
+		},
+		'sqlserver:querystore': {
+			from: 'SQL Server Query Store (sys.query_store_runtime_stats / plan / wait_stats) -> PCS qs:<db> schemas',
+			desc: 'Persisted inside each Query Store-enabled database across plan-cache evictions and restarts, aggregated into fixed time intervals (typically 15-60 min). Tracks every query (query_id) and plan (plan_id) with plan-change history, forced plans, aborted executions, tempdb/log usage, and true per-statement wait categories. Extracted at daily PCS rollover or on demand via "Extract Query Store Now".'
+		},
+		'postgres:pgss': {
+			from: 'PostgreSQL pg_stat_statements extension -> PCS CmPgStatements_diff',
+			desc: 'Periodically samples and diffs normalized statements across all databases (literal constants replaced with $1, $2, ...), grouped by queryid. Captures calls, total/plan time, shared/temp blocks, WAL volume, rows, and block I/O wait timing (when track_io_timing = on). Does not record CPU time.'
+		},
+		'oracle:sqlstats': {
+			from: 'Oracle V$SQLSTATS (Shared Pool) -> PCS CmSqlStats_diff',
+			desc: 'Periodically samples and diffs cumulative cursor counters from the Oracle Shared Pool, grouped by SQL_ID across child cursors. Includes elapsed, CPU, four wait classes (User I/O, Application, Concurrency, Cluster), buffer gets, disk reads, direct writes, parse calls, and fetches.'
+		},
+		'mysql:digest': {
+			from: 'MySQL / MariaDB Performance Schema events_statements_summary_by_digest -> PCS CmStatements_diff',
+			desc: 'Periodically samples and diffs normalized statement digests (literal constants replaced with ?), grouped by DIGEST. Captures latency, lock wait, rows examined/affected/sent, temporary tables and disk spills, sorts, full table scans, and errors.'
+		},
+		'db2:pkgcache': {
+			from: 'IBM Db2 MON_GET_PKG_CACHE_STMT (Package Cache) -> PCS CmStatements_diff',
+			desc: 'Periodically samples and diffs dynamic and static SQL counters from the Db2 package cache, grouped by EXECUTABLE_ID. Covers elapsed, CPU, wait breakdown (lock, pool read, direct read, log disk), buffer pool reads/writes, sort overflows, and rows read/returned.'
+		},
+		'hana:plancache': {
+			from: 'SAP HANA M_SQL_PLAN_CACHE -> PCS CmPlanCacheDetails_diff',
+			desc: 'Periodically samples and diffs cached SQL plan counters from the HANA plan cache, grouped by STATEMENT_HASH. Captures executions, total/cursor duration, lock wait time, preparations, plan memory, and accessed tables.'
+		},
+		'active:active': {
+			from: 'Periodic snapshots of currently executing sessions -> PCS CmActiveStatements_abs',
+			desc: 'Fallback source built from point-in-time snapshots of active queries running at each collector sample. Catches long-running or blocked statements when no statement-cache counter is available, though short statements finishing between samples may not be captured.'
+		}
+	};
+
+	function getSourceMeta(vendorKey, sourceId, fallbackLabel) {
+		var v = String(vendorKey || '').toLowerCase();
+		var id = String(sourceId || '').toLowerCase();
+		var entry = (v && id) ? SOURCE_META[v + ':' + id] : null;
+		if (!entry && id) {
+			var keys = Object.keys(SOURCE_META);
+			for (var i = 0; i < keys.length; i++) {
+				if (keys[i].slice(keys[i].indexOf(':') + 1) === id) {
+					entry = SOURCE_META[keys[i]];
+					break;
+				}
+			}
+		}
+		if (!entry) return null;
+		return {
+			title: fallbackLabel || sourceId || '',
+			from:  entry.from,
+			desc:  entry.desc
+		};
+	}
+
+	/**
+	 * DSR-aligned catalog for vendor-specific extra metrics:
+	 *  - label:      clean human label
+	 *  - fmt:        'dur' (ms) | 'bytes' (v * mult) | 'count' | 'dec2' | 'str'
+	 *  - mult:       byte multiplier when fmt === 'bytes'
+	 *  - tip:        hover description
+	 *  - hideInGrid: true for internal helper sums (e.g. dopSum/dopWeighted) shown via derived KPIs
+	 *  - waitDetail: true for wait breakdown columns moved into the Wait Statistics table when present
+	 *  - noPerExec:  true for max/avg/status metrics that should not be divided by execution count
+	 */
+	var EXTRA_META = {
+		// SQL Server Plan Cache & Query Store
+		grantKb:          { label: 'Memory Grant',       fmt: 'bytes', mult: 1024,    tip: 'Total memory grant allocated across executions (KB/MB)' },
+		usedGrantKb:      { label: 'Used Grant',         fmt: 'bytes', mult: 1024,    tip: 'Total memory grant actually used across executions (KB/MB)' },
+		idealGrantKb:     { label: 'Ideal Grant',        fmt: 'bytes', mult: 1024,    tip: 'Total ideal memory grant estimated by the optimizer (KB/MB)' },
+		tempdbMb:         { label: 'Tempdb Space',       fmt: 'bytes', mult: 1048576, tip: 'Total tempdb workspace used across executions (Query Store 2017+)' },
+		grantMb:          { label: 'Max Grant Memory',   fmt: 'bytes', mult: 1048576, tip: 'Total query_max_used_memory across executions (Query Store)' },
+		logMb:            { label: 'Tran Log Used',      fmt: 'bytes', mult: 1048576, tip: 'Total transaction log volume generated across executions (Query Store 2017+)' },
+		avgDop:           { label: 'Avg DOP',            fmt: 'dec2',  noPerExec: true, tip: 'Execution-weighted average Degree of Parallelism' },
+		clrMs:            { label: 'CLR Time',           fmt: 'dur',                  tip: 'Total time spent inside SQL CLR routines' },
+		physIoOps:        { label: 'Phys I/O Ops',       fmt: 'count',                tip: 'Total physical I/O read operations (distinct from 8 KB page count; Query Store 2017+)' },
+		abortedExecs:     { label: 'Aborted Execs',      fmt: 'count', noPerExec: true, tip: 'Executions terminated by client cancellation, timeout, or exception (Query Store)' },
+		colstoreReads:    { label: 'Colstore Seg Reads', fmt: 'count',                tip: 'Columnstore segments read' },
+		colstoreSkips:    { label: 'Colstore Seg Skips', fmt: 'count',                tip: 'Columnstore segments skipped by rowgroup elimination' },
+		forcedPlan:       { label: 'Forced Plan',        fmt: 'str',   noPerExec: true, tip: 'Query Store has a forced execution plan for this query' },
+		queryHash:        { label: 'Query Hash',         fmt: 'str',   noPerExec: true, tip: 'SQL Server query_hash linking Query Store to Plan Cache' },
+		dopSum:           { label: 'DOP Sum',            fmt: 'count', hideInGrid: true },
+		dopWeighted:      { label: 'DOP Weighted',       fmt: 'count', hideInGrid: true },
+		waitOtherMs:      { label: 'Wait (Other)',       fmt: 'dur',   hideInGrid: true },
+		waitParallelMs:   { label: 'Wait (Parallelism)', fmt: 'dur',   hideInGrid: true },
+
+		// PostgreSQL (pg_stat_statements)
+		sharedBlksWritten:{ label: 'Shared Blks Written',fmt: 'count',                tip: 'Shared blocks directly written to disk by backend (outside checkpointer/bgwriter)' },
+		tempBlksRead:     { label: 'Temp Blks Read',     fmt: 'count',                tip: 'Temporary blocks read back from disk (sorts/hash spills)' },
+		walBytes:         { label: 'WAL Volume',         fmt: 'bytes', mult: 1,       tip: 'Total Write-Ahead Log (WAL) bytes generated (PG 13+)' },
+		walRecords:       { label: 'WAL Records',        fmt: 'count',                tip: 'Total WAL records generated (PG 13+)' },
+		walFpi:           { label: 'WAL Full Page Img',  fmt: 'count',                tip: 'Total WAL Full Page Images written after checkpoints (PG 13+)' },
+		walBuffersFull:   { label: 'WAL Buffers Full',   fmt: 'count',                tip: 'Times WAL buffers filled up forcing a write (PG 18+)' },
+		genericPlans:     { label: 'Generic Plans',      fmt: 'count',                tip: 'Executions using a cached generic plan (PG 19+)' },
+		customPlans:      { label: 'Custom Plans',       fmt: 'count',                tip: 'Executions re-planned with custom parameter values (PG 19+)' },
+		parallelWorkers:  { label: 'Parallel Workers',   fmt: 'count',                tip: 'Parallel worker processes launched (PG 18+)' },
+		jitTimeMs:        { label: 'JIT Time',           fmt: 'dur',                  tip: 'Total LLVM JIT compilation time (generation + inlining + optimization + emission; PG 15+)' },
+		blkReadMs:        { label: 'Block Read I/O',     fmt: 'dur',   waitDetail: true, tip: 'Time spent reading shared blocks from storage (track_io_timing = on)' },
+		blkWriteMs:       { label: 'Block Write I/O',    fmt: 'dur',   waitDetail: true, tip: 'Time spent writing shared blocks to storage (track_io_timing = on)' },
+		tempBlkIoMs:      { label: 'Temp Block I/O',     fmt: 'dur',   waitDetail: true, tip: 'Time spent reading/writing temp blocks (PG 15+, track_io_timing = on)' },
+		localBlkIoMs:     { label: 'Local Block I/O',    fmt: 'dur',   waitDetail: true, tip: 'Time spent reading/writing local temp-table blocks (track_io_timing = on)' },
+
+		// SAP ASE (SQL Capture & Statement Cache)
+		memUsageKb:       { label: 'Memory Usage',       fmt: 'bytes', mult: 1024,    tip: 'Total procedure/query memory usage across captured executions (MonSqlCapStatements)' },
+		workTables:       { label: 'Worktables',         fmt: 'count',                tip: 'Worktables created during query execution' },
+		lockWaitMs:       { label: 'Lock Wait',          fmt: 'dur',   waitDetail: true, tip: 'Time spent waiting on locks' },
+		lockWaits:        { label: 'Lock Waits',         fmt: 'count',                tip: 'Number of lock waits encountered' },
+		sortTimeMs:       { label: 'Sort Time',          fmt: 'dur',                  tip: 'Total time spent sorting (ASE Statement Cache)' },
+		sortSpills:       { label: 'Sort Spills',        fmt: 'count',                tip: 'Number of sorts that spilled to disk (ASE Statement Cache)' },
+		maxScanRows:      { label: 'Max Scan Rows',      fmt: 'count', noPerExec: true, tip: 'Peak rows scanned in a single execution (ASE Statement Cache)' },
+		maxQualReadRows:  { label: 'Max Qual Read Rows', fmt: 'count', noPerExec: true, tip: 'Peak qualifying read rows in a single execution (ASE Statement Cache)' },
+		maxQualWriteRows: { label: 'Max Qual Write Rows',fmt: 'count', noPerExec: true, tip: 'Peak qualifying write rows in a single execution (ASE Statement Cache)' },
+
+		// Oracle (V$SQLSTATS)
+		userIoWaitMs:     { label: 'User I/O Wait',      fmt: 'dur',   waitDetail: true, tip: 'Oracle User I/O wait class time' },
+		appWaitMs:        { label: 'Application Wait',   fmt: 'dur',   waitDetail: true, tip: 'Oracle Application wait class time (TX/TM row & table locks)' },
+		concWaitMs:       { label: 'Concurrency Wait',   fmt: 'dur',   waitDetail: true, tip: 'Oracle Concurrency wait class time (latches, mutexes, buffer busy)' },
+		clusterWaitMs:    { label: 'Cluster Wait',       fmt: 'dur',   waitDetail: true, tip: 'Oracle RAC Cluster wait class time (gc cr / gc current)' },
+		plsqlMs:          { label: 'PL/SQL Exec Time',   fmt: 'dur',                  tip: 'Time spent executing PL/SQL called by this SQL' },
+		pxServers:        { label: 'PX Servers',         fmt: 'count',                tip: 'Total Parallel Execution (PX) server executions' },
+		physReadBytes:    { label: 'Physical Read',      fmt: 'bytes', mult: 1,       tip: 'Total physical bytes read from storage (PHYSICAL_READ_BYTES)' },
+		physWriteBytes:   { label: 'Physical Write',     fmt: 'bytes', mult: 1,       tip: 'Total physical bytes written to storage (PHYSICAL_WRITE_BYTES)' },
+		fetches:          { label: 'Fetches',            fmt: 'count',                tip: 'Total fetch calls performed' },
+		loads:            { label: 'Hard Loads',         fmt: 'count',                tip: 'Times the cursor was loaded or reloaded into the shared pool' },
+		invalidations:    { label: 'Invalidations',      fmt: 'count',                tip: 'Times the cursor was invalidated in the shared pool' },
+
+		// MySQL / MariaDB (events_statements_summary_by_digest)
+		tmpTables:        { label: 'Tmp Tables',         fmt: 'count',                tip: 'Internal temporary tables created in memory or on disk' },
+		tmpDiskTables:    { label: 'Tmp Disk Tables',    fmt: 'count',                tip: 'Internal temporary tables spilled to disk' },
+		sortMergePasses:  { label: 'Sort Merge Passes',  fmt: 'count',                tip: 'External merge sort passes performed on disk' },
+		sortRows:         { label: 'Sort Rows',          fmt: 'count',                tip: 'Total rows sorted' },
+		noIndexUsed:      { label: 'No Index Used',      fmt: 'count',                tip: 'Executions that scanned tables without using an index' },
+		noGoodIndexUsed:  { label: 'No Good Index',      fmt: 'count',                tip: 'Executions where the optimizer found no good index' },
+		fullScans:        { label: 'Full Scans',         fmt: 'count',                tip: 'Executions performing a full scan of the first table' },
+		fullJoins:        { label: 'Full Joins',         fmt: 'count',                tip: 'Joins performed without indexes' },
+		errors:           { label: 'Errors',             fmt: 'count',                tip: 'Executions that produced an SQL error' },
+		warnings:         { label: 'Warnings',           fmt: 'count',                tip: 'Executions that produced SQL warnings' },
+		maxTimeMs:        { label: 'Max Exec Time',      fmt: 'dur',   noPerExec: true, tip: 'Slowest single execution latency observed in the period' },
+		q95Ms:            { label: 'p95 Latency',        fmt: 'dur',   noPerExec: true, tip: '95th percentile execution latency (MySQL 8.0+)' },
+		q99Ms:            { label: 'p99 Latency',        fmt: 'dur',   noPerExec: true, tip: '99th percentile execution latency (MySQL 8.0+)' },
+		maxMemoryMb:      { label: 'Max Memory',         fmt: 'bytes', mult: 1048576, noPerExec: true, tip: 'Peak memory used by the statement digest (MySQL 8.0.31+)' },
+
+		// IBM Db2 LUW (MON_GET_PKG_CACHE_STMT)
+		rowsRead:         { label: 'Rows Read',          fmt: 'count',                tip: 'Total rows read from tables/indexes (compare against Rows Returned)' },
+		sortOverflows:    { label: 'Sort Overflows',     fmt: 'count',                tip: 'Sorts that overflowed sortheap and spilled to temp tablespace' },
+		poolReadMs:       { label: 'Pool Read Wait',     fmt: 'dur',   waitDetail: true, tip: 'Time waiting for buffer pool synchronous reads' },
+		directReadMs:     { label: 'Direct Read Wait',   fmt: 'dur',   waitDetail: true, tip: 'Time waiting for direct reads (LOB/LONG/columnar)' },
+		logDiskWaitMs:    { label: 'Log Disk Wait',      fmt: 'dur',   waitDetail: true, tip: 'Time waiting for transaction log disk writes' },
+		lockTimeouts:     { label: 'Lock Timeouts',      fmt: 'count',                tip: 'Number of lock timeout errors' },
+		deadlocks:        { label: 'Deadlocks',          fmt: 'count',                tip: 'Number of deadlocks involving this statement' },
+		lockEscals:       { label: 'Lock Escalations',   fmt: 'count',                tip: 'Times row locks escalated to table locks' },
+		execErrors:       { label: 'Exec Errors',        fmt: 'count',                tip: 'Executions that ended with an SQL error' },
+		maxExecMs:        { label: 'Max Exec Time',      fmt: 'dur',   noPerExec: true, tip: 'Peak sample execution time recorded' },
+		maxPrepTimeMs:    { label: 'Max Prep Time',      fmt: 'dur',   noPerExec: true, tip: 'Longest SQL compilation/prepare time observed' },
+		isolation:        { label: 'Isolation',          fmt: 'str',   noPerExec: true, tip: 'Effective Db2 isolation level (CS, RR, RS, UR)' },
+
+		// SAP HANA (M_SQL_PLAN_CACHE)
+		cursorMs:         { label: 'Cursor Duration',    fmt: 'dur',                  tip: 'Total cursor open-to-close duration' },
+		lockWaitCount:    { label: 'Lock Waits',         fmt: 'count',                tip: 'Number of lock wait occurrences' },
+		metaCacheMisses:  { label: 'Meta Cache Misses',  fmt: 'count',                tip: 'Metadata cache misses during statement preparation' },
+		maxPlanMemoryKb:  { label: 'Max Plan Memory',    fmt: 'bytes', mult: 1024, noPerExec: true, tip: 'Largest cached plan memory footprint observed' },
+		accessedTables:   { label: 'Accessed Tables',    fmt: 'str',   noPerExec: true, tip: 'Tables accessed by this cached plan' },
+		tableTypes:       { label: 'Table Types',        fmt: 'str',   noPerExec: true, tip: 'HANA storage types (COLUMN / ROW)' }
+	};
+
+	function getExtraMeta(ek) {
+		if (EXTRA_META[ek]) return EXTRA_META[ek];
+		// Readable fallback for any future extra key
+		var nice = String(ek || '').replace(/([A-Z])/g, ' $1').replace(/^./, function (c) { return c.toUpperCase(); });
+		var isDur = /Ms$/.test(ek);
+		return { label: nice, fmt: isDur ? 'dur' : 'count', tip: 'Vendor metric: ' + ek };
+	}
+
+	function fmtExtraVal(ek, v) {
+		var m = getExtraMeta(ek);
+		if (typeof v !== 'number') return String(v);
+		if (m.fmt === 'dur')   return fmtDurationMs(v);
+		if (m.fmt === 'bytes') return fmtBytes(v * (m.mult || 1));
+		if (m.fmt === 'dec2')  return Math.floor(v) !== v ? v.toFixed(2) : String(v);
+		return fmtCount(v);
+	}
+
+	function sanitizeSqlCommentVal(v) {
+		return String(v === undefined || v === null ? '' : v)
+			.replace(/\*\//g, '* /')
+			.replace(/[\r\n]+/g, ' ')
+			.trim();
+	}
+
+	function buildInlineParamComment(p, isPositional) {
+		if (!p) return '';
+		var parts = [];
+		if (p.compile !== undefined && p.compile !== null && String(p.compile).trim() !== '') {
+			parts.push('compile=' + sanitizeSqlCommentVal(p.compile));
+		}
+		if (p.runtime !== undefined && p.runtime !== null && String(p.runtime).trim() !== '') {
+			parts.push('runtime=' + sanitizeSqlCommentVal(p.runtime));
+		}
+		if (!parts.length) return '';
+		var tag = isPositional ? 'PreparedStatementParam' : 'Param';
+		return ' /** ' + tag + ': ' + parts.join(', ') + ' **/';
+	}
+
+	/**
+	 * Walks SQL text with a lightweight lexer (skipping single-quoted strings, quoted identifiers,
+	 * and line/block comments) and annotates parameter placeholders inline with compile/runtime
+	 * values extracted from the captured execution plan:
+	 *  1. Named/numbered placeholders matched first (`@P0`, `@1`, `@custId`, `@@@V0_VCHAR1`, `:1`, `:SYS_B_0`, `$1`):
+	 *     `<token> /** Param: compile=XXX, runtime=YYY **\/` (protects Postgres JSONB `?` operators)
+	 *  2. Positional `?` placeholders (when no named placeholders matched, e.g. JDBC/ODBC/ASE dynamic SQL):
+	 *     `? /** PreparedStatementParam: compile=XXX, runtime=YYY **\/`
+	 */
+	function annotateSqlWithParams(sql, planParams) {
+		if (!sql || !Array.isArray(planParams) || planParams.length === 0) return sql;
+
+		// Scan tokens safely outside strings, quoted identifiers, and SQL comments
+		function scanSql(src, onToken) {
+			var n = src.length;
+			var i = 0;
+			var out = '';
+			while (i < n) {
+				var ch = src[i];
+				var nx = i + 1 < n ? src[i + 1] : '';
+
+				// Line comment: -- ... \n
+				if (ch === '-' && nx === '-') {
+					var nl = src.indexOf('\n', i + 2);
+					var end = nl < 0 ? n : nl + 1;
+					out += src.slice(i, end);
+					i = end;
+					continue;
+				}
+				// Block comment: /* ... */
+				if (ch === '/' && nx === '*') {
+					var ce = src.indexOf('*/', i + 2);
+					var endC = ce < 0 ? n : ce + 2;
+					out += src.slice(i, endC);
+					i = endC;
+					continue;
+				}
+				// Single-quoted string literal ('' escape)
+				if (ch === '\'') {
+					var j = i + 1;
+					while (j < n) {
+						if (src[j] === '\'') {
+							if (j + 1 < n && src[j + 1] === '\'') { j += 2; continue; }
+							j++;
+							break;
+						}
+						j++;
+					}
+					out += src.slice(i, j);
+					i = j;
+					continue;
+				}
+				// Double-quoted identifier ("..." with "" escape)
+				if (ch === '"') {
+					var jd = i + 1;
+					while (jd < n) {
+						if (src[jd] === '"') {
+							if (jd + 1 < n && src[jd + 1] === '"') { jd += 2; continue; }
+							jd++;
+							break;
+						}
+						jd++;
+					}
+					out += src.slice(i, jd);
+					i = jd;
+					continue;
+				}
+				// Bracketed identifier [...]
+				if (ch === '[') {
+					var jb = src.indexOf(']', i + 1);
+					var endB = jb < 0 ? n : jb + 1;
+					out += src.slice(i, endB);
+					i = endB;
+					continue;
+				}
+				// Backtick identifier `...`
+				if (ch === '`') {
+					var jk = src.indexOf('`', i + 1);
+					var endK = jk < 0 ? n : jk + 1;
+					out += src.slice(i, endK);
+					i = endK;
+					continue;
+				}
+
+				var res = onToken(src, i);
+				if (res) {
+					out += res.text;
+					i = res.nextIdx;
+				} else {
+					out += ch;
+					i++;
+				}
+			}
+			return out;
+		}
+
+		// 1. First try matching explicit named/numbered placeholders (@P0, @1, @custId, @@@V0_VCHAR1, :1, :SYS_B_0, $1)
+		var byName = {};
+		planParams.forEach(function (p, idx) {
+			var pos = Number(p.pos) || (idx + 1);
+			if (p.name) byName[String(p.name).trim().toLowerCase()] = p;
+			if (!byName[':' + pos]) byName[':' + pos] = p;
+			if (!byName['$' + pos]) byName['$' + pos] = p;
+		});
+
+		// Skip leading sp_executesql parameter declaration list: "(@P0 nvarchar(40), @P1 int) SELECT ..."
+		var bodyOffset = 0;
+		var leadTrim = sql.match(/^\s*\(\s*@/);
+		if (leadTrim) {
+			var depth = 0;
+			var inQ = false;
+			for (var k = sql.indexOf('('); k < sql.length; k++) {
+				var c = sql[k];
+				if (c === '\'') inQ = !inQ;
+				else if (!inQ) {
+					if (c === '(') depth++;
+					else if (c === ')') {
+						depth--;
+						if (depth === 0) { bodyOffset = k + 1; break; }
+					}
+				}
+			}
+		}
+
+		var head = bodyOffset > 0 ? sql.slice(0, bodyOffset) : '';
+		var body = bodyOffset > 0 ? sql.slice(bodyOffset)    : sql;
+		var namedMatches = 0;
+
+		var annotatedBody = scanSql(body, function (src, idx) {
+			var ch = src[idx];
+			if (ch !== '@' && ch !== ':' && ch !== '$') return null;
+			var prev = idx > 0 ? src[idx - 1] : '';
+			// Avoid Postgres type casts (::int), emails, or mid-identifier chars
+			if (ch === ':' && (prev === ':' || src[idx + 1] === ':' || /[\w$]/.test(prev))) return null;
+			if (ch === '@' && /[\w@]/.test(prev)) return null;
+			if (ch === '$' && /[\w$]/.test(prev)) return null;
+
+			var j = idx + 1;
+			if (ch === '@') {
+				while (j < src.length && src[j] === '@') j++; // ASE @@@V0_VCHAR1
+			}
+			var startName = j;
+			while (j < src.length && /[\w$#]/.test(src[j])) j++;
+			if (j === startName) return null;
+
+			var tok = src.slice(idx, j);
+			var p = byName[tok.toLowerCase()];
+			if (!p) return null;
+			namedMatches++;
+			var cmt = buildInlineParamComment(p, false);
+			return { text: tok + cmt, nextIdx: j };
+		});
+
+		if (namedMatches > 0) {
+			return head + annotatedBody;
+		}
+
+		// 2. Otherwise match positional '?' placeholders (JDBC/ODBC PreparedStatement, ASE dynamic SQL, etc.)
+		var byPos = {};
+		planParams.forEach(function (p, idx) {
+			var pos = Number(p.pos) || (idx + 1);
+			if (!byPos[pos]) byPos[pos] = p;
+		});
+		var qIdx = 0;
+		return scanSql(sql, function (src, idx) {
+			if (src[idx] !== '?') return null;
+			qIdx++;
+			var p = byPos[qIdx] || planParams[qIdx - 1];
+			var cmt = buildInlineParamComment(p, true);
+			return { text: '?' + cmt, nextIdx: idx + 1 };
+		});
+	}
+
+	function fmtEpochEnd(epochMs, bucketSec) {
+		var d = new Date((Number(epochMs) || 0) + (Number(bucketSec) || 300) * 1000);
+		var pad = function (x) { return x < 10 ? '0' + x : String(x); };
+		return pad(d.getHours()) + ':' + pad(d.getMinutes());
+	}
+
+	function fmtAngleCell(row, angleId, aggMode, pg) {
+		if (angleId === 'regressed') {
+			return '+' + fmtDurationMs(row.extraTimeMs) + (row.deltaAvgX ? ' (' + Number(row.deltaAvgX).toFixed(1) + 'x / exec)' : '');
+		}
+		if (angleId === 'new' || angleId === 'gone') return fmtDurationMs(row.elapsedMs);
+		if (angleId === 'planchange') {
+			var pcs = Array.isArray(row.planChanges) ? row.planChanges : [];
+			var w = null;
+			pcs.forEach(function (c) { if (!w || (c.avgAfterMs - c.avgBeforeMs) * c.execsAfter > (w.avgAfterMs - w.avgBeforeMs) * w.execsAfter) w = c; });
+			return w ? fmtDurationMs(w.avgBeforeMs) + ' \u2192 ' + fmtDurationMs(w.avgAfterMs) : '';
+		}
+		if (angleId === 'share') {
+			return (Number(row.maxSharePct) || 0).toFixed(1) + '% (' + (row.maxShareAngle || 'elapsed') + ')';
+		}
+		if (aggMode === 'share') {
+			var pk = 'pct' + angleId.charAt(0).toUpperCase() + angleId.slice(1);
+			if (angleId === 'lio') pk = 'pctLio';
+			if (angleId === 'pio') pk = 'pctPio';
+			return (Number(row[pk]) || 0).toFixed(1) + '%';
+		}
+		if (aggMode === 'avg' && angleId !== 'execs' && angleId !== 'compile') {
+			if (angleId === 'elapsed') return fmtDurationMs(row.avgElapsedMs);
+			if (angleId === 'cpu')     return fmtDurationMs(row.avgCpuMs);
+			if (angleId === 'wait')    return fmtDurationMs(row.avgWaitMs);
+			if (angleId === 'lio')     return withMb(fmtCount(row.avgLio),    row.avgLio,    'lio',   pg);
+			if (angleId === 'pio')     return withMb(fmtCount(row.avgPio),    row.avgPio,    'pio',   pg);
+			if (angleId === 'write')   return withMb(fmtCount(row.avgWrites), row.avgWrites, 'write', pg);
+			if (angleId === 'sort')    return withMb(Number(row.avgSortSpill || 0).toFixed(1), row.avgSortSpill, 'sort', pg);
+		}
+		if (angleId === 'elapsed') return fmtDurationMs(row.elapsedMs);
+		if (angleId === 'cpu')     return fmtDurationMs(row.cpuMs);
+		if (angleId === 'wait')    return fmtDurationMs(row.waitMs);
+		if (angleId === 'lio')     return withMb(fmtCount(row.lio),       row.lio,       'lio',   pg);
+		if (angleId === 'pio')     return withMb(fmtCount(row.pio),       row.pio,       'pio',   pg);
+		if (angleId === 'write')   return withMb(fmtCount(row.writes),    row.writes,    'write', pg);
+		if (angleId === 'sort')    return withMb(fmtCount(row.sortSpill), row.sortSpill, 'sort',  pg);
+		if (angleId === 'compile') {
+			return (row.compileCount > 0)
+				? fmtCount(row.compileCount)
+				: fmtDurationMs(row.compileMs);
+		}
+		if (angleId === 'execs')   return fmtCount(row.execs);
+		return '';
+	}
+
+	function rawSortMetric(row, angleId, aggMode) {
+		if (angleId === 'share') return Number(row.maxSharePct) || 0;
+		if (angleId === 'regressed') return Number(row.extraTimeMs) || 0;
+		if (angleId === 'new' || angleId === 'gone') return Number(row.elapsedMs) || 0;
+		if (angleId === 'planchange') {
+			var best = -Infinity;
+			(row.planChanges || []).forEach(function (c) { best = Math.max(best, (Number(c.avgAfterMs) - Number(c.avgBeforeMs)) * (Number(c.execsAfter) || 0)); });
+			return best === -Infinity ? 0 : best;
+		}
+		if (aggMode === 'share') {
+			var map = {
+				elapsed: row.pctElapsed, cpu: row.pctCpu, wait: row.pctWait,
+				lio: row.pctLio, pio: row.pctPio, write: row.pctWrite,
+				sort: row.pctSort, compile: row.pctCompile, execs: row.pctExecs
+			};
+			return Number(map[angleId]) || 0;
+		}
+		if (aggMode === 'avg' && angleId !== 'execs' && angleId !== 'compile') {
+			var amap = {
+				elapsed: row.avgElapsedMs, cpu: row.avgCpuMs, wait: row.avgWaitMs,
+				lio: row.avgLio, pio: row.avgPio, write: row.avgWrites, sort: row.avgSortSpill
+			};
+			return Number(amap[angleId]) || 0;
+		}
+		var tmap = {
+			elapsed: row.elapsedMs, cpu: row.cpuMs, wait: row.waitMs,
+			lio: row.lio, pio: row.pio, write: row.writes, sort: row.sortSpill,
+			compile: (row.compileCount > 0 ? row.compileCount : row.compileMs),
+			execs: row.execs
+		};
+		return Number(tmap[angleId]) || 0;
+	}
+
+	function sparkFallbackSvg(vals, fullWidth) {
+		if (!Array.isArray(vals) || vals.length === 0) return '';
+		var max = 0;
+		for (var i = 0; i < vals.length; i++) {
+			if (vals[i] > max) max = vals[i];
+		}
+		if (max <= 0) max = 1;
+		var w = fullWidth ? 168 : 84;
+		var n = vals.length;
+		var pts = [];
+		for (var j = 0; j < n; j++) {
+			var x = n === 1 ? (w / 2) : (2 + (j / (n - 1)) * (w - 4));
+			var y = 19 - (vals[j] / max) * 15;
+			pts.push(x.toFixed(1) + ',' + y.toFixed(1));
+		}
+		if (fullWidth) {
+			return '<svg viewBox="0 0 ' + w + ' 21" preserveAspectRatio="none" style="width:100%;height:21px;display:block;" aria-hidden="true">'
+				+ '<polyline fill="none" stroke="var(--tsq-io)" stroke-width="1.7" points="' + pts.join(' ') + '"/>'
+				+ '</svg>';
+		}
+		return '<svg width="84" height="21" aria-hidden="true">'
+			+ '<polyline fill="none" stroke="var(--tsq-io)" stroke-width="1.7" points="' + pts.join(' ') + '"/>'
+			+ '</svg>';
+	}
+
+	function heatClass(pct) {
+		var p = Number(pct) || 0;
+		if (p >= 50) return 'tsq-heat-5';
+		if (p >= 30) return 'tsq-heat-4';
+		if (p >= 15) return 'tsq-heat-3';
+		if (p >= 5)  return 'tsq-heat-2';
+		if (p >= 1)  return 'tsq-heat-1';
+		return '';
+	}
+
+	function postToShowplan(vendorKey, planText, sqlText, dbVendor, srv, dbname, extraFields) {
+		var routeMap = {
+			sqlserver: '/showplan/sqlserver',
+			postgres:  '/showplan/postgres',
+			ase:       '/showplan/ase',
+			oracle:    '/showplan/oracle',
+			mysql:     '/showplan/mysql',
+			db2:       '/showplan/db2'
+		};
+		var url = routeMap[vendorKey];
+		if (!url) return false;
+
+		var form = document.createElement('form');
+		form.method        = 'POST';
+		form.action        = url;
+		form.target        = '_blank';
+		form.acceptCharset = 'UTF-8';
+		form.style.display = 'none';
+
+		var fields = {
+			plan:     planText || '',
+			sql:      sqlText  || '',
+			dbVendor: dbVendor || '',
+			srv:      srv      || '',
+			dbname:   dbname   || ''
+		};
+		if (extraFields && typeof extraFields === 'object') {
+			Object.keys(extraFields).forEach(function (ek) {
+				if (extraFields[ek]) fields[ek] = String(extraFields[ek]);
+			});
+		}
+		Object.keys(fields).forEach(function (k) {
+			var inp = document.createElement('input');
+			inp.type  = 'hidden';
+			inp.name  = k;
+			inp.value = fields[k];
+			form.appendChild(inp);
+		});
+		document.body.appendChild(form);
+		form.submit();
+		document.body.removeChild(form);
+		return true;
+	}
+
+	function sqlDialectForVendor(v) {
+		if (v === 'sqlserver' || v === 'ase') return 'tsql';
+		if (v === 'postgres') return 'postgresql';
+		if (v === 'oracle')   return 'plsql';
+		if (v === 'mysql')    return 'mysql';
+		if (v === 'db2')      return 'db2';
+		return 'sql';
+	}
+
+	var _tsqTableInfoTipBound = false;
+	function ensureTableInfoHoverTip() {
+		if (_tsqTableInfoTipBound || typeof document === 'undefined') return;
+		_tsqTableInfoTipBound = true;
+		var tip = null;
+
+		function hide() {
+			if (tip) tip.style.display = 'none';
+		}
+
+		function place(ev) {
+			if (!tip || tip.style.display === 'none') return;
+			var pad = 12;
+			var x = ev.clientX + 14;
+			var y = ev.clientY + 14;
+			var w = tip.offsetWidth  || 420;
+			var h = tip.offsetHeight || 200;
+			if (x + w + pad > window.innerWidth)  x = Math.max(pad, ev.clientX - w - 14);
+			if (y + h + pad > window.innerHeight) y = Math.max(pad, window.innerHeight - h - pad);
+			tip.style.left = x + 'px';
+			tip.style.top  = y + 'px';
+		}
+
+		document.addEventListener('mouseover', function (ev) {
+			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			if (!target) return;
+			var txt = target.getAttribute('data-tooltip');
+			if (!txt) return;
+			if (!tip) {
+				tip = document.createElement('div');
+				tip.className = 'tsq-tableinfo-tip';
+				document.body.appendChild(tip);
+			}
+			tip.textContent = txt;
+			tip.style.display = 'block';
+			place(ev);
+		});
+		document.addEventListener('mousemove', function (ev) {
+			if (!tip || tip.style.display === 'none') return;
+			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			if (!target) { hide(); return; }
+			place(ev);
+		});
+		document.addEventListener('mouseout', function (ev) {
+			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			if (target && (!ev.relatedTarget || !target.contains(ev.relatedTarget))) hide();
+		});
+		document.addEventListener('scroll', hide, true);
+	}
+
+	/**
+	 * Per-vendor waits that start UNCHECKED by default in Wait Statistics so idle,
+	 * sleep, or parallel thread-coordination waits do not swamp Share %.
+	 * Users can toggle any wait row on/off; only diffs from these defaults are
+	 * persisted per vendor in localStorage (`tsq.waitFilterOverrides`).
+	 */
+	var DEFAULT_EXCLUDED_WAITS = {
+		ase: {
+			ids: {
+				250: 'SPID idle time waiting for incoming network data from the client',
+				260: 'Intentional WAITFOR DELAY/TIME sleep (not a server bottleneck)',
+				178: 'Idle network listener waiting for client connection requests',
+				179: 'Idle network handler waiting while no network I/O is required'
+			},
+			names: {}
+		},
+		sqlserver: {
+			ids: {
+				16: 'SQL Server Parallelism waits (CXPACKET / CXCONSUMER / exchange) accumulate across worker threads and often mask the true bottleneck',
+				11: 'Idle / background sleep waits (SLEEP_*, LAZYWRITER_SLEEP, CHECKPOINT_QUEUE, etc.)',
+				18: 'Intentional User Wait (WAITFOR / WAIT_FOR_RESULTS / BROKER_RECEIVE_WAITFOR)'
+			},
+			names: {
+				'parallelism': 'SQL Server Parallelism waits (CXPACKET / CXCONSUMER / exchange) accumulate across worker threads and often mask the true bottleneck',
+				'idle':        'Idle / background sleep waits (SLEEP_*, LAZYWRITER_SLEEP, CHECKPOINT_QUEUE, etc.)',
+				'user wait':   'Intentional User Wait (WAITFOR / WAIT_FOR_RESULTS / BROKER_RECEIVE_WAITFOR)'
+			}
+		},
+		oracle: {
+			ids: {},
+			names: {
+				'idle':                        'Oracle Idle wait class',
+				'sql*net message from client': 'Idle wait for next request from client',
+				'px idle wait':                'Parallel execution slave idle wait',
+				'px deq: execution msg':       'Parallel execution coordination wait',
+				'px deq: table q normal':      'Parallel execution table queue wait',
+				'px deq credit: send blkd':    'Parallel execution flow-control wait'
+			},
+			classes: {
+				'idle': 'Oracle Idle wait class'
+			}
+		},
+		postgres: {
+			ids: {},
+			names: {
+				'clientread':              'Idle wait for next query from client',
+				'activity':                'Background process idle activity loop',
+				'idle':                    'Idle wait',
+				'ipc:parallelfinish':      'Parallel worker finish coordination wait',
+				'ipc:executegather':       'Parallel Gather coordination wait',
+				'ipc:messagequeuereceive': 'Parallel worker message queue wait'
+			},
+			classes: {
+				'activity': 'Background process idle activity loop',
+				'idle':     'Idle wait'
+			}
+		},
+		db2: {
+			ids: {},
+			names: {
+				'client idle wait':          'Idle wait for next request from client',
+				'client_idle_wait_time':     'Idle wait for next request from client',
+				'uow_client_idle_wait_time': 'Idle wait between statements in unit of work'
+			}
+		},
+		mysql: {
+			ids: {},
+			names: {
+				'idle':                                 'Idle wait for next request from client',
+				'wait/io/socket/sql/client_connection': 'Idle socket wait for client request'
+			}
+		},
+		hana: {
+			ids: {},
+			names: {
+				'idle':        'Idle wait',
+				'networkread': 'Idle network read wait for client input'
+			}
+		}
+	};
+
+	function extractAseWaitId(w) {
+		if (!w) return -1;
+		if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '' && Number(w.waitCategoryId) >= 0) {
+			return Number(w.waitCategoryId);
+		}
+		var m = /^\[(\d+)\]/.exec(String(w.category || '').trim());
+		return m ? Number(m[1]) : -1;
+	}
+
+	function getWaitItemKey(vendorKey, w) {
+		if (!w) return '';
+		var vk      = String(vendorKey || '').toLowerCase();
+		var normCat = String(w.category || '').trim().toLowerCase();
+		if (vk === 'ase') {
+			var aseId = extractAseWaitId(w);
+			if (aseId >= 0) return 'id:' + aseId;
+			return 'cat:' + normCat;
+		}
+		if (vk === 'sqlserver') {
+			if (w.isParallel) return 'cat:parallelism';
+			if (normCat && !/^category\s+\d+$/.test(normCat)) return 'cat:' + normCat;
+			if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '' && Number(w.waitCategoryId) >= 0) {
+				return 'id:' + Number(w.waitCategoryId);
+			}
+		}
+		return 'cat:' + normCat;
+	}
+
+	function getDefaultExcludedReason(vendorKey, w) {
+		if (!w) return '';
+		var vk  = String(vendorKey || '').toLowerCase();
+		var cfg = DEFAULT_EXCLUDED_WAITS[vk];
+		if (!cfg) return '';
+		if (vk === 'ase') {
+			var aseId = extractAseWaitId(w);
+			if (aseId >= 0 && cfg.ids && cfg.ids[aseId]) return cfg.ids[aseId];
+		}
+		if (vk === 'sqlserver' && w.isParallel && cfg.names && cfg.names.parallelism) {
+			return cfg.names.parallelism;
+		}
+		if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '') {
+			var cid = Number(w.waitCategoryId);
+			if (cid >= 0 && cfg.ids && cfg.ids[cid]) return cfg.ids[cid];
+		}
+		var normCat = String(w.category || '').trim().toLowerCase();
+		if (normCat && cfg.names && cfg.names[normCat]) return cfg.names[normCat];
+		var normCls = String(w.waitClass || '').trim().toLowerCase();
+		if (normCls && cfg.classes && cfg.classes[normCls]) return cfg.classes[normCls];
+		return '';
+	}
+
+	function loadWaitOverrides() {
+		var raw = loadPref('tsq.waitFilterOverrides', '');
+		if (raw) {
+			try {
+				var parsed = JSON.parse(raw);
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					return parsed;
+				}
+			} catch (e) { /* fall through */ }
+		}
+		// One-time migration from legacy ASE [250] boolean pref
+		var legacy250 = loadPref('tsq.includeAseWait250', '');
+		if (legacy250 === 'true') {
+			return { ase: { 'id:250': true } };
+		}
+		return {};
+	}
+
+	function saveWaitOverrides(overrides) {
+		try {
+			var cleaned = {};
+			if (overrides && typeof overrides === 'object') {
+				Object.keys(overrides).forEach(function (vk) {
+					var vm = overrides[vk];
+					if (!vm || typeof vm !== 'object') return;
+					var sub = {};
+					var hasAny = false;
+					Object.keys(vm).forEach(function (k) {
+						if (typeof vm[k] === 'boolean') {
+							sub[k] = vm[k];
+							hasAny = true;
+						}
+					});
+					if (hasAny) cleaned[vk] = sub;
+				});
+			}
+			savePref('tsq.waitFilterOverrides', JSON.stringify(cleaned));
+		} catch (e) { /* ignore */ }
+	}
+
+	function applyWaitOverride(overrides, vendorKey, waitKey, checked, defaultIncluded) {
+		var vk = String(vendorKey || '').toLowerCase();
+		if (!vk || !waitKey || !overrides) return;
+		if (!overrides[vk] || typeof overrides[vk] !== 'object') {
+			overrides[vk] = {};
+		}
+		if (checked === defaultIncluded) {
+			delete overrides[vk][waitKey];
+			if (Object.keys(overrides[vk]).length === 0) {
+				delete overrides[vk];
+			}
+		} else {
+			overrides[vk][waitKey] = !!checked;
+		}
+	}
+
+	/**
+	 * Computes the display & filtered model for Wait Statistics:
+	 *  - Keeps ALL rows in order (so unchecked rows stay visible and can be re-checked)
+	 *  - Recomputes Share % across ONLY the included (checked) rows to sum to 100%
+	 *  - Tracks excluded names, counts, and whether any row differs from vendor defaults
+	 */
+	function computeWaitStatsView(rawWs, vendorKey, waitOverrides) {
+		if (!Array.isArray(rawWs) || rawWs.length === 0) {
+			return {
+				rows: [], includedRows: [], includedCount: 0, excludedCount: 0,
+				includedTotalMs: 0, allTotalMs: 0, excludedNames: [], hasCustomOverrides: false
+			};
+		}
+		var vk = String(vendorKey || '').toLowerCase();
+		var vm = (waitOverrides && typeof waitOverrides === 'object') ? waitOverrides[vk] : null;
+
+		var includedTotalMs = 0;
+		var allTotalMs      = 0;
+		var hasCustomOnRows = false;
+		var prelim = rawWs.map(function (w, idx) {
+			var ms        = Math.max(0, Number(w.waitMs) || 0);
+			var waitKey   = getWaitItemKey(vk, w);
+			var defReason = getDefaultExcludedReason(vk, w);
+			var defInc    = !defReason;
+			var hasOvr    = !!(vm && typeof vm[waitKey] === 'boolean');
+			var included  = hasOvr ? vm[waitKey] : defInc;
+			if (included !== defInc) hasCustomOnRows = true;
+			allTotalMs += ms;
+			if (included) includedTotalMs += ms;
+			return {
+				raw: w,
+				rawIdx: idx,
+				waitKey: waitKey,
+				defaultExcludedReason: defReason,
+				defaultIncluded: defInc,
+				included: included,
+				waitMs: ms
+			};
+		});
+
+		var rows          = [];
+		var includedRows  = [];
+		var excludedNames = [];
+		prelim.forEach(function (item) {
+			var pct = (item.included && includedTotalMs > 0)
+				? Math.round((1000 * item.waitMs) / includedTotalMs) / 10
+				: 0;
+			var rowObj = Object.assign({}, item.raw, {
+				rawIdx: item.rawIdx,
+				waitKey: item.waitKey,
+				defaultExcludedReason: item.defaultExcludedReason,
+				defaultIncluded: item.defaultIncluded,
+				included: item.included,
+				pct: pct
+			});
+			rows.push(rowObj);
+			if (item.included) {
+				includedRows.push(rowObj);
+			} else {
+				excludedNames.push(String(item.raw.category || item.waitKey));
+			}
+		});
+
+		return {
+			rows: rows,
+			includedRows: includedRows,
+			includedCount: includedRows.length,
+			excludedCount: excludedNames.length,
+			includedTotalMs: includedTotalMs,
+			allTotalMs: allTotalMs,
+			excludedNames: excludedNames,
+			hasCustomOverrides: hasCustomOnRows
+		};
+	}
+
+	/**
+	 * Builds the structured workloadData object ({begin, intervalMin, rows}) consumed by
+	 * dbxLlmAdvice.buildWorkloadProfile() as well as Showplan's POSTed workloadData field,
+	 * capturing every relevant metric, share %, plan breakdown, and per-bucket sparkSeries
+	 * from the current Top SQL Explorer view.
+	 */
+	function buildWorkloadDataObject(data, row, viewCtx, detail) {
+		if (!row) return null;
+		data    = data    || {};
+		viewCtx = viewCtx || {};
+		detail  = detail  || null;
+
+		var tl = Array.isArray(data.timeline) ? data.timeline : [];
+		var beginStr = (tl.length > 0 && tl[0].ts) ? String(tl[0].ts).slice(0, 16) : String(data.startTime || '').slice(0, 16);
+		var intervalMin = Math.max(1, Math.round((Number(data.bucketSec) || 600) / 60));
+		var angleLabels = data.angleLabels || {};
+		var unitNotes   = data.unitNotes   || {};
+		var supAngles   = Array.isArray(data.supportedAngles) ? data.supportedAngles : [];
+		var seriesMap   = (row.sparkSeries && typeof row.sparkSeries === 'object') ? row.sparkSeries : {};
+
+		function angleTitle(id, fallback) {
+			return angleLabels[id] || fallback || id;
+		}
+		function toCsv(arr) {
+			return (Array.isArray(arr) && arr.length > 0) ? arr.join(',') : '';
+		}
+		function hasNonZero(arr) {
+			if (!Array.isArray(arr)) return false;
+			for (var i = 0; i < arr.length; i++) {
+				if ((Number(arr[i]) || 0) !== 0) return true;
+			}
+			return false;
+		}
+
+		var rows = [];
+
+		// 1. Window, Source & Current View context
+		var winDesc = (data.startTime || '') + ' -> ' + (data.endTime || '')
+			+ (data.sourceTable ? ' (source: ' + data.sourceTable + ')' : '');
+		if (data.coverageComplete === false && data.coverageNote) {
+			winDesc += ' [' + data.coverageNote + ']';
+		}
+		rows.push({ k: 'Window', n: winDesc });
+
+		var viewParts = [];
+		if (viewCtx.rankAngleLabel) viewParts.push('Ranked by ' + viewCtx.rankAngleLabel + ' (' + (viewCtx.aggModeLabel || data.aggMode || 'total') + ')');
+		if (viewCtx.rankPos > 0)    viewParts.push('Rank #' + viewCtx.rankPos + ' of ' + (data.totalMatched || viewCtx.totalRows || '?') + ' matched statements');
+		if (viewCtx.dbFilter)       viewParts.push('Database filter: ' + viewCtx.dbFilter);
+		if (viewParts.length) {
+			rows.push({ k: 'Current View', n: viewParts.join('; ') });
+		}
+
+		// 2. Statement Identity, Parent Procedure/Object & Badges
+		var idParts = [];
+		if (row.statementId)  idParts.push((data.idLabel || 'ID') + '=' + row.statementId);
+		if (row.dbname)       idParts.push('Database=' + row.dbname);
+		if (row.schemaOrUser) idParts.push('User/Schema=' + row.schemaOrUser);
+		if (row.objectName)   idParts.push('Parent Procedure/Object=' + row.objectName);
+		if (row.firstSeen || row.lastSeen) {
+			idParts.push('Seen=' + (row.firstSeen || '?') + ' .. ' + (row.lastSeen || '?') + ' (' + (row.sampleCount || 0) + ' samples)');
+		}
+		var flags = [];
+		if (row.inFlight)         flags.push('IN-FLIGHT (currently executing)');
+		if (row.newlyCompiled)    flags.push('Newly compiled in window');
+		if (row.planRegressed)    flags.push('PLAN REGRESSION DETECTED (>=2x avg latency spread across plans)');
+		if ((row.planCount || 1) > 1) flags.push(row.planCount + ' distinct execution plans observed');
+		if (flags.length) idParts.push('Flags: ' + flags.join(', '));
+		if (idParts.length) {
+			rows.push({ k: 'Statement Context', n: idParts.join(' | ') });
+		}
+
+		// 3. Multi-Angle Workload Share (%) & CPU/Wait Split
+		var cpuPct  = row.elapsedMs > 0 ? Math.min(100, Math.round((row.cpuMs / row.elapsedMs) * 100)) : 0;
+		var waitPct = Math.max(0, 100 - cpuPct);
+		var shareParts = [
+			'Max Share ' + Number(row.maxSharePct || 0).toFixed(1) + '% (' + (row.maxShareAngle || 'elapsed') + ')',
+			'Elapsed ' + Number(row.pctElapsed || 0).toFixed(1) + '%',
+			'CPU ' + Number(row.pctCpu || 0).toFixed(1) + '%',
+			angleTitle('wait', 'Wait') + ' ' + Number(row.pctWait || 0).toFixed(1) + '%'
+		];
+		if (Number(row.pctLio)     > 0) shareParts.push(angleTitle('lio', 'Logical IO') + ' ' + Number(row.pctLio).toFixed(1) + '%');
+		if (Number(row.pctPio)     > 0) shareParts.push(angleTitle('pio', 'Physical IO') + ' ' + Number(row.pctPio).toFixed(1) + '%');
+		if (Number(row.pctWrite)   > 0) shareParts.push(angleTitle('write', 'Writes') + ' ' + Number(row.pctWrite).toFixed(1) + '%');
+		if (Number(row.pctSort)    > 0) shareParts.push(angleTitle('sort', 'Temp/Sorts') + ' ' + Number(row.pctSort).toFixed(1) + '%');
+		if (Number(row.pctCompile) > 0) shareParts.push(angleTitle('compile', 'Compiles') + ' ' + Number(row.pctCompile).toFixed(1) + '%');
+		if (Number(row.pctExecs)   > 0) shareParts.push('Executions ' + Number(row.pctExecs).toFixed(1) + '%');
+		shareParts.push('Statement elapsed split: CPU ' + cpuPct + '% vs Wait ' + waitPct + '%');
+		rows.push({ k: 'Workload Share (% of window)', n: shareParts.join(', ') });
+
+		// 4. Overall Server SQL Activity in Window (so LLM sees server-wide CPU vs Wait vs IO pressure)
+		if (tl.length > 0) {
+			var totSrvCpu = 0, totSrvWait = 0, totSrvPio = 0, totSrvEx = 0;
+			for (var ti = 0; ti < tl.length; ti++) {
+				totSrvCpu  += Number(tl[ti].cpuMs)  || 0;
+				totSrvWait += Number(tl[ti].waitMs) || 0;
+				totSrvPio  += Number(tl[ti].pio)    || 0;
+				totSrvEx   += Number(tl[ti].execs)  || 0;
+			}
+			var srvSplitTot = Math.max(0.001, totSrvCpu + totSrvWait);
+			rows.push({
+				k: 'Server SQL Totals in Window',
+				n: 'CPU ' + fmtDurationMs(totSrvCpu) + ' (' + Math.round((totSrvCpu / srvSplitTot) * 100) + '%), '
+					+ 'Wait/Lock ' + fmtDurationMs(totSrvWait) + ' (' + Math.round((totSrvWait / srvSplitTot) * 100) + '%), '
+					+ 'Physical IO ' + fmtCount(totSrvPio) + ', Total Executions ' + fmtCount(totSrvEx)
+			});
+		}
+
+		// 5. Observed Plans Breakdown (especially important when multiple plans exist)
+		if (Array.isArray(row.plans) && row.plans.length > 0) {
+			var pDescs = row.plans.map(function (p) {
+				var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
+				return p.planId + ' [execs=' + fmtCount(p.execs)
+					+ ', avgElapsed=' + fmtDurationMs(p.avgElapsedMs)
+					+ ', totalCpu=' + fmtDurationMs(p.cpuMs)
+					+ ', avgLio=' + avgL
+					+ (p.lastSeen ? ', lastSeen=' + p.lastSeen : '') + ']';
+			});
+			rows.push({
+				k: 'Observed Plans (' + row.plans.length + (row.planRegressed ? ', REGRESSED' : '') + ')',
+				n: pDescs.join(' ; ')
+			});
+		}
+
+		// 6. Core Metrics + Per-Bucket Time Series
+		rows.push({
+			k: 'Executions',
+			t: fmtCount(row.execs),
+			a: '',
+			u: 'execs',
+			v: toCsv(seriesMap.execs || row.sparkExecs)
+		});
+		rows.push({
+			k: 'Elapsed Time',
+			c: 'elapsedMs',
+			t: fmtDurationMs(row.elapsedMs) + ' (' + Number(row.pctElapsed || 0).toFixed(1) + '% share)',
+			a: fmtDurationMs(row.avgElapsedMs),
+			u: 'ms',
+			v: toCsv(seriesMap.elapsed || row.sparkElapsedMs)
+		});
+		if (hasNonZero(seriesMap.avgElapsed || row.sparkAvgMs)) {
+			rows.push({
+				k: 'Avg Latency per Execution',
+				c: 'avgElapsedMs',
+				t: 'n/a',
+				a: fmtDurationMs(row.avgElapsedMs),
+				u: 'ms',
+				v: toCsv(seriesMap.avgElapsed || row.sparkAvgMs)
+			});
+		}
+		if (supAngles.length === 0 || supAngles.indexOf('cpu') >= 0) {
+			rows.push({
+				k: 'CPU Time',
+				c: 'cpuMs',
+				t: fmtDurationMs(row.cpuMs) + ' (' + Number(row.pctCpu || 0).toFixed(1) + '% share)',
+				a: fmtDurationMs(row.avgCpuMs),
+				u: 'ms',
+				v: toCsv(seriesMap.cpu)
+			});
+		}
+		if (supAngles.length === 0 || supAngles.indexOf('wait') >= 0) {
+			rows.push({
+				k: angleTitle('wait', 'Wait / Lock Time'),
+				c: 'waitMs',
+				t: fmtDurationMs(row.waitMs) + ' (' + Number(row.pctWait || 0).toFixed(1) + '% share)',
+				a: fmtDurationMs(row.avgWaitMs),
+				u: 'ms',
+				v: toCsv(seriesMap.wait)
+			});
+		}
+		if ((Number(row.lio) || 0) > 0 || hasNonZero(seriesMap.lio)) {
+			var lioUnit = unitNotes.lio || '';
+			rows.push({
+				k: angleTitle('lio', 'Logical IO'),
+				c: lioUnit || 'lio',
+				t: fmtCount(row.lio) + ' (' + Number(row.pctLio || 0).toFixed(1) + '% share)',
+				a: fmtCount(row.avgLio),
+				u: lioUnit,
+				v: toCsv(seriesMap.lio)
+			});
+		}
+		if ((Number(row.pio) || 0) > 0 || hasNonZero(seriesMap.pio)) {
+			var pioUnit = unitNotes.pio || '';
+			rows.push({
+				k: angleTitle('pio', 'Physical IO'),
+				c: pioUnit || 'pio',
+				t: fmtCount(row.pio) + ' (' + Number(row.pctPio || 0).toFixed(1) + '% share)',
+				a: fmtCount(row.avgPio),
+				u: pioUnit,
+				v: toCsv(seriesMap.pio)
+			});
+		}
+		if ((Number(row.writes) || 0) > 0 || hasNonZero(seriesMap.write)) {
+			var wrUnit = unitNotes.write || '';
+			rows.push({
+				k: angleTitle('write', 'Writes / WAL'),
+				c: wrUnit || 'writes',
+				t: fmtCount(row.writes) + ' (' + Number(row.pctWrite || 0).toFixed(1) + '% share)',
+				a: fmtCount(row.avgWrites),
+				u: wrUnit,
+				v: toCsv(seriesMap.write)
+			});
+		}
+		if ((Number(row.sortSpill) || 0) > 0 || hasNonZero(seriesMap.sort)) {
+			var stUnit = unitNotes.sort || '';
+			rows.push({
+				k: angleTitle('sort', 'Sorts / Tempdb Spills'),
+				c: stUnit || 'sortSpill',
+				t: fmtCount(row.sortSpill) + ' (' + Number(row.pctSort || 0).toFixed(1) + '% share)',
+				a: Number(row.avgSortSpill || 0).toFixed(1),
+				u: stUnit,
+				v: toCsv(seriesMap.sort)
+			});
+		}
+		if ((Number(row.compileCount) || 0) > 0 || (Number(row.compileMs) || 0) > 0 || hasNonZero(seriesMap.compile)) {
+			var useCnt = (Number(row.compileCount) || 0) > 0;
+			rows.push({
+				k: angleTitle('compile', 'Compilations'),
+				c: useCnt ? 'compileCount' : 'compileMs',
+				t: (useCnt ? fmtCount(row.compileCount) : fmtDurationMs(row.compileMs))
+					+ ((Number(row.compileCount) > 0 && Number(row.compileMs) > 0) ? ' (plan time ' + fmtDurationMs(row.compileMs) + ')' : ''),
+				a: '',
+				u: useCnt ? 'compiles' : 'ms',
+				v: toCsv(seriesMap.compile)
+			});
+		}
+		if ((Number(row.rows) || 0) > 0 || hasNonZero(seriesMap.rows)) {
+			var rowsLbl = ROWS_LABELS[data.vendor] || 'Rows Processed / Returned';
+			rows.push({
+				k: rowsLbl,
+				c: 'rows',
+				t: fmtCount(row.rows),
+				a: fmtCount(row.avgRows),
+				u: 'rows',
+				v: hasNonZero(seriesMap.rows) ? toCsv(seriesMap.rows) : ''
+			});
+		}
+
+		// 7. Per-Statement Wait Statistics Breakdown (SQL Server Query Store, Oracle, Db2, ASE, Postgres I/O)
+		var rawWaitStats = (Array.isArray(row.waitStats) && row.waitStats.length > 0)
+			? row.waitStats
+			: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
+		var effWaitSrc     = row.waitStatsSource || (detail && detail.waitStatsSource) || '';
+		var effWaitVendor  = (data && data.vendor) || (detail && detail.vendor) || '';
+		var isAseSpidWaits = effWaitSrc.indexOf('MonSqlCapWaitInfo') >= 0;
+		var waitView       = computeWaitStatsView(rawWaitStats, effWaitVendor, viewCtx && viewCtx.waitOverrides);
+		var effWaitStats   = waitView.includedRows;
+		if (effWaitStats.length > 0) {
+			var wDescs = effWaitStats.slice(0, 12).map(function (w) {
+				return w.category
+					+ ' (' + Number(w.pct || 0).toFixed(1) + '%, total=' + fmtDurationMs(w.waitMs)
+					+ ', avg=' + fmtDurationMs(w.avgWaitMs)
+					+ (Number(w.maxWaitMs) > 0 ? ', max=' + fmtDurationMs(w.maxWaitMs) : '')
+					+ (Number(w.waitCount) > 0 ? ', waits=' + fmtCount(w.waitCount) : '') + ')';
+			});
+			var wsLabel = 'Wait Statistics' + (effWaitSrc ? ' [' + effWaitSrc + ']' : '');
+			var wsNotes = [];
+			if (isAseSpidWaits) {
+				wsNotes.push('SPID-level +/-1s approx; be skeptical, may include unrelated waits');
+			}
+			if (waitView.excludedNames.length > 0) {
+				wsNotes.push('excluded: ' + waitView.excludedNames.join(', '));
+			}
+			if (wsNotes.length > 0) {
+				wsLabel += ' (' + wsNotes.join('; ') + ')';
+			}
+			rows.push({
+				k: wsLabel,
+				n: wDescs.join(' ; ')
+			});
+		}
+
+		// 8. Execution Plan Parameters (compile / runtime values when available)
+		var pParams = (detail && Array.isArray(detail.planParams)) ? detail.planParams : [];
+		if (pParams.length > 0) {
+			var ppStrs = pParams.slice(0, 20).map(function (p) {
+				var nm = p.name || ('#' + p.pos);
+				var vals = [];
+				if (p.compile) vals.push('compile=' + p.compile);
+				if (p.runtime) vals.push('runtime=' + p.runtime);
+				return nm + (p.dataType ? '(' + p.dataType + ')' : '') + ': ' + vals.join(', ');
+			});
+			rows.push({ k: 'Plan Parameters', n: ppStrs.join(' ; ') });
+		}
+
+		// 9. Vendor-Specific Extra Metrics from the Current View (clean DSR labels)
+		if (row.extras && typeof row.extras === 'object') {
+			var grantKb = Number(row.extras.grantKb) || 0;
+			var usedKb  = Number(row.extras.usedGrantKb) || 0;
+			if (grantKb > 0 && usedKb >= 0) {
+				var grantPct = Math.round((usedKb / grantKb) * 100);
+				var avgGrantKb = (Number(row.execs) || 0) > 0 ? Math.round(grantKb / Number(row.execs)) : Math.round(grantKb);
+				var avgUsedKb  = (Number(row.execs) || 0) > 0 ? Math.round(usedKb  / Number(row.execs)) : Math.round(usedKb);
+				rows.push({
+					k: 'Memory Grant Efficiency',
+					n: 'Used ' + fmtCount(usedKb) + ' KB of ' + fmtCount(grantKb) + ' KB total granted (' + grantPct + '% utilized; avg ' + fmtCount(avgUsedKb) + ' KB used / ' + fmtCount(avgGrantKb) + ' KB granted per exec)'
+				});
+			}
+
+			Object.keys(row.extras).forEach(function (ek) {
+				var meta = getExtraMeta(ek);
+				if (meta.hideInGrid) return;
+				if (meta.waitDetail && rawWaitStats.length > 0) return;
+				var ev = row.extras[ek];
+				if (ev === 0 || ev === '' || ev === null || typeof ev === 'undefined') return;
+				if (typeof ev === 'number') {
+					var sArr  = seriesMap['extra:' + ek];
+					var disp  = fmtExtraVal(ek, ev);
+					var perEx = (!meta.noPerExec && (Number(row.execs) || 0) > 0)
+						? fmtExtraVal(ek, ev / Number(row.execs))
+						: (ek === 'avgDop' ? disp : '');
+					var unit  = meta.fmt === 'dur' ? 'ms' : (meta.fmt === 'bytes' ? 'bytes' : '');
+					rows.push({
+						k: meta.label,
+						c: ek,
+						t: ek === 'avgDop' ? 'n/a' : disp,
+						a: perEx,
+						u: unit,
+						v: hasNonZero(sArr) ? toCsv(sArr) : ''
+					});
+				} else {
+					rows.push({ k: meta.label, n: String(ev) });
+				}
+			});
+		}
+
+		return {
+			begin:       beginStr,
+			intervalMin: intervalMin,
+			rows:        rows
+		};
+	}
+
+	function buildWorkloadProfileText(data, row, viewCtx, detail) {
+		var wlObj = buildWorkloadDataObject(data, row, viewCtx, detail);
+		if (!wlObj) return '';
+		if (typeof dbxLlmAdvice !== 'undefined' && typeof dbxLlmAdvice.buildWorkloadProfile === 'function') {
+			var built = dbxLlmAdvice.buildWorkloadProfile(wlObj);
+			if (built) return built;
+		}
+		return wlObj.rows.map(function (r) {
+			if (r.n) return r.k + ': ' + r.n;
+			return r.k + ': Total ' + (r.t || '-') + (r.a ? ', Avg/exec ' + r.a : '');
+		}).join('\n');
+	}
+
+	/**
+	 * Reads current server and time context from graph.html (live, custom range, or History View sample).
+	 */
+	function resolveGraphPageContext() {
+		var srv = '';
+		if (typeof _serverList !== 'undefined' && Array.isArray(_serverList) && _serverList.length > 0) {
+			srv = _serverList[0];
+		}
+		var sp = new URLSearchParams(window.location.search);
+		if (!srv) {
+			var sl = sp.get('sessionName') || sp.get('serverList') || sp.get('srv') || '';
+			srv = sl.split(',')[0].trim();
+		}
+
+		var rawStart = (typeof getParameter === 'function' ? getParameter('startTime', '') : '') || sp.get('startTime') || '2h';
+		var rawEnd   = (typeof getParameter === 'function' ? getParameter('endTime',   '') : '') || sp.get('endTime')   || '';
+
+		// Parse relative window hours (e.g. '2h', '4h', '30m')
+		var spanHours = 2;
+		var mRel = String(rawStart).trim().match(/^-?(\d+(?:\.\d+)?)([mhd])$/i);
+		if (mRel) {
+			var num = parseFloat(mRel[1]);
+			var unit = mRel[2].toLowerCase();
+			spanHours = unit === 'm' ? (num / 60.0) : unit === 'd' ? (num * 24.0) : num;
+		}
+
+		// 1) History View active on graph.html -> anchor endTime to _historySampleTs!
+		if (typeof isHistoryViewActive === 'function' && isHistoryViewActive()
+				&& typeof _historySampleTs === 'string' && _historySampleTs.trim() !== '') {
+			var endTsStr = _historySampleTs.trim();
+			var parsedEnd = Date.parse(endTsStr.replace(' ', 'T'));
+			if (!isNaN(parsedEnd)) {
+				var startEpoch = parsedEnd - Math.round(spanHours * 3600 * 1000);
+				var d = new Date(startEpoch);
+				var pad = function (n) { return n < 10 ? '0' + n : String(n); };
+				var compStart = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+					+ ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+				return { srv: srv, hours: null, startTime: compStart, endTime: endTsStr };
+			}
+			return { srv: srv, hours: null, startTime: '-' + spanHours + 'h', endTime: endTsStr };
+		}
+
+		// 2) Explicit custom start/end timestamps in graph.html URL
+		if (!mRel && rawStart) {
+			return {
+				srv:       srv,
+				hours:     null,
+				startTime: rawStart,
+				endTime:   rawEnd || (typeof _lastLiveSampleTs === 'string' && _lastLiveSampleTs ? _lastLiveSampleTs : 'now')
+			};
+		}
+
+		// 3) Live relative window (e.g. startTime=2h or 4h)
+		if (rawEnd) {
+			return { srv: srv, hours: null, startTime: '-' + spanHours + 'h', endTime: rawEnd };
+		}
+		return { srv: srv, hours: spanHours, startTime: '', endTime: '' };
+	}
+
+	function showHelpModal(hostRoot) {
+		var existing = document.getElementById('tsq-help-modal');
+		if (existing) {
+			existing.remove();
+			return;
+		}
+		var isDark = (document.documentElement.getAttribute('data-theme') === 'dark')
+			|| (hostRoot && hostRoot.getAttribute('data-tsq-theme') === 'dark');
+
+		var wrap = document.createElement('div');
+		wrap.id = 'tsq-help-modal';
+		wrap.className = 'tsq-root tsq-help-backdrop';
+		if (isDark) wrap.setAttribute('data-tsq-theme', 'dark');
+
+		wrap.innerHTML = ''
+			+ '<div class="tsq-help-dialog" role="dialog" aria-modal="true" aria-label="Top SQL Explorer Help">'
+			+   '<div class="tsq-help-header">'
+			+     '<strong><i class="fa fa-question-circle"></i> How Top SQL Explorer Works</strong>'
+			+     '<button type="button" class="tsq-btn" id="tsq-help-close">Close</button>'
+			+   '</div>'
+			+   '<div class="tsq-help-body">'
+			+     '<h6>1. What This Tool Does</h6>'
+			+     '<p>Top SQL Explorer aggregates captured SQL statement metrics directly from the collector\'s Persistent Counter Storage (PCS) over any chosen <b>Period</b> (from 15 minutes up to 30 days, Today/Yesterday, or any <b>Custom Range</b>). When a time window crosses midnight (<code>00:00</code>), the collector automatically opens each day\'s PCS recording database and stitches the numbers and timeline together (marked as a dashed <b>PCS Day Rollover</b> line). If part of the requested period has no PCS recording, available data is shown along with an amber coverage note and shaded timeline region.</p>'
+			+     '<h6>2. Views &amp; Timeline Execution Markers</h6>'
+			+     '<ul>'
+			+       '<li><b>Workbench</b>: Interactive two-pane layout. Hover any bar in the <b>SQL Activity Timeline</b> for exact CPU/Wait/IO numbers, or drag across bars to zoom into a spike. <b>Clicking any SQL statement row marks every time bucket on the timeline where that statement executed</b> (violet highlight + execution count callout like <code>42x</code>, plus per-bucket selected SQL stats in the bar tooltip; click the purple <code>Selected: ...</code> pill in the timeline header to toggle the highlight, or click the selected row again to unselect it).</li>'
+			+       '<li><b>Share Matrix</b>: Weight-free overview table (same principle as the Daily Summary Report\'s <i>Top SQL Overview</i>). Each column shows the statement\'s <b>percentage share of all captured SQL work</b> in that dimension. Click any column header to sort by that angle, or click a row to open it in the Workbench.</li>'
+			+     '</ul>'
+			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
+			+     '<ul>'
+			+       '<li><b>Total</b>: Ranks and displays the sum across all executions in the window &mdash; best for finding what consumed the most overall server capacity.</li>'
+			+       '<li><b>Avg / Exec</b>: Divides each metric by execution count &mdash; best for spotting slow individual executions that ran only a few times.</li>'
+			+       '<li><b>% Share</b>: Displays each statement\'s percentage of the window total for the selected angle.</li>'
+			+     '</ul>'
+			+     '<h6>4. Active In-Flight SQL &amp; New Rows Handling</h6>'
+			+     '<ul>'
+			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
+			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
+			+       '<li><b>Hide DbxTune SQL</b> (off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
+			+     '</ul>'
+			+     '<h6>Compare to: compare with an earlier period</h6>'
+			+     '<ul>'
+			+       '<li><b>Where</b>: at the end of the tab row, <b>Compare to [none / same time yesterday / same time last week / Custom Date/Time...]</b>, followed by the <b>Regressed</b>, <b>New</b> and <b>Gone</b> tabs. Clicking one of the three tabs while it is <i>none</i> compares with yesterday. The choice is kept in the URL (<code>&amp;compare=1d</code>, <code>7d</code>, or <code>compare=custom&amp;cmpStartTime=...</code>).</li>'
+			+       '<li><b>The compare period</b> is the same window length moved back 1 day, 7 days, or starting at any <b>Custom Date/Time</b> you pick (the end time is automatically calculated to match the active Period\'s exact duration). The timeline header shows both windows.</li>'
+			+       '<li><b>On every tab</b>: <i>Avg / Exec</i> also shows <i>then</i> (red when 2x or more slower), statements that did not run then get a <span class="tsq-badge">not then</span> badge, and the timeline draws the selected statement\'s average per execution now (solid) and then (dashed).</li>'
+			+       '<li><b>Regressed</b>: at least 1.2x slower per execution than then (with at least 10 executions in both periods), ranked by the extra time: (avg now - avg then) * executions now.</li>'
+			+       '<li><b>New</b>: ran now but not at all then (a new release, a new report, or SQL that changed its text), ranked by elapsed time.</li>'
+			+       '<li><b>Gone</b>: the compare period\'s top 20 statements by elapsed time that did not run at all now (a job that did not run, removed code, or SQL that changed its text: then it is often one Gone and one New).</li>'
+			+       '<li><b>How statements are matched</b>: by the statement id: <code>query_hash</code> (SQL Server), <code>SQL_ID</code> (Oracle), <code>queryid</code> (Postgres), the digest (MySQL), <code>Hashkey</code> (ASE).</li>'
+			+       '<li><b>Watch out</b>: most statement CMs record only the top statements per sample, so a small statement that was in the top list in only one of the periods can show up as New or Gone. And if the compare period has no recording (the collector was down), everything looks New.</li>'
+			+     '</ul>'
+			+     '<h6>Statement Inspector: Source-Aware KPIs, Wait Statistics &amp; Plan Parameters</h6>'
+			+     '<ul>'
+			+       '<li><b>Source-Aware KPIs</b>: The Inspector displays only KPIs supported by the selected DBMS &amp; source (aligned with the Daily Summary Report), including CPU/Wait/Rows sparklines and derived ratios (SQL Server CPU Efficiency &amp; Memory Grant Used %, PostgreSQL Cache Hit % &amp; Reads/Row, ASE LIO/Row, Oracle Buffer Gets/Row, MySQL Examined/Sent, Db2 Rows Read/Returned).</li>'
+			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>). Each wait row has a checkbox to include or exclude it and immediately recalculate <b>Share %</b> (kept in sync with LLM prompts and HTML export). Benign idle/sleep/parallelism waits start unchecked by default (e.g. ASE <code>[250]</code>/<code>[260]</code>, SQL Server <code>Parallelism</code>/<code>Idle</code>/<code>User Wait</code>); overrides are remembered per DBMS with a <b>Reset defaults</b> button.</li>'
+			+       '<li><b>Inline SQL Parameter Values</b>: When a captured execution plan contains compile or runtime parameter values (SQL Server <code>ParameterList</code>, ASE <code>compileParameters</code>/<code>execParameters</code>, Oracle <code>Peeked Binds</code>, PostgreSQL <code>Query Parameters</code>), <code>?</code> and named placeholders in SQL Text are annotated inline (e.g. <code>? /** PreparedStatementParam: compile=..., runtime=... **/</code>; toggle via the <b>Param Values</b> checkbox).</li>'
+			+       '<li><b>Plan Compare (SAP ASE &amp; SQL Server)</b>: When multiple execution plans are captured for a statement, each plan is automatically fingerprinted with a shape letter (<code>[A]</code>, <code>[B]</code>, ...) and a verdict badge (<code>Same structure</code>, <code>estimates differ</code>, or <code>N distinct shapes</code>). Click <b>Compare</b> to inspect timing/<code>PreQueryTime</code>, table/index access changes, operator tree diffs, compile parameters, or send both plans to <b>Compare with LLM</b>.</li>'
+			+     '</ul>'
+			+     '<h6>More views</h6>'
+			+     '<ul>'
+			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, SAP ASE SQL Capture, Oracle, HANA).</li>'
+			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
+			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
+			+     '</ul>'
+			+     '<h6>5. Per-Vendor PCS Data Sources</h6>'
+			+     '<ul>'
+			+       '<li><b>SQL Server</b>: <code>CmExecQueryStats_diff</code> (Plan Cache), <code>CmExecProcedureStats_diff</code> (Procedures), or <b>Query Store (<code>qs:&lt;db&gt;</code>)</b> (with one-click <b>Extract Query Store Now</b> when today\'s live recording has not rolled over yet) + XML plans and DDL from <code>MonDdlStorage</code> / <code>query_store_plan</code>.</li>'
+			+       '<li><b>PostgreSQL</b>: <code>CmPgStatements_diff</code> (<code>pg_stat_statements</code>) + PEV2 plans.</li>'
+			+       '<li><b>Sybase ASE</b>: <code>MonSqlCapStatements</code> (continuous SQL Capture, when enabled) or <code>CmStmntCacheDetails_diff</code> (Statement Cache) + <code>optdiag</code> plans in <code>MonDdlStorage</code>.</li>'
+			+       '<li><b>Oracle</b>: <code>CmSqlStats_diff</code> (<code>V$SQLSTATS</code> with Wait Class breakdown) + <code>DBMS_XPLAN</code>.</li>'
+			+       '<li><b>MySQL / MariaDB</b>: <code>CmStatements_diff</code> (<code>events_statements_summary_by_digest</code>) + JSON Explain.</li>'
+			+       '<li><b>Db2</b>: <code>CmStatements_diff</code> (<code>MON_GET_PKG_CACHE_STMT</code>) + Db2 Explain.</li>'
+			+       '<li><b>SAP HANA</b>: <code>CmPlanCacheDetails_diff</code> (<code>M_SQL_PLAN_CACHE</code>).</li>'
+			+     '</ul>'
+			+   '</div>'
+			+ '</div>';
+
+		document.body.appendChild(wrap);
+		wrap.addEventListener('click', function (ev) {
+			if (ev.target === wrap || ev.target.id === 'tsq-help-close') {
+				wrap.remove();
+			}
+		});
+	}
+
+	// =========================================================================
+	// Explorer Instance
+	// =========================================================================
+
+	function createInstance(opts) {
+		var mountEl = typeof opts.container === 'string'
+			? document.querySelector(opts.container)
+			: opts.container;
+		if (!mountEl) return null;
+
+		var isPanel = opts.mode === 'panel';
+		var uid = 'tsq_' + Math.random().toString(36).slice(2, 8);
+
+		var initHours = opts.hours || 4;
+		var initPKey  = opts.periodKey || (opts.startTime ? 'custom' : ('h:' + initHours));
+
+		var state = {
+			sessions:          [],
+			srv:               opts.srv         || '',
+			hours:             initHours,
+			useDaysParam:      !!opts.useDaysParam,
+			periodKey:         initPKey,
+			customStart:       opts.startTime   || '',
+			customEnd:         opts.endTime     || '',
+			allRefined:        false,
+			viewMode:          opts.viewMode    || 'workbench', // workbench | matrix
+			rankBy:            opts.rankBy      || 'share',
+			aggMode:           opts.aggMode     || 'total',
+			dbname:            opts.dbname      || '',
+			source:            opts.source      || 'auto',
+			search:            opts.search      || '',
+			topN:              opts.topN        || 25,
+			includeActive:     opts.includeActive !== false,
+			newRowsMode:       opts.newRowsMode || 'auto',
+			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
+			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
+			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
+			compare:           opts.compare  || 'none', // none | 1d | 7d | custom: compare with 1d/7d ago or custom start time (equal duration)
+			cmpStart:          opts.cmpStart || '',
+			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
+			confirmLong:       '',     // the window (start|end) the user OK'd reading although it is over 7 days
+			busyRetries:       0,      // retries after "busy" (another Top SQL request runs on the collector)
+			highlightSelected: true,
+			qsExtracting:      false,
+			qsExtractMsg:      '',
+			loading:           false,
+			fetchSeq:          0,
+			busyTimer:         null,
+			error:             null,
+			data:              null,
+			selectedKey:       null,
+			userClearedSelection: false,
+			detailCache:       {},
+			detailPromises:    {},
+			detailAttempted:   {},
+			detailLoading:     false,
+			selectedPlanIdx:   {},
+			planAnalysisCache: {},
+			formatSql:         true,
+			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
+			waitOverrides:     loadWaitOverrides(),
+			llmEnabled:        false,
+			brushDrag:         null
+		};
+
+		if (typeof dbxLlmAdvice !== 'undefined' && typeof dbxLlmAdvice.isEnabled === 'function') {
+			dbxLlmAdvice.isEnabled().then(function (en) {
+				state.llmEnabled = !!en;
+				if (state.rankBy === 'chatty') renderChattyTable(); else renderInspector();
+			});
+		}
+
+		mountEl.classList.add('tsq-root');
+		if (isPanel) mountEl.classList.add('tsq-panel-mode');
+
+		mountEl.innerHTML = ''
+			+ '<div id="' + uid + '_busy" class="tsq-busy-spinner" style="visibility:hidden;" aria-hidden="true"></div>'
+			+ '<div id="' + uid + '_srcTip" class="tsq-src-tip" role="tooltip" style="display:none;"></div>'
+			+ '<div class="tsq-container">'
+			+   '<div class="tsq-card">'
+			+     '<div class="tsq-toolbar-row">'
+			+       '<div class="tsq-ctrl-group">'
+			+         '<span class="tsq-label" title="Monitored DBMS collector instance to query">Server:</span>'
+			+         '<select id="' + uid + '_srv" class="tsq-select" title="Choose which monitored DBMS server to analyze"></select>'
+			+         '<span class="tsq-label" title="Filter statements to a single database, container, or schema">DB:</span>'
+			+         '<select id="' + uid + '_db" class="tsq-select" title="Filter to a specific database/schema (workload share % is recalculated within that database)"><option value="">All Databases</option></select>'
+			+         '<span id="' + uid + '_srcWrap" style="display:none;" class="tsq-ctrl-group">'
+			+           '<span class="tsq-label" title="Choose PCS statement source table">Source:</span>'
+			+           '<span class="tsq-src-dd">'
+			+             '<button type="button" id="' + uid + '_srcBtn" class="tsq-select tsq-src-btn" aria-haspopup="listbox" aria-expanded="false">'
+			+               '<span id="' + uid + '_srcBtnLbl"></span>'
+			+               '<span class="tsq-src-caret" aria-hidden="true">&#9662;</span>'
+			+             '</button>'
+			+             '<div id="' + uid + '_srcMenu" class="tsq-src-menu" role="listbox" style="display:none;"></div>'
+			+           '</span>'
+			+         '</span>'
+			+         '<span class="tsq-label" title="Time window to aggregate across PCS recording databases">Period:</span>'
+			+         '<select id="' + uid + '_period" class="tsq-select" title="Choose a relative time window (15m up to 30d), All Available Recordings, Today/Yesterday, or Custom Range... (URL also supports ?days=N or ?days=all)"></select>'
+			+         '<span id="' + uid + '_customWrap" class="tsq-custom-range-bar" style="display:none;" title="Custom start and end timestamp window">'
+			+           '<span class="tsq-label" style="font-size:11px;">From:</span>'
+			+           '<input type="datetime-local" id="' + uid + '_dtFrom" class="tsq-input" step="60" style="padding:2px 5px;height:25px;" title="Start date and time">'
+			+           '<span class="tsq-label" style="font-size:11px;">To:</span>'
+			+           '<input type="datetime-local" id="' + uid + '_dtTo" class="tsq-input" step="60" style="padding:2px 5px;height:25px;" title="End date and time">'
+			+           '<button type="button" id="' + uid + '_dtNow" class="tsq-btn" style="height:25px;padding:1px 6px;" title="Set the To field to the current date/time (click Apply to load)">Now</button>'
+			+           '<button type="button" id="' + uid + '_dtApply" class="tsq-btn tsq-btn-primary" style="height:25px;padding:1px 8px;" title="Apply custom start and end timestamps">Apply</button>'
+			+         '</span>'
+			+         (isPanel ? '<button type="button" id="' + uid + '_syncGraph" class="tsq-btn" title="Sync Server and Time Window from the currently visible graph.html charts / History View sample"><i class="fa fa-arrows-h"></i> Graph Range</button>' : '')
+			+       '</div>'
+			+       '<div class="tsq-ctrl-group">'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" id="' + uid + '_vwWb"  class="tsq-seg-btn active" title="Interactive Workbench: Timeline spike brush + ranked Top SQL list on the left + full Statement Inspector (SQL, plans, DDL, LLM advice) on the right">Workbench</button>'
+			+           '<button type="button" id="' + uid + '_vwMat" class="tsq-seg-btn" title="Multi-Angle Share Matrix: Heatmap table showing each statement\'s % share across ALL metrics side-by-side (Elapsed, CPU, Wait, IO, Sorts, Compiles, Execs)">Share Matrix</button>'
+			+         '</div>'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" data-agg="total" class="tsq-seg-btn tsq-agg-btn active" title="Total mode: Rank and display cumulative sums across all executions in the time window (shows what consumed the most overall server resources)">Total</button>'
+			+           '<button type="button" data-agg="avg"   class="tsq-seg-btn tsq-agg-btn" title="Avg / Exec mode: Rank and display average cost per single execution (Total divided by Executions - finds slow individual calls)">Avg / Exec</button>'
+			+           '<button type="button" data-agg="share" class="tsq-seg-btn tsq-agg-btn" title="% Share mode: Display each statement\'s percentage share (0-100%) of all captured SQL activity in the selected angle">% Share</button>'
+			+         '</div>'
+			+         '<label class="tsq-btn" title="Include currently running (unfinished) SQL statements from CmActiveStatements so long-running queries that have not entered the plan-cache diff stats yet are visible with an IN-FLIGHT badge">'
+			+           '<input type="checkbox" id="' + uid + '_active" checked> + Active SQL'
+			+         '</label>'
+			+         '<label class="tsq-btn" title="Leave out the SQL that DbxTune itself runs to monitor the server (statements with a comment like /* SqlServerTune:CmDatabases */)">'
+			+           '<input type="checkbox" id="' + uid + '_ownSql"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide DbxTune SQL'
+			+         '</label>'
+			+         '<select id="' + uid + '_newrows" class="tsq-select" title="Controls how first-seen rows in PCS _diff tables are handled:\n- Auto (Recommended): Skips old cached statements seen for the first time, but INCLUDES statements compiled inside this window (needed for ad-hoc / DW / RECOMPILE queries).\n- Strict Diff: Skips all first-seen rows (only counts deltas between 2+ samples).\n- Include All: Includes every row in _diff tables.">'
+			+           '<option value="auto" title="Include first-seen rows only if newly compiled inside the window; skip old cached plans">New Rows: Auto</option>'
+			+           '<option value="strict" title="Only include rows diffed across at least two samples (CmRowState diff flag = 0)">New Rows: Strict Diff</option>'
+			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
+			+         '</select>'
+			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
+			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
+			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
+			+       '</div>'
+			+     '</div>'
+			+     '<div id="' + uid + '_prov" class="tsq-provenance"></div>'
+			+     '<div id="' + uid + '_banners"></div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
+			+     '<div class="tsq-toolbar-row">'
+			+       '<div class="tsq-ctrl-group">'
+			+         '<strong title="Stacked SQL activity per time bucket across the window. Hover any bar for exact numbers, click a SQL row below to mark where it ran, or drag across bars to zoom into a spike.">SQL Activity Timeline</strong>'
+			+         '<span id="' + uid + '_rangeBadge" class="tsq-badge tsq-mono" title="Active start and end timestamp window"></span>'
+			+         '<button type="button" id="' + uid + '_resetZoom" class="tsq-btn tsq-btn-primary" style="display:none;height:24px;padding:1px 9px;" title="Clear custom time zoom and return to the preset Last X Hours window"><i class="fa fa-search-minus"></i> Reset Zoom</button>'
+			+         '<span id="' + uid + '_selMark" style="display:none;"></span>'
+			+         '<a id="' + uid + '_tlGraphs" class="tsq-btn" target="_blank" rel="noopener" style="height:24px;padding:1px 9px;" title="Open the graphs (graph.html) for this period (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs</a>'
+			+       '</div>'
+			+       '<div class="tsq-ctrl-group" style="font-size:11.5px;color:var(--tsq-muted);">'
+			+         '<span title="Active CPU time in bucket"><span class="tsq-legend-dot tsq-dot-cpu"></span>CPU</span>'
+			+         '<span title="Wait / Lock time in bucket"><span class="tsq-legend-dot tsq-dot-wait"></span>Wait / Lock</span>'
+			+         '<span title="Physical disk reads in bucket"><span class="tsq-legend-dot tsq-dot-io"></span>Phys IO</span>'
+			+         '<span title="Buckets where the currently selected SQL statement executed (with execution count)"><span class="tsq-legend-dot tsq-dot-sel"></span>Selected SQL</span>'
+			+         '<span class="tsq-mono" title="Vertical dashed line marks where the collector rolled over to a new daily PCS recording file">| Dashed = PCS Day Rollover</span>'
+			+       '</div>'
+			+     '</div>'
+			+     '<div class="tsq-timeline-wrap">'
+			+       '<canvas id="' + uid + '_canvas" class="tsq-timeline-canvas"></canvas>'
+			+       '<div id="' + uid + '_tlTip" class="tsq-tl-tooltip"></div>'
+			+     '</div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_angles" class="tsq-angle-bar"></div>'
+			+   '<div id="' + uid + '_wbView" class="tsq-workbench-grid">'
+			+     '<div class="tsq-card" style="padding:0;overflow:hidden;">'
+			+       '<div class="tsq-toolbar-row" style="padding:8px 10px;border-bottom:1px solid var(--tsq-border);">'
+			+         '<strong id="' + uid + '_tblTitle">Top SQL Statements</strong>'
+			+         '<div class="tsq-ctrl-group">'
+			+           '<input type="text" id="' + uid + '_search" class="tsq-input" style="width:210px;" placeholder="Filter SQL, table, ID, user..." title="Instant client-side filter matching SQL text, statement hash/ID, database, procedure/object name, or schema/user">'
+			+           '<select id="' + uid + '_topn" class="tsq-select" title="Maximum number of top statements to return from the collector">'
+			+             '<option value="10"'  + (state.topN === 10  ? ' selected' : '') + '>Top 10</option>'
+			+             '<option value="25"'  + (state.topN === 25  ? ' selected' : '') + '>Top 25</option>'
+			+             '<option value="50"'  + (state.topN === 50  ? ' selected' : '') + '>Top 50</option>'
+			+             '<option value="100"' + (state.topN === 100 ? ' selected' : '') + '>Top 100</option>'
+			+             '<option value="250"' + (state.topN === 250 ? ' selected' : '') + '>Top 250</option>'
+			+           '</select>'
+			+         '</div>'
+			+       '</div>'
+			+       '<div class="tsq-table-wrap">'
+			+         '<table class="tsq-table tsq-wb-table">'
+			+           '<thead>'
+			+             '<tr>'
+			+               '<th title="Rank order">#</th>'
+			+               '<th title="Statement identifier, database, badges (multiple plans, plan regression, in-flight, newly compiled), and SQL text preview">Statement</th>'
+			+               '<th id="' + uid + '_colMetric" title="Value for the currently selected Ranking Angle and Aggregation Mode">Metric</th>'
+			+               '<th style="text-align:right;" title="Total execution / call count in the selected time window">Execs</th>'
+			+               '<th style="text-align:right;" title="Average elapsed duration per single execution (Total Elapsed / Execs)">Avg / Exec</th>'
+			+               '<th title="Average elapsed latency per time bucket across the window (hover sparkline for exact per-bucket timestamp, latency, and execution count)">Trend (Avg)</th>'
+			+             '</tr>'
+			+           '</thead>'
+			+           '<tbody id="' + uid + '_tbody"></tbody>'
+			+         '</table>'
+			+       '</div>'
+			+     '</div>'
+			+     '<div id="' + uid + '_inspector" class="tsq-card"></div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_matView" class="tsq-card" style="display:none;padding:0;overflow:hidden;">'
+			+     '<div class="tsq-toolbar-row" style="padding:8px 12px;border-bottom:1px solid var(--tsq-border);">'
+			+       '<div><strong>Multi-Angle Workload Share Matrix</strong> <span style="color:var(--tsq-muted);">(each cell = % share of server total in that angle; click header to sort, click row to inspect)</span></div>'
+			+     '</div>'
+			+     '<div class="tsq-table-wrap">'
+			+       '<table class="tsq-table">'
+			+         '<thead><tr id="' + uid + '_matHead"></tr></thead>'
+			+         '<tbody id="' + uid + '_matBody"></tbody>'
+			+       '</table>'
+			+     '</div>'
+			+   '</div>'
+			+ '</div>';
+
+		function el(suffix) { return document.getElementById(uid + '_' + suffix); }
+
+		function resolvePresetPeriodKey(hoursVal) {
+			var h = Number(hoursVal) || 4;
+			for (var g = 0; g < PERIOD_GROUPS.length; g++) {
+				var items = PERIOD_GROUPS[g].items;
+				for (var i = 0; i < items.length; i++) {
+					if (items[i].hours !== null && Math.abs(items[i].hours - h) < 0.001) {
+						return items[i].key;
+					}
+				}
+			}
+			return null;
+		}
+
+		function parseTsLocalMs(tsStr) {
+			if (!tsStr || tsStr === 'now') return Date.now();
+			var d = new Date(String(tsStr).trim().replace(' ', 'T'));
+			return isNaN(d.getTime()) ? 0 : d.getTime();
+		}
+
+		function computeAvailableBounds(d) {
+			if (!d) return { start: '', end: '', dayCount: 0, oldestDay: '', newestDay: '', hasLive: false };
+			var avail = Array.isArray(d.availableDays) ? d.availableDays.filter(Boolean).slice().sort() : [];
+			var oldestDay = avail.length > 0 ? avail[0] : '';
+			var newestDay = avail.length > 0 ? avail[avail.length - 1] : '';
+			var todayStr  = fmtLocalTs(new Date()).slice(0, 10);
+			var hasLive   = (Array.isArray(d.resolvedDays) && d.resolvedDays.some(function (x) { return x && x.live; }))
+				|| (newestDay !== '' && newestDay === todayStr);
+
+			var start = '';
+			if (oldestDay) {
+				if (d.coverageStartTime && d.coverageStartTime.slice(0, 10) === oldestDay) {
+					start = d.coverageStartTime;
+				} else {
+					start = oldestDay + ' 00:00:00';
+				}
+			} else if (d.coverageStartTime) {
+				start = d.coverageStartTime;
+			}
+
+			var end = 'now';
+			if (!hasLive) {
+				if (newestDay && d.coverageEndTime && d.coverageEndTime.slice(0, 10) === newestDay) {
+					end = d.coverageEndTime;
+				} else if (newestDay) {
+					end = newestDay + ' 23:59:59';
+				} else if (d.coverageEndTime) {
+					end = d.coverageEndTime;
+				}
+			}
+
+			return {
+				start:     start,
+				end:       end,
+				dayCount:  avail.length,
+				oldestDay: oldestDay,
+				newestDay: newestDay,
+				hasLive:   hasLive
+			};
+		}
+
+		function activeMeta() {
+			return (state.rankBy === 'chatty' && state.chatty) ? state.chatty : (state.data || state.chatty);
+		}
+
+		function applyAllAvailableFromData(d) {
+			var b = computeAvailableBounds(d);
+			if (!b.start) return false;
+			state.periodKey   = 'all';
+			state.allRefined  = !!(d && d.coverageStartTime && (!b.oldestDay || d.coverageStartTime.slice(0, 10) === b.oldestDay));
+			state.customStart = b.start;
+			state.customEnd   = b.end || 'now';
+			state.confirmLong = state.customStart + '|' + state.customEnd + '||';
+			if (el('resetZoom')) el('resetZoom').style.display = '';
+			renderPeriodControls();
+			fetchTopSql();
+			return true;
+		}
+
+		function renderPeriodControls() {
+			var sel = el('period');
+			if (!sel) return;
+
+			var matchedKey;
+			if (state.periodKey === 'all') {
+				matchedKey = 'all';
+			} else if (state.customStart) {
+				matchedKey = (state.periodKey === 'today' || state.periodKey === 'yesterday') ? state.periodKey : 'custom';
+			} else {
+				matchedKey = resolvePresetPeriodKey(state.hours);
+			}
+
+			var extraOpt = '';
+			if (!state.customStart && state.periodKey !== 'all' && !matchedKey) {
+				matchedKey = 'h:' + state.hours;
+				var dExact = state.hours / 24;
+				var extraLbl = (state.hours >= 24 && Math.abs(dExact - Math.round(dExact)) < 0.001)
+					? ('Last ' + Math.round(dExact) + (Math.round(dExact) === 1 ? ' day' : ' days') + ' (' + state.hours + 'h)')
+					: ((state.useDaysParam && state.hours >= 24)
+						? ('Last ' + (Math.round(dExact * 100) / 100) + ' days')
+						: ('Last ' + state.hours + 'h'));
+				extraOpt = '<option value="' + esc(matchedKey) + '">' + esc(extraLbl) + '</option>';
+			}
+
+			sel.innerHTML = extraOpt + PERIOD_GROUPS.map(function (grp) {
+				return '<optgroup label="' + esc(grp.group) + '">'
+					+ grp.items.map(function (it) {
+						return '<option value="' + esc(it.key) + '">' + esc(it.label) + '</option>';
+					}).join('')
+					+ '</optgroup>';
+			}).join('');
+
+			sel.value = matchedKey || 'h:4';
+			state.periodKey = sel.value;
+
+			var showCustomInputs = (state.periodKey === 'custom');
+			var cw = el('customWrap');
+			if (cw) {
+				cw.style.display = showCustomInputs ? 'inline-flex' : 'none';
+				if (showCustomInputs) {
+					var now = new Date();
+					var defStart = state.customStart || fmtLocalTs(new Date(now.getTime() - (state.hours || 4) * 3600000));
+					var defEnd   = (state.customEnd && state.customEnd !== 'now') ? state.customEnd : fmtLocalTs(now);
+					if (el('dtFrom')) el('dtFrom').value = toDatetimeLocalVal(defStart);
+					if (el('dtTo'))   el('dtTo').value   = toDatetimeLocalVal(defEnd);
+				}
+			}
+		}
+
+		function appendWindowUrlParams(params) {
+			if (state.periodKey === 'all') {
+				params.set('days', 'all');
+			} else if (state.customStart) {
+				params.set('startTime', state.customStart);
+				if (state.customEnd) params.set('endTime', state.customEnd);
+			} else if (state.useDaysParam || (state.hours >= 48 && Math.abs((state.hours / 24) - Math.round(state.hours / 24)) < 0.001)) {
+				var dVal = Math.round((state.hours / 24) * 100) / 100;
+				params.set('days', String(dVal));
+			} else {
+				params.set('hours', String(state.hours));
+			}
+		}
+
+		function syncUrlIfPage() {
+			if (isPanel || !window.history || !window.history.replaceState) return;
+			var params = new URLSearchParams();
+			if (state.srv) params.set('srv', state.srv);
+			appendWindowUrlParams(params);
+			params.set('rankBy',  state.rankBy);
+			params.set('aggMode', state.aggMode);
+			if (state.viewMode !== 'workbench') params.set('view', state.viewMode);
+			if (state.dbname) params.set('dbname', state.dbname);
+			if (state.source && state.source !== 'auto') params.set('source', state.source);
+			if (state.compare !== 'none') {
+				if (state.compare !== 'custom' || state.cmpStart) params.set('compare', state.compare);
+				if (state.compare === 'custom' && state.cmpStart) params.set('cmpStartTime', state.cmpStart);
+			}
+			window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+		}
+
+		function loadSessions(cb) {
+			fetch('/api/sessions', { credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (list) {
+					if (!Array.isArray(list)) list = [];
+					state.sessions = list.filter(function (s) {
+						return s && s.serverName && s.productString !== 'DbxCentral';
+					});
+					var srvSel = el('srv');
+					srvSel.innerHTML = state.sessions.map(function (s) {
+						var label = s.serverName + (s.productString ? ' (' + s.productString.replace(/Tune$/, '') + ')' : '');
+						return '<option value="' + esc(s.serverName) + '">' + esc(label) + '</option>';
+					}).join('');
+
+					if (!state.srv && state.sessions.length > 0) {
+						state.srv = state.sessions[0].serverName;
+					}
+					if (state.srv) srvSel.value = state.srv;
+					if (cb) cb();
+				})
+				.catch(function (err) {
+					state.error = 'Failed to load server list: ' + err.message;
+					renderBody();
+				});
+		}
+
+		function setBusyUI(isBusy) {
+			if (state.busyTimer) {
+				clearTimeout(state.busyTimer);
+				state.busyTimer = null;
+			}
+			var busyEl = el('busy');
+			var refIcon = el('refresh') ? el('refresh').querySelector('i') : null;
+			var wbEl  = el('wbView');
+			var matEl = el('matView');
+			var tlEl  = el('tlCard');
+
+			if (isBusy) {
+				if (refIcon) refIcon.classList.add('fa-spin');
+				state.busyTimer = setTimeout(function () {
+					if (busyEl) busyEl.style.visibility = 'visible';
+					if (state.data) {
+						if (wbEl)  wbEl.classList.add('tsq-loading-dim');
+						if (matEl) matEl.classList.add('tsq-loading-dim');
+						if (tlEl)  tlEl.classList.add('tsq-loading-dim');
+					}
+				}, 25);
+			} else {
+				if (busyEl) busyEl.style.visibility = 'hidden';
+				if (refIcon) refIcon.classList.remove('fa-spin');
+				if (wbEl)  wbEl.classList.remove('tsq-loading-dim');
+				if (matEl) matEl.classList.remove('tsq-loading-dim');
+				if (tlEl)  tlEl.classList.remove('tsq-loading-dim');
+			}
+		}
+
+		function prepareWindowQueryParams(qs) {
+			var isColdAllProbe = false;
+			var meta = activeMeta();
+			if (state.periodKey === 'all' && !state.customStart) {
+				if (meta && Array.isArray(meta.availableDays) && meta.availableDays.length > 0) {
+					var knownB = computeAvailableBounds(meta);
+					if (knownB.start) {
+						state.customStart = knownB.start;
+						state.customEnd   = knownB.end || 'now';
+					}
+				}
+			}
+			if (state.periodKey === 'all' && !state.customStart) {
+				isColdAllProbe = true;
+				qs.set('days',  'all');
+				qs.set('hours', '1');
+			} else if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			var windowKey = (qs.get('startTime') || '') + '|' + (qs.get('endTime') || '') + '|' + (qs.get('hours') || '') + '|' + (qs.get('days') || '');
+			if (state.confirmLong === windowKey) qs.set('confirmLong', 'true');
+			return { isColdAllProbe: isColdAllProbe, windowKey: windowKey };
+		}
+
+		function handleAllProbeOrConfirm(json, winInfo, retryFn) {
+			if (json && !json.error && state.periodKey === 'all') {
+				if (winInfo.isColdAllProbe && !json.allAvailableResolved) {
+					var probeB = computeAvailableBounds(json);
+					if (probeB.start) {
+						state.customStart = probeB.start;
+						state.customEnd   = probeB.end || 'now';
+						state.allRefined  = !!(json.coverageStartTime && (!probeB.oldestDay || json.coverageStartTime.slice(0, 10) === probeB.oldestDay));
+						state.confirmLong = state.customStart + '|' + state.customEnd + '||';
+						if (el('resetZoom')) el('resetZoom').style.display = '';
+						retryFn();
+						return true;
+					}
+				} else if (!state.allRefined && json.coverageComplete === false && json.coverageStartTime && state.customStart) {
+					if (parseTsLocalMs(json.coverageStartTime) > parseTsLocalMs(state.customStart) + 60000) {
+						state.allRefined  = true;
+						state.customStart = json.coverageStartTime;
+						state.confirmLong = state.customStart + '|' + state.customEnd + '||';
+						retryFn();
+						return true;
+					}
+				}
+			}
+			// Over 7 days: read it only when the user says so (it can take a while on the collector)
+			if (json && json.error === 'confirm-long') {
+				if (window.confirm('The period is longer than 7 days.' + '\n' + 'Reading it can take a while on the collector.' + '\n\n' + 'Read it anyway?')) {
+					state.confirmLong = winInfo.windowKey;
+					retryFn();
+					return true;
+				}
+			}
+			return false;
+		}
+
+		function fetchTopSql() {
+			if (!state.srv) {
+				renderBody();
+				return;
+			}
+			if (state.rankBy === 'chatty') {
+				fetchChatty();
+				return;
+			}
+			syncUrlIfPage();
+			var mySeq = ++state.fetchSeq;
+			state.loading         = true;
+			state.error           = null;
+			state.detailAttempted = {};
+			Object.keys(state.detailCache).forEach(function (k) {
+				if (state.detailCache[k] && state.detailCache[k].error) delete state.detailCache[k];
+			});
+			setBusyUI(true);
+			renderProvenance();
+			if (!state.data) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">Aggregating SQL statements across PCS recording(s)...</td></tr>';
+			}
+
+			var qs = new URLSearchParams();
+			qs.set('srv',           state.srv);
+			qs.set('action',        'topSql');
+			qs.set('rankBy',        state.rankBy === 'gone' ? 'elapsed' : state.rankBy); // 'gone' is a list in the response
+			qs.set('aggMode',       state.aggMode);
+			if (state.compare !== 'none') {
+				if (state.compare === 'custom') {
+					if (state.cmpStart) {
+						qs.set('compare',      'custom');
+						qs.set('cmpStartTime', state.cmpStart);
+					}
+				} else {
+					qs.set('compare', state.compare);
+				}
+			}
+			qs.set('topN',          String(state.topN));
+			qs.set('includeActive', String(state.includeActive));
+			qs.set('newRowsMode',   state.newRowsMode);
+			qs.set('excludeOwnSql', String(state.excludeOwnSql));
+			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.source && state.source !== 'auto') qs.set('source', state.source);
+			var winInfo = prepareWindowQueryParams(qs);
+
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (json) {
+					if (mySeq !== state.fetchSeq) return;
+					if (handleAllProbeOrConfirm(json, winInfo, fetchTopSql)) return;
+					// Another Top SQL request runs on the collector: try again a few times
+					if (json && json.error === 'busy' && state.busyRetries < 5) {
+						state.busyRetries++;
+						setTimeout(function () { if (mySeq === state.fetchSeq) fetchTopSql(); }, 3000);
+						return;
+					}
+					state.busyRetries = 0;
+					state.loading = false;
+					setBusyUI(false);
+					if (json && json.error) {
+						state.error = json.message || json.error;
+						state.data  = null;
+					} else {
+						state.data = json;
+						populateDynamicDropdowns(json);
+					}
+					renderBody();
+				})
+				.catch(function (err) {
+					if (mySeq !== state.fetchSeq) return;
+					state.loading = false;
+					setBusyUI(false);
+					state.error   = 'Request failed: ' + err.message;
+					renderBody();
+				});
+		}
+
+		/** The Chatty / N+1 tab: action=chatty (CmChattyStatements, as the DSR's Chatty Statements section) */
+		function fetchChatty() {
+			syncUrlIfPage();
+			var mySeq = ++state.fetchSeq;
+			state.loading         = true;
+			state.error           = null;
+			state.detailAttempted = {};
+			Object.keys(state.detailCache).forEach(function (k) {
+				if (state.detailCache[k] && state.detailCache[k].error) delete state.detailCache[k];
+			});
+			setBusyUI(true);
+			renderProvenance();
+			if (!state.chatty) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">Reading chatty / N+1 statements across PCS recording(s)...</td></tr>';
+			}
+
+			var qs = new URLSearchParams();
+			qs.set('srv',           state.srv);
+			qs.set('action',        'chatty');
+			qs.set('topN',          String(state.topN));
+			qs.set('excludeOwnSql', String(state.excludeOwnSql));
+			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.source && state.source !== 'auto') qs.set('source', state.source);
+			var winInfo = prepareWindowQueryParams(qs);
+
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (json) {
+					if (mySeq !== state.fetchSeq) return;
+					if (handleAllProbeOrConfirm(json, winInfo, fetchChatty)) return;
+					if (json && json.error === 'busy' && state.busyRetries < 5) {
+						state.busyRetries++;
+						setTimeout(function () { if (mySeq === state.fetchSeq) fetchChatty(); }, 3000);
+						return;
+					}
+					state.busyRetries = 0;
+					state.loading = false;
+					setBusyUI(false);
+					if (json && json.error) {
+						state.chatty = null;
+						state.error  = json.message || json.error;
+					} else {
+						state.chatty = json;
+						populateDynamicDropdowns(json);
+					}
+					renderBody();
+				})
+				.catch(function (err) {
+					if (mySeq !== state.fetchSeq) return;
+					state.loading = false;
+					setBusyUI(false);
+					state.error = 'Request failed: ' + err.message;
+					renderBody();
+				});
+		}
+
+		/** graph.html for a period, padded 15 minutes on each side, the period itself marked (as the alarm links) */
+		function graphsUrl(startTs, endTs) {
+			var s0 = new Date(String(startTs).replace(' ', 'T'));
+			var e0 = new Date(String(endTs).replace(' ', 'T'));
+			if (isNaN(s0.getTime()) || isNaN(e0.getTime())) return '';
+			var pad = 15 * 60 * 1000;
+			var q = new URLSearchParams();
+			q.set('subscribe',     'false');
+			q.set('sessionName',   state.srv);
+			q.set('startTime',     fmtLocalTs(new Date(s0.getTime() - pad)));
+			q.set('endTime',       fmtLocalTs(new Date(e0.getTime() + pad)));
+			q.set('markStartTime', fmtLocalTs(s0));
+			q.set('markEndTime',   fmtLocalTs(e0));
+			return '/graph.html?' + q.toString();
+		}
+
+		/** The worst plan change of a statement (the most extra time), null if none */
+		function worstPlanChange(row) {
+			var list = Array.isArray(row.planChanges) ? row.planChanges : [];
+			var worst = null, worstScore = -Infinity;
+			list.forEach(function (c) {
+				var sc = (Number(c.avgAfterMs) - Number(c.avgBeforeMs)) * (Number(c.execsAfter) || 0);
+				if (sc > worstScore) { worstScore = sc; worst = c; }
+			});
+			return worst ? { change: worst, score: worstScore } : null;
+		}
+
+		/** The table header labels (the Chatty and Gone tabs show other columns) */
+		function setTableHeaders(labels) {
+			var ths = el('tbody').parentNode.querySelectorAll('thead th');
+			labels.forEach(function (l, i) { if (ths[i] && l !== null) ths[i].textContent = l; });
+		}
+
+		/** Size the standalone page table container to fit up to 25 rows without internal vertical scrolling */
+		var MAX_VISIBLE_TABLE_ROWS = 25;
+		function applyTableWrapMaxHeight(tbodyEl) {
+			if (isPanel || !tbodyEl) return;
+			var table = tbodyEl.parentNode;
+			var wrap  = table ? table.parentNode : null;
+			if (!wrap || !wrap.classList || !wrap.classList.contains('tsq-table-wrap')) return;
+			var trs = tbodyEl.querySelectorAll('tr[data-rk], tr[data-mkey]');
+			if (trs.length <= MAX_VISIBLE_TABLE_ROWS) {
+				wrap.style.maxHeight = 'none';
+				return;
+			}
+			var tblTop = table.getBoundingClientRect().top;
+			var rowBot = trs[MAX_VISIBLE_TABLE_ROWS - 1].getBoundingClientRect().bottom;
+			var h = Math.ceil(rowBot - tblTop);
+			if (h > 100) {
+				var hScrollBar = (wrap.scrollWidth > wrap.clientWidth) ? Math.max(0, wrap.offsetHeight - wrap.clientHeight) : 0;
+				wrap.style.maxHeight = (h + hScrollBar + 2) + 'px';
+			} else {
+				wrap.style.maxHeight = '';
+			}
+		}
+
+		function populateDynamicDropdowns(data) {
+			if (!data) return;
+			var dbSel = el('db');
+			var dbs = Array.isArray(data.databases) ? data.databases : [];
+			var prevDb = state.dbname;
+			dbSel.innerHTML = '<option value="">All Databases (' + dbs.length + ')</option>'
+				+ dbs.map(function (d) {
+					return '<option value="' + esc(d) + '">' + esc(d) + '</option>';
+				}).join('');
+			if (prevDb && dbs.indexOf(prevDb) >= 0) {
+				dbSel.value = prevDb;
+			} else if (prevDb) {
+				dbSel.innerHTML += '<option value="' + esc(prevDb) + '">' + esc(prevDb) + '</option>';
+				dbSel.value = prevDb;
+			}
+
+			var srcs = Array.isArray(data.availableSources) ? data.availableSources : [];
+			var srcWrap = el('srcWrap');
+			var srcBtn  = el('srcBtn');
+			var srcLbl  = el('srcBtnLbl');
+			var srcMenu = el('srcMenu');
+			closeSourceMenu();
+			if (srcs.length > 1 && srcBtn && srcMenu) {
+				var curId = data.selectedSource || srcs[0].id;
+				var curVendor = data.vendor || '';
+				var curObj = srcs.find(function (s) { return s.id === curId; }) || srcs[0];
+				srcWrap.style.display = 'inline-flex';
+				srcBtn.setAttribute('data-src-vendor', curVendor);
+				srcBtn.setAttribute('data-src-id',     curObj.id);
+				srcBtn.setAttribute('data-src-label',  curObj.label);
+				if (srcLbl) srcLbl.textContent = curObj.label;
+
+				srcMenu.innerHTML = srcs.map(function (s) {
+					var isSel = (s.id === curObj.id);
+					var meta = getSourceMeta(curVendor, s.id, s.label);
+					return '<button type="button" class="tsq-src-item' + (isSel ? ' active' : '') + '"'
+						+ ' role="option" aria-selected="' + (isSel ? 'true' : 'false') + '"'
+						+ ' data-src-vendor="' + esc(curVendor) + '"'
+						+ ' data-src-id="' + esc(s.id) + '"'
+						+ ' data-src-label="' + esc(s.label) + '">'
+						+   '<span class="tsq-src-item-main">'
+						+     '<span class="tsq-src-item-chk">' + (isSel ? '<i class="fa fa-check"></i>' : '') + '</span>'
+						+     '<span>' + esc(s.label) + '</span>'
+						+   '</span>'
+						+   (meta ? '<i class="fa fa-info-circle tsq-src-item-info" aria-hidden="true"></i>' : '')
+						+ '</button>';
+				}).join('');
+
+				srcMenu.querySelectorAll('.tsq-src-item').forEach(function (item) {
+					var onShow = function () {
+						showSourceTip(item, item.getAttribute('data-src-vendor'), item.getAttribute('data-src-id'), item.getAttribute('data-src-label'), srcMenu);
+					};
+					item.addEventListener('mouseenter', onShow);
+					item.addEventListener('focus', onShow);
+					item.addEventListener('click', function (ev) {
+						ev.stopPropagation();
+						var chosen = item.getAttribute('data-src-id');
+						closeSourceMenu();
+						if (chosen && chosen !== curObj.id) {
+							state.source      = chosen;
+							state.selectedKey = null;
+							state.userClearedSelection = false;
+							fetchTopSql();
+						}
+					});
+				});
+			} else {
+				srcWrap.style.display = 'none';
+			}
+		}
+
+		function showSourceTip(anchorEl, vendorKey, srcId, srcLabel, alignBesideEl) {
+			var tip = el('srcTip');
+			if (!tip || !anchorEl) return;
+			var meta = getSourceMeta(vendorKey, srcId, srcLabel);
+			if (!meta) {
+				tip.style.display = 'none';
+				return;
+			}
+			tip.innerHTML = ''
+				+ '<div class="tsq-src-tip-title">' + esc(meta.title) + '</div>'
+				+ '<div class="tsq-src-tip-from"><strong>From:</strong> ' + esc(meta.from) + '</div>'
+				+ '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>';
+			tip.style.display = 'block';
+
+			var pad = 8;
+			var aRect = anchorEl.getBoundingClientRect();
+			var tipW  = tip.offsetWidth  || 360;
+			var tipH  = tip.offsetHeight || 110;
+			var left, top;
+
+			if (alignBesideEl) {
+				var mRect = alignBesideEl.getBoundingClientRect();
+				if (mRect.right + 8 + tipW + pad <= window.innerWidth) {
+					left = mRect.right + 8;
+					top  = aRect.top - 4;
+				} else if (mRect.left - 8 - tipW >= pad) {
+					left = mRect.left - 8 - tipW;
+					top  = aRect.top - 4;
+				} else {
+					left = Math.max(pad, Math.min(mRect.left, window.innerWidth - tipW - pad));
+					top  = mRect.bottom + 6;
+				}
+			} else {
+				left = Math.max(pad, Math.min(aRect.left, window.innerWidth - tipW - pad));
+				top  = aRect.bottom + 6;
+				if (top + tipH + pad > window.innerHeight && aRect.top - tipH - 6 >= pad) {
+					top = aRect.top - tipH - 6;
+				}
+			}
+			top = Math.max(pad, Math.min(top, window.innerHeight - tipH - pad));
+			tip.style.left = Math.round(left) + 'px';
+			tip.style.top  = Math.round(top)  + 'px';
+		}
+
+		function hideSourceTip() {
+			var tip = el('srcTip');
+			if (tip) tip.style.display = 'none';
+		}
+
+		function isSourceMenuOpen() {
+			var menu = el('srcMenu');
+			return !!(menu && menu.style.display !== 'none');
+		}
+
+		function openSourceMenu() {
+			var btn  = el('srcBtn');
+			var menu = el('srcMenu');
+			if (!btn || !menu) return;
+			hideSourceTip();
+			menu.style.display = 'block';
+			btn.setAttribute('aria-expanded', 'true');
+
+			var pad = 8;
+			var bRect = btn.getBoundingClientRect();
+			var mW = Math.max(bRect.width, menu.offsetWidth || 260);
+			var mH = menu.offsetHeight || 80;
+			menu.style.minWidth = Math.round(bRect.width) + 'px';
+			var left = Math.max(pad, Math.min(bRect.left, window.innerWidth - mW - pad));
+			var top  = bRect.bottom + 2;
+			if (top + mH + pad > window.innerHeight && bRect.top - mH - 2 >= pad) {
+				top = bRect.top - mH - 2;
+			}
+			menu.style.left = Math.round(left) + 'px';
+			menu.style.top  = Math.round(top)  + 'px';
+		}
+
+		function closeSourceMenu() {
+			var btn  = el('srcBtn');
+			var menu = el('srcMenu');
+			if (menu) menu.style.display = 'none';
+			if (btn)  btn.setAttribute('aria-expanded', 'false');
+			hideSourceTip();
+		}
+
+		function getVisibleRows() {
+			if (!state.data || !Array.isArray(state.data.statements)) return [];
+			var q = (state.search || '').trim().toLowerCase();
+			var rows = state.data.statements.filter(function (r) {
+				if (!q) return true;
+				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
+					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
+					|| (r.objectName && r.objectName.toLowerCase().indexOf(q) >= 0)
+					|| (r.schemaOrUser && r.schemaOrUser.toLowerCase().indexOf(q) >= 0)
+					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0);
+			});
+			rows.sort(function (a, b) {
+				var diff = rawSortMetric(b, state.rankBy, state.aggMode) - rawSortMetric(a, state.rankBy, state.aggMode);
+				if (diff !== 0) return diff;
+				return (Number(b.elapsedMs) || 0) - (Number(a.elapsedMs) || 0);
+			});
+			return rows;
+		}
+
+		function getAngleLabel(angleId) {
+			var meta = activeMeta();
+			var custom = meta && meta.angleLabels && meta.angleLabels[angleId];
+			if (custom) return custom;
+			var found = ANGLES.find(function (a) { return a.id === angleId; });
+			return found ? found.label : angleId;
+		}
+
+		function getAngleTip(angleObj) {
+			var base = angleObj.tip || '';
+			var meta = activeMeta();
+			var unitNote = meta && meta.unitNotes && meta.unitNotes[angleObj.id];
+			return unitNote ? (base + ' (Unit: ' + unitNote + ')') : base;
+		}
+
+		function renderProvenance() {
+			var pEl = el('prov');
+			if (state.error) {
+				pEl.innerHTML = '<span style="color:var(--tsq-err-fg);"><i class="fa fa-exclamation-triangle"></i> ' + esc(state.error) + '</span>';
+				return;
+			}
+			var d = activeMeta();
+			if (!d) {
+				pEl.innerHTML = '<span>Select a server to inspect Top SQL statements.</span>';
+				return;
+			}
+			var days = Array.isArray(d.resolvedDays) ? d.resolvedDays : [];
+			var daySummary = days.map(function (x) {
+				return x.dateKey + (x.live ? ' (live)' : '') + ' [' + fmtCount(x.rowsScanned || 0) + ' rows]';
+			}).join(' + ');
+			el('rangeBadge').textContent = (d.startTime || '') + ' -> ' + (d.endTime || '')
+				+ (d.compare ? '  vs  ' + d.compare.startTime + ' -> ' + d.compare.endTime : '');
+			if (el('tlGraphs')) el('tlGraphs').href = graphsUrl(d.startTime, d.endTime);
+
+			var fullPageParams = new URLSearchParams();
+			fullPageParams.set('srv', state.srv);
+			appendWindowUrlParams(fullPageParams);
+			fullPageParams.set('rankBy', state.rankBy);
+
+			var provSrcLabel = d.sourceTable || '';
+			if (Array.isArray(d.availableSources)) {
+				var matchedSrc = d.availableSources.find(function (s) { return s.id === d.selectedSource; });
+				if (matchedSrc && matchedSrc.label) provSrcLabel = matchedSrc.label;
+			}
+			var hasProvSrcMeta = !!getSourceMeta(d.vendor, d.selectedSource, provSrcLabel);
+
+			pEl.innerHTML = ''
+				+ '<div><span id="' + uid + '_provSrc"' + (hasProvSrcMeta ? ' class="tsq-src-prov"' : '') + '><strong>Source:</strong> <code class="tsq-mono">' + esc(d.sourceTable || '') + '</code></span>'
+				+   (daySummary ? ' &middot; <strong title="Daily PCS recording files scanned and stitched across the time range">PCS DBs:</strong> <span class="tsq-mono">' + esc(daySummary) + '</span>' : '')
+				+ '</div>'
+				+ '<div><strong title="Total distinct SQL statements with activity in the window">Matched:</strong> ' + fmtCount(d.totalMatched || 0)
+				+   (d.pageSizeBytes ? ' &middot; <span title="' + esc(d.pageSizeNote || '') + '"><strong>Page size:</strong> ' + esc(fmtBytes(d.pageSizeBytes)) + '</span>' : '')
+				+   (d.inFlightMerged ? ' &middot; <span class="tsq-badge tsq-badge-err" title="Currently executing statements merged from CmActiveStatements">' + d.inFlightMerged + ' in-flight</span>' : '')
+				+   (isPanel ? ' &middot; <a href="/top-sql.html?' + esc(fullPageParams.toString()) + '" target="_blank" style="color:var(--tsq-link);" title="Open this server and time range in the standalone Top SQL Explorer page">Open Full Page &#x2197;</a>' : '')
+				+ '</div>';
+
+			var provSrcEl = el('provSrc');
+			if (provSrcEl && hasProvSrcMeta) {
+				provSrcEl.addEventListener('mouseenter', function () {
+					if (!isSourceMenuOpen()) showSourceTip(provSrcEl, d.vendor, d.selectedSource, provSrcLabel, null);
+				});
+				provSrcEl.addEventListener('mouseleave', function () {
+					if (!isSourceMenuOpen()) hideSourceTip();
+				});
+			}
+		}
+
+		function renderBanners() {
+			var bEl = el('banners');
+			if (!bEl) return;
+			var d = activeMeta();
+			if (!d || state.error) {
+				bEl.innerHTML = '';
+				return;
+			}
+			var html = '';
+
+			// 1. Recording period coverage warning / note + one-click "Load All Available" button
+			if (d.coverageComplete === false && d.coverageNote) {
+				var avail = Array.isArray(d.availableDays) ? d.availableDays : [];
+				var latestDay = avail.length > 0 ? avail[0] : '';
+				var bounds = computeAvailableBounds(d);
+				var alreadyAtAllBounds = !d.noRecordingForRange
+					&& bounds.start && d.startTime
+					&& Math.abs(parseTsLocalMs(d.startTime) - parseTsLocalMs(bounds.start)) < 120000;
+
+				var actionBtns = '';
+				if (bounds.start && !alreadyAtAllBounds) {
+					var spanDesc = bounds.dayCount > 0
+						? (bounds.dayCount + (bounds.dayCount === 1 ? ' day: ' : ' days: ')
+							+ (bounds.dayCount === 1 ? bounds.oldestDay : (bounds.oldestDay + ' -> ' + (bounds.hasLive ? 'now' : bounds.newestDay))))
+						: (bounds.start.slice(0, 16) + ' -> ' + (bounds.end === 'now' ? 'now' : bounds.end.slice(0, 16)));
+					actionBtns += '<button type="button" id="' + uid + '_loadAllAvail" class="tsq-btn tsq-btn-primary" style="height:24px;padding:1px 9px;white-space:nowrap;" '
+						+ 'title="Set the time window to span all available PCS recording data (' + esc(bounds.start) + ' -> ' + esc(bounds.end) + ') so you do not have to calculate hours manually">'
+						+ '<i class="fa fa-calendar-check-o"></i> Load All Available (' + esc(spanDesc) + ')'
+						+ '</button>';
+				}
+				if (d.noRecordingForRange && latestDay && bounds.dayCount > 1) {
+					actionBtns += '<button type="button" id="' + uid + '_jumpAvail" class="tsq-btn" style="height:24px;padding:1px 8px;white-space:nowrap;" '
+						+ 'title="Switch Custom Range to only the latest available PCS recording date (' + esc(latestDay) + ')">'
+						+ 'Latest Day (' + esc(latestDay) + ')'
+						+ '</button>';
+				}
+
+				html += '<div class="tsq-banner tsq-banner-warn">'
+					+ '<div><i class="fa fa-exclamation-circle"></i> <strong>Recording Coverage Note:</strong> ' + esc(d.coverageNote) + '</div>'
+					+ (actionBtns ? '<div class="tsq-ctrl-group" style="flex-shrink:0;">' + actionBtns + '</div>' : '')
+					+ '</div>';
+			}
+
+			// 2. SQL Server Query Store live extraction helper
+			if (d.selectedSource === 'querystore' && (d.liveDayMissingQueryStore || d.qsSchemasFound === 0 || state.qsExtracting || state.qsExtractMsg)) {
+				var qsMsg = state.qsExtracting
+					? '<i class="fa fa-spinner fa-spin"></i> <strong>Extracting SQL Server Query Store into PCS...</strong> ' + esc(state.qsExtractMsg || 'This usually takes 30-120 seconds.')
+					: (state.qsExtractMsg
+						? esc(state.qsExtractMsg)
+						: '<i class="fa fa-database"></i> <strong>Query Store Snapshot:</strong> '
+						  + (d.qsSchemasFound === 0
+							? 'No extracted Query Store schemas (<code>qs:&lt;db&gt;</code>) were found in PCS for this period (normally extracted automatically at midnight rollover).'
+							: 'Today\'s live PCS recording does not have a Query Store snapshot yet (showing historical rollover snapshot(s) only).'));
+				html += '<div class="tsq-banner tsq-banner-info">'
+					+ '<div>' + qsMsg + '</div>'
+					+ '<button type="button" id="' + uid + '_qsExtractBtn" class="tsq-btn tsq-btn-primary" style="height:25px;padding:1px 9px;" '
+					+   (state.qsExtracting ? 'disabled ' : '')
+					+   'title="Trigger an on-demand Query Store extraction from the live SQL Server into today\'s PCS recording">'
+					+   '<i class="fa fa-bolt"></i> ' + (state.qsExtracting ? 'Extracting...' : 'Extract Query Store Now')
+					+ '</button>'
+					+ '</div>';
+			}
+
+			bEl.innerHTML = html;
+
+			var loadAllBtn = el('loadAllAvail');
+			if (loadAllBtn) {
+				loadAllBtn.addEventListener('click', function () {
+					applyAllAvailableFromData(d);
+				});
+			}
+
+			var jumpBtn = el('jumpAvail');
+			if (jumpBtn && Array.isArray(d.availableDays) && d.availableDays.length > 0) {
+				jumpBtn.addEventListener('click', function () {
+					var day = d.availableDays[0];
+					state.periodKey   = 'custom';
+					state.customStart = day + ' 00:00:00';
+					state.customEnd   = day + ' 23:59:59';
+					el('resetZoom').style.display = '';
+					renderPeriodControls();
+					fetchTopSql();
+				});
+			}
+
+			var qsBtn = el('qsExtractBtn');
+			if (qsBtn) {
+				qsBtn.addEventListener('click', function () {
+					triggerQueryStoreExtract();
+				});
+			}
+		}
+
+		function triggerQueryStoreExtract() {
+			if (!state.srv || state.qsExtracting) return;
+			state.qsExtracting = true;
+			state.qsExtractMsg = 'Starting background Query Store extraction on collector...';
+			renderBanners();
+
+			var url = '/api/cc/mgt/query-store?srv=' + encodeURIComponent(state.srv) + '&action=extract&type=QUERY_STORE';
+			fetch(url, { method: 'POST', credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (res) {
+					if (res && res.error && res.error !== 'conflict') {
+						state.qsExtracting = false;
+						state.qsExtractMsg = 'Query Store extract failed: ' + (res.message || res.error);
+						renderBanners();
+						return;
+					}
+					pollQueryStoreExtractStatus();
+				})
+				.catch(function (err) {
+					state.qsExtracting = false;
+					state.qsExtractMsg = 'Query Store extract request failed: ' + err.message;
+					renderBanners();
+				});
+		}
+
+		function pollQueryStoreExtractStatus() {
+			if (!state.qsExtracting) return;
+			var statusUrl = '/api/cc/mgt/query-store?srv=' + encodeURIComponent(state.srv) + '&action=extractStatus&type=QUERY_STORE';
+			fetch(statusUrl, { credentials: 'same-origin' })
+				.then(function (r) { return r.json(); })
+				.then(function (st) {
+					if (st && st.running) {
+						state.qsExtractMsg = st.lastStatus ? ('Status: ' + st.lastStatus) : 'Copying Query Store tables into PCS...';
+						renderBanners();
+						setTimeout(pollQueryStoreExtractStatus, 2000);
+					} else {
+						state.qsExtracting = false;
+						state.qsExtractMsg = '';
+						fetchTopSql();
+					}
+				})
+				.catch(function () {
+					state.qsExtracting = false;
+					state.qsExtractMsg = '';
+					fetchTopSql();
+				});
+		}
+
+		/** The page size of the IO counters ({ bytes, angles, note }), null when they are not pages (MySQL rows, HANA) */
+		function pageInfo() {
+			var d = state.data || state.chatty;
+			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], note: d.pageSizeNote || '' } : null;
+		}
+
+		/** "plans", or for ASE's statement cache "cached copies" (SSQLID is not a plan hash) */
+		function planLabel() {
+			var d = state.data || state.chatty;
+			return (d && d.planLabel) || 'plans';
+		}
+
+		function formatSqlForDisplay(rawSql, vendor) {
+			var sql = rawSql || '-- No SQL text recorded --';
+			var warning = '';
+			if (state.formatSql && sql && !sql.startsWith('--') && (window.dbxSqlFormat || window.sqlFormatter)) {
+				var lang = sqlDialectForVendor(vendor || 'sql');
+				var opts = { paramTypes: { positional: true } };
+				try {
+					sql = window.dbxSqlFormat
+						? window.dbxSqlFormat.format(sql, lang, opts)
+						: window.sqlFormatter.format(sql, { language: lang, tabWidth: 4, keywordCase: 'upper', paramTypes: { positional: true } });
+				} catch (err) {
+					warning = 'SQL formatter skipped (captured SQL is truncated or contains vendor syntax); showing raw text.';
+				}
+			}
+			return { text: sql, warning: warning };
+		}
+
+		function getActivePeriodSpanMs() {
+			if (state.customStart) {
+				var s = parseTsLocalMs(state.customStart);
+				var e = parseTsLocalMs(state.customEnd || 'now');
+				if (s > 0 && e > s) return Math.max(60000, e - s);
+			}
+			if (state.data && state.data.startTime && state.data.endTime && (state.periodKey === 'all' || state.customStart)) {
+				var ds = parseTsLocalMs(state.data.startTime);
+				var de = parseTsLocalMs(state.data.endTime);
+				if (ds > 0 && de > ds) return Math.max(60000, de - ds);
+			}
+			return Math.max(60000, Math.round((Number(state.hours) || 4) * 3600000));
+		}
+
+		function fmtCompactSpan(ms) {
+			var min = Math.max(1, Math.round(ms / 60000));
+			if (min < 60) return min + 'm';
+			if (min % 1440 === 0) return (min / 1440) + 'd';
+			var hrs = Math.floor(min / 60);
+			var rm  = min % 60;
+			if (hrs >= 48 && rm === 0) return Math.round(hrs / 24) + 'd';
+			return rm === 0 ? (hrs + 'h') : (hrs + 'h ' + rm + 'm');
+		}
+
+		function defaultCmpStartTs() {
+			var spanMs = getActivePeriodSpanMs();
+			var curStartMs = 0;
+			if (state.customStart) curStartMs = parseTsLocalMs(state.customStart);
+			else if (state.data && state.data.startTime) curStartMs = parseTsLocalMs(state.data.startTime);
+			if (!curStartMs) curStartMs = Date.now() - spanMs;
+			return fmtLocalTs(new Date(curStartMs - 86400000));
+		}
+
+		function fmtCmpSpanPreview(dtLocalVal) {
+			var startStr = fromDatetimeLocalVal(dtLocalVal, false);
+			var sMs = parseTsLocalMs(startStr);
+			var spanMs = getActivePeriodSpanMs();
+			if (!sMs) return '(' + fmtCompactSpan(spanMs) + ')';
+			var eStr = fmtLocalTs(new Date(sMs + spanMs));
+			var sameDay = eStr.slice(0, 10) === startStr.slice(0, 10);
+			var endShort = sameDay ? eStr.slice(11, 16) : eStr.slice(5, 16);
+			return '\u2192 ' + endShort + ' (' + fmtCompactSpan(spanMs) + ')';
+		}
+
+		function renderAngles() {
+			var meta = activeMeta();
+			var sup = (meta && Array.isArray(meta.supportedAngles))
+				? meta.supportedAngles
+				: ANGLES.map(function (a) { return a.id; });
+
+			var notes = Object.assign({}, (meta && meta.angleNotes) || {});
+			sup = sup.slice();
+			if (sup.indexOf('chatty') < 0) sup.push('chatty');
+			el('angles').innerHTML = ANGLES.filter(function (a) {
+				if (CMP_ANGLES.indexOf(a.id) >= 0) return false; // in the "Compare to" group
+				return sup.indexOf(a.id) >= 0 || notes[a.id];
+			}).map(function (a) {
+				var lbl = a.id === 'share' ? a.label : getAngleLabel(a.id);
+				if (sup.indexOf(a.id) < 0) // not recorded for this DBMS: shown, with the reason
+					return '<button type="button" aria-disabled="true" title="' + esc(notes[a.id]) + '" class="tsq-angle-pill tsq-angle-na">' + esc(lbl) + '</button>';
+				return '<button type="button" data-angle="' + a.id + '" title="' + esc(getAngleTip(a)) + '" class="tsq-angle-pill' + (state.rankBy === a.id ? ' active' : '') + '">'
+					+ esc(lbl) + '</button>';
+			}).join('') + compareGroupHtml();
+
+			el('angles').querySelectorAll('button[data-angle]').forEach(function (btn) {
+				btn.addEventListener('click', function () {
+					state.rankBy = btn.getAttribute('data-angle');
+					if ((state.rankBy === 'chatty' || state.rankBy === 'gone') && state.viewMode === 'matrix') {
+						state.viewMode = 'workbench';
+						if (el('vwWb'))  el('vwWb').classList.toggle('active', true);
+						if (el('vwMat')) el('vwMat').classList.toggle('active', false);
+					}
+					// Regressed / New / Gone need a compare period: without one, compare with yesterday
+					if (CMP_ANGLES.indexOf(state.rankBy) >= 0 && state.compare === 'none')
+						state.compare = '1d';
+					if (CMP_ANGLES.indexOf(state.rankBy) >= 0 && state.compare === 'custom' && !state.cmpStart) {
+						state.cmpStart = defaultCmpStartTs();
+					}
+					fetchTopSql();
+				});
+			});
+
+			el('cmp').addEventListener('change', function () {
+				state.compare = el('cmp').value;
+				if (state.compare === 'none' && CMP_ANGLES.indexOf(state.rankBy) >= 0)
+					state.rankBy = 'share';
+				if (state.compare === 'custom') {
+					if (!state.cmpStart) state.cmpStart = defaultCmpStartTs();
+					renderAngles();
+					var inp = el('cmpFrom');
+					if (inp) inp.focus();
+					return;
+				}
+				fetchTopSql();
+			});
+
+			var cmpFrom = el('cmpFrom');
+			var cmpSpan = el('cmpSpan');
+			var cmpApply = el('cmpApply');
+			if (cmpFrom) {
+				var applyCustomCmp = function () {
+					var val = fromDatetimeLocalVal(cmpFrom.value, false);
+					if (!val) return;
+					state.compare  = 'custom';
+					state.cmpStart = val;
+					fetchTopSql();
+				};
+				cmpFrom.addEventListener('input', function () {
+					if (cmpSpan) cmpSpan.textContent = fmtCmpSpanPreview(cmpFrom.value);
+				});
+				cmpFrom.addEventListener('keydown', function (ev) {
+					if (ev.key === 'Enter') {
+						ev.preventDefault();
+						applyCustomCmp();
+					}
+				});
+				if (cmpApply) cmpApply.addEventListener('click', applyCustomCmp);
+			}
+		}
+
+		/**
+		 * "Compare to [none | yesterday | last week | Custom Date/Time...]: Regressed | New | Gone".
+		 * The compare period applies to every tab ("then" under Avg / Exec, the dashed line on the timeline),
+		 * while the three tabs list what changed. Custom Date/Time automatically uses the active Period's length.
+		 */
+		function compareGroupHtml() {
+			var c = state.compare;
+			var opt = function (v, l) { return '<option value="' + v + '"' + (c === v ? ' selected' : '') + '>' + l + '</option>'; };
+			var tabs = CMP_ANGLES.map(function (id) {
+				var a = ANGLES.find(function (x) { return x.id === id; });
+				return '<button type="button" data-angle="' + id + '" title="' + esc(a.tip + (c === 'none' ? ' (Click: compares with the same time yesterday.)' : '')) + '"'
+					+ ' class="tsq-angle-pill' + (state.rankBy === id ? ' active' : '') + '">' + esc(a.label) + '</button>';
+			}).join('');
+			var customHtml = '';
+			if (c === 'custom') {
+				var dtVal = toDatetimeLocalVal(state.cmpStart || defaultCmpStartTs());
+				customHtml = '<span id="' + uid + '_cmpCustom" class="tsq-cmp-custom">'
+					+ '<input type="datetime-local" id="' + uid + '_cmpFrom" class="tsq-input tsq-cmp-dt" step="60" value="' + esc(dtVal) + '" title="Start date/time of the Compare period (end time automatically matches the active Period duration)">'
+					+ '<span id="' + uid + '_cmpSpan" class="tsq-cmp-span" title="Computed Compare end time using the same duration as the currently selected Period">' + esc(fmtCmpSpanPreview(dtVal)) + '</span>'
+					+ '<button type="button" id="' + uid + '_cmpApply" class="tsq-btn tsq-btn-primary tsq-cmp-apply" title="Apply custom Compare start date/time">Apply</button>'
+					+ '</span>';
+			}
+			return '<span class="tsq-cmp-group' + (c !== 'none' ? ' active' : '') + '" title="' + esc(CMP_TIP) + '">'
+				+   '<span class="tsq-label">Compare to</span>'
+				+   '<select id="' + uid + '_cmp" class="tsq-select tsq-cmp-select" title="' + esc(CMP_TIP) + '">'
+				+     opt('none', 'none')
+				+     opt('1d', 'same time yesterday')
+				+     opt('7d', 'same time last week')
+				+     opt('custom', 'Custom Date/Time...')
+				+   '</select>'
+				+   customHtml
+				+   tabs
+				+ '</span>';
+		}
+
+		function initJquerySparklines(rows) {
+			if (!window.jQuery || !jQuery.fn || typeof jQuery.fn.sparkline !== 'function') return;
+			var buckets = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+			var bucketSec = (state.data && state.data.bucketSec) ? state.data.bucketSec : 300;
+			var cs = getComputedStyle(mountEl);
+			var lineCol = cs.getPropertyValue('--tsq-io').trim() || '#0d6efd';
+
+			var rowByKey = {};
+			rows.forEach(function (r) { rowByKey[r.key] = r; });
+
+			el('tbody').querySelectorAll('.tsq-jq-spark').forEach(function (node) {
+				var rk = node.getAttribute('data-rk');
+				var r  = rowByKey[rk];
+				if (!r) return;
+				var avgVals  = Array.isArray(r.sparkAvgMs)     ? r.sparkAvgMs     : [];
+				var elapVals = Array.isArray(r.sparkElapsedMs) ? r.sparkElapsedMs : [];
+				var execVals = Array.isArray(r.sparkExecs)     ? r.sparkExecs     : [];
+				var vals = avgVals.length ? avgVals : elapVals;
+				if (!vals.length) return;
+
+				jQuery(node).empty().sparkline(vals, {
+					type:          'line',
+					width:         '88px',
+					height:        '20px',
+					lineColor:     lineCol,
+					fillColor:     'rgba(56, 139, 253, 0.14)',
+					lineWidth:     1.6,
+					spotColor:     false,
+					minSpotColor:  false,
+					maxSpotColor:  '#d9534f',
+					chartRangeMin: 0,
+					nullValue:     0,
+					tooltipFormatter: function (sp, options, fields) {
+						var f = (fields && typeof fields === 'object' && !Array.isArray(fields)) ? fields : (fields && fields[0]);
+						if (!f) return '';
+						var idx = f.offset || 0;
+						var b   = buckets[idx];
+						var rangeStr = b
+							? (b.ts.slice(0, 16) + ' -> ' + fmtEpochEnd(b.epochMs, bucketSec))
+							: ('Bucket #' + (idx + 1));
+						var avgV  = avgVals[idx]  || 0;
+						var elapV = elapVals[idx] || 0;
+						var execV = execVals[idx] || 0;
+						return '<div style="padding:3px 5px;line-height:1.45;">'
+							+ '<div style="color:#ffd700;font-weight:600;margin-bottom:3px;">' + esc(rangeStr) + '</div>'
+							+ '<div>Avg / Exec: <b>' + esc(fmtDurationMs(avgV)) + '</b></div>'
+							+ '<div>Total Time: <b>' + esc(fmtDurationMs(elapV)) + '</b></div>'
+							+ '<div>Executions: <b>' + esc(fmtCount(execV)) + '</b></div>'
+							+ '</div>';
+					}
+				});
+			});
+		}
+
+		function getSelectedRow() {
+			if (!state.data || !Array.isArray(state.data.statements) || !state.selectedKey) return null;
+			return state.data.statements.find(function (r) { return r.key === state.selectedKey; }) || null;
+		}
+
+		function renderTimelineSelectionBadge() {
+			var markEl = el('selMark');
+			if (!markEl) return;
+			var sel = getSelectedRow();
+			var buckets = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+			if (!sel || !buckets.length) {
+				markEl.style.display = 'none';
+				markEl.innerHTML = '';
+				return;
+			}
+			var exArr = Array.isArray(sel.sparkExecs)     ? sel.sparkExecs     : [];
+			var elArr = Array.isArray(sel.sparkElapsedMs) ? sel.sparkElapsedMs : [];
+			var activeBuckets = 0;
+			for (var i = 0; i < buckets.length; i++) {
+				if ((Number(exArr[i]) || 0) > 0 || (Number(elArr[i]) || 0) > 0) activeBuckets++;
+			}
+			markEl.style.display = 'inline-flex';
+			var cls = 'tsq-sel-pill' + (state.highlightSelected ? '' : ' tsq-sel-pill-off');
+			markEl.innerHTML = '<span class="' + cls + '" id="' + uid + '_selPillBtn" title="Click to toggle timeline execution markers for the selected SQL statement (' + esc(sel.statementId) + ')">'
+				+ '<span class="tsq-legend-dot tsq-dot-sel"></span>'
+				+ '<span class="tsq-mono">' + esc(sel.statementId) + '</span>'
+				+ '<span style="font-weight:400;">(' + fmtCount(sel.execs || 0) + ' execs in ' + activeBuckets + '/' + buckets.length + ' buckets'
+				+ (state.highlightSelected ? '' : ' - markers off') + ')</span>'
+				+ '</span>';
+			var btn = el('selPillBtn');
+			if (btn) {
+				btn.addEventListener('click', function () {
+					state.highlightSelected = !state.highlightSelected;
+					renderTimelineSelectionBadge();
+					drawTimeline();
+				});
+			}
+		}
+
+		function renderBody() {
+			renderProvenance();
+			renderBanners();
+			renderAngles();
+
+			// Disable New Rows _diff selector when Query Store interval tables are active
+			var nrSel = el('newrows');
+			if (nrSel) {
+				var metaSrc = activeMeta();
+				var isQs = !!(metaSrc && metaSrc.selectedSource === 'querystore');
+				nrSel.disabled = isQs;
+				nrSel.style.opacity = isQs ? '0.55' : '1';
+			}
+
+			if ((state.rankBy === 'chatty' || state.rankBy === 'gone') && state.viewMode === 'matrix') {
+				state.viewMode = 'workbench';
+				if (el('vwWb'))  el('vwWb').classList.toggle('active', true);
+				if (el('vwMat')) el('vwMat').classList.toggle('active', false);
+			}
+
+			el('wbView').style.display  = state.viewMode === 'workbench' ? '' : 'none';
+			el('matView').style.display = state.viewMode === 'matrix'    ? '' : 'none';
+
+			var rows = getVisibleRows();
+			if (rows.length > 0 && !state.userClearedSelection && !rows.some(function (r) { return r.key === state.selectedKey; })) {
+				state.selectedKey = rows[0].key;
+			} else if (rows.length === 0 && state.rankBy !== 'chatty' && state.rankBy !== 'gone') {
+				state.selectedKey = null;
+			}
+
+			renderTimelineSelectionBadge();
+			drawTimeline();
+
+			if (state.rankBy === 'chatty' || state.rankBy === 'gone') {
+				el('wbView').style.display  = '';
+				el('matView').style.display = 'none';
+				if (state.rankBy === 'chatty') renderChattyTable(); else renderGoneTable();
+				return;
+			}
+			setTableHeaders(['#', 'Statement', null, 'Execs', 'Avg / Exec', 'Trend (Avg)']);
+
+			if (state.viewMode === 'workbench') {
+				renderWorkbenchTable(rows);
+				renderInspector();
+			} else {
+				renderMatrix(rows);
+			}
+		}
+
+		/**
+		 * One SQL text box of an inspector (Workbench, Chatty, Gone): title, optional "Param Values" toggle
+		 * (when execution plan parameters exist), "Format SQL" (one setting for all boxes), Copy, and the SQL.
+		 * fmt is formatSqlForDisplay()'s result. Wire it with wireSqlBox(key, ...) once the HTML is in the page.
+		 */
+		function sqlBoxHtml(key, title, fmt, withFormat, paramsInfo) {
+			var paramChkHtml = '';
+			if (paramsInfo && paramsInfo.count > 0) {
+				var pTip = 'Annotate ? / @param / :bind placeholders inline with compile/runtime parameter values from the captured execution plan'
+					+ (paramsInfo.modes ? ' (' + paramsInfo.modes + ')' : '');
+				paramChkHtml = '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="' + esc(pTip) + '">'
+					+ '<input type="checkbox" id="' + uid + '_' + key + 'Params" ' + (state.annotateParams ? 'checked' : '') + '> Param Values (' + paramsInfo.count + ')</label>';
+			}
+			return '<div style="margin-top:8px;">'
+				+   '<div class="tsq-toolbar-row" style="margin-bottom:4px;">'
+				+     '<strong style="color:var(--tsq-muted);">' + esc(title) + '</strong>'
+				+     '<div class="tsq-ctrl-group">'
+				+       paramChkHtml
+				+       (withFormat ? '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_' + key + 'Fmt" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>' : '')
+				+       '<button type="button" id="' + uid + '_' + key + 'Copy" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
+				+     '</div>'
+				+   '</div>'
+				+   (fmt.warning ? '<div style="font-size:11px;color:var(--tsq-warn-fg);margin-bottom:4px;">' + esc(fmt.warning) + '</div>' : '')
+				+   '<pre class="tsq-sql-box" id="' + uid + '_' + key + 'Box"><code id="' + uid + '_' + key + 'Code" class="language-sql">' + esc(fmt.text) + '</code></pre>'
+				+   '<div class="tsq-size-bar"><button type="button" id="' + uid + '_' + key + 'Size" class="tsq-size-btn" style="display:none;"></button></div>'
+				+ '</div>';
+		}
+
+		/** A sqlBoxHtml() box: Prism highlighting, Param Values + Format SQL checkboxes (call rerender) and Copy button */
+		function wireSqlBox(key, fmt, rerender) {
+			var code = el(key + 'Code');
+			if (code && typeof Prism !== 'undefined') {
+				try { Prism.highlightElement(code); } catch (ignored) {}
+			}
+			var pChk = el(key + 'Params');
+			if (pChk) {
+				pChk.addEventListener('change', function () {
+					state.annotateParams = pChk.checked;
+					savePref('tsq.annotateParams', String(state.annotateParams));
+					rerender();
+				});
+			}
+			var chk = el(key + 'Fmt');
+			if (chk) {
+				chk.addEventListener('change', function () {
+					state.formatSql = chk.checked;
+					rerender();
+				});
+			}
+			wireCopy(el(key + 'Copy'), fmt.text);
+
+			// Expand: the whole SQL text instead of 260px with a scroll bar (one setting for all the SQL boxes, remembered)
+			var box = el(key + 'Box'), sizeBtn = el(key + 'Size');
+			if (box && sizeBtn) {
+				var refreshSize = function () {
+					box.style.maxHeight = state.sqlExpanded ? 'none' : '';
+					sizeBtn.textContent = state.sqlExpanded ? 'Collapse' : 'Expand';
+					sizeBtn.style.display = (state.sqlExpanded || box.scrollHeight > box.clientHeight + 2) ? '' : 'none';
+				};
+				sizeBtn.addEventListener('click', function () {
+					state.sqlExpanded = !state.sqlExpanded;
+					savePref('tsq.sqlExpanded', String(state.sqlExpanded));
+					rerender();
+				});
+				refreshSize();
+			}
+		}
+
+		/** A Copy button: copies the text to the clipboard and says "Copied!" for a moment */
+		function wireCopy(btn, text) {
+			if (!btn) return;
+			var label = btn.textContent;
+			btn.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				if (!navigator.clipboard) return;
+				navigator.clipboard.writeText(text);
+				btn.textContent = 'Copied!';
+				setTimeout(function () { btn.textContent = label; }, 1200);
+			});
+		}
+
+		/** An inspector with buildTableInfoSectionHtml() in the page: the hover tips, Prism on the DDL, and Copy DDL */
+		function wireTableInfo(detail) {
+			ensureTableInfoHoverTip();
+			var tiWrap = el('tiWrap');
+			if (tiWrap && typeof Prism !== 'undefined' && typeof Prism.highlightAllUnder === 'function') {
+				try { Prism.highlightAllUnder(tiWrap); } catch (ignored) {}
+			}
+			if (detail && detail.ddlContext)
+				wireCopy(el('copyDdl'), detail.ddlContext);
+
+			var ti = el('inspector').querySelector('details.tsq-ti-details');
+			if (ti) {
+				ti.addEventListener('toggle', function () {
+					state.tableInfoOpen = ti.open;
+					savePref('tsq.tableInfoOpen', String(ti.open));
+				});
+			}
+		}
+
+		/**
+		 * LLM Advice / Prompt for a statement (Workbench and Chatty): waits for its detail (plans + table DDL), then opens dbxLlmAdvice.
+		 * extra: { workloadData, workloadProfile, dbVendor, dbmsVersion, sampleTime, origin }
+		 */
+		function openLlmAdvice(sel, detailKey, detail, extra, isPreview) {
+			if (typeof dbxLlmAdvice === 'undefined') return;
+			var ready = (detail && !detail.error) ? Promise.resolve(detail) : (state.detailPromises[detailKey] || fetchDetail(sel, detailKey));
+			ready.then(function (resolved) {
+				var d       = resolved || {};
+				var dPlans  = Array.isArray(d.plans)        ? d.plans        : [];
+				var dParsed = Array.isArray(d.parsedTables) ? d.parsedTables : [];
+				var ddlNote = '';
+				if (!d.ddlContext) {
+					ddlNote = dParsed.length === 0
+						? 'No user tables were parsed from this SQL statement (system views and #temp tables are excluded from DDL Storage).'
+						: ('Referenced table(s) [' + dParsed.join(', ') + '] were not found in MonDdlStorage for this recording.');
+				}
+				var sampTs = extra.sampleTime || '';
+				var pIdx = (typeof extra.planIdx === 'number' && extra.planIdx >= 0 && extra.planIdx < dPlans.length) ? extra.planIdx : 0;
+				dbxLlmAdvice.open({
+					sql:             sel.sqlText || sel.sqlTextPreview || '',
+					plan:            dPlans.length > 0 ? dPlans[pIdx].planText : '',
+					ddlContext:      d.ddlContext ? d.ddlContext : undefined,
+					_ddlContextNote: ddlNote,
+					workloadData:    extra.workloadData || undefined,
+					workloadProfile: extra.workloadProfile,
+					dbVendor:        extra.dbVendor || '',
+					dbmsVersion:     d.dbmsVersion || extra.dbmsVersion || undefined,
+					srv:             state.srv,
+					dbname:          sel.dbname || '',
+					sampleTime:      sampTs || undefined,
+					ts:              sampTs || undefined,
+					origin:          extra.origin,
+					preview:         !!isPreview
+				});
+			});
+		}
+
+		/** The Chatty / N+1 tab: ranked by executions, the N+1 parent in the Statement cell; the inspector shows both SQL texts + DDL + LLM Advice */
+		function renderChattyTable() {
+			var c = state.chatty;
+			setTableHeaders(['#', 'Statement', 'Est. Round Trips', 'Execs', 'Avg / Exec', 'Rows / Exec']);
+			el('tblTitle').textContent = 'Chatty Statements (' + (c && c.statements ? c.statements.length : 0) + ')'
+				+ (c && c.nPlusOneCount ? ' \u00b7 ' + c.nPlusOneCount + ' N+1' : '');
+			if (state.error || !c) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || (state.loading ? 'Reading chatty statements...' : 'No data')) + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!c.supported) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(c.note || 'Not recorded for this DBMS') + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				el('inspector').innerHTML = '';
+				return;
+			}
+			var q = (state.search || '').trim().toLowerCase();
+			var rows = (c.statements || []).filter(function (r) {
+				if (!q) return true;
+				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
+					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
+					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0)
+					|| (r.nPlusOne && r.nPlusOne.parentStatementId && r.nPlusOne.parentStatementId.toLowerCase().indexOf(q) >= 0)
+					|| (r.nPlusOne && r.nPlusOne.parentSqlText && r.nPlusOne.parentSqlText.toLowerCase().indexOf(q) >= 0);
+			});
+			if (!rows.length) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(q ? 'No chatty statements matched the filter.' : 'No chatty statements in this period.') + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!state.userClearedSelection && !rows.some(function (r) { return r.key === state.selectedKey; })) state.selectedKey = rows[0].key;
+			var maxRt = 0.0001;
+			rows.forEach(function (r) { maxRt = Math.max(maxRt, Number(r.estRoundTripMs) || 0); });
+			el('tbody').innerHTML = rows.map(function (r, i) {
+				var np = r.nPlusOne;
+				var wPct = Math.max(3, Math.round((Number(r.estRoundTripMs) || 0) / maxRt * 100));
+				return '<tr data-rk="' + esc(r.key) + '" class="' + (r.key === state.selectedKey ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
+					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
+					+ '<td>'
+					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
+					+     '<span class="tsq-mono" style="font-weight:600;">' + esc(r.statementId) + '</span>'
+					+     (r.dbname ? '<span class="tsq-badge">' + esc(r.dbname) + '</span>' : '')
+					+     (np ? '<span class="tsq-badge tsq-badge-warn" title="Runs once per row the parent returns: ' + esc(np.execPerParentRow) + ' executions per parent row, ' + esc(np.execPerParentExec) + ' per parent execution (correlation ' + esc(np.correlation) + ')">N+1 of ' + esc(np.parentStatementId) + '</span>' : '')
+					+   '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
+					+ '</td>'
+					+ '<td class="tsq-tabular"><div style="font-weight:600;" title="Executions * the round trip time of one call">' + fmtDurationMs(r.estRoundTripMs) + '</div>'
+					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div></td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;" title="Max ' + esc(r.execPerSecMax) + ' executions per second">' + fmtCount(r.execs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(Number(r.avgElapsedUs).toFixed(0)) + ' \u00b5s</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(r.rowsPerExec) + '</td>'
+					+ '</tr>';
+			}).join('');
+			applyTableWrapMaxHeight(el('tbody'));
+			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
+				tr.addEventListener('click', function () {
+					var clickedKey = tr.getAttribute('data-rk');
+					if (state.selectedKey === clickedKey) {
+						state.selectedKey = null;
+						state.userClearedSelection = true;
+					} else {
+						state.selectedKey = clickedKey;
+						state.userClearedSelection = false;
+						var selRow = rows.find(function (r) { return r.key === state.selectedKey; });
+						if (selRow) {
+							var dk = state.srv + '|' + (selRow.dbname || '') + '|chatty:' + selRow.statementId;
+							if (!state.detailCache[dk] || state.detailCache[dk].error) {
+								delete state.detailCache[dk];
+								delete state.detailAttempted[dk];
+							}
+						}
+					}
+					renderChattyTable();
+				});
+			});
+
+			var sel = rows.find(function (r) { return r.key === state.selectedKey; });
+			if (!sel) {
+				el('inspector').innerHTML = '<div class="tsq-empty">Select a statement to inspect its SQL text, N+1 details, table DDL, and optimization advice.</div>';
+				return;
+			}
+			var np = sel.nPlusOne;
+			var vendorKey = (c && c.vendor) || (state.data && state.data.vendor) || '';
+			var childFmt  = formatSqlForDisplay(sel.sqlText || sel.sqlTextPreview || '-- No SQL text recorded --', vendorKey);
+			var parentFmt = np ? formatSqlForDisplay(np.parentSqlText || '-- No SQL text recorded --', vendorKey) : null;
+
+			var detailKey = state.srv + '|' + (sel.dbname || '') + '|chatty:' + sel.statementId;
+			var detail    = state.detailCache[detailKey];
+			if (!detail && !state.detailLoading && !state.detailAttempted[detailKey]) {
+				state.detailAttempted[detailKey] = true;
+				fetchDetail(sel, detailKey);
+			}
+
+			var chattyParams = (detail && Array.isArray(detail.planParams)) ? detail.planParams : [];
+			var chattyParamsInfo = summarizePlanParams(chattyParams);
+			if (state.annotateParams && chattyParams.length > 0 && childFmt.text) {
+				childFmt = { text: annotateSqlWithParams(childFmt.text, chattyParams), warning: childFmt.warning };
+			}
+
+			var llmBtnsHtml = ''
+				+ (state.llmEnabled
+					? '<button type="button" id="' + uid + '_chattyLlmAdv" class="tsq-btn tsq-btn-primary" title="Ask an AI/LLM model to eliminate this chatty / N+1 query pattern using batching, JOIN, or IN (...) rewrite"><i class="fa fa-magic"></i> LLM Advice</button>'
+					: '')
+				+ (typeof dbxLlmAdvice !== 'undefined'
+					? '<button type="button" id="' + uid + '_chattyLlmPrev" class="tsq-btn" title="Preview and copy the full N+1 / chatty SQL optimization prompt (Child SQL + Parent SQL + Table/Index DDL + Workload stats)"><i class="fa fa-file-text-o"></i> Prompt</button>'
+					: '');
+
+			el('inspector').innerHTML = ''
+				+ '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--tsq-border);">'
+				+   '<div>'
+				+     '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;">' + esc(sel.statementId) + '</div>'
+				+     '<div style="color:var(--tsq-muted);font-size:11.5px;">'
+				+       (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
+				+       fmtCount(sel.execs) + ' executions (max ' + esc(sel.execPerSecMax) + ' / sec) &middot; '
+				+       esc(sel.rowsPerExec) + ' rows / exec &middot; seen ' + esc((sel.firstSeen || '').slice(5, 16)) + ' - ' + esc((sel.lastSeen || '').slice(5, 16))
+				+     '</div>'
+				+   '</div>'
+				+   '<div class="tsq-ctrl-group">' + llmBtnsHtml
+				+     (sel.firstSeen && sel.lastSeen ? '<a class="tsq-btn" target="_blank" rel="noopener" href="' + esc(graphsUrl(sel.firstSeen, sel.lastSeen)) + '" title="Open the graphs (graph.html) for when this statement ran (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs</a>' : '')
+				+   '</div>'
+				+ '</div>'
+				+ (np
+					? '<div class="tsq-banner tsq-banner-warn" style="margin-top:8px;margin-bottom:8px;"><div><strong>N+1:</strong> runs once per row that <code>' + esc(np.parentStatementId) + '</code> returns ('
+						+ esc(np.execPerParentRow) + ' executions per parent row, ' + esc(np.execPerParentExec) + ' per parent execution, correlation ' + esc(np.correlation) + ').'
+						+ ' Fetch the rows in one statement instead: a JOIN with the parent, a <code>WHERE key IN (...)</code> list, or the ORM\'s eager / batch fetching.</div></div>'
+					: '')
+				+ sqlBoxHtml('chattySql', 'SQL Text', childFmt, true, chattyParamsInfo)
+				+ (np ? sqlBoxHtml('chattyParent', 'Parent SQL Text (' + np.parentStatementId + ')', parentFmt, false) : '')
+				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
+
+			wireSqlBox('chattySql', childFmt, renderChattyTable);
+			if (np) wireSqlBox('chattyParent', parentFmt, renderChattyTable);
+			wireTableInfo(detail);
+
+			/** The workload profile of a chatty statement (and its N+1 parent) for the LLM */
+			function chattyProfile() {
+				var lines   = [];
+				lines.push('### Chatty / N+1 Statement Profile (Top SQL Explorer)');
+				lines.push('- Time Window: `' + (c.startTime || '') + '` -> `' + (c.endTime || '') + '`');
+				lines.push('- Child Statement ID: `' + (sel.statementId || '') + '`' + (sel.dbname ? (' (Database: `' + sel.dbname + '`)') : ''));
+				lines.push('- Executions: **' + fmtCount(sel.execs) + '** (Peak rate: **' + (sel.execPerSecMax || 0) + ' execs/sec**)');
+				lines.push('- Avg Latency / Call: **' + Number(sel.avgElapsedUs || 0).toFixed(0) + ' us** | Rows / Exec: **' + (sel.rowsPerExec || 0) + '**');
+				lines.push('- Estimated Client Round-Trip Overhead: **' + fmtDurationMs(sel.estRoundTripMs) + '**');
+				if (np) {
+					lines.push('');
+					lines.push('### Detected N+1 Parent Correlation');
+					lines.push('- Parent Statement ID: `' + (np.parentStatementId || '') + '`');
+					lines.push('- Correlation: `' + (np.correlation || '') + '` (**' + (np.execPerParentRow || '') + ' child execs per parent row**, **' + (np.execPerParentExec || '') + ' per parent execution**)');
+					if (np.parentSqlText) {
+						lines.push('- Parent SQL Text:');
+						lines.push('```sql');
+						lines.push(np.parentSqlText);
+						lines.push('```');
+					}
+					lines.push('- Optimization Goal: Eliminate the N+1 round-trip loop (e.g. rewrite into a single `JOIN`, `WHERE key IN (...)` batch, TVP/array parameter, or ORM eager/batch fetch) and verify supporting indexes.');
+				}
+				return lines.join('\n');
+			}
+
+			function launchChattyLlm(isPreview) {
+				openLlmAdvice(sel, detailKey, detail, {
+					workloadProfile: chattyProfile(),
+					dbVendor:        (c && c.dbVendor) || (state.data && state.data.dbVendor) || '',
+					dbmsVersion:     (c && c.dbmsVersion) || (state.data && state.data.dbmsVersion) || '',
+					sampleTime:      (c && c.endTime) || (state.data && (state.data.coverageEndTime || state.data.endTime)) || '',
+					origin:          'Top SQL Explorer (Chatty / N+1)'
+				}, isPreview);
+			}
+
+			if (el('chattyLlmAdv'))  el('chattyLlmAdv').addEventListener('click',  function () { launchChattyLlm(false); });
+			if (el('chattyLlmPrev')) el('chattyLlmPrev').addEventListener('click', function () { launchChattyLlm(true);  });
+		}
+
+		/** The Gone tab: the compare period's top statements that did not run in this period */
+		function renderGoneTable() {
+			var d = state.data;
+			var q = (state.search || '').trim().toLowerCase();
+			var rows = ((d && Array.isArray(d.gone)) ? d.gone : []).filter(function (r) {
+				if (!q) return true;
+				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
+					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
+					|| ((r.sqlText || r.sqlTextPreview || '').toLowerCase().indexOf(q) >= 0);
+			});
+			setTableHeaders(['#', 'Statement', 'Elapsed (then)', 'Execs (then)', 'Avg / Exec', 'Last Seen']);
+			el('tblTitle').textContent = 'Gone: in the Compare period, not now (' + rows.length + ')';
+			if (!rows.length) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || (q ? 'No gone statements matched the filter.' : 'No statement of the Compare period is missing now.')) + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				el('inspector').innerHTML = '';
+				return;
+			}
+			if (!state.userClearedSelection && !rows.some(function (r) { return r.key === state.selectedKey; })) state.selectedKey = rows[0].key;
+			el('tbody').innerHTML = rows.map(function (r, i) {
+				return '<tr data-rk="' + esc(r.key) + '" class="' + (r.key === state.selectedKey ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
+					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
+					+ '<td><div class="tsq-mono" style="font-weight:600;">' + esc(r.statementId) + (r.dbname ? ' <span class="tsq-badge">' + esc(r.dbname) + '</span>' : '') + '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div></td>'
+					+ '<td class="tsq-tabular" style="font-weight:600;">' + fmtDurationMs(r.elapsedMs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtDurationMs(r.avgElapsedMs) + '</td>'
+					+ '<td class="tsq-mono">' + esc(r.lastSeen || '') + '</td>'
+					+ '</tr>';
+			}).join('');
+			applyTableWrapMaxHeight(el('tbody'));
+			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
+				tr.addEventListener('click', function () {
+					var clickedKey = tr.getAttribute('data-rk');
+					if (state.selectedKey === clickedKey) {
+						state.selectedKey = null;
+						state.userClearedSelection = true;
+					} else {
+						state.selectedKey = clickedKey;
+						state.userClearedSelection = false;
+					}
+					renderGoneTable();
+				});
+			});
+			var sel = rows.find(function (r) { return r.key === state.selectedKey; });
+			if (!sel) {
+				el('inspector').innerHTML = '<div class="tsq-empty">Select a statement to inspect its SQL text and Compare period details.</div>';
+				return;
+			}
+			var goneFmt = formatSqlForDisplay(sel.sqlText || sel.sqlTextPreview || '-- No SQL text recorded --', d ? d.vendor : '');
+			var cmpGraphsHref = (d && d.compare) ? graphsUrl(d.compare.startTime, d.compare.endTime) : '';
+			el('inspector').innerHTML = ''
+				+ '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--tsq-border);">'
+				+   '<div>'
+				+     '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;">' + esc(sel.statementId) + '</div>'
+				+     '<div style="color:var(--tsq-muted);font-size:11.5px;">'
+				+       (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
+				+       'Ran ' + fmtCount(sel.execs) + ' times for ' + fmtDurationMs(sel.elapsedMs)
+				+       ' in the Compare period (' + esc(d.compare.startTime) + ' - ' + esc(d.compare.endTime) + '), last seen ' + esc(sel.lastSeen) + ', not at all now.'
+				+     '</div>'
+				+   '</div>'
+				+   (cmpGraphsHref ? '<a class="tsq-btn" target="_blank" rel="noopener" href="' + esc(cmpGraphsHref) + '" title="Open the graphs (graph.html) for the Compare period"><i class="fa fa-line-chart"></i> Graphs (then)</a>' : '')
+				+ '</div>'
+				+ sqlBoxHtml('goneSql', 'SQL Text', goneFmt, true);
+
+			wireSqlBox('goneSql', goneFmt, renderGoneTable);
+		}
+
+		function renderWorkbenchTable(rows) {
+			var angleLbl = getAngleLabel(state.rankBy);
+			el('colMetric').textContent = angleLbl + (state.aggMode === 'avg' && state.rankBy !== 'share' ? ' / Exec' : '');
+			el('tblTitle').textContent  = 'Top SQL Ranked by ' + angleLbl + ' (' + rows.length + ')';
+
+			if (state.error) {
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error) + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				return;
+			}
+			if (!rows.length) {
+				var emptyMsg = {
+					regressed:  'Nothing is 1.2x or more slower per execution than in the compare period (statements with at least 10 executions in both periods).',
+					'new':      'Every statement that ran now also ran in the compare period.',
+					planchange: 'No statement got a new execution plan in this period.'
+				}[state.rankBy] || 'No SQL statements matched this time window and filter.';
+				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(emptyMsg) + '</td></tr>';
+				applyTableWrapMaxHeight(el('tbody'));
+				return;
+			}
+
+			var maxVal = 0.0001;
+			rows.forEach(function (r) {
+				var v = rawSortMetric(r, state.rankBy, state.aggMode);
+				if (v > maxVal) maxVal = v;
+			});
+
+			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
+
+			el('tbody').innerHTML = rows.map(function (r, i) {
+				var v    = rawSortMetric(r, state.rankBy, state.aggMode);
+				var wPct = Math.max(3, Math.min(100, Math.round((v / maxVal) * 100)));
+				var isSel = r.key === state.selectedKey;
+				var sparkVals = r.sparkAvgMs || r.sparkElapsedMs || [];
+
+				return '<tr data-rk="' + esc(r.key) + '" class="' + (isSel ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
+					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
+					+ '<td>'
+					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
+					+     '<span class="tsq-mono" style="font-weight:600;" title="Statement ID / Hash">' + esc(r.statementId) + '</span>'
+					+     (r.dbname ? '<span class="tsq-badge" title="Database / Container / Schema">' + esc(r.dbname) + '</span>' : '')
+					+     (r.objectName ? '<span class="tsq-badge tsq-mono" title="Procedure / Package / Cached Object Name">' + esc(r.objectName) + '</span>' : '')
+					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
+					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
+					+     (r.inFlight ? '<span class="tsq-badge tsq-badge-err" title="Statement is actively executing right now (captured from CmActiveStatements)">IN-FLIGHT</span>' : '')
+					+     (r.newlyCompiled && !r.inFlight ? '<span class="tsq-badge" title="First-seen statement compiled inside this time window">new</span>' : '')
+					+     (Array.isArray(r.planChanges) && r.planChanges.length ? (function () {
+							var w = worstPlanChange(r).change;
+							return '<span class="tsq-badge ' + (w.slower ? 'tsq-badge-err' : 'tsq-badge-warn') + '" title="New plan ' + esc(w.toPlan) + ' at ' + esc(fmtLocalTs(new Date(w.epochMs)).slice(11, 16)) + ': avg ' + esc(fmtDurationMs(w.avgBeforeMs)) + ' \u2192 ' + esc(fmtDurationMs(w.avgAfterMs)) + ' per execution">plan changed' + (w.slower ? ' \u2191' : '') + '</span>';
+						})() : '')
+					+     (state.data && state.data.compare && r.cmpFound === false && !r.inFlight ? '<span class="tsq-badge" title="Did not run in the Compare period">not then</span>' : '')
+					+   '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
+					+ '</td>'
+					+ '<td class="tsq-tabular">'
+					+   '<div style="font-weight:600;">' + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
+					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div>'
+					+ '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
+					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtDurationMs(r.avgElapsedMs)
+					+   (r.cmp ? '<div class="tsq-then' + (Number(r.deltaAvgX) >= 2 ? ' tsq-then-worse' : '') + '" title="Avg per execution in the Compare period, and now vs then">then ' + fmtDurationMs(r.cmp.avgElapsedMs) + (r.deltaAvgX ? ' \u00b7 ' + Number(r.deltaAvgX).toFixed(1) + 'x' : '') + '</div>' : '')
+					+ '</td>'
+					+ '<td><span class="tsq-jq-spark" data-rk="' + esc(r.key) + '">' + (hasJqSpark ? '' : sparkFallbackSvg(sparkVals)) + '</span></td>'
+					+ '</tr>';
+			}).join('');
+
+			initJquerySparklines(rows);
+			applyTableWrapMaxHeight(el('tbody'));
+
+			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
+				tr.addEventListener('click', function () {
+					var clickedKey = tr.getAttribute('data-rk');
+					if (state.selectedKey === clickedKey) {
+						state.selectedKey = null;
+						state.userClearedSelection = true;
+					} else {
+						state.selectedKey = clickedKey;
+						state.userClearedSelection = false;
+						var selRow = rows.find(function (r) { return r.key === state.selectedKey; });
+						if (selRow) {
+							var dk = state.srv + '|' + (selRow.dbname || '') + '|' + selRow.statementId;
+							if (!state.detailCache[dk] || state.detailCache[dk].error) {
+								delete state.detailCache[dk];
+								delete state.detailAttempted[dk];
+							}
+						}
+					}
+					renderWorkbenchTable(rows);
+					renderInspector();
+					renderTimelineSelectionBadge();
+					drawTimeline();
+				});
+			});
+		}
+
+		function summarizePlanParams(planParams) {
+			if (!Array.isArray(planParams) || !planParams.length) return null;
+			var hasC = false, hasR = false, cnt = 0;
+			planParams.forEach(function (p) {
+				var c = p && p.compile !== undefined && p.compile !== null && String(p.compile).trim() !== '';
+				var r = p && p.runtime !== undefined && p.runtime !== null && String(p.runtime).trim() !== '';
+				if (c) hasC = true;
+				if (r) hasR = true;
+				if (c || r) cnt++;
+			});
+			if (!cnt) return null;
+			var modes = hasC && hasR ? 'compile + runtime' : (hasC ? 'compile' : 'runtime');
+			return { count: cnt, modes: modes };
+		}
+
+		/**
+		 * Extra KPI card for Writes / WAL when recorded by the DBMS (Logical IO, Physical IO, and Sorts & Temp
+		 * combine page counts + byte sizes directly on their own cards via withMb()).
+		 */
+		function writeCardHtml(sel, seriesMap) {
+			var sup = (state.data && Array.isArray(state.data.supportedAngles)) ? state.data.supportedAngles : [];
+			if (sup.indexOf('write') < 0) return '';
+			var pg     = pageInfo();
+			var valStr = withMb(fmtCount(sel.writes), sel.writes, 'write', pg);
+			var avgStr = withMb(fmtCount(sel.avgWrites), sel.avgWrites, 'write', pg);
+			var tip    = 'Total ' + getAngleLabel('write') + ' (' + avgStr + ' / exec)' + (pg && pg.note ? '. ' + pg.note : '');
+			return kvCardHtml(getAngleLabel('write'), valStr, tip, 'write', 'count', seriesMap.write);
+		}
+
+		function kvCardHtml(label, valStr, tip, sparkKey, sparkFmt, seriesVals, byteMult) {
+			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
+			var fmtMode = (sparkFmt === true) ? 'dur' : (sparkFmt === false || !sparkFmt ? 'count' : String(sparkFmt));
+			var sparkHtml = '';
+			if (sparkKey && Array.isArray(seriesVals) && seriesVals.length > 0) {
+				sparkHtml = '<div class="tsq-kv-spark">'
+					+ '<span class="tsq-insp-spark" data-skey="' + esc(sparkKey) + '" data-slabel="' + esc(label)
+					+ '" data-sfmt="' + esc(fmtMode) + '"'
+					+ (byteMult ? ' data-smult="' + esc(String(byteMult)) + '"' : '') + '>'
+					+ (hasJqSpark ? '' : sparkFallbackSvg(seriesVals, true))
+					+ '</span></div>';
+			}
+			return '<div class="tsq-kv-box">'
+				+ '<div class="tsq-kv-head" title="' + esc(tip || label) + '">'
+				+   '<div class="tsq-kv-label">' + esc(label) + '</div>'
+				+   '<div class="tsq-kv-val tsq-tabular">' + esc(valStr) + '</div>'
+				+ '</div>'
+				+ sparkHtml
+				+ '</div>';
+		}
+
+		function initInspectorSparklines(sel, detail) {
+			if (!sel || !window.jQuery || !jQuery.fn || typeof jQuery.fn.sparkline !== 'function') return;
+			var box = el('inspector');
+			if (!box) return;
+			var buckets   = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+			var bucketSec = (state.data && state.data.bucketSec) ? state.data.bucketSec : 300;
+			var execArr   = Array.isArray(sel.sparkExecs) ? sel.sparkExecs : [];
+			var seriesMap = (sel.sparkSeries && typeof sel.sparkSeries === 'object') ? sel.sparkSeries : {};
+			var pgI       = pageInfo();
+
+			var cs      = getComputedStyle(mountEl);
+			var lineCol = cs.getPropertyValue('--tsq-io').trim() || '#0d6efd';
+			var waitCol = cs.getPropertyValue('--tsq-wait').trim() || '#f0ad4e';
+
+			box.querySelectorAll('.tsq-insp-spark').forEach(function (node) {
+				var sKey   = node.getAttribute('data-skey')   || '';
+				var sLabel = node.getAttribute('data-slabel') || sKey;
+				var sFmt   = node.getAttribute('data-sfmt')   || 'count';
+				var sMult  = Number(node.getAttribute('data-smult')) || 1;
+				var isDur  = sFmt === 'dur';
+				var isByte = sFmt === 'bytes';
+				var vals   = seriesMap[sKey];
+				if (!Array.isArray(vals)) {
+					if (sKey === 'execs')      vals = sel.sparkExecs;
+					if (sKey === 'avgElapsed') vals = sel.sparkAvgMs;
+				}
+				if (!Array.isArray(vals) || !vals.length) return;
+
+				var wrapW = (node.parentElement && node.parentElement.clientWidth) || node.clientWidth || 168;
+				var sparkW = Math.max(96, Math.floor(wrapW)) + 'px';
+
+				jQuery(node).empty().sparkline(vals, {
+					type:          'line',
+					width:         sparkW,
+					height:        '22px',
+					lineColor:     sKey === 'wait' ? waitCol : lineCol,
+					fillColor:     sKey === 'wait' ? 'rgba(240, 173, 78, 0.16)' : 'rgba(56, 139, 253, 0.14)',
+					lineWidth:     1.5,
+					spotColor:     false,
+					minSpotColor:  false,
+					maxSpotColor:  '#d9534f',
+					chartRangeMin: 0,
+					nullValue:     0,
+					tooltipFormatter: function (sp, options, fields) {
+						var f = (fields && typeof fields === 'object' && !Array.isArray(fields)) ? fields : (fields && fields[0]);
+						if (!f) return '';
+						var idx = f.offset || 0;
+						var b   = buckets[idx];
+						var rangeStr = b
+							? (b.ts.slice(0, 16) + ' -> ' + fmtEpochEnd(b.epochMs, bucketSec))
+							: ('Bucket #' + (idx + 1));
+						var v   = Number(vals[idx])    || 0;
+						var exV = Number(execArr[idx]) || 0;
+						var fmtV;
+						if (isDur) {
+							fmtV = fmtDurationMs(v);
+						} else if (isByte) {
+							fmtV = fmtBytes(v * sMult);
+						} else {
+							var rawFmtV = (Math.abs(v) < 100 && Math.floor(v) !== v) ? v.toFixed(2) : Math.round(v).toLocaleString();
+							fmtV = withMb(rawFmtV, v, sKey, pgI);
+						}
+						var perExecStr = '';
+						if (!isDur && sKey !== 'execs' && sKey !== 'extra:avgDop' && exV > 0 && v > 0) {
+							var pe = v / exV;
+							var peStr = isByte ? fmtBytes(pe * sMult) : withMb(pe < 10 ? pe.toFixed(1) : Math.round(pe).toLocaleString(), pe, sKey, pgI);
+							perExecStr = ' <span style="opacity:0.8;">(' + esc(peStr) + '/exec)</span>';
+						}
+						return '<div style="padding:3px 5px;line-height:1.45;">'
+							+ '<div style="color:#ffd700;font-weight:600;margin-bottom:3px;">' + esc(rangeStr) + '</div>'
+							+ '<div>' + esc(sLabel) + ': <b>' + esc(fmtV) + '</b>' + perExecStr + '</div>'
+							+ (sKey !== 'execs' ? '<div>Executions: <b>' + esc(Math.round(exV).toLocaleString()) + '</b></div>' : '')
+							+ '</div>';
+					}
+				});
+			});
+
+			// Per-wait-category sparklines inside the Wait Statistics panel (1:1 with rawWaits rows)
+			var rawWaits = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
+				? sel.waitStats
+				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
+			if (rawWaits.length > 0) {
+				box.querySelectorAll('.tsq-wait-spark').forEach(function (node) {
+					var wIdx = Number(node.getAttribute('data-widx'));
+					var w    = rawWaits[wIdx];
+					if (!w || !Array.isArray(w.sparkMs) || !w.sparkMs.length) return;
+					var wColor = w.isParallel ? (cs.getPropertyValue('--tsq-sel').trim() || '#8957e5') : waitCol;
+					jQuery(node).empty().sparkline(w.sparkMs, {
+						type:          'line',
+						width:         '84px',
+						height:        '18px',
+						lineColor:     wColor,
+						fillColor:     w.isParallel ? 'rgba(137, 87, 229, 0.16)' : 'rgba(240, 173, 78, 0.16)',
+						lineWidth:     1.5,
+						spotColor:     false,
+						minSpotColor:  false,
+						maxSpotColor:  '#d9534f',
+						chartRangeMin: 0,
+						nullValue:     0,
+						tooltipFormatter: function (sp, options, fields) {
+							var f = (fields && typeof fields === 'object' && !Array.isArray(fields)) ? fields : (fields && fields[0]);
+							if (!f) return '';
+							var idx = f.offset || 0;
+							var b   = buckets[idx];
+							var rangeStr = b
+								? (b.ts.slice(0, 16) + ' -> ' + fmtEpochEnd(b.epochMs, bucketSec))
+								: ('Bucket #' + (idx + 1));
+							var mv = Number(w.sparkMs[idx]) || 0;
+							return '<div style="padding:3px 5px;line-height:1.45;">'
+								+ '<div style="color:#ffd700;font-weight:600;margin-bottom:3px;">' + esc(rangeStr) + '</div>'
+								+ '<div>' + esc(w.category) + ': <b>' + esc(fmtDurationMs(mv)) + '</b></div>'
+								+ '</div>';
+						}
+					});
+				});
+			}
+		}
+
+		/**
+		 * Builds the per-statement Wait Statistics breakdown panel (SQL Server Query Store,
+		 * Oracle V$SQLSTATS, IBM Db2 Package Cache, SAP ASE SQL Capture / Statement Cache,
+		 * PostgreSQL Block I/O).
+		 */
+		function waitStatsHelpTooltip(vendorKey, selectedSource, wsSrc) {
+			var chkHint = ' Use the checkboxes before each wait name to include or exclude categories and recalculate Share %.';
+			if ((vendorKey === 'ase' && selectedSource === 'sqlcap') || (wsSrc && wsSrc.indexOf('MonSqlCapWaitInfo') >= 0)) {
+				return 'Where this comes from: SAP ASE monSysStatement (MonSqlCapStatements) does NOT record per-statement WaitEventIDs. '
+					+ 'These wait statistics are correlated from MonSqlCapWaitInfo at the SPID/KPID level within +/-1s of execution -- '
+					+ 'so they can include all sorts of other waits on that SPID that are NOT valid for this SQL statement '
+					+ '(other statements in the batch, idle client waits like [250], etc.). '
+					+ 'Be skeptical when reading or using these numbers; treat them as rough guidance only.' + chkHint;
+			}
+			if (vendorKey === 'sqlserver' && selectedSource === 'querystore') {
+				return 'Per-plan wait categories captured directly by SQL Server Query Store (sys.query_store_wait_stats). '
+					+ 'Parallelism, Idle, and User Wait start unchecked by default so they do not swamp Share %.' + chkHint;
+			}
+			if (vendorKey === 'oracle') {
+				return 'Per-statement wait classes recorded natively by Oracle V$SQLSTATS (User I/O, Application/Locks, Concurrency, Cluster).' + chkHint;
+			}
+			if (vendorKey === 'db2') {
+				return 'Per-statement wait times recorded natively by IBM Db2 MON_GET_PKG_CACHE_STMT (Lock Wait, Pool Read, Direct Read, Log Disk).' + chkHint;
+			}
+			if (vendorKey === 'postgres') {
+				return 'Per-statement block I/O wait times from pg_stat_statements (requires track_io_timing = on; does not include lock waits).' + chkHint;
+			}
+			if (vendorKey === 'ase' && selectedSource === 'cache') {
+				return 'Statement Cache (monCachedStatement) lock wait time (LockWaitTimeDiff) vs remaining estimated wait (Elapsed - CPU).' + chkHint;
+			}
+			return 'Wait breakdown recorded for this statement in the selected time window.' + chkHint;
+		}
+
+		function waitStatsSectionHtml(sel, detail, vendorKey, selectedSource) {
+			var isAseSqlCap = (vendorKey === 'ase' && selectedSource === 'sqlcap');
+			var rawWs  = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
+				? sel.waitStats
+				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
+			var wsSrc  = sel.waitStatsSource || (detail && detail.waitStatsSource) || '';
+			var wsNote = sel.waitStatsNote   || (detail && detail.waitStatsNote)   || '';
+			var isAseSpidWaits = isAseSqlCap || wsSrc.indexOf('MonSqlCapWaitInfo') >= 0;
+			var helpTip = waitStatsHelpTooltip(vendorKey, selectedSource, wsSrc);
+			var titleHtml = '<strong title="' + esc(helpTip) + '" style="cursor:help;"><i class="fa fa-clock-o"></i> Wait Statistics '
+				+ '<i class="fa fa-question-circle" style="color:var(--tsq-muted);font-size:11.5px;"></i></strong>';
+
+			if (rawWs.length === 0) {
+				if (isAseSqlCap && state.detailLoading && !detail) {
+					return '<div class="tsq-wait-section">'
+						+ '<div class="tsq-wait-head">' + titleHtml
+						+ '<span style="color:var(--tsq-muted);font-size:11px;"><i class="fa fa-spinner fa-spin"></i> Loading MonSqlCapWaitInfo...</span></div>'
+						+ '</div>';
+				}
+				if (wsNote) {
+					return '<div class="tsq-wait-section">'
+						+ '<div class="tsq-wait-head">' + titleHtml
+						+ (wsSrc ? '<span class="tsq-badge" title="' + esc(helpTip) + '">' + esc(wsSrc) + '</span>' : '')
+						+ '</div>'
+						+ '<div class="tsq-wait-note">' + esc(wsNote) + '</div>'
+						+ '</div>';
+				}
+				return '';
+			}
+
+			var wsView   = computeWaitStatsView(rawWs, vendorKey, state.waitOverrides);
+			var ws       = wsView.rows;
+			var hasSpark = ws.some(function (w) { return Array.isArray(w.sparkMs) && w.sparkMs.length > 0; });
+			var hasMax   = ws.some(function (w) { return Number(w.maxWaitMs) > 0; });
+			var hasCnt   = ws.some(function (w) { return Number(w.waitCount) > 0; });
+			var avgIsPerWait = isAseSpidWaits;
+			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
+
+			// Header right controls: SQL Server DSR Other vs Parallelism split chip + excluded badge + Reset defaults button
+			var rightParts = [];
+			var ex = sel.extras || {};
+			if (Number(ex.waitParallelMs) > 0) {
+				rightParts.push(
+					'<span class="tsq-badge" title="DSR Parallelism split: wait_category != 16 (Other) vs wait_category = 16 (Parallelism)">'
+					+ 'Other: <strong>' + esc(fmtDurationMs(ex.waitOtherMs || 0)) + '</strong>'
+					+ ' &middot; Parallelism: <strong>' + esc(fmtDurationMs(ex.waitParallelMs)) + '</strong>'
+					+ '</span>'
+				);
+			}
+			if (wsView.excludedCount > 0) {
+				rightParts.push(
+					'<span class="tsq-badge" title="Excluded from Share %, LLM prompt, and HTML export: ' + esc(wsView.excludedNames.join(', ')) + '">'
+					+ wsView.excludedCount + ' excluded</span>'
+				);
+			}
+			if (wsView.hasCustomOverrides) {
+				rightParts.push(
+					'<button type="button" id="' + uid + '_waitReset" class="tsq-btn tsq-btn-xs" '
+					+ 'title="Restore default Wait Statistics checkboxes for this DBMS">Reset defaults</button>'
+				);
+			}
+			var headRightHtml = rightParts.length > 0
+				? '<div class="tsq-wait-head-right">' + rightParts.join('') + '</div>'
+				: '';
+
+			var rowsHtml = ws.map(function (w) {
+				var isInc = !!w.included;
+				var pct   = isInc ? Math.max(0, Math.min(100, Number(w.pct) || 0)) : 0;
+				var chkTip = w.defaultExcludedReason
+					? ('Excluded by default: ' + w.defaultExcludedReason + '. '
+						+ (isInc ? 'Uncheck to exclude from Share %, LLM prompt, and HTML export.' : 'Check to include in Share %, LLM prompt, and HTML export.'))
+					: (isInc
+						? 'Uncheck to exclude from Share %, LLM prompt, and HTML export.'
+						: 'Check to include in Share %, LLM prompt, and HTML export.');
+				var showParBadge = !!(w.isParallel && String(w.category || '').trim().toLowerCase() !== 'parallelism');
+				var shareCellHtml = isInc
+					? '<div class="tsq-wait-bar-wrap" title="' + pct.toFixed(1) + '% of checked statement wait time">'
+						+ '<div class="tsq-wait-bar-track"><div class="tsq-wait-bar-fill' + (w.isParallel ? ' tsq-wait-bar-par' : '') + '" style="width:' + pct + '%;"></div></div>'
+						+ '<span class="tsq-mono" style="min-width:40px;text-align:right;">' + pct.toFixed(1) + '%</span>'
+						+ '</div>'
+					: '<div class="tsq-wait-bar-wrap" title="Excluded from Share % calculation (check the box to include)">'
+						+ '<div class="tsq-wait-bar-track"></div>'
+						+ '<span class="tsq-mono tsq-wait-excl-pct" style="min-width:40px;text-align:right;">-</span>'
+						+ '</div>';
+				return '<tr class="tsq-tabular' + (isInc ? '' : ' tsq-wait-row-excluded') + '">'
+					+ '<td>'
+					+   '<div class="tsq-wait-name-cell">'
+					+     '<input type="checkbox" class="tsq-wait-chk" data-wkey="' + esc(w.waitKey) + '" ' + (isInc ? 'checked ' : '') + 'title="' + esc(chkTip) + '">'
+					+     '<div class="tsq-wait-name-body">'
+					+       '<strong>' + esc(w.category) + '</strong>'
+					+       (showParBadge ? ' <span class="tsq-badge" title="SQL Server Query Store wait_category = 16 (CXPACKET / CXCONSUMER / exchange waits)">Parallelism</span>' : '')
+					+       (w.waitClass ? '<span class="tsq-wait-class">' + esc(w.waitClass) + '</span>' : '')
+					+     '</div>'
+					+   '</div>'
+					+ '</td>'
+					+ '<td>' + shareCellHtml + '</td>'
+					+ (hasSpark
+						? '<td>' + (Array.isArray(w.sparkMs) && w.sparkMs.length > 0
+							? '<span class="tsq-wait-spark" data-widx="' + w.rawIdx + '">' + (hasJqSpark ? '' : sparkFallbackSvg(w.sparkMs)) + '</span>'
+							: '<span style="color:var(--tsq-muted);">-</span>') + '</td>'
+						: '')
+					+ '<td class="tsq-mono" style="text-align:right;font-weight:600;">' + esc(fmtDurationMs(w.waitMs)) + '</td>'
+					+ '<td class="tsq-mono" style="text-align:right;">' + esc(fmtDurationMs(w.avgWaitMs)) + '</td>'
+					+ (hasMax ? '<td class="tsq-mono" style="text-align:right;">' + (Number(w.maxWaitMs) > 0 ? esc(fmtDurationMs(w.maxWaitMs)) : '-') + '</td>' : '')
+					+ (hasCnt ? '<td class="tsq-mono" style="text-align:right;">' + (Number(w.waitCount) > 0 ? esc(fmtCount(w.waitCount)) : '-') + '</td>' : '')
+					+ '</tr>';
+			}).join('');
+
+			var allExcludedNote = wsView.includedCount === 0
+				? '<div class="tsq-wait-note">All recorded wait categories are currently unchecked (excluded from Share %). Check one or more boxes above to include them.</div>'
+				: '';
+
+			return '<div class="tsq-wait-section">'
+				+ '<div class="tsq-wait-head">'
+				+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'
+				+     titleHtml
+				+     (wsSrc ? '<span class="tsq-badge" title="' + esc(helpTip) + '">' + esc(wsSrc) + '</span>' : '')
+				+   '</div>'
+				+   headRightHtml
+				+ '</div>'
+				+ '<div style="overflow-x:auto;">'
+				+   '<table class="tsq-wait-table">'
+				+     '<thead><tr>'
+				+       '<th><div class="tsq-wait-name-cell">'
+				+         '<input type="checkbox" id="' + uid + '_waitAll" class="tsq-wait-chk" ' + (wsView.excludedCount === 0 ? 'checked ' : '') + 'title="Toggle all wait categories in this table">'
+				+         '<span>Wait Category</span>'
+				+       '</div></th>'
+				+       '<th>Share</th>'
+				+       (hasSpark ? '<th>Trend</th>' : '')
+				+       '<th style="text-align:right;">Total Wait</th>'
+				+       '<th style="text-align:right;">' + (avgIsPerWait ? 'Avg / Wait' : 'Avg / Exec') + '</th>'
+				+       (hasMax ? '<th style="text-align:right;">Max</th>' : '')
+				+       (hasCnt ? '<th style="text-align:right;">Waits</th>' : '')
+				+     '</tr></thead>'
+				+     '<tbody>' + rowsHtml + '</tbody>'
+				+   '</table>'
+				+ '</div>'
+				+ allExcludedNote
+				+ (wsNote ? '<div class="tsq-wait-note">' + esc(wsNote) + '</div>' : '')
+				+ '</div>';
+		}
+
+		function renderInspector() {
+			var box = el('inspector');
+			if (!box) return;
+			var rows = getVisibleRows();
+			var sel = rows.find(function (r) { return r.key === state.selectedKey; });
+			if (!sel) {
+				box.innerHTML = '<div class="tsq-empty">Select a statement to inspect its SQL text, execution plans, table DDL, and optimization advice.</div>';
+				return;
+			}
+
+			var detailKey = state.srv + '|' + (sel.dbname || '') + '|' + sel.statementId;
+			var detail = state.detailCache[detailKey];
+			if (!detail && !state.detailLoading && !state.detailAttempted[detailKey]) {
+				state.detailAttempted[detailKey] = true;
+				fetchDetail(sel, detailKey);
+			}
+
+			var vendorKey   = state.data ? (state.data.vendor || '') : '';
+			var selectedSrc = state.data ? (state.data.selectedSource || '') : '';
+			var supAngles   = (state.data && Array.isArray(state.data.supportedAngles)) ? state.data.supportedAngles : [];
+			var hasAngle    = function (a) { return supAngles.length === 0 || supAngles.indexOf(a) >= 0; };
+			var pg          = pageInfo();
+			var seriesMap   = (sel.sparkSeries && typeof sel.sparkSeries === 'object') ? sel.sparkSeries : {};
+			var ex          = (sel.extras && typeof sel.extras === 'object') ? sel.extras : {};
+
+			// Split bar: CPU vs Wait when CPU is recorded; Elapsed vs Wait when CPU is not recorded (Postgres/HANA/older MySQL)
+			var cpuSupported = hasAngle('cpu');
+			var splitBarHtml = '';
+			if (cpuSupported) {
+				var avgDopVal = Number(ex.avgDop) || 1;
+				var isPar     = avgDopVal > 1.05 || (sel.elapsedMs > 0 && sel.cpuMs > sel.elapsedMs * 1.05);
+				var cpuPct    = sel.elapsedMs > 0 ? Math.min(100, Math.round((sel.cpuMs / sel.elapsedMs) * 100)) : 0;
+				var waitPct   = Math.max(0, 100 - cpuPct);
+				var splitTip  = 'CPU: ' + fmtDurationMs(sel.cpuMs) + ' (' + cpuPct + '%) | ' + getAngleLabel('wait') + ': ' + fmtDurationMs(sel.waitMs) + ' (' + waitPct + '%)'
+					+ (isPar ? '. Parallel query (Avg DOP ' + avgDopVal.toFixed(1) + '): CPU is summed across threads and can exceed wall-clock Elapsed.' : '');
+				splitBarHtml = ''
+					+ '<div style="margin-top:8px;" title="' + esc(splitTip) + '">'
+					+   '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">'
+					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> (' + sel.pctElapsed + '% of window)</span>'
+					+     '<span class="tsq-tabular" style="color:var(--tsq-muted);">CPU ' + fmtDurationMs(sel.cpuMs) + ' (' + cpuPct + '%) &middot; ' + esc(getAngleLabel('wait')) + ' ' + fmtDurationMs(sel.waitMs) + ' (' + waitPct + '%)'
+					+       (isPar ? ' &middot; DOP ' + avgDopVal.toFixed(1) : '') + '</span>'
+					+   '</div>'
+					+   '<div class="tsq-split-bar">'
+					+     '<div class="tsq-split-cpu"  style="width:' + cpuPct + '%;"></div>'
+					+     '<div class="tsq-split-wait" style="width:' + waitPct + '%;"></div>'
+					+   '</div>'
+					+ '</div>';
+			} else {
+				var wOfElap = (sel.elapsedMs > 0 && sel.waitMs > 0) ? Math.min(100, Math.round((sel.waitMs / sel.elapsedMs) * 100)) : 0;
+				var wLbl    = getAngleLabel('wait');
+				var nonCpuTip = 'Elapsed: ' + fmtDurationMs(sel.elapsedMs) + ' | ' + wLbl + ': ' + fmtDurationMs(sel.waitMs) + ' (' + wOfElap + '% of elapsed; CPU time is not recorded by this source)';
+				splitBarHtml = ''
+					+ '<div style="margin-top:8px;" title="' + esc(nonCpuTip) + '">'
+					+   '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">'
+					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> (' + sel.pctElapsed + '% of window)</span>'
+					+     '<span class="tsq-tabular" style="color:var(--tsq-muted);">' + esc(wLbl) + ' ' + fmtDurationMs(sel.waitMs)
+					+       (sel.waitMs > 0 ? ' (' + wOfElap + '% of elapsed)' : '') + ' &middot; CPU n/a</span>'
+					+   '</div>'
+					+   '<div class="tsq-split-bar">'
+					+     '<div class="tsq-split-wait" style="width:' + wOfElap + '%;"></div>'
+					+     '<div class="tsq-split-elapsed" style="width:' + Math.max(0, 100 - wOfElap) + '%;"></div>'
+					+   '</div>'
+					+ '</div>';
+			}
+
+			// Source-aware DSR-aligned KPI cards
+			var cardsHtml = '';
+			cardsHtml += kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window (' + Number(sel.pctExecs || 0).toFixed(1) + '% of window)', 'execs', 'count', seriesMap.execs || sel.sparkExecs);
+			cardsHtml += kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution (total: ' + fmtDurationMs(sel.elapsedMs) + ')', 'avgElapsed', 'dur', seriesMap.avgElapsed || sel.sparkAvgMs);
+
+			if (cpuSupported) {
+				cardsHtml += kvCardHtml('CPU Time', fmtDurationMs(sel.cpuMs), 'Total CPU / worker time (' + fmtDurationMs(sel.avgCpuMs) + ' / exec, ' + Number(sel.pctCpu || 0).toFixed(1) + '% of window)', 'cpu', 'dur', seriesMap.cpu);
+			}
+			if (hasAngle('wait')) {
+				var wUnitNote = (state.data && state.data.unitNotes && state.data.unitNotes.wait) ? ('. ' + state.data.unitNotes.wait) : '';
+				cardsHtml += kvCardHtml(getAngleLabel('wait'), fmtDurationMs(sel.waitMs), 'Total ' + getAngleLabel('wait') + ' (' + fmtDurationMs(sel.avgWaitMs) + ' / exec, ' + Number(sel.pctWait || 0).toFixed(1) + '% of window)' + wUnitNote, 'wait', 'dur', seriesMap.wait);
+			}
+			if (hasAngle('lio')) {
+				cardsHtml += kvCardHtml(getAngleLabel('lio'), withMb(fmtCount(sel.lio), sel.lio, 'lio', pg),
+					'Total ' + getAngleLabel('lio') + ' (' + withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pg) + ' / exec)'
+					+ (pg && pg.angles.indexOf('lio') >= 0 ? '. A logical read is one page access in the cache: the same page read again counts again, so the size is page accesses * page size (the volume the statement scanned), not the size of its data.' : ''),
+					'lio', 'count', seriesMap.lio);
+			}
+			if (hasAngle('pio')) {
+				cardsHtml += kvCardHtml(getAngleLabel('pio'), withMb(fmtCount(sel.pio), sel.pio, 'pio', pg),
+					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)',
+					'pio', 'count', seriesMap.pio);
+			}
+			cardsHtml += writeCardHtml(sel, seriesMap);
+			if (hasAngle('sort')) {
+				cardsHtml += kvCardHtml(getAngleLabel('sort'), withMb(fmtCount(sel.sortSpill), sel.sortSpill, 'sort', pg),
+					'Total ' + getAngleLabel('sort') + ' (' + withMb(fmtCount(sel.avgSortSpill), sel.avgSortSpill, 'sort', pg) + ' / exec)',
+					'sort', 'count', seriesMap.sort);
+			}
+			if (hasAngle('compile')) {
+				var compIsDur = sel.compileCount <= 0 && sel.compileMs > 0;
+				var compTip   = 'Total ' + getAngleLabel('compile')
+					+ (sel.compileCount > 0 && sel.compileMs > 0 ? ' (compile/plan time: ' + fmtDurationMs(sel.compileMs) + ')' : '');
+				cardsHtml += kvCardHtml(getAngleLabel('compile'),
+					(sel.compileCount > 0 ? fmtCount(sel.compileCount) : fmtDurationMs(sel.compileMs)),
+					compTip, 'compile', compIsDur ? 'dur' : 'count', seriesMap.compile);
+			}
+
+			// Rows card (only for sources that record rows -- not SQL Server procs or ASE statement cache)
+			var supportsRows = !(vendorKey === 'sqlserver' && selectedSrc === 'procs')
+				&& !(vendorKey === 'ase' && selectedSrc === 'cache')
+				&& vendorKey !== 'active';
+			if (supportsRows) {
+				var rLbl = ROWS_LABELS[vendorKey] || 'Rows';
+				cardsHtml += kvCardHtml(rLbl, fmtCount(sel.rows), 'Total ' + rLbl + ' (' + fmtCount(sel.avgRows) + ' / exec)', 'rows', 'count', seriesMap.rows);
+			}
+
+			// Derived DSR ratio KPIs per vendor / source
+			if (vendorKey === 'sqlserver' && (selectedSrc === 'cache' || selectedSrc === 'querystore')) {
+				if (sel.elapsedMs > 0 && sel.cpuMs > 0) {
+					var effDop = Math.max(1, Number(ex.avgDop) || 1);
+					var effPct = Math.min(100, (100.0 * sel.cpuMs) / (effDop * sel.elapsedMs));
+					cardsHtml += kvCardHtml('CPU Efficiency', effPct.toFixed(1) + '%',
+						'DSR CPU efficiency = CPU / (AvgDOP * Elapsed). Near 100% = CPU-bound; low % = waiting on I/O, locks, or parallel thread skew (Avg DOP: ' + effDop.toFixed(2) + ').');
+				}
+				if (Number(ex.grantKb) > 0) {
+					var gKb = Number(ex.grantKb), uKb = Number(ex.usedGrantKb) || 0, iKb = Number(ex.idealGrantKb) || 0;
+					var usedPct = Math.round((100.0 * uKb) / gKb);
+					var wastedKb = Math.max(0, gKb - uKb);
+					cardsHtml += kvCardHtml('Grant Used %', usedPct + '%',
+						'Used ' + fmtBytes(uKb * 1024) + ' of ' + fmtBytes(gKb * 1024) + ' granted (wasted: ' + fmtBytes(wastedKb * 1024)
+						+ (iKb > 0 ? ', ideal: ' + fmtBytes(iKb * 1024) : '') + ')');
+				}
+			} else if (vendorKey === 'postgres') {
+				var totPgReads = (Number(sel.lio) || 0) + (Number(sel.pio) || 0);
+				if (totPgReads > 0) {
+					var hitPct = (100.0 * (Number(sel.lio) || 0)) / totPgReads;
+					cardsHtml += kvCardHtml('Cache Hit %', hitPct.toFixed(1) + '%',
+						'PostgreSQL shared_buffers hit ratio = shared_blks_hit / (shared_blks_hit + shared_blks_read) (same as PostgresTopSql DSR).');
+					cardsHtml += kvCardHtml('Total Reads', withMb(fmtCount(totPgReads), totPgReads, 'lio', pg),
+						'shared_blks_hit + shared_blks_read (' + withMb(fmtCount(totPgReads / Math.max(1, sel.execs)), totPgReads / Math.max(1, sel.execs), 'lio', pg) + ' / exec)');
+					if (Number(sel.rows) > 0) {
+						cardsHtml += kvCardHtml('Reads / Row', (totPgReads / sel.rows).toFixed(1),
+							'Total logical blocks read (hit + read) per returned row (DSR index efficiency indicator).');
+					}
+				}
+			} else if (vendorKey === 'ase' && selectedSrc === 'sqlcap' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
+				cardsHtml += kvCardHtml('LIO / Row', (sel.lio / sel.rows).toFixed(1),
+					'Logical reads per row affected (LogicalReadsPerRowsAffected in AseTopSlowNormalizedSql DSR).');
+			} else if (vendorKey === 'oracle' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
+				cardsHtml += kvCardHtml('Buffer Gets / Row', (sel.lio / sel.rows).toFixed(1),
+					'Buffer gets per row processed (high ratio indicates missing or non-selective indexes).');
+			} else if (vendorKey === 'mysql' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
+				cardsHtml += kvCardHtml('Examined / Sent', (sel.lio / sel.rows).toFixed(1),
+					'Rows examined per row sent (high ratio indicates full scans or weak index selectivity).');
+			} else if (vendorKey === 'db2' && Number(sel.rows) > 0 && Number(ex.rowsRead) > 0) {
+				cardsHtml += kvCardHtml('Rows Read / Ret', (Number(ex.rowsRead) / sel.rows).toFixed(1),
+					'Rows read per row returned (high ratio indicates table/index scans filtering out most rows).');
+			}
+
+			// Formatted vendor extra cards (no truncation, hide internal helpers & wait breakdown columns shown in Wait Statistics)
+			var hasWaitBreakdown = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
+				|| (detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0);
+			var extrasHtml = '';
+			Object.keys(ex).forEach(function (k) {
+				var meta = getExtraMeta(k);
+				if (meta.hideInGrid) return;
+				if (meta.waitDetail && hasWaitBreakdown) return;
+				var v = ex[k];
+				if (v === 0 || v === '' || v === null || typeof v === 'undefined') return;
+				var isNum = typeof v === 'number';
+				var sKey  = isNum ? ('extra:' + k) : '';
+				var valDisp = fmtExtraVal(k, v);
+				var tip = meta.tip || ('Vendor metric: ' + meta.label);
+				if (isNum && !meta.noPerExec && Number(sel.execs) > 0) {
+					tip += ' (' + fmtExtraVal(k, v / Number(sel.execs)) + ' / exec)';
+				}
+				extrasHtml += kvCardHtml(meta.label, valDisp, tip, sKey, meta.fmt, seriesMap[sKey], meta.mult);
+			});
+
+			var storedPlans  = (detail && Array.isArray(detail.plans)) ? detail.plans : [];
+			var obsPlans     = Array.isArray(sel.plans) ? sel.plans : [];
+			var canShowplanPage = ['sqlserver', 'postgres', 'ase', 'oracle', 'mysql', 'db2'].indexOf(vendorKey) >= 0;
+
+			function matchStoredPlanIdx(obsP) {
+				if (!obsP || !storedPlans.length) return -1;
+				var pid = obsP.planId     ? String(obsP.planId).trim().toLowerCase()     : '';
+				var ph  = obsP.planHandle ? String(obsP.planHandle).trim().toLowerCase() : '';
+				var pidPad10 = /^\d+$/.test(pid) ? ('0000000000' + pid).slice(-10) : '';
+				for (var i = 0; i < storedPlans.length; i++) {
+					var sp = storedPlans[i] || {};
+					var spId   = sp.planId         ? String(sp.planId).trim().toLowerCase()         : '';
+					var spKey  = sp.planKey        ? String(sp.planKey).trim().toLowerCase()        : '';
+					var spSsql = sp.ssqlObjectName ? String(sp.ssqlObjectName).trim().toLowerCase() : '';
+					if (pid && spId && pid === spId) return i;
+					if (ph  && spKey && (spKey === ph || spKey.indexOf(ph + '_') === 0)) return i;
+					if (ph  && spSsql && spSsql === ph) return i;
+					if (pid && spKey && (spKey === pid || spKey.indexOf('plan_id=' + pid) >= 0 || spKey.indexOf('planid=' + pid) >= 0 || spKey.indexOf('_' + pid) >= 0)) return i;
+					if (pidPad10 && spSsql && (spSsql.indexOf('*ss' + pidPad10 + '_') === 0 || spSsql.indexOf('*sq' + pidPad10 + '_') === 0)) return i;
+				}
+				return -1;
+			}
+
+			function findMatchedObsForStoredIdx(idx) {
+				for (var j = 0; j < obsPlans.length; j++) {
+					if (matchStoredPlanIdx(obsPlans[j]) === idx) return obsPlans[j];
+				}
+				return null;
+			}
+
+			var planAnalysis = null;
+			var canComparePlans = storedPlans.length > 1
+				&& (vendorKey === 'ase' || vendorKey === 'sqlserver')
+				&& typeof window.DbxPlanCompare !== 'undefined'
+				&& typeof window.DbxPlanCompare.analyzePlans === 'function';
+			if (canComparePlans) {
+				var cachedPa = state.planAnalysisCache[detailKey];
+				if (cachedPa && cachedPa.planCount === storedPlans.length && cachedPa.vendorKey === vendorKey) {
+					planAnalysis = cachedPa.analysis;
+				} else {
+					try {
+						var compareEntries = storedPlans.map(function (sp, idx) {
+							var mObs = findMatchedObsForStoredIdx(idx);
+							return {
+								planText:   sp && sp.planText ? sp.planText : '',
+								planId:     sp && sp.planId   ? sp.planId   : '',
+								planKey:    sp && sp.planKey  ? sp.planKey  : '',
+								source:     sp && sp.source   ? sp.source   : '',
+								sampleTime: sp && sp.sampleTime ? sp.sampleTime : '',
+								obsAvgMs:   mObs ? mObs.avgElapsedMs : null,
+								obsExecs:   mObs ? mObs.execs        : null,
+								obsAvgLio:  (mObs && mObs.execs > 0) ? (mObs.lio / mObs.execs) : null,
+								queryHash:  sel.statementId || '',
+								sqlText:    sel.sqlText || ''
+							};
+						});
+						planAnalysis = window.DbxPlanCompare.analyzePlans(vendorKey, compareEntries);
+						state.planAnalysisCache[detailKey] = { vendorKey: vendorKey, planCount: storedPlans.length, analysis: planAnalysis };
+					} catch (pcErr) {
+						planAnalysis = null;
+					}
+				}
+			}
+
+			function formatStoredPlanLabel(sp, idx, total) {
+				var key = (sp && sp.planKey) ? String(sp.planKey) : ('Plan ' + (idx + 1));
+				// Shorten long hex handles (e.g. 0x05000700... -> 0x05000700..abcd)
+				if (/^0x[0-9a-f]{18,}$/i.test(key)) {
+					key = key.slice(0, 12) + '..' + key.slice(-4);
+				}
+				var shapeTag = (planAnalysis && planAnalysis.plans && planAnalysis.plans[idx] && planAnalysis.plans[idx].shapeLetter)
+					? ('[' + planAnalysis.plans[idx].shapeLetter + '] ')
+					: '';
+				// Enrich with observed avg latency & execs if matched to an observed plan row
+				var matchedObs = findMatchedObsForStoredIdx(idx);
+				var extraParts = [];
+				if (matchedObs) {
+					extraParts.push('avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
+					extraParts.push(fmtCount(matchedObs.execs) + 'x');
+				} else if (sp && (typeof sp.avgTimeMs === 'number' || typeof sp.execCount === 'number')) {
+					if (typeof sp.avgTimeMs === 'number' && sp.avgTimeMs >= 0) extraParts.push('cached avg ' + fmtDurationMs(sp.avgTimeMs));
+					if (typeof sp.execCount === 'number' && sp.execCount >= 0) extraParts.push(fmtCount(sp.execCount) + 'x');
+				} else if (sp && sp.sampleTime) {
+					extraParts.push(String(sp.sampleTime).slice(5, 16));
+				}
+				return 'Plan ' + (idx + 1) + '/' + total + ' ' + shapeTag + key + (extraParts.length ? ' (' + extraParts.join(', ') + ')' : '');
+			}
+
+			if (planAnalysis && planAnalysis.plans) {
+				for (var pai = 0; pai < planAnalysis.plans.length; pai++) {
+					if (planAnalysis.plans[pai]) {
+						planAnalysis.plans[pai].label = formatStoredPlanLabel(storedPlans[pai], pai, storedPlans.length);
+					}
+				}
+			}
+
+			var activePlanIdx = 0;
+			if (storedPlans.length > 0) {
+				var savedIdx = Number(state.selectedPlanIdx[detailKey]);
+				if (!isNaN(savedIdx) && savedIdx >= 0 && savedIdx < storedPlans.length) {
+					activePlanIdx = savedIdx;
+				}
+			}
+			var activeStoredPlan = storedPlans.length > 0 ? storedPlans[activePlanIdx] : null;
+			var activeDetail = detail;
+			if (detail && activeStoredPlan && Array.isArray(activeStoredPlan.planParams) && activeStoredPlan.planParams.length > 0) {
+				activeDetail = Object.assign({}, detail, { planParams: activeStoredPlan.planParams });
+			}
+
+			// SQL Text formatting + inline parameter annotation from the currently selected execution plan
+			var rawSqlText = sel.sqlText || sel.sqlTextPreview || '-- No SQL text recorded --';
+			var sqlFmtObj  = formatSqlForDisplay(rawSqlText, vendorKey || 'sql');
+			var planParams = (activeStoredPlan && Array.isArray(activeStoredPlan.planParams))
+				? activeStoredPlan.planParams
+				: ((detail && Array.isArray(detail.planParams)) ? detail.planParams : []);
+			var paramsInfo = summarizePlanParams(planParams);
+			if (state.annotateParams && planParams.length > 0 && sqlFmtObj.text && !sqlFmtObj.text.startsWith('--')) {
+				sqlFmtObj = { text: annotateSqlWithParams(sqlFmtObj.text, planParams), warning: sqlFmtObj.warning };
+			}
+			// MySQL QuerySampleText (real execution with literal parameter values, when digest has '?')
+			var sampleSqlFmt = (vendorKey === 'mysql' && sel.sampleText && sel.sampleText.trim() && sel.sampleText.trim() !== (sel.sqlText || '').trim())
+				? formatSqlForDisplay(sel.sampleText, vendorKey)
+				: null;
+
+			var waitStatsHtml = waitStatsSectionHtml(sel, detail, vendorKey, selectedSrc);
+
+			var plansTableHtml = '';
+			if (obsPlans.length > 1) {
+				var anyObsMatched = canShowplanPage && obsPlans.some(function (p) { return matchStoredPlanIdx(p) >= 0; });
+				plansTableHtml = ''
+					+ '<div style="margin-top:8px;">'
+					+   '<div style="font-weight:600;margin-bottom:4px;">'
+					+     'Observed ' + esc(planLabel().charAt(0).toUpperCase() + planLabel().slice(1)) + ' in Window (' + obsPlans.length + ')'
+					+     (sel.planRegressed ? ' <span class="tsq-badge tsq-badge-warn" title="Slowest plan average latency is at least 2x slower than fastest plan">Plan Regression Detected</span>' : '')
+					+   '</div>'
+					+   '<table class="tsq-table">'
+					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;">Execs</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th>'
+					+       (anyObsMatched ? '<th style="text-align:right;">Showplan</th>' : '') + '</tr></thead>'
+					+     '<tbody>'
+					+       obsPlans.map(function (p) {
+								var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
+								var mIdx = anyObsMatched ? matchStoredPlanIdx(p) : -1;
+								var isSelPlan = (storedPlans.length > 1 && mIdx === activePlanIdx);
+								return '<tr class="tsq-tabular' + (isSelPlan ? ' tsq-row-selected' : '') + '">'
+									+ '<td class="tsq-mono">' + esc(p.planId) + '</td>'
+									+ '<td style="text-align:right;">' + fmtCount(p.execs) + '</td>'
+									+ '<td style="text-align:right;font-weight:600;">' + fmtDurationMs(p.avgElapsedMs) + '</td>'
+									+ '<td style="text-align:right;">' + avgL + '</td>'
+									+ '<td class="tsq-mono">' + esc((p.firstSeen || '').slice(11)) + '</td>'
+									+ '<td class="tsq-mono">' + esc((p.lastSeen || '').slice(11)) + '</td>'
+									+ (anyObsMatched
+										? '<td style="text-align:right;">'
+											+ (mIdx >= 0
+												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab so you can compare plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
+												: '<span style="color:var(--tsq-muted);font-size:10.5px;">-</span>')
+											+ '</td>'
+										: '')
+									+ '</tr>';
+							}).join('')
+					+     '</tbody>'
+					+   '</table>'
+					+ '</div>';
+			}
+
+			var isDetailLoading = Boolean(state.detailPromises[detailKey]) || (state.detailLoading && !detail);
+			var isQueryStoreSrc = (vendorKey === 'sqlserver' && selectedSrc === 'querystore');
+			var planActionsHtml = '';
+			if (isDetailLoading && !detail) {
+				planActionsHtml = '<span style="color:var(--tsq-muted);"><i class="fa fa-spinner fa-spin"></i> '
+					+ (isQueryStoreSrc ? 'Loading Query Store plan...' : 'Checking MonDdlStorage...')
+					+ '</span>';
+			} else if (detail && detail.error) {
+				var detErrMsg = detail.message || detail.error || 'Unknown error';
+				planActionsHtml = '<span class="tsq-badge tsq-badge-warn" title="' + esc('Plan & DDL lookup failed: ' + detErrMsg) + '"><i class="fa fa-exclamation-triangle"></i> Plan lookup failed</span>'
+					+ '<button type="button" id="' + uid + '_retryDetail" class="tsq-btn tsq-btn-xs" title="Retry fetching execution plan and table DDL"><i class="fa fa-refresh"></i> Retry</button>';
+			} else if (storedPlans.length === 1 && canShowplanPage) {
+				var sp0Src = (storedPlans[0] && storedPlans[0].source) ? (' from ' + storedPlans[0].source) : '';
+				planActionsHtml = '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the captured execution plan' + esc(sp0Src) + ' in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Execution Plan</button>';
+			} else if (storedPlans.length > 1 && canShowplanPage) {
+				var compareControlsHtml = '';
+				if (planAnalysis && planAnalysis.validCount >= 2) {
+					var vBadgeCls = planAnalysis.verdictLevel === 'warn' ? 'tsq-badge tsq-badge-warn' : 'tsq-badge';
+					var vBadgeStyle = planAnalysis.verdictLevel === 'info' ? ' style="border-color:var(--tsq-accent,#0d6efd);color:var(--tsq-accent,#0d6efd);"' : '';
+					compareControlsHtml = '<span class="' + vBadgeCls + '"' + vBadgeStyle + ' title="' + esc(planAnalysis.verdictTip || planAnalysis.verdictLabel) + '">'
+						+ esc(planAnalysis.verdictLabel) + '</span>'
+						+ '<button type="button" id="' + uid + '_comparePlans" class="tsq-btn" title="Compare two captured execution plans side-by-side (structure, timing/PreQueryTime, table/index access, operator tree, compile parameters, and LLM compare)"><i class="fa fa-columns"></i> Compare</button>';
+				}
+				planActionsHtml = '<select id="' + uid + '_planSel" class="tsq-select tsq-plan-select" title="Choose which captured execution plan to inspect (also switches inline SQL Param Values and LLM Advice to the selected plan)">'
+					+ storedPlans.map(function (sp, idx) {
+						return '<option value="' + idx + '"' + (idx === activePlanIdx ? ' selected' : '') + '>'
+							+ esc(formatStoredPlanLabel(sp, idx, storedPlans.length)) + '</option>';
+					}).join('')
+					+ '</select>'
+					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab)"><i class="fa fa-sitemap"></i> View Plan</button>'
+					+ compareControlsHtml;
+			} else if (detail && storedPlans.length === 0) {
+				var noPlanTip = isQueryStoreSrc
+					? 'No execution plan XML was stored in Query Store (or MonDdlStorage) for this statement in the selected window'
+					: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
+				planActionsHtml = '<span class="tsq-badge" title="' + esc(noPlanTip) + '">No Stored Plan</span>';
+			}
+
+			var llmBtnsHtml = ''
+				+ (state.llmEnabled
+					? '<button type="button" id="' + uid + '_llmAdv" class="tsq-btn tsq-btn-primary" title="Ask an AI/LLM model for SQL indexing and query rewrite advice using the captured SQL, plan, DDL, and workload profile"><i class="fa fa-magic"></i> LLM Advice</button>'
+					: '')
+				+ (typeof dbxLlmAdvice !== 'undefined'
+					? '<button type="button" id="' + uid + '_llmPrev" class="tsq-btn" title="Preview and copy the full optimization prompt (SQL + Plan + Table/Index DDL + Workload stats) to paste into any external AI chat"><i class="fa fa-file-text-o"></i> Prompt</button>'
+					: '');
+
+			box.innerHTML = ''
+				+ '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--tsq-border);">'
+				+   '<div>'
+				+     '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;" title="Statement identifier (' + esc(state.data ? state.data.idLabel : 'ID') + ')">' + esc(sel.statementId) + '</div>'
+				+     '<div style="color:var(--tsq-muted);font-size:11.5px;">'
+				+       (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
+				+       (sel.schemaOrUser ? 'User/Schema: <code>' + esc(sel.schemaOrUser) + '</code> &middot; ' : '')
+				+       'Seen: <span class="tsq-mono">' + esc((sel.firstSeen || '').slice(11)) + ' - ' + esc((sel.lastSeen || '').slice(11)) + '</span>'
+				+     '</div>'
+				+   '</div>'
+				+   '<div class="tsq-ctrl-group">' + planActionsHtml + llmBtnsHtml
+				+     (sel.firstSeen && sel.lastSeen ? '<a class="tsq-btn" target="_blank" rel="noopener" href="' + esc(graphsUrl(sel.firstSeen, sel.lastSeen)) + '" title="Open the graphs (graph.html) for when this statement ran (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs</a>' : '')
+				+   '</div>'
+				+ '</div>'
+				+ splitBarHtml
+				+ (sel.cmp
+					? '<div class="tsq-then-line" title="The same statement in the Compare period">Then (' + esc(state.data.compare.startTime.slice(5, 16)) + ' - ' + esc(state.data.compare.endTime.slice(11, 16)) + '): '
+						+ fmtCount(sel.cmp.execs) + ' execs, avg ' + fmtDurationMs(sel.cmp.avgElapsedMs)
+						+ (hasAngle('lio') ? ', ' + fmtCount(sel.cmp.avgLio) + ' ' + esc(getAngleLabel('lio')) + ' / exec' : '')
+						+ (sel.deltaAvgX ? ' &middot; now <strong class="' + (Number(sel.deltaAvgX) >= 2 ? 'tsq-then-worse' : '') + '">' + Number(sel.deltaAvgX).toFixed(1) + 'x</strong> per exec' : '')
+						+ (Number(sel.extraTimeMs) > 0 ? ', <strong>+' + fmtDurationMs(sel.extraTimeMs) + '</strong> extra time' : '')
+						+ '</div>'
+					: (state.data && state.data.compare && !sel.inFlight ? '<div class="tsq-then-line">Did not run in the Compare period.</div>' : ''))
+				+ ((sel.planChanges || []).length
+					? '<div class="tsq-then-line">' + sel.planChanges.map(function (c) {
+						return '<div><i class="fa fa-random"></i> ' + esc(fmtLocalTs(new Date(c.epochMs)).slice(5, 16)) + ': plan <code>' + esc(c.fromPlan) + '</code> \u2192 <code>' + esc(c.toPlan) + '</code>, avg '
+							+ fmtDurationMs(c.avgBeforeMs) + ' \u2192 <strong class="' + (c.slower ? 'tsq-then-worse' : '') + '">' + fmtDurationMs(c.avgAfterMs) + '</strong> (' + fmtCount(c.execsAfter) + ' execs after)</div>';
+					}).join('') + '</div>'
+					: '')
+				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
+				+   cardsHtml
+				+   extrasHtml
+				+ '</div>'
+				+ waitStatsHtml
+				+ plansTableHtml
+				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true, paramsInfo)
+				+ (sampleSqlFmt ? sqlBoxHtml('sampleSql', 'Sample SQL with Literal Values (QuerySampleText)', sampleSqlFmt, false) : '')
+				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
+
+			wireSqlBox('mainSql', sqlFmtObj, renderInspector);
+			if (sampleSqlFmt) wireSqlBox('sampleSql', sampleSqlFmt, renderInspector);
+			wireTableInfo(detail);
+			initInspectorSparklines(sel, detail);
+
+			function currentViewContext() {
+				var idx = rows.indexOf(sel);
+				var aggLabels = { total: 'Total', avg: 'Avg / Exec', share: '% Share' };
+				return {
+					rankPos:           idx >= 0 ? (idx + 1) : 0,
+					totalRows:         rows.length,
+					rankAngleLabel:    getAngleLabel(state.rankBy),
+					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
+					dbFilter:       state.dbname || '',
+					waitOverrides:  state.waitOverrides
+				};
+			}
+
+			function resolveSampleTime() {
+				if (!state.data) return '';
+				return state.data.coverageEndTime || state.data.endTime || '';
+			}
+
+			function openStoredPlanAt(pIdx) {
+				if (!storedPlans.length) return;
+				var idx = (typeof pIdx === 'number' && pIdx >= 0 && pIdx < storedPlans.length) ? pIdx : 0;
+				var sp  = storedPlans[idx];
+				var detForPlan = (detail && sp && Array.isArray(sp.planParams) && sp.planParams.length > 0)
+					? Object.assign({}, detail, { planParams: sp.planParams })
+					: detail;
+				var wlObj = buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), detForPlan);
+				var dbmsVer = (detail && detail.dbmsVersion) || (state.data && state.data.dbmsVersion) || '';
+				postToShowplan(
+					vendorKey,
+					sp.planText,
+					sel.sqlText || '',
+					state.data ? state.data.dbVendor : '',
+					state.srv,
+					sel.dbname || '',
+					{
+						workloadData:   wlObj ? JSON.stringify(wlObj) : '',
+						dbmsVersion:    dbmsVer,
+						ts:             resolveSampleTime(),
+						selectedPlanId: (sp && sp.planId) ? String(sp.planId) : ''
+					}
+				);
+			}
+
+			// Wire generic Wait Statistics per-row checkboxes, master toggle, and Reset defaults
+			var wireRawWaits = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
+				? sel.waitStats
+				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
+			if (wireRawWaits.length > 0) {
+				var wireWaitView = computeWaitStatsView(wireRawWaits, vendorKey, state.waitOverrides);
+				var waitRowByKey = {};
+				wireWaitView.rows.forEach(function (wr) { waitRowByKey[wr.waitKey] = wr; });
+
+				var waitAllChk = el('waitAll');
+				if (waitAllChk) {
+					waitAllChk.indeterminate = (wireWaitView.includedCount > 0 && wireWaitView.excludedCount > 0);
+					waitAllChk.addEventListener('change', function () {
+						var targetChecked = !!waitAllChk.checked;
+						wireWaitView.rows.forEach(function (wr) {
+							applyWaitOverride(state.waitOverrides, vendorKey, wr.waitKey, targetChecked, wr.defaultIncluded);
+						});
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
+				}
+
+				box.querySelectorAll('.tsq-wait-chk[data-wkey]').forEach(function (chk) {
+					chk.addEventListener('change', function () {
+						var wk = chk.getAttribute('data-wkey');
+						var wr = waitRowByKey[wk];
+						if (!wr) return;
+						applyWaitOverride(state.waitOverrides, vendorKey, wk, !!chk.checked, wr.defaultIncluded);
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
+				});
+
+				var waitResetBtn = el('waitReset');
+				if (waitResetBtn) {
+					waitResetBtn.addEventListener('click', function () {
+						var vk = String(vendorKey || '').toLowerCase();
+						if (vk && state.waitOverrides[vk]) {
+							delete state.waitOverrides[vk];
+						}
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
+				}
+			}
+
+			var retryDetBtn = el('retryDetail');
+			if (retryDetBtn) {
+				retryDetBtn.addEventListener('click', function () {
+					delete state.detailCache[detailKey];
+					delete state.detailAttempted[detailKey];
+					delete state.planAnalysisCache[detailKey];
+					fetchDetail(sel, detailKey);
+					renderInspector();
+				});
+			}
+
+			var planSel = el('planSel');
+			if (planSel) {
+				planSel.addEventListener('change', function () {
+					state.selectedPlanIdx[detailKey] = Number(planSel.value) || 0;
+					renderInspector();
+				});
+			}
+
+			var openPlanBtn = el('openPlan');
+			if (openPlanBtn && storedPlans.length > 0) {
+				openPlanBtn.addEventListener('click', function () {
+					openStoredPlanAt(activePlanIdx);
+				});
+			}
+
+			var comparePlansBtn = el('comparePlans');
+			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
+				comparePlansBtn.addEventListener('click', function () {
+					window.DbxPlanCompare.openModal({
+						vendor:          vendorKey,
+						analysis:        planAnalysis,
+						title:           'Compare Execution Plans \u2014 ' + (sel.statementId || ''),
+						subtitle:        [state.srv, sel.dbname].filter(Boolean).join(' / '),
+						sqlText:         sel.sqlText || sel.sqlTextPreview || '',
+						srv:             state.srv,
+						dbname:          sel.dbname || '',
+						dbVendor:        state.data ? state.data.dbVendor : '',
+						dbmsVersion:     (detail && detail.dbmsVersion) || (state.data && state.data.dbmsVersion) || '',
+						sampleTime:      resolveSampleTime(),
+						ddlContext:      (detail && detail.ddlContext) ? detail.ddlContext : undefined,
+						workloadData:    buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), activeDetail),
+						workloadProfile: buildWorkloadProfileText(state.data || {}, sel, currentViewContext(), activeDetail),
+						origin:          'Top SQL Explorer',
+						llmEnabled:      state.llmEnabled
+					});
+				});
+			}
+
+			box.querySelectorAll('button[data-open-plan-idx]').forEach(function (btn) {
+				btn.addEventListener('click', function () {
+					var idx = Number(btn.getAttribute('data-open-plan-idx'));
+					if (!isNaN(idx) && idx >= 0 && idx < storedPlans.length) {
+						state.selectedPlanIdx[detailKey] = idx;
+						openStoredPlanAt(idx);
+					}
+				});
+			});
+
+			function launchLlm(isPreview) {
+				openLlmAdvice(sel, detailKey, activeDetail, {
+					planIdx:         activePlanIdx,
+					workloadData:    buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), activeDetail),
+					workloadProfile: buildWorkloadProfileText(state.data || {}, sel, currentViewContext(), activeDetail),
+					dbVendor:        state.data ? state.data.dbVendor : '',
+					dbmsVersion:     state.data ? state.data.dbmsVersion : '',
+					sampleTime:      resolveSampleTime(),
+					origin:          'Top SQL Explorer'
+				}, isPreview);
+			}
+
+			var advBtn  = el('llmAdv');
+			var prevBtn = el('llmPrev');
+			if (advBtn)  advBtn.addEventListener('click',  function () { launchLlm(false); });
+			if (prevBtn) prevBtn.addEventListener('click', function () { launchLlm(true);  });
+		}
+
+		function buildTableInfoSectionHtml(prefixUid, detail, isLoading) {
+			if (isLoading) {
+				return '<details class="tsq-ti-details"' + (state.tableInfoOpen ? ' open' : '') + '>'
+					+ '<summary class="tsq-ti-summary" title="Table, index, rowcount, size, and statistics captured in MonDdlStorage">'
+					+   '<i class="fa fa-table" style="color:var(--tsq-muted);"></i> Table Information '
+					+   '<span style="font-weight:400;color:var(--tsq-muted);"><i class="fa fa-spinner fa-spin"></i> loading...</span>'
+					+ '</summary>'
+					+ '<div class="tsq-ti-body" style="color:var(--tsq-muted);">Loading table, index, and statistics information from DDL Storage...</div>'
+					+ '</details>';
+			}
+
+			var hasError      = !!(detail && detail.error);
+			var parsedTables  = (detail && Array.isArray(detail.parsedTables)) ? detail.parsedTables : [];
+			var storedTables  = (detail && Array.isArray(detail.tables))       ? detail.tables       : [];
+			var tableInfoHtml = (detail && detail.tableInfoHtml) ? String(detail.tableInfoHtml) : '';
+			var ddlContext    = (detail && detail.ddlContext)    ? String(detail.ddlContext)    : '';
+			var hasInfo       = !!(tableInfoHtml || ddlContext);
+
+			var badgeText = hasError
+				? 'lookup failed'
+				: (hasInfo
+					? ((storedTables.length || parsedTables.length) + ' table' + ((storedTables.length || parsedTables.length) === 1 ? '' : 's'))
+					: (parsedTables.length > 0 ? ('0 of ' + parsedTables.length + ' in DDL Storage') : 'none'));
+
+			var bodyHtml = '';
+			if (hasError) {
+				bodyHtml = '<div style="color:var(--tsq-warn-fg);font-style:italic;">Detail lookup failed: ' + esc(detail.message || detail.error) + '</div>';
+			} else if (hasInfo) {
+				if (parsedTables.length > 0) {
+					bodyHtml += '<div style="font-size:11px;color:var(--tsq-muted);margin-bottom:6px;">Referenced tables: '
+						+ parsedTables.map(function (t) { return '<code>' + esc(t) + '</code>'; }).join(', ')
+						+ '</div>';
+				}
+				if (tableInfoHtml) {
+					bodyHtml += '<div id="' + prefixUid + '_tiWrap" class="tsq-tableinfo-wrap">' + tableInfoHtml + '</div>';
+				}
+				if (ddlContext) {
+					bodyHtml += '<details style="margin-top:6px;"' + (tableInfoHtml ? '' : ' open') + '>'
+						+ '<summary style="cursor:pointer;font-size:11px;font-weight:600;color:var(--tsq-link);">'
+						+   'Plain-text DDL &amp; Index Context (sent to LLM) '
+						+   '<button type="button" id="' + prefixUid + '_copyDdl" class="tsq-btn" style="height:20px;padding:0 6px;margin-left:6px;font-size:10.5px;">Copy DDL</button>'
+						+ '</summary>'
+						+ '<pre class="tsq-sql-box" style="margin-top:4px;max-height:220px;">' + esc(ddlContext) + '</pre>'
+						+ '</details>';
+				}
+			} else if (parsedTables.length > 0) {
+				bodyHtml = '<div style="color:var(--tsq-muted);font-style:italic;">Referenced table(s) '
+					+ parsedTables.map(function (t) { return '<code>' + esc(t) + '</code>'; }).join(', ')
+					+ ' were not found in <code>MonDdlStorage</code> for this recording window.</div>';
+			} else {
+				bodyHtml = '<div style="color:var(--tsq-muted);font-style:italic;">No user tables were referenced in this SQL text (system catalog views and <code>#temp</code> tables are excluded from DDL Storage).</div>';
+			}
+
+			return '<details class="tsq-ti-details"' + (state.tableInfoOpen ? ' open' : '') + '>'
+				+ '<summary class="tsq-ti-summary" title="Table, index, rowcount, size, and statistics captured in MonDdlStorage (also sent to Prompt and LLM Advice)">'
+				+   '<i class="fa fa-table" style="color:var(--tsq-link);"></i> Table Information '
+				+   '<span class="tsq-badge">' + esc(badgeText) + '</span>'
+				+ '</summary>'
+				+ '<div class="tsq-ti-body">' + bodyHtml + '</div>'
+				+ '</details>';
+		}
+
+		function renderActiveInspector() {
+			if (state.rankBy === 'chatty') renderChattyTable();
+			else if (state.rankBy === 'gone') renderGoneTable();
+			else renderInspector();
+		}
+
+		function fetchDetail(sel, cacheKey) {
+			if (state.detailPromises[cacheKey]) return state.detailPromises[cacheKey];
+			state.detailLoading = true;
+			var meta = activeMeta();
+			var bodyParams = new URLSearchParams();
+			bodyParams.set('statementId', sel.statementId || '');
+			var activeSrc = (meta && meta.selectedSource) ? meta.selectedSource : state.source;
+			if (activeSrc && activeSrc !== 'auto') bodyParams.set('source', activeSrc);
+			if (sel.dbname) bodyParams.set('dbname', sel.dbname);
+			var handles = [];
+			if (sel.planHandle) handles.push(sel.planHandle);
+			if (Array.isArray(sel.plans)) {
+				sel.plans.forEach(function (p) {
+					if (p && p.planHandle && handles.indexOf(p.planHandle) < 0 && handles.length < 10) {
+						handles.push(p.planHandle);
+					}
+				});
+			}
+			if (handles.length > 0) bodyParams.set('planHandle', handles.join(','));
+			if (sel.objectName) bodyParams.set('objectName', sel.objectName);
+			var combinedSql = sel.sqlText || '';
+			if (sel.nPlusOne && sel.nPlusOne.parentSqlText) {
+				combinedSql = combinedSql ? (combinedSql + '\n;\n' + sel.nPlusOne.parentSqlText) : sel.nPlusOne.parentSqlText;
+			}
+			if (combinedSql) bodyParams.set('sqlText', combinedSql.slice(0, 8000));
+			if (state.customStart) {
+				bodyParams.set('startTime', state.customStart);
+				bodyParams.set('endTime',   state.customEnd || 'now');
+			} else {
+				bodyParams.set('hours', String(state.hours || 4));
+			}
+
+			// Send as POST (application/x-www-form-urlencoded) so large sqlText hints never exceed
+			// Jetty's 8 KB HTTP request-header limit (HTTP 431). Keep srv & action in the URL for
+			// readable access/DevTools logs.
+			var postUrl = '/api/cc/mgt/top-sql?srv=' + encodeURIComponent(state.srv || '') + '&action=detail';
+
+			function parseDetailResponse(r) {
+				return r.text().then(function (txt) {
+					var json = null;
+					try { json = txt ? JSON.parse(txt) : null; } catch (_e) {}
+					if (json && typeof json === 'object') {
+						if (!r.ok && !json.error) {
+							json.error   = 'http-' + r.status;
+							json.message = json.message || ('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : ''));
+						}
+						return json;
+					}
+					return {
+						plans:   [],
+						tables:  [],
+						error:   'http-' + r.status,
+						message: 'HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '')
+					};
+				});
+			}
+
+			function buildSafeGetUrl() {
+				var getQs = new URLSearchParams();
+				getQs.set('srv',    state.srv || '');
+				getQs.set('action', 'detail');
+				bodyParams.forEach(function (val, key) {
+					// Cap sqlText to 1200 chars in GET fallback so the URL-encoded header stays well under 8 KB
+					getQs.set(key, (key === 'sqlText' && val.length > 1200) ? val.slice(0, 1200) : val);
+				});
+				return '/api/cc/mgt/top-sql?' + getQs.toString();
+			}
+
+			function attempt(retryCount, useGetFallback) {
+				var fetchPromise = useGetFallback
+					? fetch(buildSafeGetUrl(), { credentials: 'same-origin' })
+					: fetch(postUrl, {
+						method:      'POST',
+						credentials: 'same-origin',
+						headers:     { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+						body:        bodyParams.toString()
+					});
+
+				return fetchPromise
+					.then(function (r) {
+						// Rolling-upgrade fallback: older DbxCentral without ProxyTopSqlServlet.doPost returns 405
+						if (!useGetFallback && r.status === 405) {
+							return attempt(retryCount, true);
+						}
+						return parseDetailResponse(r).then(function (json) {
+							if (json && json.error === 'busy' && retryCount < 2) {
+								return new Promise(function (resolve) {
+									setTimeout(function () { resolve(attempt(retryCount + 1, useGetFallback)); }, 1500);
+								});
+							}
+							delete state.detailPromises[cacheKey];
+							state.detailLoading = Object.keys(state.detailPromises).length > 0;
+							if (json && json.error) {
+								var errRes = { plans: [], tables: [], error: json.error, message: json.message || json.error };
+								state.detailCache[cacheKey] = errRes;
+								renderActiveInspector();
+								return errRes;
+							}
+							var res = json || { plans: [], tables: [] };
+							state.detailCache[cacheKey] = res;
+							renderActiveInspector();
+							return res;
+						});
+					})
+					.catch(function (err) {
+						delete state.detailPromises[cacheKey];
+						state.detailLoading = Object.keys(state.detailPromises).length > 0;
+						var fallback = { plans: [], tables: [], error: 'network-error', message: (err && err.message) ? err.message : 'Network error' };
+						state.detailCache[cacheKey] = fallback;
+						renderActiveInspector();
+						return fallback;
+					});
+			}
+
+			var p = attempt(0, false);
+			state.detailPromises[cacheKey] = p;
+			return p;
+		}
+
+		function renderMatrix(rows) {
+			var pctField = {
+				elapsed: 'pctElapsed', cpu: 'pctCpu', wait: 'pctWait',
+				lio: 'pctLio', pio: 'pctPio', write: 'pctWrite',
+				sort: 'pctSort', compile: 'pctCompile', execs: 'pctExecs'
+			};
+			var sup = (state.data && Array.isArray(state.data.supportedAngles))
+				? state.data.supportedAngles
+				: ANGLES.map(function (a) { return a.id; });
+			var dimCols = ANGLES.filter(function (a) { return a.id !== 'share' && Boolean(pctField[a.id]) && sup.indexOf(a.id) >= 0; });
+			var shareObj = ANGLES[0];
+
+			el('matHead').innerHTML = ''
+				+ '<th title="Statement ID, Database, and SQL preview (click any row to inspect in Workbench)">Statement</th>'
+				+ '<th style="text-align:right;cursor:pointer;" data-mcol="share" title="' + esc(shareObj.tip) + '">' + (state.rankBy === 'share' ? '<u>Max Share %</u>' : 'Max Share %') + '</th>'
+				+ dimCols.map(function (c) {
+					var active = state.rankBy === c.id;
+					return '<th style="text-align:right;cursor:pointer;" data-mcol="' + c.id + '" title="Click to sort by ' + esc(getAngleLabel(c.id)) + ' share %. ' + esc(getAngleTip(c)) + '">'
+						+ (active ? '<u>' + esc(c.short) + ' %</u>' : esc(c.short) + ' %')
+						+ '</th>';
+				}).join('')
+				+ '<th style="text-align:right;" title="Total elapsed duration in window">Elapsed</th>'
+				+ '<th style="text-align:right;" title="Total executions in window">Execs</th>';
+
+			el('matHead').querySelectorAll('th[data-mcol]').forEach(function (th) {
+				th.addEventListener('click', function () {
+					state.rankBy = th.getAttribute('data-mcol');
+					fetchTopSql();
+				});
+			});
+
+			if (!rows.length) {
+				el('matBody').innerHTML = '<tr><td colspan="' + (dimCols.length + 4) + '" class="tsq-empty">No statements matched.</td></tr>';
+				applyTableWrapMaxHeight(el('matBody'));
+				return;
+			}
+
+			el('matBody').innerHTML = rows.map(function (r) {
+				return '<tr data-mkey="' + esc(r.key) + '" class="tsq-tabular" style="cursor:pointer;" title="Click to inspect this statement in Workbench view">'
+					+ '<td>'
+					+   '<div class="tsq-mono" style="font-weight:600;">' + esc(r.statementId)
+					+     (r.dbname ? ' <span class="tsq-badge">' + esc(r.dbname) + '</span>' : '')
+					+   '</div>'
+					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview) + '</div>'
+					+ '</td>'
+					+ '<td style="text-align:right;font-weight:700;" title="Largest share across all dimensions (' + esc(r.maxShareAngle) + ')">' + Number(r.maxSharePct || 0).toFixed(1) + '%</td>'
+					+ dimCols.map(function (c) {
+						var p = Number(r[pctField[c.id]] || 0);
+						var isTop = Math.abs(p - Number(r.maxSharePct || 0)) < 0.06 && p > 0;
+						return '<td class="' + heatClass(p) + '" style="text-align:right;' + (isTop ? 'font-weight:700;' : '') + '" title="' + esc(getAngleLabel(c.id)) + ': ' + esc(fmtAngleCell(r, c.id, 'total', pageInfo())) + ' (' + p.toFixed(1) + '% of window total)">'
+							+ p.toFixed(1) + '%'
+							+ '</td>';
+					}).join('')
+					+ '<td class="tsq-mono" style="text-align:right;">' + fmtDurationMs(r.elapsedMs) + '</td>'
+					+ '<td class="tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
+					+ '</tr>';
+			}).join('');
+			applyTableWrapMaxHeight(el('matBody'));
+
+			el('matBody').querySelectorAll('tr[data-mkey]').forEach(function (tr) {
+				tr.addEventListener('click', function () {
+					state.selectedKey = tr.getAttribute('data-mkey');
+					state.userClearedSelection = false;
+					setViewMode('workbench');
+				});
+			});
+		}
+
+		// =====================================================================
+		// Timeline Canvas, Hover Tooltip & Drag-to-Zoom Spike Brush
+		// =====================================================================
+
+		function drawRoundRect(ctx, x, y, w, h, r) {
+			var rad = Math.min(r, w / 2, h / 2);
+			ctx.beginPath();
+			ctx.moveTo(x + rad, y);
+			ctx.arcTo(x + w, y, x + w, y + h, rad);
+			ctx.arcTo(x + w, y + h, x, y + h, rad);
+			ctx.arcTo(x, y + h, x, y, rad);
+			ctx.arcTo(x, y, x + w, y, rad);
+			ctx.closePath();
+		}
+
+		function drawTimeline(hoverIdx) {
+			var canvas = el('canvas');
+			if (!canvas || !canvas.offsetParent) return;
+			var rect = canvas.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return;
+
+			var dpr = window.devicePixelRatio || 1;
+			canvas.width  = Math.round(rect.width * dpr);
+			canvas.height = Math.round(rect.height * dpr);
+			var ctx = canvas.getContext('2d');
+			ctx.scale(dpr, dpr);
+
+			var cs       = getComputedStyle(mountEl);
+			var colCpu   = cs.getPropertyValue('--tsq-cpu').trim()    || '#198754';
+			var colWait  = cs.getPropertyValue('--tsq-wait').trim()   || '#e08b00';
+			var colIo    = cs.getPropertyValue('--tsq-io').trim()     || '#0d6efd';
+			var colSel   = cs.getPropertyValue('--tsq-sel').trim()    || '#7c3aed';
+			var colSelBg = cs.getPropertyValue('--tsq-sel-bg').trim() || 'rgba(124, 58, 237, 0.14)';
+			var colMute  = cs.getPropertyValue('--tsq-muted').trim()  || '#777';
+			var isDark   = (document.documentElement.getAttribute('data-theme') === 'dark')
+				|| (mountEl.getAttribute('data-tsq-theme') === 'dark');
+
+			var W = rect.width, H = rect.height;
+			ctx.clearRect(0, 0, W, H);
+
+			var buckets = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+			if (!buckets.length) return;
+
+			var selRow = state.highlightSelected ? getSelectedRow() : null;
+			var selExecArr = (selRow && Array.isArray(selRow.sparkExecs))     ? selRow.sparkExecs     : null;
+			var selElapArr = (selRow && Array.isArray(selRow.sparkElapsedMs)) ? selRow.sparkElapsedMs : null;
+
+			var n = buckets.length;
+			var slotW = W / n;
+			var padT   = selRow ? 20 : 8;
+			var stripH = selRow ? 24 : 0;
+			var padB   = 18;
+			var plotH  = Math.max(24, H - padT - stripH - padB);
+
+			var maxTime = 1, maxPio = 1;
+			buckets.forEach(function (b) {
+				var st = (Number(b.cpuMs) || 0) + (Number(b.waitMs) || 0);
+				if (st > maxTime) maxTime = st;
+				if ((Number(b.pio) || 0) > maxPio) maxPio = Number(b.pio);
+			});
+
+			// Analyze selected statement distribution across buckets (for adaptive strip + peak pillows)
+			var selActiveCnt = 0, maxSelEx = 0, minPosEx = Infinity, sumSelEx = 0;
+			if (selRow) {
+				for (var si = 0; si < n; si++) {
+					var exV = selExecArr ? (Number(selExecArr[si]) || 0) : 0;
+					var elV = selElapArr ? (Number(selElapArr[si]) || 0) : 0;
+					var effV = exV > 0 ? exV : (elV > 0 ? 1 : 0);
+					if (effV > 0) {
+						selActiveCnt++;
+						sumSelEx += effV;
+						if (effV > maxSelEx) maxSelEx = effV;
+						if (effV < minPosEx) minPosEx = effV;
+					}
+				}
+			}
+			if (maxSelEx <= 0) maxSelEx = 1;
+			if (!isFinite(minPosEx)) minPosEx = 1;
+			var hasDistinctSpikes = maxSelEx > minPosEx * 1.35;
+
+			// Draw shaded regions for contiguous unrecorded bucket spans
+			var unrecStart = -1;
+			for (var u = 0; u <= n; u++) {
+				var isUnrec = (u < n) && !!buckets[u].unrecorded;
+				if (isUnrec && unrecStart < 0) {
+					unrecStart = u;
+				} else if (!isUnrec && unrecStart >= 0) {
+					var ux = unrecStart * slotW;
+					var uw = (u - unrecStart) * slotW;
+					ctx.save();
+					ctx.fillStyle = 'rgba(128, 136, 148, 0.11)';
+					ctx.fillRect(ux, padT, uw, H - padT - padB);
+					ctx.strokeStyle = 'rgba(128, 136, 148, 0.22)';
+					ctx.lineWidth = 1;
+					ctx.beginPath();
+					for (var hx = ux - (H - padB); hx < ux + uw; hx += 12) {
+						ctx.moveTo(Math.max(ux, hx), Math.max(padT, ux - hx + padT));
+						ctx.lineTo(Math.min(ux + uw, hx + (H - padB)), Math.min(H - padB, (ux + uw) - hx + padT));
+					}
+					ctx.stroke();
+					if (uw >= 110) {
+						ctx.fillStyle = colMute;
+						ctx.font = 'italic 10.5px Segoe UI, Arial, sans-serif';
+						ctx.textAlign = 'center';
+						ctx.fillText('No PCS recording', ux + uw / 2, padT + plotH / 2);
+						ctx.textAlign = 'left';
+					}
+					ctx.restore();
+					unrecStart = -1;
+				}
+			}
+
+			// 1. Main stacked CPU / Wait / Phys IO bars (kept clean -- no full-height purple column boxes)
+			var labelEvery = Math.max(1, Math.ceil(n / 10));
+			buckets.forEach(function (b, i) {
+				var x  = i * slotW + 1;
+				var bw = Math.max(1.8, slotW - 2);
+				var inDrag = !state.brushDrag || (i >= state.brushDrag[0] && i <= state.brushDrag[1]);
+
+				var sEx = selExecArr ? (Number(selExecArr[i]) || 0) : 0;
+				var sEl = selElapArr ? (Number(selElapArr[i]) || 0) : 0;
+				var selRan = !!selRow && (sEx > 0 || sEl > 0);
+
+				if (hoverIdx === i && !state.brushDrag) {
+					ctx.fillStyle = 'rgba(128, 140, 160, 0.16)';
+					ctx.fillRect(i * slotW, padT, slotW, H - padT - padB);
+				}
+
+				if (state.brushDrag) {
+					ctx.globalAlpha = inDrag ? 0.92 : 0.22;
+				} else if (selRow && selActiveCnt < n * 0.6) {
+					// Gently dim non-executing buckets only when query is bursty/sparse
+					ctx.globalAlpha = selRan ? 0.94 : 0.36;
+				} else {
+					ctx.globalAlpha = 0.92;
+				}
+
+				var hCpu  = ((Number(b.cpuMs)  || 0) / maxTime) * (plotH * 0.82);
+				var hWait = ((Number(b.waitMs) || 0) / maxTime) * (plotH * 0.82);
+				var hPio  = ((Number(b.pio)    || 0) / maxPio)  * (plotH * 0.16);
+
+				var y = padT + plotH - hCpu;
+				ctx.fillStyle = colCpu;
+				ctx.fillRect(x, y, bw, hCpu);
+
+				y -= hWait;
+				ctx.fillStyle = colWait;
+				ctx.fillRect(x, y, bw, hWait);
+
+				if (hPio > 0.5) {
+					y -= hPio;
+					ctx.fillStyle = colIo;
+					ctx.fillRect(x, y, bw, hPio);
+				}
+
+				ctx.globalAlpha = 1;
+
+				if (b.rollover) {
+					ctx.save();
+					ctx.strokeStyle = colMute;
+					ctx.setLineDash([3, 3]);
+					ctx.beginPath();
+					ctx.moveTo(i * slotW, padT);
+					ctx.lineTo(i * slotW, H - padB);
+					ctx.stroke();
+					ctx.restore();
+				}
+				// The selected statement got a new plan in this bucket: a solid marker (red when the new plan is slower)
+				var pcHere = selRow && Array.isArray(selRow.planChanges) ? selRow.planChanges.filter(function (c) { return c.bucketIdx === i; }) : [];
+				if (pcHere.length) {
+					var slower = pcHere.some(function (c) { return c.slower; });
+					ctx.save();
+					ctx.strokeStyle = slower ? '#e5534b' : '#d29922';
+					ctx.lineWidth = 2;
+					ctx.beginPath();
+					ctx.moveTo(i * slotW + 1, padT);
+					ctx.lineTo(i * slotW + 1, H - padB);
+					ctx.stroke();
+					ctx.fillStyle = ctx.strokeStyle;
+					ctx.font = 'bold 10px Consolas, monospace';
+					ctx.fillText('plan', i * slotW + 4, padT + 22);
+					ctx.restore();
+				}
+				if (i % labelEvery === 0) {
+					ctx.fillStyle = colMute;
+					ctx.font = '10px Consolas, monospace';
+					ctx.fillText(b.label || '', x, H - 4);
+				}
+			});
+
+			// 1b. The selected statement's avg per execution now (solid) and in the Compare period (dashed), on their own scale
+			if (selRow && Array.isArray(selRow.cmpSparkAvgMs) && Array.isArray(selRow.sparkAvgMs)) {
+				var nowA = selRow.sparkAvgMs, thenA = selRow.cmpSparkAvgMs, mx = 0;
+				nowA .forEach(function (v) { mx = Math.max(mx, Number(v) || 0); });
+				thenA.forEach(function (v) { mx = Math.max(mx, Number(v) || 0); });
+				if (mx > 0) {
+					var drawAvg = function (arr, dash, color) {
+						ctx.save();
+						ctx.strokeStyle = color;
+						ctx.lineWidth = 1.5;
+						ctx.setLineDash(dash);
+						ctx.beginPath();
+						var started = false;
+						arr.forEach(function (v, j) {
+							var val = Number(v) || 0;
+							if (val <= 0) { started = false; return; }
+							var px = j * slotW + slotW / 2, py = padT + plotH - (val / mx) * (plotH * 0.8);
+							if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+						});
+						ctx.stroke();
+						ctx.restore();
+					};
+					drawAvg(thenA, [4, 3], colMute);
+					drawAvg(nowA,  [],     '#a371f7');
+				}
+			}
+
+			// 2. Dedicated bottom mini Execution Strip + top Pillow Badges on peaks / bursts / hover
+			if (selRow && selActiveCnt > 0 && !state.brushDrag) {
+				var sy = padT + plotH + 3;
+				var sh = stripH - 5;
+				ctx.save();
+				ctx.fillStyle = colSelBg;
+				ctx.fillRect(0, sy, W, sh);
+				ctx.strokeStyle = isDark ? 'rgba(179, 146, 240, 0.25)' : 'rgba(124, 58, 237, 0.22)';
+				ctx.lineWidth = 1;
+				ctx.beginPath();
+				ctx.moveTo(0, sy - 1.5);
+				ctx.lineTo(W, sy - 1.5);
+				ctx.stroke();
+
+				var cands = [];
+				for (var bi = 0; bi < n; bi++) {
+					var bxEx = selExecArr ? (Number(selExecArr[bi]) || 0) : 0;
+					var bxEl = selElapArr ? (Number(selElapArr[bi]) || 0) : 0;
+					var effEx = bxEx > 0 ? bxEx : (bxEl > 0 ? 1 : 0);
+					if (effEx <= 0) continue;
+
+					var mx = bi * slotW + 1;
+					var mw = Math.max(1.8, slotW - 2);
+					var ratio = Math.max(0.22, effEx / maxSelEx);
+					var bh = ratio * (sh - 2);
+					var isPeak = hasDistinctSpikes && (effEx >= maxSelEx * 0.65);
+					var isHov  = (hoverIdx === bi);
+
+					ctx.fillStyle = colSel;
+					ctx.globalAlpha = (isPeak || isHov) ? 0.96 : (0.35 + ratio * 0.55);
+					drawRoundRect(ctx, mx, sy + sh - bh, mw, bh, 1.8);
+					ctx.fill();
+					ctx.globalAlpha = 1;
+
+					if (isHov || selActiveCnt <= 20 || isPeak) {
+						cands.push({
+							cx:       bi * slotW + slotW / 2,
+							text:     bxEx > 0 ? fmtCompactExecs(bxEx) : 'in-flight',
+							solid:    isPeak || isHov,
+							priority: (isHov ? 1e15 : 0) + effEx
+						});
+					}
+				}
+
+				// If query ran uniformly in >20 buckets with no spike (e.g. steady 24x in 144/145 buckets)
+				// and nothing is hovered, show a single calm summary pillow instead of 40 identical labels
+				if (cands.length === 0 && selActiveCnt > 20) {
+					var avgPerActive = Math.round(sumSelEx / selActiveCnt);
+					cands.push({
+						cx:       W / 2,
+						text:     '~' + fmtCompactExecs(avgPerActive) + ' / bucket',
+						solid:    false,
+						priority: 1
+					});
+				}
+
+				cands.sort(function (a, b) { return b.priority - a.priority; });
+				var placed = [];
+				ctx.font = 'bold 9.5px Consolas, monospace';
+				cands.forEach(function (c) {
+					var tw = ctx.measureText(c.text).width + 10;
+					var lx = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, c.cx));
+					var x0 = lx - tw / 2 - 3;
+					var x1 = lx + tw / 2 + 3;
+					if (placed.some(function (box) { return !(x1 < box[0] || x0 > box[1]); })) return;
+					placed.push([x0, x1]);
+
+					drawRoundRect(ctx, lx - tw / 2, 2, tw, 15, 4);
+					ctx.fillStyle = c.solid
+						? colSel
+						: (isDark ? 'rgba(179, 146, 240, 0.24)' : 'rgba(124, 58, 237, 0.14)');
+					ctx.fill();
+					if (!c.solid) {
+						ctx.strokeStyle = isDark ? 'rgba(179, 146, 240, 0.5)' : 'rgba(124, 58, 237, 0.4)';
+						ctx.lineWidth = 0.9;
+						ctx.stroke();
+					}
+					ctx.fillStyle = c.solid ? '#ffffff' : (isDark ? '#ede9fe' : '#5b21b6');
+					ctx.textAlign = 'center';
+					ctx.textBaseline = 'middle';
+					ctx.fillText(c.text, lx, 9.5);
+				});
+				ctx.textAlign = 'left';
+				ctx.textBaseline = 'alphabetic';
+				ctx.restore();
+			}
+
+			if (state.brushDrag) {
+				var bx = state.brushDrag[0] * slotW;
+				var bw2 = (state.brushDrag[1] - state.brushDrag[0] + 1) * slotW;
+				ctx.strokeStyle = colIo;
+				ctx.lineWidth = 1.5;
+				ctx.strokeRect(bx + 0.5, padT, bw2 - 1, H - padT - padB);
+			}
+		}
+
+		function showTimelineTooltip(ev, idx) {
+			var tip = el('tlTip');
+			var buckets = (state.data && state.data.timeline) || [];
+			if (!tip || idx < 0 || idx >= buckets.length) {
+				if (tip) tip.style.display = 'none';
+				return;
+			}
+			var b = buckets[idx];
+			var sec = (state.data && state.data.bucketSec) ? state.data.bucketSec : 300;
+			var cpuMs  = Number(b.cpuMs)  || 0;
+			var waitMs = Number(b.waitMs) || 0;
+			var totMs  = (Number(b.elapsedMs) || (cpuMs + waitMs));
+			var denom  = Math.max(cpuMs + waitMs, 0.001);
+			var cpuPct = (cpuMs + waitMs) > 0 ? Math.round((cpuMs / denom) * 100) : 0;
+			var wtPct  = (cpuMs + waitMs) > 0 ? (100 - cpuPct) : 0;
+
+			var wrapRect = el('canvas').getBoundingClientRect();
+			var relY = ev.clientY - wrapRect.top;
+			var selRow = getSelectedRow();
+			var hoveringExecStrip = !!selRow && state.highlightSelected && (relY >= wrapRect.height - 18 - 25);
+
+			var headerHtml = '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">'
+				+   esc((b.ts || '').slice(0, 16)) + ' -> ' + esc(fmtEpochEnd(b.epochMs, sec))
+				+   ' (' + Math.round(sec / 60) + 'm)'
+				+   (b.rollover ? ' &middot; <span style="color:#6cb6ff;">PCS Day Rollover</span>' : '')
+				+ '</div>'
+				+ (b.unrecorded ? '<div style="color:#ffd866;margin-bottom:3px;">No PCS recording covers this bucket</div>' : '');
+
+			var bucketTotalsHtml = ''
+				+ '<div>Total SQL Time: <b>' + esc(fmtDurationMs(totMs)) + '</b></div>'
+				+ '<div><span class="tsq-legend-dot tsq-dot-cpu"></span>CPU Time: <b>' + esc(fmtDurationMs(cpuMs)) + '</b> (' + cpuPct + '%)</div>'
+				+ '<div><span class="tsq-legend-dot tsq-dot-wait"></span>Wait / Lock: <b>' + esc(fmtDurationMs(waitMs)) + '</b> (' + wtPct + '%)</div>'
+				+ '<div><span class="tsq-legend-dot tsq-dot-io"></span>Phys IO: <b>' + esc(withMb(fmtCount(b.pio || 0), b.pio, 'pio', pageInfo())) + '</b> &middot; LIO: <b>' + esc(withMb(fmtCount(b.lio || 0), b.lio, 'lio', pageInfo())) + '</b></div>'
+				+ '<div>Bucket Executions: <b>' + esc(Math.round(Number(b.execs) || 0).toLocaleString()) + '</b></div>';
+
+			var selHtml = '';
+			if (selRow) {
+				var sEx = (Array.isArray(selRow.sparkExecs)     ? Number(selRow.sparkExecs[idx])     : 0) || 0;
+				var sEl = (Array.isArray(selRow.sparkElapsedMs) ? Number(selRow.sparkElapsedMs[idx]) : 0) || 0;
+				var sAvg = sEx > 0 ? (sEl / sEx) : sEl;
+				var bShare = totMs > 0 && sEl > 0 ? Math.min(100, (sEl / totMs) * 100).toFixed(1) : '0.0';
+				var totStmtEx = Number(selRow.execs) || 0;
+				(selRow.planChanges || []).filter(function (c) { return c.bucketIdx === idx; }).forEach(function (c) {
+					selHtml += '<div style="color:' + (c.slower ? '#ff7b72' : '#e3b341') + ';">New plan ' + esc(c.toPlan) + ' (was ' + esc(c.fromPlan) + '): avg ' + esc(fmtDurationMs(c.avgBeforeMs)) + ' \u2192 ' + esc(fmtDurationMs(c.avgAfterMs)) + '</div>';
+				});
+				if (Array.isArray(selRow.cmpSparkAvgMs)) {
+					var tEx = Array.isArray(selRow.cmpSparkExecs) ? Number(selRow.cmpSparkExecs[idx]) || 0 : 0;
+					selHtml += '<div style="color:#8b949e;">Same bucket in the Compare period: ' + (tEx > 0 ? 'avg ' + esc(fmtDurationMs(selRow.cmpSparkAvgMs[idx])) + ' (' + esc(fmtCount(tEx)) + ' execs)' : 'did not run') + '</div>';
+				}
+				var exShare = (totStmtEx > 0 && sEx > 0) ? (' (' + ((sEx / totStmtEx) * 100).toFixed(1) + '% of SQL\'s ' + Math.round(totStmtEx).toLocaleString() + ' execs)') : '';
+				selHtml = '<div style="' + (hoveringExecStrip ? 'margin-bottom:5px;padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,0.18);' : 'margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);') + '">'
+					+ '<div style="color:#c4b5fd;font-weight:700;"><span class="tsq-legend-dot tsq-dot-sel"></span>Selected SQL: ' + esc(selRow.statementId) + '</div>'
+					+ ((sEx > 0 || sEl > 0)
+						? ('<div>Executions: <b>' + esc(Math.round(sEx).toLocaleString()) + '</b>' + esc(exShare) + '</div>'
+						   + '<div>Elapsed: <b>' + esc(fmtDurationMs(sEl)) + '</b> (' + bShare + '% of bucket &middot; Avg ' + esc(fmtDurationMs(sAvg)) + ')</div>')
+						: '<div style="opacity:0.75;">0 executions in this bucket</div>')
+					+ '</div>';
+			}
+
+			tip.innerHTML = headerHtml + (hoveringExecStrip ? (selHtml + bucketTotalsHtml) : (bucketTotalsHtml + selHtml));
+
+			tip.style.display = 'block';
+			var tipW = tip.offsetWidth || 245;
+			var relX = ev.clientX - wrapRect.left;
+			var leftPx = (relX + tipW + 24 < wrapRect.width) ? (relX + 14) : Math.max(4, relX - tipW - 14);
+			tip.style.left = leftPx + 'px';
+		}
+
+		function bindTimelineBrush() {
+			var canvas = el('canvas');
+			var tip    = el('tlTip');
+			var dragging = false, startIdx = 0;
+
+			function bucketAt(ev) {
+				var buckets = (state.data && state.data.timeline) || [];
+				if (!buckets.length) return -1;
+				var r = canvas.getBoundingClientRect();
+				var x = Math.max(0, Math.min(r.width - 1, ev.clientX - r.left));
+				return Math.floor((x / r.width) * buckets.length);
+			}
+
+			canvas.addEventListener('mousemove', function (ev) {
+				if (dragging) return;
+				var idx = bucketAt(ev);
+				drawTimeline(idx);
+				showTimelineTooltip(ev, idx);
+			});
+
+			canvas.addEventListener('mouseleave', function () {
+				if (tip) tip.style.display = 'none';
+				if (!dragging) drawTimeline(-1);
+			});
+
+			canvas.addEventListener('mousedown', function (ev) {
+				var idx = bucketAt(ev);
+				if (idx < 0) return;
+				dragging = true;
+				startIdx = idx;
+				state.brushDrag = [idx, idx];
+				if (tip) tip.style.display = 'none';
+				drawTimeline();
+			});
+
+			window.addEventListener('mousemove', function (ev) {
+				if (!dragging) return;
+				var cur = bucketAt(ev);
+				if (cur < 0) return;
+				state.brushDrag = [Math.min(startIdx, cur), Math.max(startIdx, cur)];
+				drawTimeline();
+			});
+
+			window.addEventListener('mouseup', function () {
+				if (!dragging) return;
+				dragging = false;
+				var buckets = (state.data && state.data.timeline) || [];
+				if (state.brushDrag && buckets.length > 0) {
+					var b0 = buckets[state.brushDrag[0]];
+					var b1 = buckets[state.brushDrag[1]];
+					var sec = (state.data && state.data.bucketSec) ? state.data.bucketSec : 300;
+					state.brushDrag = null;
+					if (b0 && b1) {
+						state.periodKey   = 'custom';
+						state.customStart = b0.ts;
+						var endEpoch = (b1.epochMs || 0) + (sec * 1000);
+						state.customEnd = fmtLocalTs(new Date(endEpoch));
+						el('resetZoom').style.display = '';
+						renderPeriodControls();
+						fetchTopSql();
+					}
+				}
+			});
+		}
+
+		// =====================================================================
+		// Standalone HTML Export
+		// =====================================================================
+
+		function exportStandaloneHtml() {
+			if (!state.data) return;
+			var rows = getVisibleRows();
+			var d = state.data;
+			var title = 'Top SQL Report - ' + state.srv + ' (' + (d.startTime || '') + ' to ' + (d.endTime || '') + ')';
+			var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title>'
+				+ '<style>'
+				+ 'body{font-family:Segoe UI,Arial,sans-serif;margin:20px;color:#1f2328;background:#f6f8fa;font-size:13px;}'
+				+ '.card{background:#fff;border:1px solid #d0d7de;border-radius:6px;padding:14px;margin-bottom:12px;}'
+				+ 'table{width:100%;border-collapse:collapse;font-size:12px;}'
+				+ 'th,td{border-bottom:1px solid #e5e8ec;padding:6px 8px;text-align:left;}'
+				+ 'th{background:#f3f5f8;}'
+				+ 'pre{background:#f6f8fa;border:1px solid #d0d7de;border-radius:4px;padding:8px;white-space:pre-wrap;font-size:12px;}'
+				+ '</style></head><body>'
+				+ '<div class="card"><h2>' + esc(title) + '</h2>'
+				+ '<div><b>Vendor:</b> ' + esc(d.dbVendor || d.appName || '') + ' &middot; <b>Source:</b> ' + esc(d.sourceTable || '')
+				+ ' &middot; <b>Ranked by:</b> ' + esc(getAngleLabel(state.rankBy)) + ' (' + esc(state.aggMode) + ')</div></div>'
+				+ '<div class="card"><table><thead><tr><th>#</th><th>Statement ID</th><th>DB</th><th>' + esc(getAngleLabel(state.rankBy)) + '</th><th>Execs</th><th>Avg Elapsed</th><th>Max Share</th></tr></thead><tbody>'
+				+ rows.map(function (r, idx) {
+					return '<tr><td>' + (idx + 1) + '</td><td><code>' + esc(r.statementId) + '</code></td><td>' + esc(r.dbname) + '</td>'
+						+ '<td><b>' + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</b></td>'
+						+ '<td>' + fmtCount(r.execs) + '</td><td>' + fmtDurationMs(r.avgElapsedMs) + '</td>'
+						+ '<td>' + Number(r.maxSharePct || 0).toFixed(1) + '% (' + esc(r.maxShareAngle) + ')</td></tr>';
+				}).join('')
+				+ '</tbody></table></div>'
+				+ rows.slice(0, 15).map(function (r, idx) {
+					var supA = Array.isArray(d.supportedAngles) ? d.supportedAngles : [];
+					var stats = ['Elapsed: ' + fmtDurationMs(r.elapsedMs)];
+					if (supA.indexOf('cpu')  >= 0) stats.push('CPU: ' + fmtDurationMs(r.cpuMs));
+					if (supA.indexOf('wait') >= 0) stats.push(getAngleLabel('wait') + ': ' + fmtDurationMs(r.waitMs));
+					if (supA.indexOf('lio')  >= 0) stats.push(getAngleLabel('lio') + ': ' + fmtCount(r.lio));
+					if (supA.indexOf('pio')  >= 0) stats.push(getAngleLabel('pio') + ': ' + fmtCount(r.pio));
+					var wsLine = '';
+					var expDet = state.detailCache[state.srv + '|' + (r.dbname || '') + '|' + r.statementId];
+					var rawExpWs = (Array.isArray(r.waitStats) && r.waitStats.length > 0)
+						? r.waitStats
+						: ((expDet && Array.isArray(expDet.waitStats) && expDet.waitStats.length > 0) ? expDet.waitStats : []);
+					var expView = computeWaitStatsView(rawExpWs, d.vendor, state.waitOverrides);
+					var expWs   = expView.includedRows;
+					if (expWs.length > 0) {
+						wsLine = '<div style="margin-top:4px;font-size:11.5px;color:#57606a;"><b>Wait Stats:</b> '
+							+ expWs.slice(0, 6).map(function (w) {
+								return esc(w.category) + ' ' + Number(w.pct || 0).toFixed(1) + '% (' + esc(fmtDurationMs(w.waitMs)) + ')';
+							}).join(' &middot; ')
+							+ (expView.excludedNames.length > 0 ? ' <span style="color:#8b949e;">(excluded: ' + esc(expView.excludedNames.join(', ')) + ')</span>' : '')
+							+ '</div>';
+					}
+					return '<div class="card"><b>#' + (idx + 1) + ' ' + esc(r.statementId) + '</b> (' + esc(r.dbname || '-') + ') &mdash; '
+						+ esc(stats.join(', '))
+						+ wsLine
+						+ '<pre>' + esc(r.sqlText || r.sqlTextPreview || '') + '</pre></div>';
+				}).join('')
+				+ '</body></html>';
+
+			var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+			var a = document.createElement('a');
+			a.href = URL.createObjectURL(blob);
+			a.download = 'TopSql_' + state.srv + '_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.html';
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+		}
+
+		// =====================================================================
+		// Event Wiring
+		// =====================================================================
+
+		function setViewMode(m) {
+			state.viewMode = m;
+			el('vwWb').classList.toggle('active',  m === 'workbench');
+			el('vwMat').classList.toggle('active', m === 'matrix');
+			if (m === 'matrix' && (state.rankBy === 'chatty' || state.rankBy === 'gone')) {
+				state.rankBy = 'share';
+				if (!state.data) {
+					fetchTopSql();
+					return;
+				}
+			}
+			syncUrlIfPage();
+			renderBody();
+		}
+
+		el('srv').addEventListener('change', function () {
+			closeSourceMenu();
+			state.srv             = el('srv').value;
+			state.dbname          = '';
+			state.source          = 'auto';
+			state.selectedKey     = null;
+			state.userClearedSelection = false;
+			state.data            = null;
+			state.chatty          = null;
+			state.detailAttempted = {};
+			if (state.periodKey === 'all') {
+				state.customStart = '';
+				state.customEnd   = '';
+				state.allRefined  = false;
+			}
+			fetchTopSql();
+		});
+
+		el('db').addEventListener('change', function () {
+			state.dbname = el('db').value;
+			fetchTopSql();
+		});
+
+		(function wireSourceDropdown() {
+			var btn  = el('srcBtn');
+			var menu = el('srcMenu');
+			if (!btn || !menu) return;
+
+			btn.addEventListener('click', function (ev) {
+				ev.stopPropagation();
+				if (isSourceMenuOpen()) closeSourceMenu();
+				else openSourceMenu();
+			});
+			btn.addEventListener('mouseenter', function () {
+				if (!isSourceMenuOpen()) {
+					showSourceTip(btn, btn.getAttribute('data-src-vendor'), btn.getAttribute('data-src-id'), btn.getAttribute('data-src-label'), null);
+				}
+			});
+			btn.addEventListener('mouseleave', function () {
+				if (!isSourceMenuOpen()) hideSourceTip();
+			});
+			menu.addEventListener('mouseleave', function () {
+				hideSourceTip();
+			});
+			btn.addEventListener('keydown', function (ev) {
+				if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+					ev.preventDefault();
+					if (!isSourceMenuOpen()) openSourceMenu();
+					var items = menu.querySelectorAll('.tsq-src-item');
+					if (items.length) items[ev.key === 'ArrowDown' ? 0 : items.length - 1].focus();
+				} else if (ev.key === 'Escape' && isSourceMenuOpen()) {
+					ev.preventDefault();
+					closeSourceMenu();
+				}
+			});
+			menu.addEventListener('keydown', function (ev) {
+				var items = Array.prototype.slice.call(menu.querySelectorAll('.tsq-src-item'));
+				var idx = items.indexOf(document.activeElement);
+				if (ev.key === 'Escape') {
+					ev.preventDefault();
+					closeSourceMenu();
+					btn.focus();
+				} else if (ev.key === 'ArrowDown' && items.length) {
+					ev.preventDefault();
+					items[(idx + 1) % items.length].focus();
+				} else if (ev.key === 'ArrowUp' && items.length) {
+					ev.preventDefault();
+					items[(idx - 1 + items.length) % items.length].focus();
+				}
+			});
+			document.addEventListener('mousedown', function (ev) {
+				if (!isSourceMenuOpen()) return;
+				if (btn.contains(ev.target) || menu.contains(ev.target)) return;
+				closeSourceMenu();
+			});
+			window.addEventListener('scroll', function (ev) {
+				if (isSourceMenuOpen() && ev.target && menu.contains(ev.target)) return;
+				if (isSourceMenuOpen()) closeSourceMenu();
+				else hideSourceTip();
+			}, true);
+		})();
+
+		el('period').addEventListener('change', function () {
+			var pKey = el('period').value;
+			state.periodKey = pKey;
+
+			if (pKey === 'all') {
+				state.allRefined  = false;
+				state.customStart = '';
+				state.customEnd   = '';
+				var activeD = activeMeta();
+				if (activeD && applyAllAvailableFromData(activeD)) {
+					return;
+				}
+				el('resetZoom').style.display = '';
+				renderPeriodControls();
+				fetchTopSql();
+				return;
+			}
+
+			if (pKey === 'custom') {
+				var cw = el('customWrap');
+				if (cw) {
+					cw.style.display = 'inline-flex';
+					var now = new Date();
+					var startDef = state.customStart || (state.data && state.data.startTime) || fmtLocalTs(new Date(now.getTime() - (state.hours || 4) * 3600000));
+					var endDef   = (state.customEnd && state.customEnd !== 'now') ? state.customEnd : ((state.data && state.data.endTime) || fmtLocalTs(now));
+					if (el('dtFrom')) el('dtFrom').value = toDatetimeLocalVal(startDef);
+					if (el('dtTo'))   el('dtTo').value   = toDatetimeLocalVal(endDef);
+				}
+				return;
+			}
+
+			if (pKey === 'today') {
+				var nowT = new Date();
+				var startToday = new Date(nowT.getFullYear(), nowT.getMonth(), nowT.getDate(), 0, 0, 0);
+				state.customStart = fmtLocalTs(startToday);
+				state.customEnd   = 'now';
+				el('resetZoom').style.display = '';
+				renderPeriodControls();
+				fetchTopSql();
+				return;
+			}
+
+			if (pKey === 'yesterday') {
+				var nowY = new Date();
+				var yStart = new Date(nowY.getFullYear(), nowY.getMonth(), nowY.getDate() - 1, 0, 0, 0);
+				var yEnd   = new Date(nowY.getFullYear(), nowY.getMonth(), nowY.getDate() - 1, 23, 59, 59);
+				state.customStart = fmtLocalTs(yStart);
+				state.customEnd   = fmtLocalTs(yEnd);
+				el('resetZoom').style.display = '';
+				renderPeriodControls();
+				fetchTopSql();
+				return;
+			}
+
+			if (pKey.indexOf('h:') === 0) {
+				var newHrs = Number(pKey.slice(2)) || 4;
+				state.hours        = newHrs;
+				state.useDaysParam = (newHrs >= 48 && Math.abs((newHrs / 24) - Math.round(newHrs / 24)) < 0.001);
+				state.customStart  = '';
+				state.customEnd    = '';
+				state.allRefined   = false;
+				el('resetZoom').style.display = 'none';
+				renderPeriodControls();
+				fetchTopSql();
+			}
+		});
+
+		// Shortcut button next to To field ONLY updates the To input value; Apply submits
+		el('dtNow').addEventListener('click', function () {
+			if (el('dtTo')) el('dtTo').value = toDatetimeLocalVal(fmtLocalTs(new Date()));
+		});
+
+		el('dtApply').addEventListener('click', function () {
+			var fVal = fromDatetimeLocalVal(el('dtFrom') ? el('dtFrom').value : '', false);
+			var tVal = fromDatetimeLocalVal(el('dtTo')   ? el('dtTo').value   : '', true);
+			if (!fVal) return;
+			state.periodKey   = 'custom';
+			state.customStart = fVal;
+			state.customEnd   = tVal || 'now';
+			el('resetZoom').style.display = '';
+			fetchTopSql();
+		});
+
+		el('vwWb').addEventListener('click',  function () { setViewMode('workbench'); });
+		el('vwMat').addEventListener('click', function () { setViewMode('matrix');    });
+
+		mountEl.querySelectorAll('.tsq-agg-btn').forEach(function (b) {
+			b.addEventListener('click', function () {
+				state.aggMode = b.getAttribute('data-agg');
+				mountEl.querySelectorAll('.tsq-agg-btn').forEach(function (x) {
+					x.classList.toggle('active', x.getAttribute('data-agg') === state.aggMode);
+				});
+				fetchTopSql();
+			});
+		});
+
+		el('active').addEventListener('change', function () {
+			state.includeActive = el('active').checked;
+			fetchTopSql();
+		});
+
+		el('ownSql').addEventListener('change', function () {
+			state.excludeOwnSql = el('ownSql').checked;
+			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
+			fetchTopSql();
+		});
+
+		el('newrows').addEventListener('change', function () {
+			state.newRowsMode = el('newrows').value;
+			fetchTopSql();
+		});
+
+		el('topn').addEventListener('change', function () {
+			state.topN = Number(el('topn').value) || 25;
+			fetchTopSql();
+		});
+
+		el('search').addEventListener('input', function () {
+			state.search = el('search').value;
+			renderBody();
+		});
+
+		el('refresh').addEventListener('click', function () { fetchTopSql(); });
+		el('export').addEventListener('click',  function () { exportStandaloneHtml(); });
+		el('help').addEventListener('click',    function () { showHelpModal(mountEl); });
+
+		el('resetZoom').addEventListener('click', function () {
+			state.periodKey   = 'h:' + (state.hours || 4);
+			state.customStart = '';
+			state.customEnd   = '';
+			el('resetZoom').style.display = 'none';
+			renderPeriodControls();
+			fetchTopSql();
+		});
+
+		var syncGraphBtn = el('syncGraph');
+		if (syncGraphBtn) {
+			syncGraphBtn.addEventListener('click', function () {
+				var gCtx = resolveGraphPageContext();
+				if (gCtx.srv && gCtx.srv !== state.srv) {
+					state.srv = gCtx.srv;
+					if (el('srv')) el('srv').value = gCtx.srv;
+				}
+				if (gCtx.startTime) {
+					state.periodKey   = 'custom';
+					state.customStart = gCtx.startTime;
+					state.customEnd   = gCtx.endTime || 'now';
+					el('resetZoom').style.display = '';
+				} else if (gCtx.hours) {
+					state.hours       = gCtx.hours;
+					state.periodKey   = 'h:' + gCtx.hours;
+					state.customStart = '';
+					state.customEnd   = '';
+					el('resetZoom').style.display = 'none';
+				}
+				renderPeriodControls();
+				fetchTopSql();
+			});
+		}
+
+		bindTimelineBrush();
+		renderPeriodControls();
+		setViewMode(state.viewMode);
+
+		window.addEventListener('resize', function () {
+			closeSourceMenu();
+			drawTimeline();
+			applyTableWrapMaxHeight(state.viewMode === 'matrix' ? el('matBody') : el('tbody'));
+			var rows = getVisibleRows();
+			var sel  = rows.find(function (r) { return r.key === state.selectedKey; });
+			if (sel) {
+				var dk = state.srv + '|' + (sel.dbname || '') + '|' + sel.statementId;
+				initInspectorSparklines(sel, state.detailCache[dk]);
+			}
+		});
+		if (typeof DbxTheme !== 'undefined' && typeof DbxTheme.onChange === 'function') {
+			DbxTheme.onChange(function () {
+				drawTimeline();
+				renderWorkbenchTable(getVisibleRows());
+				renderInspector();
+			});
+		}
+
+		loadSessions(function () {
+			if (state.customStart || state.periodKey === 'all') el('resetZoom').style.display = '';
+			fetchTopSql();
+		});
+
+		return {
+			refresh: fetchTopSql,
+			redraw:  function () { drawTimeline(); },
+			applyGraphContext: function (gCtx) {
+				if (!gCtx) return;
+				if (gCtx.srv && gCtx.srv !== state.srv) {
+					state.srv = gCtx.srv;
+					if (el('srv')) el('srv').value = gCtx.srv;
+				}
+				if (gCtx.startTime) {
+					state.periodKey   = 'custom';
+					state.customStart = gCtx.startTime;
+					state.customEnd   = gCtx.endTime || 'now';
+					el('resetZoom').style.display = '';
+				} else if (gCtx.hours) {
+					state.hours       = gCtx.hours;
+					state.periodKey   = 'h:' + gCtx.hours;
+					state.customStart = '';
+					state.customEnd   = '';
+					el('resetZoom').style.display = 'none';
+				}
+				renderPeriodControls();
+				fetchTopSql();
+			}
+		};
+	}
+
+	// =========================================================================
+	// Standalone Page Initializer (/top-sql.html)
+	// =========================================================================
+
+	function initPage(selector) {
+		var sp       = new URLSearchParams(window.location.search);
+		var rawDays  = (sp.get('days') || sp.get('lastDays') || '').trim();
+		var rawHours = (sp.get('hours') || sp.get('lastHours') || '').trim();
+		var rawPer   = (sp.get('period') || '').trim().toLowerCase();
+		var isAll    = rawDays.toLowerCase() === 'all' || rawHours.toLowerCase() === 'all' || rawPer === 'all';
+		var daysNum  = (!isAll && rawDays) ? Number(rawDays) : 0;
+		var hoursVal = (daysNum > 0) ? (daysNum * 24) : (rawHours ? Number(rawHours) : 4);
+		if (!hoursVal || isNaN(hoursVal) || hoursVal <= 0) hoursVal = 4;
+
+		return createInstance({
+			container:    selector || '#tsq-app',
+			mode:         'page',
+			srv:          sp.get('srv')       || '',
+			hours:        hoursVal,
+			useDaysParam: daysNum > 0,
+			periodKey:    isAll ? 'all' : '',
+			startTime:    sp.get('startTime') || '',
+			endTime:      sp.get('endTime')   || '',
+			rankBy:       sp.get('rankBy')    || 'share',
+			aggMode:      sp.get('aggMode')   || 'total',
+			viewMode:     sp.get('view')      || 'workbench',
+			dbname:       sp.get('dbname')    || '',
+			source:       sp.get('source')       || 'auto',
+			compare:      sp.get('compare')      || 'none',
+			cmpStart:     sp.get('cmpStartTime') || ''
+		});
+	}
+
+	// =========================================================================
+	// Floating Panel & Tools Link Integration on graph.html
+	// =========================================================================
+
+	var _panelInst = null;
+	var _panelInitDone = false;
+
+	function initGraphPanelIfPresent() {
+		var panel = document.getElementById('top-sql-panel');
+		if (!panel || _panelInitDone) return;
+		_panelInitDone = true;
+
+		if (typeof DbxTheme !== 'undefined' && typeof DbxTheme.panelMode === 'function') {
+			DbxTheme.panelMode({
+				key:   'topSql',
+				mount: '#top-sql-theme',
+				apply: function (eff) {
+					panel.setAttribute('data-tsq-theme', eff);
+					var body = document.getElementById('top-sql-body');
+					if (body) body.setAttribute('data-tsq-theme', eff);
+					if (_panelInst) _panelInst.redraw();
+				}
+			});
+		}
+
+		if (window.jQuery && jQuery.fn && jQuery.fn.draggable) {
+			jQuery(panel).draggable({ handle: '#top-sql-header', containment: 'window' })
+				.resizable({
+					minWidth: 680,
+					minHeight: 380,
+					stop: function () { if (_panelInst) _panelInst.redraw(); }
+				});
+		}
+	}
+
+	function toggleGraphPanel() {
+		var panel = document.getElementById('top-sql-panel');
+		if (!panel) return;
+		initGraphPanelIfPresent();
+
+		var isOpen = panel.style.display === 'flex';
+		if (isOpen) {
+			panel.style.display = 'none';
+			return;
+		}
+		panel.style.display = 'flex';
+		var gCtx = resolveGraphPageContext();
+		if (!_panelInst) {
+			_panelInst = createInstance({
+				container: '#top-sql-body',
+				mode:      'panel',
+				srv:       gCtx.srv,
+				hours:     gCtx.hours || 4,
+				startTime: gCtx.startTime || '',
+				endTime:   gCtx.endTime   || ''
+			});
+		} else {
+			_panelInst.applyGraphContext(gCtx);
+		}
+	}
+
+	function closeGraphPanel() {
+		var panel = document.getElementById('top-sql-panel');
+		if (panel) panel.style.display = 'none';
+	}
+
+	function buildGraphPageTopSqlUrl() {
+		var gCtx = resolveGraphPageContext();
+		var qs = new URLSearchParams();
+		if (gCtx.srv) qs.set('srv', gCtx.srv);
+		if (gCtx.startTime) {
+			qs.set('startTime', gCtx.startTime);
+			if (gCtx.endTime) qs.set('endTime', gCtx.endTime);
+		} else if (gCtx.hours) {
+			qs.set('hours', String(gCtx.hours));
+		}
+		return '/top-sql.html?' + qs.toString();
+	}
+
+	return {
+		createInstance:          createInstance,
+		initPage:                initPage,
+		toggleGraphPanel:        toggleGraphPanel,
+		closeGraphPanel:         closeGraphPanel,
+		buildGraphPageTopSqlUrl: buildGraphPageTopSqlUrl
+	};
+})();
+
+window.topSqlToggle = function () { DbxTopSql.toggleGraphPanel(); };
+window.topSqlClose  = function () { DbxTopSql.closeGraphPanel();  };
+window.openTopSqlFromGraphPage = function (ev) {
+	var url = DbxTopSql.buildGraphPageTopSqlUrl();
+	if (ev && ev.currentTarget && ev.currentTarget.tagName === 'A') {
+		ev.currentTarget.href = url;
+	}
+	return true;
+};

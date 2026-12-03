@@ -169,7 +169,10 @@ extends ReportEntryAbstract
 	public int getAsePageSizeFromMonDdlStorage(DbxConnection conn)
 	throws SQLException
 	{
-		String sql = "select top 1 [asePageSize] from [CmSummary_abs]";
+		if ( ! DbUtils.checkIfTableExistsNoThrow(conn, null, null, "CmSummary_abs") )
+			return -1;
+
+		String sql = "select top 1 [asePageSize] from [CmSummary_abs] where [asePageSize] > 0";
 		
 		sql = conn.quotifySqlString(sql);
 		try ( Statement stmnt = conn.createStatement() )
@@ -328,11 +331,11 @@ extends ReportEntryAbstract
 				tableInfoMap.put("DBName"     , markIfDifferent(IndexAnalysisHtml.esc(entry.getDbName()), IndexAnalysisHtml.esc(currentDbname)));
 				tableInfoMap.put("Schema"     , IndexAnalysisHtml.esc(entry.getSchemaName()) );
 				tableInfoMap.put("Table"      , IndexAnalysisHtml.esc(entry.getTableName())  );
-				tableInfoMap.put("Rowcount"   , nf.format(      entry.getRowTotal()  ));
-				tableInfoMap.put("Total MB"   , nf.format(      entry.getSizeMb()    ));
-				tableInfoMap.put("Data MB"    , nf.format(      entry.getDataMb()    ));
-				tableInfoMap.put("Data Pages" , nf.format(      entry.getDataPages() ));
-				tableInfoMap.put("Index MB"   , nf.format(      entry.getIndexMb()   ));
+				tableInfoMap.put("Rowcount"   , entry.getRowTotal()  < 0 ? "-unknown-" : nf.format( entry.getRowTotal()  ));
+				tableInfoMap.put("Total MB"   , entry.getSizeKb()    < 0 ? "-unknown-" : nf.format( entry.getSizeMb()    ));
+				tableInfoMap.put("Data MB"    , entry.getDataKb()    < 0 ? "-unknown-" : nf.format( entry.getDataMb()    ));
+				tableInfoMap.put("Data Pages" , entry.getDataPages() < 0 ? "-unknown-" : nf.format( entry.getDataPages() ));
+				tableInfoMap.put("Index MB"   , entry.getIndexKb()   < 0 ? "-unknown-" : nf.format( entry.getIndexMb()   ));
 				tableInfoMap.put("LOB MB"     , entry.getLobMb() == -1 ? "-no-lob-" : nf.format( entry.getLobMb() ));
 				tableInfoMap.put("Created"    ,                entry.getCrDate() + ""       );
 				tableInfoMap.put("Sampled"    ,                entry.getSampleTime() + ""   );
@@ -456,7 +459,97 @@ extends ReportEntryAbstract
 			@Override public void    create(DbxConnection c, String s, Configuration p, Configuration l) {}
 		};
 		Set<AseTableInfo> tableInfoSet = inst.getTableInformationFromMonDdlStorage(conn, tableList);
-		return inst.getTableInfoAsPlainText(tableInfoSet);
+		Set<AseTableInfo> effectiveSet = filterByPreferredDb(dbname, tableInfoSet);
+		return inst.getTableInfoAsPlainText(effectiveSet);
+	}
+
+	/**
+	 * Static convenience method -- single-pass DDL Storage lookup returning both plain-text DDL/index
+	 * context (index 0, for LLM prompts) and HTML table rendering (index 1, for Top SQL Explorer / Showplan).
+	 * Prefers tables in {@code dbname} when matching entries exist; otherwise keeps cross-database entries
+	 * so neither plain text nor HTML filters out all rows.
+	 */
+	public static String[] getTableInfoPlainTextAndHtml(DbxConnection conn, String dbname, Set<String> tableList, boolean includeIndexInfo, String classname)
+	{
+		AseAbstract inst = new AseAbstract(null)
+		{
+			@Override public boolean hasIssueToReport()       { return false; }
+			@Override public String  getSubject()             { return ""; }
+			@Override public boolean hasMinimalMessageText()  { return false; }
+			@Override public boolean hasShortMessageText()    { return false; }
+			@Override public void    writeMessageText(Writer w, IReportEntry.MessageType t) {}
+			@Override public void    create(DbxConnection c, String s, Configuration p, Configuration l) {}
+		};
+
+		Set<AseTableInfo> tableInfoSet = inst.getTableInformationFromMonDdlStorage(conn, tableList);
+		if (tableInfoSet == null || tableInfoSet.isEmpty())
+			return new String[] { "", "" };
+
+		Set<AseTableInfo> effectiveSet = filterByPreferredDb(dbname, tableInfoSet);
+		String            effectiveDb  = dbname;
+		if (StringUtil.hasValue(dbname) && ! "tempdb".equalsIgnoreCase(dbname) && ! "master".equalsIgnoreCase(dbname))
+		{
+			boolean allInDb = true;
+			for (AseTableInfo ti : effectiveSet)
+			{
+				if (StringUtil.hasValue(ti.getDbName()) && ! dbname.equalsIgnoreCase(ti.getDbName()))
+				{
+					allInDb = false;
+					break;
+				}
+			}
+			// Cross-DB table or view referencing another DB: do not filter it out of the HTML table
+			if (!allInDb)
+				effectiveDb = "";
+		}
+
+		// The newest CmObjectActivity sample: used by getRedundantIndexInfoAsHtml
+		inst._activityNewestSample = null;
+		if (DbUtils.checkIfTableExistsNoThrow(conn, null, null, "CmObjectActivity_abs"))
+		{
+			String sql = conn.quotifySqlString("select max([SessionSampleTime]) from [CmObjectActivity_abs]");
+			try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
+			{
+				if (rs.next())
+					inst._activityNewestSample = rs.getTimestamp(1);
+			}
+			catch (SQLException ex)
+			{
+				_logger.info("Could not read the newest sample time from CmObjectActivity_abs, continuing without it. Caught: " + ex);
+			}
+		}
+
+		String plainText = inst.getTableInfoAsPlainText(effectiveSet);
+		String html      = inst.getTableInfoAsHtmlTable(effectiveDb, effectiveSet, tableList, includeIndexInfo, classname);
+		return new String[] { plainText != null ? plainText : "", html != null ? html : "" };
+	}
+
+	/**
+	 * When {@code dbname} is a specific user database and at least one non-view entry matches it,
+	 * narrow to that database so an unqualified table name does not pull unrelated copies from other DBs.
+	 * Falls back to the full set when the object only exists in another database or involves a view.
+	 */
+	private static Set<AseTableInfo> filterByPreferredDb(String dbname, Set<AseTableInfo> tableInfoSet)
+	{
+		if (tableInfoSet == null || tableInfoSet.size() <= 1)
+			return tableInfoSet;
+		if (StringUtil.isNullOrBlank(dbname) || "tempdb".equalsIgnoreCase(dbname) || "master".equalsIgnoreCase(dbname))
+			return tableInfoSet;
+
+		Set<AseTableInfo> matchingDb = new LinkedHashSet<>();
+		boolean hasView = false;
+		for (AseTableInfo ti : tableInfoSet)
+		{
+			if (StringUtil.hasValue(ti.getDbName()) && dbname.equalsIgnoreCase(ti.getDbName()))
+			{
+				matchingDb.add(ti);
+				if (ti.isView())
+					hasView = true;
+			}
+		}
+		if (!matchingDb.isEmpty() && !hasView)
+			return matchingDb;
+		return tableInfoSet;
 	}
 
 	/**
@@ -601,7 +694,7 @@ extends ReportEntryAbstract
 			else
 			{
 				sb.append("Table: ").append(entry.getFullTableName())
-				  .append(" (rows=").append(entry.getRowTotal())
+				  .append(" (rows=").append(entry.getRowTotal() < 0 ? "unknown" : entry.getRowTotal())
 				  .append(", size=").append(formatSizeMb(entry.getSizeKb()))
 				  .append(", indexCount=").append(entry.getIndexCount())
 				  .append(")\n");
@@ -638,7 +731,9 @@ extends ReportEntryAbstract
 	/** Whole MB is all that sp_spaceused gives on newer ASE versions, so 0 means "less than 1 MB" and not empty */
 	private static String formatSizeMb(int sizeKb)
 	{
-		if (sizeKb <= 0)
+		if (sizeKb < 0)
+			return "unknown";
+		if (sizeKb == 0)
 			return "<1 MB";
 
 		double mb = MathUtils.round(sizeKb / 1024.0, 1);
@@ -1115,7 +1210,7 @@ extends ReportEntryAbstract
 		return tables;
 	}
 
-	static String formatObjectTextAsDdl(String fullTableName, String objectText, List<AseIndexInfo> indexList)
+	public static String formatObjectTextAsDdl(String fullTableName, String objectText, List<AseIndexInfo> indexList)
 	{
 		if (StringUtil.isNullOrBlank(objectText))
 			return null;
@@ -1328,7 +1423,7 @@ extends ReportEntryAbstract
 				{
 					for (AseIndexInfo idx : indexList)
 					{
-						if (indexName.equals(idx.getIndexName()))
+						if (indexName.equals(idx.getIndexName()) && idx.getSizeKb() >= 0)
 							sb.append(" -- ").append(formatSizeMb(idx.getSizeKb()));
 					}
 				}
@@ -1341,7 +1436,7 @@ extends ReportEntryAbstract
 		{
 			for (AseIndexInfo idx : indexList)
 			{
-				if (("t" + shortTableName).equals(idx.getIndexName()))
+				if (("t" + shortTableName).equals(idx.getIndexName()) && idx.getSizeKb() >= 0)
 					sb.append("-- LOB data size: ").append(formatSizeMb(idx.getSizeKb())).append("\n");
 			}
 		}
@@ -1579,18 +1674,18 @@ extends ReportEntryAbstract
 		sb.append("<tbody> \n");
 		for (AseIndexInfo entry : indexInfoList)
 		{
-			long avgBytesPerRow = tableEntry.getRowTotal() == 0 ? -1 : (entry.getSizeKb() * 1024L) / tableEntry.getRowTotal();
+			long avgBytesPerRow = (tableEntry.getRowTotal() <= 0 || entry.getSizeKb() < 0) ? -1 : (entry.getSizeKb() * 1024L) / tableEntry.getRowTotal();
 
 			sb.append("<tr> \n");
 			sb.append("  <td>").append( IndexAnalysisHtml.esc( entry.getIndexName()   )).append("</td> \n");
 			sb.append("  <td>").append( IndexAnalysisHtml.esc( entry.getKeysStr()     )).append("</td> \n");
 			sb.append("  <td>").append(            entry.getIndexID()            ).append("</td> \n");
 			sb.append("  <td>").append( IndexAnalysisHtml.esc( entry.getDescription() )).append("</td> \n");
-			sb.append("  <td>").append( nf.format( entry.getSizeMb()            )).append("</td> \n");
-			sb.append("  <td>").append( nf.format( entry.getSizePages()         )).append("</td> \n");
+			sb.append("  <td>").append( entry.getSizeKb()     < 0 ? "-unknown-" : nf.format( entry.getSizeMb()     )).append("</td> \n");
+			sb.append("  <td>").append( entry.getSizePages()  < 0 ? "-unknown-" : nf.format( entry.getSizePages()  )).append("</td> \n");
 			sb.append("  <td>").append( nf.format( avgBytesPerRow               )).append("</td> \n");
-			sb.append("  <td>").append( nf.format( entry.getReservedMb()        )).append("</td> \n");
-			sb.append("  <td>").append( nf.format( entry.getUnusedMb()          )).append("</td> \n");
+			sb.append("  <td>").append( entry.getReservedKb() < 0 ? "-unknown-" : nf.format( entry.getReservedMb() )).append("</td> \n");
+			sb.append("  <td>").append( entry.getUnusedKb()   < 0 ? "-unknown-" : nf.format( entry.getUnusedMb()   )).append("</td> \n");
 //			sb.append("  <td>").append(            entry.getDdlText()            ).append("</td> \n");
 
 			sb.append("  <td>").append( diffAbsValues(entry.getRowsInsUpdDel() , entry.getAbsRowsInsUpdDel()  ) ).append("</td> \n");
@@ -1756,7 +1851,7 @@ extends ReportEntryAbstract
 			    + "select [dbname], [owner], [objectName], [type], [crdate], [sampleTime], [extraInfoText], [objectText], [dependList] \n"
 			    + "from [MonDdlStorage] \n"
 			    + "where 1 = 1 \n"
-			    + "  and [type] in ('U', 'V') \n"
+			    + "  and UPPER(TRIM([type])) in ('U', 'V') \n"
 			    + and_dbname
 			    + and_owner
 			    + and_table
@@ -1778,7 +1873,8 @@ extends ReportEntryAbstract
 					ti._dbName        = rs.getString(1);
 					ti._schemaName    = rs.getString(2);
 					ti._tableName     = rs.getString(3);
-					ti._type          = rs.getString(4);
+					String rawType    = rs.getString(4);
+					ti._type          = rawType == null ? "" : rawType.trim();
 					ti._crdate        = rs.getTimestamp(5);
 					ti._sampleTime    = rs.getTimestamp(6);
 
@@ -1813,12 +1909,12 @@ extends ReportEntryAbstract
 			// Then read table information for those tables.
 			if (ti.isView())
 			{
+				// Add to the result (even for VIEWS, including when extraInfoText is empty)
+				// NOTE: if we restrict this to only TABLES, then we might get an infinite loop on recursion when traversing DEPENDENT VIEWS
+				result.add(ti);
+
 				if (StringUtil.hasValue(ti._extraInfoText))
 				{
-					// Add to the result (even for VIEWS)
-					// NOTE: if we restrict this to only TABLES, then we might get an infinite loop on recursion when traversing DEPENDENT VIEWS
-					result.add(ti);
-					
 					List<String> lines = StringUtil.readLines(ti._extraInfoText);
 					for (String row : lines)
 					{
@@ -1847,8 +1943,7 @@ extends ReportEntryAbstract
 			// For User Tables get **VARIOUS** information
 			if (ti.isUserTable())
 			{
-//				if (StringUtil.hasValue(ti._objectText) && StringUtil.hasValue(ti._extraInfoText))
-				if (StringUtil.hasValue(ti._extraInfoText))
+				if (StringUtil.hasValue(ti._extraInfoText) || StringUtil.hasValue(ti._objectText))
 				{
 					if (getTableAndIndexInfo(conn, ti))
 					{
@@ -1861,7 +1956,7 @@ extends ReportEntryAbstract
 						getTriggerInfo(conn, ti); // type='TR'
 					}
 
-				} // end: has: _objectText && _extraInfoText 
+				} // end: has: _extraInfoText || _objectText 
 				
 			} // end: USER Table
 
@@ -1871,36 +1966,70 @@ extends ReportEntryAbstract
 	}
 	
 	
-	private int asKb(String s1, String s2)
+	private static boolean endsWithSizeUnit(String line)
 	{
-		// Decide multiplier
-		int multiplier = 1;
-		if (s2.equals("MB"))
-		{
-			multiplier = 1024;
-		}
-		if (s2.equals("KB"))
-		{
-			multiplier = 1;
-		}
+		if (line == null || line.length() < 3)
+			return false;
+		String up = line.toUpperCase(java.util.Locale.ROOT);
+		return up.endsWith(" KB") || up.endsWith(" MB") || up.endsWith(" GB") || up.endsWith(" TB") || up.endsWith(" B");
+	}
 
-		// Parse str to int
-		int intVal = -1;
-		s1 = StringUtil.cleanupNumberStr(s1, false);
+	private static int parseRowCount(String s)
+	{
+		if (StringUtil.isNullOrBlank(s))
+			return -1;
 		try
 		{
-			intVal = Integer.parseInt(s1);
+			long v = Long.parseLong(s.trim().replace(",", ""));
+			if (v < 0)
+				return -1;
+			return v > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) v;
+		}
+		catch (NumberFormatException ex)
+		{
+			return -1;
+		}
+	}
+
+	private static int kbToPages(int kb, int asePageSizeKb)
+	{
+		return (asePageSizeKb > 0 && kb >= 0) ? (kb / asePageSizeKb) : -1;
+	}
+
+	private int asKb(String s1, String s2)
+	{
+		if (StringUtil.isNullOrBlank(s1) || StringUtil.isNullOrBlank(s2))
+			return -1;
+
+		// Decide multiplier
+		String unit = s2.trim().toUpperCase(java.util.Locale.ROOT);
+		double multiplier;
+		if      ("TB".equals(unit))                        multiplier = 1024.0 * 1024.0 * 1024.0;
+		else if ("GB".equals(unit))                        multiplier = 1024.0 * 1024.0;
+		else if ("MB".equals(unit))                        multiplier = 1024.0;
+		else if ("KB".equals(unit))                        multiplier = 1.0;
+		else if ("B".equals(unit) || "BYTES".equals(unit)) multiplier = 1.0 / 1024.0;
+		else                                               multiplier = 1.0;
+
+		// Parse integer or decimal value (stripping thousands separators / spaces)
+		String cleaned = s1.trim().replace(",", "").replace(" ", "");
+		double val;
+		try
+		{
+			val = Double.parseDouble(cleaned);
 		}
 		catch (NumberFormatException nfe)
 		{
-			System.out.println("asKb(): " + nfe);
+			_logger.debug("asKb(): cannot parse '" + s1 + "' '" + s2 + "': " + nfe.getMessage());
 			return -1;
 		}
-		
-//		int intVal = StringUtil.parseInt(strVal, 0);
 
-		// return by multiplier
-		return intVal * multiplier;
+		double kb = val * multiplier;
+		if (kb < 0)
+			return -1;
+		if (kb >= Integer.MAX_VALUE)
+			return Integer.MAX_VALUE;
+		return (int) Math.round(kb);
 	}
 
 	/**
@@ -1942,8 +2071,13 @@ extends ReportEntryAbstract
 
 		boolean doAdd = false;
 
-		int asePageSize = -1; 
-		try { asePageSize = getAsePageSizeFromMonDdlStorage(conn) / 1024; }
+		int asePageSizeKb = -1;
+		try
+		{
+			int pageSizeBytes = getAsePageSizeFromMonDdlStorage(conn);
+			if (pageSizeBytes >= 1024)
+				asePageSizeKb = pageSizeBytes / 1024;
+		}
 		catch(SQLException ignore) {}
 
 		if (StringUtil.hasValue(ti._extraInfoText))
@@ -1960,7 +2094,7 @@ extends ReportEntryAbstract
 				if (_logger.isDebugEnabled())
 					_logger.debug("############## line=|" + line + "|, for dbname='" + ti._dbName + "', schema='" + ti._schemaName + "', table='" + ti._tableName + "'");
 
-				if (line.endsWith(" KB") || line.endsWith(" MB")) // ASE 16.1 does sp_spaceused as MB
+				if (endsWithSizeUnit(line)) // ASE 16.1 does sp_spaceused as MB/GB
 				{
 					String[] sa = line.split("[ \t\n\f\r]+");
 
@@ -1974,10 +2108,10 @@ extends ReportEntryAbstract
 
 						AseIndexInfo indexInfo = new AseIndexInfo();
 						indexInfo._indexName  = sa[0];
-						indexInfo._sizeKb     = asKb(sa[1], sa[2]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[1], -1);
-						indexInfo._sizePages  = indexInfo._sizeKb / asePageSize;
-						indexInfo._reservedKb = asKb(sa[3], sa[4]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[3], -1);
-						indexInfo._unusedKb   = asKb(sa[5], sa[6]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[5], -1);
+						indexInfo._sizeKb     = asKb(sa[1], sa[2]); // ASE 16.1 does sp_spaceused as MB
+						indexInfo._sizePages  = kbToPages(indexInfo._sizeKb, asePageSizeKb);
+						indexInfo._reservedKb = asKb(sa[3], sa[4]); // ASE 16.1 does sp_spaceused as MB
+						indexInfo._unusedKb   = asKb(sa[5], sa[6]); // ASE 16.1 does sp_spaceused as MB
 
 						// Set indexInfo fields: _keysStr, _keys, _desc, _CreationDate, _ddlTxt
 						scrapeIndexInfo(ti.getFullTableName(), indexInfo._indexName, ti._objectText, indexInfo);
@@ -1993,13 +2127,13 @@ extends ReportEntryAbstract
 					{
 //						AseTableInfo ti = new AseTableInfo();
 						ti._tableName  = sa[0];
-						ti._rowtotal   = StringUtil.parseInt(sa[1], -1);
-						ti._reservedKb = asKb(sa[2], sa[3]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[2], -1);
-						ti._dataKb     = asKb(sa[4], sa[5]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[4], -1);
-						ti._dataPages  = ti._dataKb / asePageSize;
-						ti._indexKb    = asKb(sa[6], sa[7]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[6], -1);
-						ti._unusedKb   = asKb(sa[8], sa[9]); // ASE 16.1 does sp_spaceused as MB //StringUtil.parseInt(sa[8], -1);
-						ti._indexPages = ti._indexKb / asePageSize;
+						ti._rowtotal   = parseRowCount(sa[1]);
+						ti._reservedKb = asKb(sa[2], sa[3]); // ASE 16.1 does sp_spaceused as MB
+						ti._dataKb     = asKb(sa[4], sa[5]); // ASE 16.1 does sp_spaceused as MB
+						ti._dataPages  = kbToPages(ti._dataKb, asePageSizeKb);
+						ti._indexKb    = asKb(sa[6], sa[7]); // ASE 16.1 does sp_spaceused as MB
+						ti._unusedKb   = asKb(sa[8], sa[9]); // ASE 16.1 does sp_spaceused as MB
+						ti._indexPages = kbToPages(ti._indexKb, asePageSizeKb);
 
 						ti._indexCount = indexCount;
 						ti._indexList  = indexInfoList;
@@ -2013,7 +2147,7 @@ extends ReportEntryAbstract
 						//retList.add(ti);
 						doAdd = true;
 					}
-				} // end: line.endsWith(" KB")
+				} // end: endsWithSizeUnit
 			} // end: loop lines
 			
 			// Check for LOB, which is named 't<tablename>'
@@ -2021,7 +2155,7 @@ extends ReportEntryAbstract
 			if (ii != null)
 			{
 				ti._lobKb    = ii.getSizeKb();
-				ti._lobPages = ti._lobKb / asePageSize;
+				ti._lobPages = kbToPages(ti._lobKb, asePageSizeKb);
 
 				ii._desc     = "LOB - Large Object (text/image)";
 				ii._keysStr  = "-lob-data-";
@@ -2029,30 +2163,111 @@ extends ReportEntryAbstract
 				ii._CreationDate = ti._crdate;
 			}
 		} // end: has _extraInfoText
-		
-		// also get Statistics how often the indexes was used/accessed during the report period
-		// As the index 'ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName' exists, this is a pretty cheap operation (if NOT exists, should we create one?)
-		try
-		{
-			if ( ! DbUtils.checkIfIndexExists(conn, null, null, "CmObjectActivity_diff", "ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName") )
-			{
-				String sql = conn.quotifySqlString("create index [ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName] on [CmObjectActivity_diff] ([DBName], [ObjectName], [IndexName])");
 
-				long startTime = System.currentTimeMillis();
-				try (Statement stmnt = conn.createStatement())
+		// Fallback when sp_spaceused (extraInfoText) is absent/failed, but sp_help/SQL text (objectText) is present
+		if (!doAdd && StringUtil.hasValue(ti._objectText))
+		{
+			List<SpHelpTable> spHelp  = parseSpHelpText(ti._objectText, new ArrayList<>());
+			SpHelpTable       colsTbl = getSpHelpTable(spHelp, "Column_name");
+			if (colsTbl != null && !colsTbl._rows.isEmpty())
+			{
+				ti._rowtotal   = -1;
+				ti._reservedKb = -1;
+				ti._dataKb     = -1;
+				ti._dataPages  = -1;
+				ti._indexKb    = -1;
+				ti._indexPages = -1;
+				ti._unusedKb   = -1;
+
+				SpHelpTable ptnTbl = getSpHelpTable(spHelp, "partition_name");
+				if (ptnTbl != null && !ptnTbl._rows.isEmpty())
 				{
-					stmnt.executeUpdate(sql);
-					_logger.info("ReportEntry '" + this.getClass().getSimpleName() + "'. Created helper index to support Daily Summary Report. SQL='" + sql + "' ExecTime=" + TimeUtils.msDiffNowToTimeStr(startTime));
+					long sumPages = 0;
+					long sumRows  = 0;
+					boolean hasPages = false;
+					boolean hasRows  = false;
+					for (Map<String, String> row : ptnTbl._rows)
+					{
+						int p = parseRowCount(row.get("pages"));
+						if (p >= 0) { sumPages += p; hasPages = true; }
+						int r = parseRowCount(row.get("row_count"));
+						if (r >= 0) { sumRows  += r; hasRows  = true; }
+					}
+					if (hasPages)
+					{
+						ti._dataPages = sumPages > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) sumPages;
+						if (asePageSizeKb > 0)
+						{
+							long dkb = sumPages * (long) asePageSizeKb;
+							ti._dataKb = dkb > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) dkb;
+						}
+					}
+					if (hasRows)
+						ti._rowtotal = sumRows > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) sumRows;
 				}
-				catch (SQLException ex)
+
+				List<AseIndexInfo> spHelpIdxList = new ArrayList<>();
+				SpHelpTable indexTbl = getSpHelpTable(spHelp, "index_name");
+				if (indexTbl != null)
 				{
-					_logger.warn("Problems index to help ReportEntry '" + this.getClass().getSimpleName() + "'. SQL='" + sql + "'. Continuing without the index. Caught: " + ex);
+					for (Map<String, String> row : indexTbl._rows)
+					{
+						String idxName = row.get("index_name");
+						if (StringUtil.isNullOrBlank(idxName))
+							continue;
+						AseIndexInfo idx = new AseIndexInfo();
+						idx._indexName = idxName;
+						idx._keysStr   = StringUtil.nullToValue(row.get("index_keys"), "");
+						idx._keys      = StringUtil.commaStrToList(idx._keysStr, true);
+						idx._desc      = StringUtil.nullToValue(row.get("index_description"), "");
+						idx._ddlTxt    = spHelpIndexDdl(row, ti.getFullTableName(), Collections.emptyMap(), null);
+						spHelpIdxList.add(idx);
+					}
 				}
+				ti._indexList  = spHelpIdxList;
+				ti._indexCount = spHelpIdxList.size();
+				ti._lockSchema = scrapeObjectText("^Lock scheme .*", 2, ti._objectText);
+				doAdd = true;
 			}
 		}
-		catch (SQLException ex)
+
+		// If neither sp_spaceused nor sp_help could be parsed, skip optional activity enrichment
+		if (!doAdd)
+			return false;
+
+		// Object activity counters (CmObjectActivity_diff / _abs) are OPTIONAL enrichment.
+		// If CmObjectActivity was disabled or has not yet sampled in this recording, return the parsed table info as-is.
+		if ( ! DbUtils.checkIfTableExistsNoThrow(conn, null, null, "CmObjectActivity_diff") )
+			return doAdd;
+
+		// also get Statistics how often the indexes was used/accessed during the report period
+		// As the index 'ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName' exists, this is a pretty cheap operation (skip on read-only historical DBs)
+		boolean isReadOnly = false;
+		try { isReadOnly = conn.isReadOnly(); } catch (SQLException ignore) {}
+		if (!isReadOnly)
 		{
-			_logger.warn("Problems checking if index exists to help ReportEntry '" + this.getClass().getSimpleName() + "'. Continuing without the index. Caught: " + ex);
+			try
+			{
+				if ( ! DbUtils.checkIfIndexExists(conn, null, null, "CmObjectActivity_diff", "ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName") )
+				{
+					String sql = conn.quotifySqlString("create index [ix_DSR_CmObjectActivity_diff_DBName_ObjectName_IndexName] on [CmObjectActivity_diff] ([DBName], [ObjectName], [IndexName])");
+
+					long startTime = System.currentTimeMillis();
+					try (Statement stmnt = conn.createStatement())
+					{
+						stmnt.executeUpdate(sql);
+						_logger.info("ReportEntry '" + this.getClass().getSimpleName() + "'. Created helper index to support Daily Summary Report. SQL='" + sql + "' ExecTime=" + TimeUtils.msDiffNowToTimeStr(startTime));
+					}
+					catch (SQLException ex)
+					{
+						_logger.warn("Problems index to help ReportEntry '" + this.getClass().getSimpleName() + "'. SQL='" + sql + "'. Continuing without the index. Caught: " + ex);
+					}
+				}
+			}
+			catch (SQLException ex)
+			{
+				_logger.warn("Problems checking if index exists to help ReportEntry '" + this.getClass().getSimpleName() + "'. Continuing without the index. Caught: " + ex);
+			}
 		}
 
 		// NOTE: INDEXES for below is created in: each ReportEntry.getReportingIndexes()
@@ -2062,7 +2277,7 @@ extends ReportEntryAbstract
 		ResultSetTableModel dummyRstm = executeQuery(conn, dummySql, false, "metadata");
 		if (dummyRstm == null)
 		{
-			return false;
+			return doAdd;
 		}
 
 		
@@ -2124,6 +2339,7 @@ extends ReportEntryAbstract
 		//  * Deletes               -- Number of deletes (operations) performed on this object.
 
 		// create SQL Statement to get ...
+		boolean hasObjActAbs = DbUtils.checkIfTableExistsNoThrow(conn, null, null, "CmObjectActivity_abs");
 		String sql = ""
 			+ "WITH diff as \n"
 			+ "( \n"
@@ -2153,6 +2369,7 @@ extends ReportEntryAbstract
 			+ "      and [ObjectName] = " + DbUtils.safeStr(ti._tableName) + " \n"
 			+ "    group by [DBName], [ObjectName], [IndexName], [IndexID] \n"
 			+ ") \n"
+			+ (hasObjActAbs ? (""
 			+ ", abs as \n"
 			+ "( \n"
 			+ "    select \n"
@@ -2178,7 +2395,7 @@ extends ReportEntryAbstract
 			+ "    where [SessionSampleTime] = (select max([SessionSampleTime]) from [CmObjectActivity_abs]) \n"
 			+ "      and [DBName]     = " + DbUtils.safeStr(ti._dbName)    + " \n"
 			+ "      and [ObjectName] = " + DbUtils.safeStr(ti._tableName) + " \n"
-			+ ") \n"
+			+ ") \n") : "")
 			+ "select \n"
 			+ "     diff.[DBName] \n"
 			+ "    ,diff.[ObjectName] \n"
@@ -2202,6 +2419,7 @@ extends ReportEntryAbstract
 			+ "    ,diff.[ExclusiveLockWaitTime] \n"
 			+ "    ,diff.[UpdateLockWaitTime] \n"
 
+			+ (hasObjActAbs ? (""
 			+ "    ,abs. [AbsRowsInsUpdDel] \n"
 			+ "    ,abs. [AbsRowsInserted] \n"
 			+ "    ,abs. [AbsRowsUpdated] \n"
@@ -2220,7 +2438,24 @@ extends ReportEntryAbstract
 			+ "from diff \n"
 			+ "left outer join abs on diff.[DBName]     = abs.[DBName] \n"
 			+ "                   and diff.[ObjectName] = abs.[ObjectName] \n"
-			+ "                   and diff.[IndexName]  = abs.[IndexName] \n"
+			+ "                   and diff.[IndexName]  = abs.[IndexName] \n")
+			: (""
+			+ "    ,CAST(NULL AS BIGINT) as [AbsRowsInsUpdDel] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsRowsInserted] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsRowsUpdated] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsRowsDeleted] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsOptSelectCount] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsUsedCount] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsOperations] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsScans] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsLogicalReads] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsPhysicalReads] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsAPFReads] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsLockWaits] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsSharedLockWaitTime] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsExclusiveLockWaitTime] \n"
+			+ "    ,CAST(NULL AS BIGINT) as [AbsUpdateLockWaitTime] \n"
+			+ "from diff \n"))
 			+ "order by diff.[IndexID] \n"
 			+ "";
 		
@@ -2364,7 +2599,7 @@ extends ReportEntryAbstract
 						if ("DATA".equals(indexEntry._indexName))
 						{
 							indexEntry._sizeKb          = ti._dataKb;
-							indexEntry._sizePages       = ti._dataKb / asePageSize;
+							indexEntry._sizePages       = kbToPages(ti._dataKb, asePageSizeKb);
 
 							indexEntry._reservedKb      = ti._reservedKb;
 							indexEntry._unusedKb        = ti._unusedKb;
@@ -2518,26 +2753,62 @@ extends ReportEntryAbstract
 		if (indexNameLineHeadSep != null && !indexNameLineHeadSep.startsWith("---"))
 			indexNameLineHeadSep = null;
 
-		// get index *NAME* line
+		// get index *NAME* line (scan only rows inside the index_name section, after the "---" separator,
+		// so an index sharing the table name or a column name cannot match an earlier sp_help section)
 		String indexNameEntryLine    = null;
-//		int    indexNameEntryLineNum = -1;
-		for (int r=0; r<objectInfoList.size(); r++)
+		int    scanStart             = (indexNameLineHeadSep != null) ? (indexNameLineHeadSepNum + 1) : 0;
+		for (int r = scanStart; r < objectInfoList.size(); r++)
 		{
-			if (objectInfoList.get(r).startsWith(indexName + " ")) // note the " " (space) needs to be here... since the line is not yet split
+			String line = objectInfoList.get(r);
+			if (line.startsWith("index_ptn_name ") || line.startsWith("No defined keys") || line.startsWith("---"))
+				break;
+			if (line.startsWith(indexName + " ")) // note the " " (space) needs to be here... since the line is not yet split
 			{
-				indexNameEntryLine = objectInfoList.get(r);
-//				indexNameEntryLineNum = r;
+				indexNameEntryLine = line;
 				break;
 			}
 		}
 
+		String xIndexName = null;
+		String xIndexKeys = null;
+		String xIndexDesc = null;
+		String xIndexCrTs = null;
+
 		// Scrape columns: index_name, index_keys, index_description, index_created
 		if (indexNameHeadLine != null && indexNameLineHeadSep != null && indexNameEntryLine != null)
 		{
-			String xIndexName = scrapeStringForColumn("index_name"       , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
-			String xIndexKeys = scrapeStringForColumn("index_keys"       , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
-			String xIndexDesc = scrapeStringForColumn("index_description", indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
-			String xIndexCrTs = scrapeStringForColumn("index_created"    , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
+			xIndexName = scrapeStringForColumn("index_name"       , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
+			xIndexKeys = scrapeStringForColumn("index_keys"       , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
+			xIndexDesc = scrapeStringForColumn("index_description", indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
+			xIndexCrTs = scrapeStringForColumn("index_created"    , indexNameEntryLine, indexNameHeadLine, indexNameLineHeadSep);
+		}
+
+		// Fallback to span-accurate parseSpHelpText if fixed-width header scraping missed any field
+		if (StringUtil.isNullOrBlank(xIndexDesc) || StringUtil.isNullOrBlank(xIndexKeys))
+		{
+			List<SpHelpTable> spHelp = parseSpHelpText(objectInfoStr, new ArrayList<>());
+			SpHelpTable idxTbl = getSpHelpTable(spHelp, "index_name");
+			if (idxTbl != null)
+			{
+				for (Map<String, String> row : idxTbl._rows)
+				{
+					if (indexName.equals(row.get("index_name")))
+					{
+						if (StringUtil.isNullOrBlank(xIndexName)) xIndexName = row.get("index_name");
+						if (StringUtil.isNullOrBlank(xIndexKeys)) xIndexKeys = row.get("index_keys");
+						if (StringUtil.isNullOrBlank(xIndexDesc)) xIndexDesc = row.get("index_description");
+						if (StringUtil.isNullOrBlank(xIndexCrTs)) xIndexCrTs = row.get("index_created");
+						break;
+					}
+				}
+			}
+		}
+
+		if (xIndexName != null || xIndexKeys != null || xIndexDesc != null)
+		{
+			if (xIndexName == null) xIndexName = indexName;
+			if (xIndexKeys == null) xIndexKeys = "";
+			if (xIndexDesc == null) xIndexDesc = "";
 
 			// parse index creation time
 			Timestamp xCrTs = null;
@@ -2631,9 +2902,9 @@ extends ReportEntryAbstract
 		if (_logger.isDebugEnabled())
 			_logger.debug("scrapeStringForColumn(): colName='" + colName + "', colNameSaPos=" + colNameSaPos + ", startPos=" + startPos + ", endPos=" + endPos + ", entryLine.length()=" + entryLine.length());
 
-		if (startPos != -1 && endPos > startPos && endPos < entryLine.length())
+		if (startPos >= 0 && startPos < entryLine.length() && endPos > startPos)
 		{
-			String retStr = entryLine.substring(startPos, endPos).trim();
+			String retStr = entryLine.substring(startPos, Math.min(endPos, entryLine.length())).trim();
 			return retStr;
 		}
 		
@@ -2767,7 +3038,7 @@ extends ReportEntryAbstract
 			    + "select [dbname], [owner], [objectName], [type], [crdate], [sampleTime], [extraInfoText], [objectText] \n"
 			    + "from [MonDdlStorage] \n"
 			    + "where 1 = 1 \n"
-			    + "  and [type] = 'TR' \n"
+			    + "  and UPPER(TRIM([type])) = 'TR' \n"
 			    + and_dbname
 			    + and_owner
 //			    + and_table
@@ -2934,9 +3205,9 @@ extends ReportEntryAbstract
 		public long         getAbsExclusiveLockWaitTime () { return _AbsExclusiveLockWaitTime; }
 		public long         getAbsUpdateLockWaitTime    () { return _AbsUpdateLockWaitTime   ; }
 
-		public double getSizeMb()     { return MathUtils.round(getSizeKb()     / 1024.0, 1); }
-		public double getReservedMb() { return MathUtils.round(getReservedKb() / 1024.0, 1); }
-		public double getUnusedMb()   { return MathUtils.round(getUnusedKb()   / 1024.0, 1); }
+		public double getSizeMb()     { return getSizeKb()     < 0 ? -1d : MathUtils.round(getSizeKb()     / 1024.0, 1); }
+		public double getReservedMb() { return getReservedKb() < 0 ? -1d : MathUtils.round(getReservedKb() / 1024.0, 1); }
+		public double getUnusedMb()   { return getUnusedKb()   < 0 ? -1d : MathUtils.round(getUnusedKb()   / 1024.0, 1); }
 	}
 
 	public static class AseTableInfo
@@ -3002,20 +3273,20 @@ extends ReportEntryAbstract
 		public int       getLobPages()   { return _lobPages; }
 		public int       getUnusedKb()   { return _unusedKb; }
 
-		public int       getSizeKb()     { return _reservedKb - _unusedKb; }
-		public double    getSizeMb()     { return MathUtils.round(getSizeKb() / 1024.0, 1); }
+		public int       getSizeKb()     { return _reservedKb < 0 ? -1 : (_unusedKb < 0 ? _reservedKb : Math.max(0, _reservedKb - _unusedKb)); }
+		public double    getSizeMb()     { int kb = getSizeKb(); return kb < 0 ? -1d : MathUtils.round(kb / 1024.0, 1); }
 
-		public double    getReservedMb() { return MathUtils.round(getReservedKb() / 1024.0, 1); }
-		public double    getDataMb()     { return MathUtils.round(getDataKb()     / 1024.0, 1); }
+		public double    getReservedMb() { return getReservedKb() < 0 ? -1d : MathUtils.round(getReservedKb() / 1024.0, 1); }
+		public double    getDataMb()     { return getDataKb()     < 0 ? -1d : MathUtils.round(getDataKb()     / 1024.0, 1); }
 		public double    getLobMb()      { return getLobKb() == -1 ? -1d : MathUtils.round(getLobKb() / 1024.0, 1); }
-		public double    getIndexMb()    { return MathUtils.round(getIndexKb()    / 1024.0, 1); }
-		public double    getUnusedMb()   { return MathUtils.round(getUnusedKb()   / 1024.0, 1); }
+		public double    getIndexMb()    { return getIndexKb()    < 0 ? -1d : MathUtils.round(getIndexKb()    / 1024.0, 1); }
+		public double    getUnusedMb()   { return getUnusedKb()   < 0 ? -1d : MathUtils.round(getUnusedKb()   / 1024.0, 1); }
 		public String    getLockScheme() { return _lockSchema; }
 		public int       getIndexCount() { return _indexCount; }
 		public List<AseIndexInfo> getIndexList()  { return _indexList == null ? Collections.emptyList() : _indexList; }
 
-		public boolean      isUserTable()         { return "U".equals(_type); }
-		public boolean      isView()              { return "V".equals(_type); }
+		public boolean      isUserTable()         { return _type != null && "U".equalsIgnoreCase(_type.trim()); }
+		public boolean      isView()              { return _type != null && "V".equalsIgnoreCase(_type.trim()); }
 		public List<String> getViewReferences()   { return _viewReferences; }
 
 		
@@ -4356,7 +4627,7 @@ extends ReportEntryAbstract
 	 * @param classId
 	 * @return A description. NULL if not found
 	 */
-	private String getWaitClassDescription(int classId)
+	public static String getWaitClassDescription(int classId)
 	{
 		switch (classId)
 		{
@@ -4381,7 +4652,7 @@ extends ReportEntryAbstract
 	 * @param eventId
 	 * @return A description. NULL if not found
 	 */
-	private String getWaitEventDescription(int eventId)
+	public static String getWaitEventDescription(int eventId)
 	{
 		switch (eventId)
 		{

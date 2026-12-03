@@ -59,11 +59,13 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -75,6 +77,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.Version;
 import com.dbxtune.central.controllers.ud.action.UserDefinedActionManager;
 import com.dbxtune.central.controllers.ud.chart.UserDefinedChartManager;
+import com.dbxtune.utils.propdoc.PropertyCatalog;
 
 public class Configuration
 extends Properties
@@ -1218,7 +1221,9 @@ extends Properties
 	/** Does the property exists within the configuration ? */
 	public boolean hasProperty(String propName)
 	{
-		return getProperty(propName) != null;
+		// The property dictionary's default does NOT count: "has" means set in the file (or a registered default, as before).
+		// Callers use this to check "is it configured" (or to move an old key name to a new one).
+		return super.getProperty(propName) != null || getRegisteredDefaultValue(propName) != null;
 	}
 
 	/**
@@ -1476,11 +1481,8 @@ extends Properties
 		if (val == null)
 		{
 			// If the propName wasn't found in the properties.
-			// Get the Registered Application Default 
-			val = getRegisteredDefaultValue(propName);
-			
-			if (val == null && hasPassedDefaultValue)
-				val = defaultValue;
+			// Get the Registered Application Default, else the property dictionary's default, else the passed default
+			val = getDefaultForMissingValue(propName, hasPassedDefaultValue, defaultValue);
 		}
 		else
 		{
@@ -1579,11 +1581,8 @@ extends Properties
 		if (val == null)
 		{
 			// If the propName wasn't found in the properties.
-			// Get the Registered Application Default 
-			val = getRegisteredDefaultValue(propName);
-			
-			if (val == null && hasPassedDefaultValue)
-				val = defaultValue;
+			// Get the Registered Application Default, else the property dictionary's default, else the passed default
+			val = getDefaultForMissingValue(propName, hasPassedDefaultValue, defaultValue);
 		}
 		else
 		{
@@ -1915,6 +1914,95 @@ extends Properties
 	}
 
 	/**
+	 * The default for a property that has no value: the registered default ({@link #registerDefaultValue(String, String)}),
+	 * else the default in the property dictionary ({@link PropertyCatalog}: the DEFAULT_xxx next to a documented PROPKEY_xxx,
+	 * or a CM option's default).
+	 * <p>
+	 * Used where values are READ. Saving still looks at the registered default only (the 'USE_DEFAULT:' prefix).
+	 */
+	public static String getDefaultValue(String propName)
+	{
+		String val = _registeredDefault.get(propName);
+		if (val == null)
+			val = getDictionaryDefaultValue(propName);
+		return val;
+	}
+
+	/** Marker in the cache: the dictionary has no default for the key */
+	private static final String NO_DICT_DEFAULT = new String("<no-dictionary-default>");
+	private static final ConcurrentHashMap<String, String> _dictDefaultCache = new ConcurrentHashMap<>();
+	private static volatile String _dictDefaultAppName;
+	private static volatile String _dictDefaultTool;
+
+	/** The property dictionary's default for this key (for the running tool), null if it has none */
+	public static String getDictionaryDefaultValue(String propName)
+	{
+		if (propName == null)
+			return null;
+
+		// The tool decides which default (CmSummary has one per tool). It is known once the tool has set its app name.
+		String appName = Version.getAppName();
+		if ( ! Objects.equals(appName, _dictDefaultAppName) )
+		{
+			_dictDefaultTool    = PropertyCatalog.toolFromAppName(appName);
+			_dictDefaultAppName = appName;
+			_dictDefaultCache.clear();
+		}
+
+		String val = _dictDefaultCache.computeIfAbsent(propName, key ->
+		{
+			String def = PropertyCatalog.getInstance().getDefault(key, _dictDefaultTool);
+			return def != null ? def : NO_DICT_DEFAULT;
+		});
+		return val == NO_DICT_DEFAULT ? null : val;
+	}
+
+	/**
+	 * A key has no value: the registered default, else the property dictionary's default (WARN once if the caller passed
+	 * another default), else the caller's default.
+	 */
+	private static String getDefaultForMissingValue(String propName, boolean hasPassedDefaultValue, String defaultValue)
+	{
+		String val = getRegisteredDefaultValue(propName);
+		if (val != null)
+			return val;
+
+		val = getDictionaryDefaultValue(propName);
+		if (val != null)
+		{
+			if (hasPassedDefaultValue)
+				checkDictionaryDefault(propName, val, defaultValue);
+			return val;
+		}
+
+		return hasPassedDefaultValue ? defaultValue : null;
+	}
+
+	/** Keys we have already warned about: a call site's default differs from the dictionary's */
+	private static final Set<String> _dictDefaultMismatchWarned = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * The value came from the dictionary, but the caller passed another default: the dictionary wins (as a registered default does),
+	 * but the two should be the same, so WARN (once per key).
+	 */
+	private static void checkDictionaryDefault(String propName, String dictDefault, String passedDefault)
+	{
+		if (dictDefault == null || passedDefault == null || isSameDefault(dictDefault, passedDefault))
+			return;
+		if (_dictDefaultMismatchWarned.add(propName))
+			_logger.warn("Property '" + propName + "' has no value. The property dictionary's default '" + dictDefault + "' is used, but the code passed the default '" + passedDefault + "'. The DEFAULT_ constant and the code should agree.");
+	}
+
+	/** "1" == "1.0", "TRUE" == "true" */
+	private static boolean isSameDefault(String a, String b)
+	{
+		if (a.trim().equalsIgnoreCase(b.trim()))
+			return true;
+		try { return new java.math.BigDecimal(a.trim()).compareTo(new java.math.BigDecimal(b.trim())) == 0; }
+		catch (NumberFormatException ignore) { return false; }
+	}
+
+	/**
 	 * If the input <code>value</code> has a <code>'USE_DEFAULT:'</code> prefix.<br>
 	 * Change the value to the Application Registered Default Value<br>
 	 * If the <code>value</code> has a <code>'USE_DEFAULT:'</code> prefix but not any registered default value
@@ -1926,8 +2014,8 @@ extends Properties
 	 */
 	public static String getUseDefaultValue(String propName, String value)
 	{
-		// get registered default value
-		String regDefVal = getRegisteredDefaultValue(propName);
+		// get registered default value (or the property dictionary's)
+		String regDefVal = getDefaultValue(propName);
 		
 		// if the passed value string is not null and start with a USE_DEFAULT string
 //		if ( value != null && (value.startsWith(USE_DEFAULT_PREFIX) || value.equals(USE_DEFAULT)) )
@@ -2785,7 +2873,7 @@ extends Properties
 				if (val != null)
 					return val;
 			}
-			return getRegisteredDefaultValue(propName);
+			return getDefaultForMissingValue(propName, hasPassedDefaultValue, defaultValue);
 		}
 
 
@@ -2859,7 +2947,7 @@ extends Properties
 					return val;
 			}
 //			return null;
-			return getRegisteredDefaultValue(propName);
+			return getDefaultForMissingValue(propName, hasPassedDefaultValue, defaultValue);
 		}
 
 		/** Get a String value for property */

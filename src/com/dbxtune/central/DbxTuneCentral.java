@@ -35,6 +35,7 @@ import java.text.SimpleDateFormat;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Iterator;
@@ -113,6 +114,7 @@ import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.CronUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.JavaUtils;
@@ -124,6 +126,7 @@ import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import it.sauronsoftware.cron4j.Scheduler;
 
@@ -131,49 +134,79 @@ public class DbxTuneCentral
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port (HTTP) on Linux/Unix. The collectors send their samples to this port too.")
 	public static final String  PROPKEY_WEB_PORT = "DbxTuneCentral.web.http.port";
 	public static final int     DEFAULT_WEB_PORT = 8080;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port for HTTPS on Linux/Unix (used when a certificate is configured).")
 	public static final String  PROPKEY_WEB_SSL_PORT = "DbxTuneCentral.web.https.port";
 	public static final int     DEFAULT_WEB_SSL_PORT = 8443;
 
 	// to implement a static method to get port numbers, based on what OS we are on
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port (HTTP) on Windows. The collectors send their samples to this port too.")
 	public static final String  PROPKEY_WEB_PORT_WINDOWS = "DbxTuneCentral.web.http.port.windows";
 	public static final int     DEFAULT_WEB_PORT_WINDOWS = 80;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port for HTTPS on Windows (used when a certificate is configured).")
 	public static final String  PROPKEY_WEB_SSL_PORT_WINDOWS = "DbxTuneCentral.web.https.port.windows";
 	public static final int     DEFAULT_WEB_SSL_PORT_WINDOWS = 443;
 
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, unit = "ms", desc = "At shutdown: how long to wait for the database to close cleanly. A database that is not closed cleanly can take hours to open at the next start.")
 	public static final String  PROPKEY_shutdown_maxWaitTime = "DbxTuneCentral.shutdown.maxWaitTime";
 	public static final int     DEFAULT_shutdown_maxWaitTime = 180*1000; // 180 sec (2.5 minutes) -- if it goes down "ugly" if **WILL** take several hours to come up "clean"
 
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Collect metrics of the DbxCentral machine itself (CPU, memory, disk: the host monitor Counter Models).")
 	public static final String  PROPKEY_startLocalMetricsCollector = "DbxTuneCentral.start.localMetricsCollector";
 	public static final boolean DEFAULT_startLocalMetricsCollector = true;
 	
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Write a log file of all web requests (DbxCentral.web.request.<date>.log).")
 	public static final String  PROPKEY_web_createRequestLog = "DbxTuneCentral.web.createRequestLog";
 	public static final boolean DEFAULT_web_createRequestLog = true;
 
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, unit = "days", desc = "How many days the web request log files are kept.")
 	public static final String  PROPKEY_web_createRequestLog_retainDays = "DbxTuneCentral.web.createRequestLog.retainDays";
 	public static final int     DEFAULT_web_createRequestLog_retainDays = 7;
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, sensitive = true, restartRequired = true, desc = "Token for the management REST API (`Authorization` header). Empty = a random token is generated at each start (written to the info file).")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_token = "DbxCentral.management.http.auth.token";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_token = "";
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, sensitive = true, desc = "Set by DbxCentral at startup (system property): the expected `Basic` value of the management REST API `Authorization` header. Do not set it.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Basic = "DbxCentral.management.http.auth.basic";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Basic = "";
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, sensitive = true, desc = "Set by DbxCentral at startup (system property): the expected `Bearer` value of the management REST API `Authorization` header. Do not set it.")
 	public static final String  PROPKEY_NOGUI_MANAGEMENT_http_auth_Bearer = "DbxCentral.management.http.auth.bearer";
 	public static final String  DEFAULT_NOGUI_MANAGEMENT_http_auth_Bearer = "";
 	
+	/** Kill switch: the admin "SQL Query Tool" (/admin/sql.html), which sends SQL to the monitored DBMS via its Collector */
+	@PropDoc(tools = "central", desc = "Allow the admin 'SQL Query Tool' (/admin/sql.html), which sends SQL to a monitored DBMS through its collector. false = turned off for everybody.")
+	public static final String  PROPKEY_admin_sqlQueryTool_enabled   = "DbxTuneCentral.admin.sqlQueryTool.enabled";
+	public static final boolean DEFAULT_admin_sqlQueryTool_enabled   = true;
+
+	/** SQL Query Tool: servers it can NOT be used for. A comma separated list of regular expressions for the server name (they are still listed, but marked as disabled) */
+	@PropDoc(tools = "central", desc = "SQL Query Tool: servers it can NOT be used for. A comma separated list of regular expressions for the server name (they are listed, but disabled).")
+	public static final String  PROPKEY_admin_sqlQueryTool_disabledServers = "DbxTuneCentral.admin.sqlQueryTool.disabledServers";
+	public static final String  DEFAULT_admin_sqlQueryTool_disabledServers = "";
+
+	/** Kill switch: the H2 Console inside DbxCentral's web server (/admin/h2console/), needs a restart of DbxCentral */
+	@PropDoc(tools = "central", restartRequired = true, desc = "Allow the H2 Console in DbxCentral's web server (/admin/h2console/, admins only).")
+	public static final String  PROPKEY_admin_h2Console_enabled      = "DbxTuneCentral.admin.h2Console.enabled";
+	public static final boolean DEFAULT_admin_h2Console_enabled      = true;
+
+	@PropDoc(tools = "central", restartRequired = true, desc = "Everybody must log in: all pages and APIs are blocked for a user that is not logged in, except the login page, OAuth, the health check and the collectors' receiver (see `DbxTuneCentral.login.whitelist.extra`).")
 	public static final String  PROPKEY_login_mandatory              = "DbxTuneCentral.login.mandatory";
 	public static final boolean DEFAULT_login_mandatory              = false;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "When login is mandatory: more URL paths (prefixes, comma separated) that are open without a login, for example `/my/custom/api`.")
 	public static final String  PROPKEY_login_whitelist_extra        = "DbxTuneCentral.login.whitelist.extra";
 	public static final String  DEFAULT_login_whitelist_extra        = "";
 
+	@PropDoc(tools = "central", desc = "Mail address(es) that get a mail when a new account asks for access (comma separated). Empty = all admins that have a mail address.")
 	public static final String  PROPKEY_login_newAccount_notifyEmail   = "DbxTuneCentral.login.newAccount.notifyEmail";
 	public static final String  DEFAULT_login_newAccount_notifyEmail   = "";
 
+	@PropDoc(tools = "central", desc = "Must an admin approve a new account (self registered or from OAuth) before it can log in? `true`, `false` (approved at once, role USER), or `-1` = the same as `DbxTuneCentral.login.mandatory`.")
 	public static final String  PROPKEY_login_newAccount_requireApproval = "DbxTuneCentral.login.newAccount.requireApproval";
 	// -1 = inherit from login.mandatory; true = always require approval; false = auto-approve
 	public static final String  DEFAULT_login_newAccount_requireApproval = "-1";
@@ -196,6 +229,12 @@ public class DbxTuneCentral
 	private static org.h2.tools.Server _h2TcpServer = null;
 	private static org.h2.tools.Server _h2WebServer = null;
 	private static org.h2.tools.Server _h2PgServer  = null;
+
+	/** Returns the TCP port of DbxCentral's embedded H2 TCP server, or -1 if it is not running. */
+	public static int getH2TcpPort()
+	{
+		return (_h2TcpServer != null && _h2TcpServer.isRunning(false)) ? _h2TcpServer.getPort() : -1;
+	}
 	
     private static Server _server = null;
 
@@ -387,7 +426,7 @@ public class DbxTuneCentral
 		List<String> crAppDirLog = AppDir.checkCreateAppDir( null, System.out, cmd );
 
 		
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME", getConfigFileName());
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME, getConfigFileName());
 
 		final String APP_HOME              = System.getProperty(getAppHomeEnvName());
 
@@ -845,8 +884,8 @@ public class DbxTuneCentral
 	/** where is application started */
 	public static String getAppHomeDir()
 	{
-		String dbx = System.getProperty("DBXTUNE_HOME", ".");
-		String val = System.getProperty("DBXTUNE_CENTRAL_HOME", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_HOME, ".");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_HOME, dbx);
 	//	       val = System.getProperty("DBXTUNE_CENTRAL_BASE", val);
 		
 		return val;
@@ -855,8 +894,8 @@ public class DbxTuneCentral
 	public static String getAppConfDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_CONF_DIR", getAppHomeDir() + File.separator + "conf");
-		String dbx = System.getProperty("DBXTUNE_CONF_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "conf");
-		String val = System.getProperty("DBXTUNE_CENTRAL_CONF_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_CONF_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "conf");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_CONF_DIR, dbx);
 		
 		return val;
 	}
@@ -864,10 +903,10 @@ public class DbxTuneCentral
 	public static String getAppDataDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_SAVE_DIR", getAppHomeDir() + File.separator + "data");
-		String dbx = System.getProperty("DBXTUNE_SAVE_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "data");
-		String val = System.getProperty("DBXTUNE_CENTRAL_SAVE_DIR", dbx);
-		       val = System.getProperty("DBXTUNE_DATA_DIR", val);
-		       val = System.getProperty("DBXTUNE_CENTRAL_DATA_DIR", val);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_SAVE_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "data");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_SAVE_DIR, dbx);
+		       val = System.getProperty(DbxEnvironment.DBXTUNE_DATA_DIR, val);
+		       val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_DATA_DIR, val);
 		
 		return val;
 	}
@@ -875,8 +914,8 @@ public class DbxTuneCentral
 	public static String getAppLogDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_LOG_DIR", getAppHomeDir() + File.separator + "log");
-		String dbx = System.getProperty("DBXTUNE_LOG_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "log");
-		String val = System.getProperty("DBXTUNE_CENTRAL_LOG_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_LOG_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "log");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_LOG_DIR, dbx);
 		
 		return val;
 	}
@@ -887,15 +926,15 @@ public class DbxTuneCentral
 //		String val = System.getProperty("DBXTUNE_CENTRAL_INFO_DIR", dbx);
 
 		// NOTE: This is placed by The Collectors... and by default they do not place it in DbxCentral catalog structure
-		String dbx = System.getProperty("DBXTUNE_INFO_DIR", AppDir.getDbxUserHomeDir() + File.separator + "info");
-		String val = System.getProperty("DBXTUNE_CENTRAL_INFO_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_INFO_DIR, AppDir.getDbxUserHomeDir() + File.separator + "info");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_INFO_DIR, dbx);
 		
 		return val;
 	}
 	/** Where is DbxTune Central Web "content" directory located */
 	public static String getAppWebDir()
 	{
-		String val = System.getProperty("DBXTUNE_CENTRAL_WEB_DIR", getAppHomeDir() + File.separator + "resources/WebContent");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_WEB_DIR, getAppHomeDir() + File.separator + "resources/WebContent");
 		
 		return val;
 	}
@@ -903,8 +942,8 @@ public class DbxTuneCentral
 	public static String getAppReportsDir()
 	{
 //		String dbx = System.getProperty("DBXTUNE_REPORTS_DIR", getAppHomeDir() + File.separator + "reports");
-		String dbx = System.getProperty("DBXTUNE_REPORTS_DIR", AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "reports");
-		String val = System.getProperty("DBXTUNE_CENTRAL_REPORTS_DIR", dbx);
+		String dbx = System.getProperty(DbxEnvironment.DBXTUNE_REPORTS_DIR, AppDir.getDbxUserHomeDir() + File.separator + "dbxc" + File.separator + "reports");
+		String val = System.getProperty(DbxEnvironment.DBXTUNE_CENTRAL_REPORTS_DIR, dbx);
 		
 		return val;
 	}
@@ -1102,6 +1141,26 @@ public class DbxTuneCentral
 			//		.addUserPath(authUser, authPasswd, "/config/set")
 			//		.addUserPath(authUser, authPasswd, "/restart")
 			//		.build();
+		}
+		else
+		{
+			// A configured token: "Bearer xxx", "Basic xxx", or a plain secret
+			// (a plain secret is the Bearer token, and the password of user 'admin' for Basic)
+			String token = authorizationToken.trim();
+			if (token.startsWith("Bearer "))
+			{
+				authorizationTokenBearer = token;
+			}
+			else if (token.startsWith("Basic "))
+			{
+				authorizationTokenBasic = token;
+			}
+			else
+			{
+				authorizationTokenBasic  = "Basic "  + Base64.getEncoder().encodeToString(("admin:" + token).getBytes(StandardCharsets.UTF_8));
+				authorizationTokenBearer = "Bearer " + token;
+				authorizationToken       = authorizationTokenBearer; // what is published: DbxCentral sends it as the Authorization header
+			}
 		}
 		_authorizationToken = authorizationToken;
 

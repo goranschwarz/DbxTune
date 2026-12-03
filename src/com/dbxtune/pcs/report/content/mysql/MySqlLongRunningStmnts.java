@@ -34,6 +34,7 @@ import com.dbxtune.pcs.DictCompression;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Long running statements, the connections that blocked others, and long open transactions that did nothing (from CmActiveStatements).
@@ -103,12 +104,15 @@ extends MySqlAbstract
 		return new String[] { "CmActiveStatements_abs" };
 	}
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, MySQL long running statements: list statements that ran for at least this long.")
 	public static final String PROPKEY_minExecTimeInSec = "DailySummaryReport.MySqlLongRunningStmnts.minExecTimeInSec";
 	public static final int    DEFAULT_minExecTimeInSec = 10;
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, MySQL long running statements: list transactions that were open at least this long while the connection did nothing.")
 	public static final String PROPKEY_minIdleTxnInSec  = "DailySummaryReport.MySqlLongRunningStmnts.minIdleTxnInSec";
 	public static final int    DEFAULT_minIdleTxnInSec  = 60;
 
+	@PropDoc(unit = "seconds", desc = "Daily Summary Report, MySQL long running statements: list connections that blocked others (row or metadata locks, the root cause) for at least this long.")
 	public static final String PROPKEY_minBlockingInSec = "DailySummaryReport.MySqlLongRunningStmnts.minBlockingInSec";
 	public static final int    DEFAULT_minBlockingInSec = 10;
 

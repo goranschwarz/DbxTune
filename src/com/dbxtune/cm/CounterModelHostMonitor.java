@@ -204,10 +204,10 @@ extends CountersModel
 //			SshConnection sshConn = CounterController.getInstance().getHostMonConnection();
 			HostMonitorConnection hostMonConn = CounterController.getInstance().getHostMonConnection();
 
-			if (hostMonConn instanceof HostMonitorConnectionCloud && (_hostMonType == HOSTMON_VMSTAT || _hostMonType == HOSTMON_PS))
+			if (hostMonConn instanceof HostMonitorConnectionCloud && _hostMonType == HOSTMON_PS)
 			{
 				String msg = "Not available on managed Cloud databases (" + hostMonConn.getOsName()
-					+ "). CPU, Memory, Disk I/O, Space, Network, and Uptime are monitored via CmOsMpstat, CmOsMeminfo, CmOsIostat, CmOsDiskSpace, CmOsNwInfo, and CmOsUptime.";
+					+ "). Per-process OS process list ('ps') is not exposed by Cloud Monitoring; CPU, Memory/Swap, Disk I/O, Space, Network, and Uptime are monitored via CmOsMpstat, CmOsVmstat, CmOsMeminfo, CmOsIostat, CmOsDiskSpace, CmOsNwInfo, and CmOsUptime.";
 				setActive(false, msg);
 				if (getTabPanel() != null)
 					getTabPanel().setToolTipText(msg);

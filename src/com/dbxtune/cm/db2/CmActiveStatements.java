@@ -90,7 +90,7 @@ extends CountersModel
 		"<ul>" +
 		"    <li>executing something (ACTIVITY_STATE is EXECUTING, or an open cursor: IDLE),</li>" +
 		"    <li>or has an open unit of work (UOW_STATE is UOWWAIT), even if it is not executing anything right now,</li>" +
-		"    <li>or holds a lock that another connection waits for.</li>" +
+		"    <li>or holds a lock that another connection waits for (including Db2 system applications, IS_SYSTEM_APPL = 1).</li>" +
 		"</ul>" +
 		"<p>Who blocks who, the locks of the connections that block or are blocked, the statement text (for an idle connection: the last statement), " +
 		"and the execution plan of statements that has run for a while (only if the explain tables exist, see the tooltip of 'EXEC_PLAN').</p>" +
@@ -291,6 +291,7 @@ extends CountersModel
 			+ "    ,CAST('' AS VARCHAR(3))                                              as MULTI_SAMPLED \n"
 			+ "    ,RTRIM(c.SESSION_AUTH_ID)                                            as SESSION_AUTH_ID \n"
 			+ "    ,c.APPLICATION_NAME \n"
+			+ "    ,c.IS_SYSTEM_APPL \n"
 			+ "    ,c.CLIENT_HOSTNAME \n"
 			+ "    ,c.CLIENT_IPADDR \n"
 			+ "    ,c.CLIENT_APPLNAME \n"
@@ -347,10 +348,12 @@ extends CountersModel
 			+ "                                        ORDER BY CASE x.ACTIVITY_STATE WHEN 'EXECUTING' THEN 0 WHEN 'QUEUED' THEN 1 ELSE 2 END, x.NESTING_LEVEL desc) as RN \n"
 			+ "           from table(MON_GET_ACTIVITY(NULL, -2)) x \n"
 			+ "          ) a on a.APPLICATION_HANDLE = c.APPLICATION_HANDLE and a.MEMBER = c.MEMBER and a.RN = 1 \n"
-			+ "where c.APPLICATION_HANDLE <> MON_GET_APPLICATION_HANDLE() \n"
-			+ "  and c.IS_SYSTEM_APPL = 0 \n"
-			+ "  and (   a.APPLICATION_HANDLE IS NOT NULL \n"
-			+ "       or (u.UOW_STOP_TIME IS NULL and u.WORKLOAD_OCCURRENCE_STATE in ('UOWWAIT', 'UOWEXEC', 'UOWQUEUED')) \n"
+			+ "where (   (    c.APPLICATION_HANDLE <> MON_GET_APPLICATION_HANDLE() \n"
+			+ "           and c.IS_SYSTEM_APPL = 0 \n"
+			+ "           and (   a.APPLICATION_HANDLE IS NOT NULL \n"
+			+ "                or (u.UOW_STOP_TIME IS NULL and u.WORKLOAD_OCCURRENCE_STATE in ('UOWWAIT', 'UOWEXEC', 'UOWQUEUED')) \n"
+			+ "               ) \n"
+			+ "          ) \n"
 			+ "       or c.APPLICATION_HANDLE in (select w.HLD_APPLICATION_HANDLE from table(MON_GET_APPL_LOCKWAIT(NULL, -2)) w) \n"
 			+ "      ) \n"
 			+ "order by c.APPLICATION_HANDLE, c.MEMBER \n"
@@ -1084,7 +1087,7 @@ extends CountersModel
 				long clientIdleSec = cm.getAbsValueAsLong(r, "CLIENT_IDLE_SEC", 0L);
 				long numLocksHeld  = cm.getAbsValueAsLong(r, "NUM_LOCKS_HELD" , 0L);
 
-				if ("UOWWAIT".equals(uowState) && numLocksHeld > 0)
+				if ("UOWWAIT".equals(uowState) && numLocksHeld > 0 && cm.getAbsValueAsLong(r, "IS_SYSTEM_APPL", 0L) == 0)
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_HoldingLocksWhileWaitForClientInputInSec, DEFAULT_alarm_HoldingLocksWhileWaitForClientInputInSec);
 
@@ -1145,7 +1148,7 @@ extends CountersModel
 			{
 				long execTimeSec = cm.getAbsValueAsLong(r, "EXEC_TIME_SEC", 0L);
 
-				if ("EXECUTING".equals(cm.getAbsString(r, "ACTIVITY_STATE")) && execTimeSec > 0)
+				if ("EXECUTING".equals(cm.getAbsString(r, "ACTIVITY_STATE")) && execTimeSec > 0 && cm.getAbsValueAsLong(r, "IS_SYSTEM_APPL", 0L) == 0)
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_StatementExecInSec, DEFAULT_alarm_StatementExecInSec);
 
@@ -1249,6 +1252,7 @@ extends CountersModel
 			mtd.addColumn(CM_NAME, "MULTI_SAMPLED",               "<html>YES = the connection was executing the same statement (the same activity) in the previous sample. So it has been running for more than one sample.</html>");
 			mtd.addColumn(CM_NAME, "SESSION_AUTH_ID",             "<html>The user of the connection (the session authorization id).</html>");
 			mtd.addColumn(CM_NAME, "APPLICATION_NAME",            "<html>The client program (for JDBC normally 'db2jcc_application', unless the client sets it).</html>");
+			mtd.addColumn(CM_NAME, "IS_SYSTEM_APPL",              "<html>0 = user connection, 1 = Db2 system application (only included when it blocks another connection).</html>");
 			mtd.addColumn(CM_NAME, "CLIENT_HOSTNAME",             "<html>The client host.</html>");
 			mtd.addColumn(CM_NAME, "CLIENT_IPADDR",               "<html>The IP address of the client.</html>");
 			mtd.addColumn(CM_NAME, "CLIENT_APPLNAME",             "<html>The application name, as the client set it (client information, for example from an application server).</html>");

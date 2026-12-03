@@ -36,20 +36,24 @@ import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class UserDefinedAlarmHandler
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Directory with the Java source files of the User Defined Alarms (compiled at runtime). Environment variables are resolved; `DBXTUNE_UD_ALARM_SOURCE_DIR` defaults to the DbxTune user home directory.")
 	public final static String PROPKEY_sourceDir         = "UserDefinedAlarmHandler.source.dir";
 //	public final static String DEFAULT_sourceDir         = "resources/alarm-handler-src";
 	public final static String DEFAULT_sourceDir         = "${DBXTUNE_UD_ALARM_SOURCE_DIR:-}/resources/alarm-handler-src"; // default for ${DBXTUNE_UD_ALARM_SOURCE_DIR} is ''
 	
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Java package of the User Defined Alarm classes: the class for a Counter Model is `<package>.<CmName>`, found in the matching subdirectory of `UserDefinedAlarmHandler.source.dir`. Default is the application name in lower case.")
 	public final static String PROPKEY_packetBaseName    = "UserDefinedAlarmHandler.packet.base.name";
 //	public final static String DEFAULT_packetBaseName    = "com.dbxtune.cm.alarm";
 	public final static String DEFAULT_packetBaseName    = Version.getAppName().toLowerCase();
 	
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "User Defined Alarm class used for a Counter Model that has no class of its own (full class name, in `UserDefinedAlarmHandler.source.dir`).")
 	public final static String PROPKEY_fallbackClassName = "UserDefinedAlarmHandler.fallback.class.name";
 //	public final static String DEFAULT_fallbackClassName = "com.dbxtune.cm.alarm.GenericFallbackAlarmInterrogator";
 	public final static String DEFAULT_fallbackClassName = Version.getAppName().toLowerCase() + ".GenericFallbackAlarmInterrogator";

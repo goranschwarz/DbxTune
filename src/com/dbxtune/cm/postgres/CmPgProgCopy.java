@@ -22,6 +22,7 @@ package com.dbxtune.cm.postgres;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -135,6 +136,14 @@ extends CountersModel
 		pkCols.add("relid");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"datid", "datname",
+			"relid", "relation_name");
 	}
 
 // View "pg_catalog.pg_stat_progress_copy"

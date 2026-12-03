@@ -41,6 +41,7 @@ function printUsage
 	echo " db2         - DB2 LUW (Linux Unix Windows)"
 	echo ""            
 	echo " sqlw        - SQL Window a JDBC Query Tool"
+	echo " sqlwc       - SQL Command Line (headless CLI version of sqlw)"
 	echo " central     - A Component for multiple instances"
 	echo "               If you want some central Web based view"
 	echo " dbxcdbcopy  - Copy a DBX Cental DB to a new destination (used to migrate to a new DBMS)"
@@ -49,6 +50,7 @@ function printUsage
 	echo " dbxPasswordUpgrade - Upgrade the encrypted password file from v1 to v2"
 	echo "               Property/Configuration encryption utility"
 	echo " configUtil  - Encrypt a password that you can insert into a config file"
+	echo " dbxConfUpdate - Upgrade or create config files in ~/.dbxtune/dbxc/conf/ from release templates"
 	echo " loadgen     - Load generator for test servers (SQL Server, ASE, Postgres, Oracle)"
 	echo ""
 
@@ -157,6 +159,16 @@ case "${toolset}" in
 		javaSplashScreen="lib/sqlw_splash.jpg"
 		;;
 
+	sqlwc)
+		shortAppName="sqlwc"
+		longAppName="SqlWC"
+		javaMainClass="com.dbxtune.tools.sqlwc.SqlCommandLine"
+		javaMainParams=""
+		javaSplashScreen=""
+		quietMode=1
+		isCliTool=1
+		;;
+
 	tailw)
 		shortAppName="tailw"
 		longAppName="TailW"
@@ -249,6 +261,14 @@ case "${toolset}" in
 #		DBXTUNE_JVM_MEMORY_PARAMS="-Xmx4096m -Xms64m"
 		;;
 
+	dbxconfupdate|dbxConfUpdate|confupdate|confUpdate)
+		shortAppName="dbxConfUpdate"
+		longAppName="DbxConfUpdate"
+		javaMainClass="com.dbxtune.utils.DbxConfUpdater"
+		javaMainParams=""
+		javaSplashScreen=""
+		;;
+
 	h2srv)
 		shortAppName="h2srv"
 		longAppName="H2TcpServer"
@@ -316,16 +336,27 @@ esac
 ## Remove appname from the args '$@' which is passed to java at the end of the script
 shift
 
+if [ "${DBXTUNE_QUIET:-0}" == "1" ] || [ "${DBXTUNE_QUIET:-}" == "true" ]
+then
+	quietMode=1
+fi
+quietMode=${quietMode:-0}
+isCliTool=${isCliTool:-0}
+ORIG_CWD="$(pwd)"
+
 #----------------------------------
 #--- Source local environment (if we got any)
 #----------------------------------
 if [ -f ${DBXTUNE_USER_ENV_FILE:-${HOME}/.dbxtune/DBXTUNE.env} ]
 then
-	echo "Sourcing local environment from: ${HOME}/.dbxtune/DBXTUNE.env"
+	if [ ${quietMode} -eq 0 ]; then echo "Sourcing local environment from: ${HOME}/.dbxtune/DBXTUNE.env"; fi
 	. ${HOME}/.dbxtune/DBXTUNE.env
 else
-	echo ""
-	echo "NOTE: You can set local environment in file: ${HOME}/.dbxtune/DBXTUNE.env"
+	if [ ${quietMode} -eq 0 ]
+	then
+		echo ""
+		echo "NOTE: You can set local environment in file: ${HOME}/.dbxtune/DBXTUNE.env"
+	fi
 fi
 
 
@@ -335,21 +366,24 @@ fi
 #------------------------------------------------------------------------
 ## Get options '-n or --noGui'
 ## OSX-getopt: does not have '-o' option, and do not support -l --longoptions, nor -q
-OS=$(uname)
-if [ "${OS}" == "Darwin" ]
+if [ ${isCliTool} -eq 0 ]
 then
-	params=( $( getopt n: "$@" 2>/dev/null ) )
-else
-	params=( $( getopt -q -o n: -l noGui: -- "$@" ) )
-fi
-
-for (( j=0; j<${#params[@]}; j++ ))
-do
-	if [ "${params[j]}" == "-n" ] || [ "${params[j]}" == "--noGui" ] 
+	OS=$(uname)
+	if [ "${OS}" == "Darwin" ]
 	then
-		useDbxCentralEnv=1
+		params=( $( getopt n: "$@" 2>/dev/null ) )
+	else
+		params=( $( getopt -q -o n: -l noGui: -- "$@" ) )
 	fi
-done
+
+	for (( j=0; j<${#params[@]}; j++ ))
+	do
+		if [ "${params[j]}" == "-n" ] || [ "${params[j]}" == "--noGui" ] 
+		then
+			useDbxCentralEnv=1
+		fi
+	done
+fi
 
 #------------------------------------------------------------------------
 #--- If we are starting DbxCentral -- change some environment variables
@@ -426,18 +460,27 @@ export APPL_SAVE_DIR=${DBXTUNE_SAVE_DIR}
 if [ "${toolset}" == "sqlw" ]
 then
 	DBXTUNE_JVM_PARAMETER_FILE=${HOME}/.dbxtune/.sqlw_jvm_settings.properties
+elif [ "${toolset}" == "sqlwc" ] && [ -f ${HOME}/.dbxtune/.sqlwc_jvm_settings.properties ]
+then
+	DBXTUNE_JVM_PARAMETER_FILE=${HOME}/.dbxtune/.sqlwc_jvm_settings.properties
 else
 	DBXTUNE_JVM_PARAMETER_FILE=${HOME}/.dbxtune/.dbxtune_jvm_settings.properties
 fi
 if [ -f ${DBXTUNE_JVM_PARAMETER_FILE} ]
 then
-	echo ""
-	echo "Reading DBXTUNE_JVM_PARAMETER_FILE: ${DBXTUNE_JVM_PARAMETER_FILE}"
-	cat ${DBXTUNE_JVM_PARAMETER_FILE}
+	if [ ${quietMode} -eq 0 ]
+	then
+		echo ""
+		echo "Reading DBXTUNE_JVM_PARAMETER_FILE: ${DBXTUNE_JVM_PARAMETER_FILE}"
+		cat ${DBXTUNE_JVM_PARAMETER_FILE}
+	fi
 	. ${DBXTUNE_JVM_PARAMETER_FILE} ## source the file...
 else
-	echo ""
-	echo "NOTE: The DBXTUNE_JVM_PARAMETER_FILE: ${DBXTUNE_JVM_PARAMETER_FILE} did NOT EXIST"
+	if [ ${quietMode} -eq 0 ]
+	then
+		echo ""
+		echo "NOTE: The DBXTUNE_JVM_PARAMETER_FILE: ${DBXTUNE_JVM_PARAMETER_FILE} did NOT EXIST"
+	fi
 fi
 
 #----------------------------------
@@ -445,13 +488,14 @@ fi
 #----------------------------------
 export JAVA_HOME=${JAVA_HOME:-$SYBASE_JRE7}
 
-echo "NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS" 
+if [ ${quietMode} -eq 0 ]
+then
+	echo "NOTE: Set/Change JVM Memory parameters by setting Environment variable: DBXTUNE_JVM_MEMORY_PARAMS" 
+fi
 
-export JVM_MEMORY_PARAMS_32=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx1024m -Xms64m"}
-export JVM_MEMORY_PARAMS_64=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx2048m -Xms64m"}
-
-export JVM_GC_PARAMS_32=${DBXTUNE_JVM_GC_PARAMS:-""}
-export JVM_GC_PARAMS_64=${DBXTUNE_JVM_GC_PARAMS:-""}
+## Java 11+ is required, which is 64 bit in practice (32 bit is removed from OpenJDK); a 32 bit JVM can't reserve -Xmx2048m: set DBXTUNE_JVM_MEMORY_PARAMS=-Xmx1024m
+export JVM_MEMORY_PARAMS=${DBXTUNE_JVM_MEMORY_PARAMS:-"-Xmx2048m -Xms64m"}
+export JVM_GC_PARAMS=${DBXTUNE_JVM_GC_PARAMS:-""}
 
 #export JVM_PARAMS=${DBXTUNE_JVM_PARAMS:-"-noverify"}
 export JVM_PARAMS=${DBXTUNE_JVM_PARAMS:-"-XX:-UseGCOverheadLimit"}
@@ -480,7 +524,12 @@ export EXTRA=
 #export DEBUG_OPTIONS=-agentlib:hprof=cpu=times
 export DEBUG_OPTIONS=
 
-export SPLASH=-splash:${javaSplashScreen}
+if [ -n "${javaSplashScreen}" ]
+then
+	export SPLASH=-splash:${javaSplashScreen}
+else
+	export SPLASH=""
+fi
 
 export CLASSPATH=${APPL_HOME}/classes
 export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/dbxtune.jar
@@ -548,6 +597,7 @@ export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/cron4j-2.2.5.jar
 export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/cron-utils-9.2.1.jar
 export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/sql-formatter-2.0.5.jar
 export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/freemarker-2.3.35.jar
+export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/jline-3.30.17.jar
 
 #export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/tomcat/*
 
@@ -563,7 +613,10 @@ export CLASSPATH=${CLASSPATH}:${APPL_HOME}/lib/jconn4.jar
 
 
 export PATH=${DBXTUNE_JAVA_HOME}/bin:${JAVA_HOME}/bin:${PATH}
-cd ${APPL_HOME}
+if [ ${quietMode} -eq 0 ]
+then
+	cd ${APPL_HOME}
+fi
 
 
 ##------------------------------------------------------------------------
@@ -572,57 +625,68 @@ cd ${APPL_HOME}
 command -v java >/dev/null 2>&1
 if [ $? -ne 0 ]
 then
-	echo ""
-	echo "===================================================================="
-	echo "ERROR: require 'java' but it's not found...  Aborting."
-	echo "       do: sudo yum install java-devel"
-	echo "Note: You can set environment JAVA_HOME or DBXTUNE_JAVA_HOME to specify where java is installed."
-	echo "--------------------------------------------------------------------"
-	echo ""
+	(
+		echo ""
+		echo "===================================================================="
+		echo "ERROR: require 'java' but it's not found...  Aborting."
+		echo "       do: sudo yum install java-devel"
+		echo "Note: You can set environment JAVA_HOME or DBXTUNE_JAVA_HOME to specify where java is installed."
+		echo "--------------------------------------------------------------------"
+		echo ""
+	) >&2
 
 	exit 1
 fi
 
 
-echo ""
-echo "================================================================"
-echo "Information about some environment variables"
-echo "----------------------------------------------------------------"
-echo SYBASE=${SYBASE}
-echo ${APPL_HOME_propName}=${APPL_HOME}
-echo ${APPL_SAVE_DIR_propName}=${APPL_SAVE_DIR}
-#echo CLASSPATH=${CLASSPATH}
-echo DBXTUNE_JAVA_HOME=${DBXTUNE_JAVA_HOME}
-echo JAVA_HOME=${JAVA_HOME}
+if [ ${quietMode} -eq 0 ]
+then
+	echo ""
+	echo "================================================================"
+	echo "Information about some environment variables"
+	echo "----------------------------------------------------------------"
+	echo SYBASE=${SYBASE}
+	echo ${APPL_HOME_propName}=${APPL_HOME}
+	echo ${APPL_SAVE_DIR_propName}=${APPL_SAVE_DIR}
+	#echo CLASSPATH=${CLASSPATH}
+	echo DBXTUNE_JAVA_HOME=${DBXTUNE_JAVA_HOME}
+	echo JAVA_HOME=${JAVA_HOME}
 
 
-echo ""
-echo "================================================================"
-echo "Checking Java Version"
-echo "----------------------------------------------------------------"
+	echo ""
+	echo "================================================================"
+	echo "Checking Java Version"
+	echo "----------------------------------------------------------------"
+fi
 javaLocation=$(which java)
-javaVersionStr=$(java -version 2>&1 | awk -F '"' '/version/ {print $2}')
-javaVersionNum=$(java -version 2>&1 | head -n 1 | awk -F'["_.]' '{print $2}') ## get MAJOR
+javaVersionOut=$(java -version 2>&1)  ## run java only once
+javaVersionStr=$(echo "${javaVersionOut}" | awk -F '"' '/version/ {print $2}')
+javaVersionNum=$(echo "${javaVersionOut}" | head -n 1 | awk -F'["_.]' '{print $2}') ## get MAJOR
 if [ ${javaVersionNum} -eq 1 ]
 then
 	## if old java versioning schema (1.6.xx | 1.7.xx | 1.8.xx)
-	javaVersionNum=$(java -version 2>&1 | head -n 1 | awk -F'["_.]' '{print $3}')
+	javaVersionNum=$(echo "${javaVersionOut}" | head -n 1 | awk -F'["_.]' '{print $3}')
 fi
-echo "JAVA Location:       ${javaLocation}"
-echo "JAVA Version String: ${javaVersionStr}"
-echo "JAVA Version Number: ${javaVersionNum}"
+if [ ${quietMode} -eq 0 ]
+then
+	echo "JAVA Location:       ${javaLocation}"
+	echo "JAVA Version String: ${javaVersionStr}"
+	echo "JAVA Version Number: ${javaVersionNum}"
+fi
 #if [ ${javaVersionNum} -lt 7 ]
 if [ ${javaVersionNum} -lt 11 ]
 then
-	java -version
-	echo ""
-	echo "===================================================================="
-	echo "ERROR: require a later version of 'java'...  Aborting."
-	echo "       please install and try again. (sudo yum install java-devel)"
-	echo ""
-	echo "Note: You can set environment JAVA_HOME or DBXTUNE_JAVA_HOME to specify where java is installed."
-	echo "--------------------------------------------------------------------"
-	echo ""
+	(
+		echo "${javaVersionOut}"
+		echo ""
+		echo "===================================================================="
+		echo "ERROR: require a later version of 'java'...  Aborting."
+		echo "       please install and try again. (sudo yum install java-devel)"
+		echo ""
+		echo "Note: You can set environment JAVA_HOME or DBXTUNE_JAVA_HOME to specify where java is installed."
+		echo "--------------------------------------------------------------------"
+		echo ""
+	) >&2
 	exit 1
 fi
 
@@ -673,28 +737,31 @@ jvmNoGuiSwitch=""
 
 ## Get options '-n or --noGui' and '-S or --server'
 ## OSX-getopt: does not have '-o' option, and do not support -l --longoptions, nor -q
-OS=$(uname)
-if [ "${OS}" == "Darwin" ]
+if [ ${isCliTool} -eq 0 ]
 then
-	params=( $( getopt n:S: "$@" 2>/dev/null ) )
-else
-	params=( $( getopt -q -o n:S: -l noGui:,server: -- "$@" ) )
+	OS=$(uname)
+	if [ "${OS}" == "Darwin" ]
+	then
+		params=( $( getopt n:S: "$@" 2>/dev/null ) )
+	else
+		params=( $( getopt -q -o n:S: -l noGui:,server: -- "$@" ) )
+	fi
+
+	for (( j=0; j<${#params[@]}; j++ ))
+	do
+		if [ "${params[j]}" == "-n" ] || [ "${params[j]}" == "--noGui" ] 
+		then
+			isNoGui=1
+			export SPLASH="" 
+			unset DISPLAY   
+		fi
+
+		if [ "${params[j]}" == "-S" ] || [ "${params[j]}" == "--server" ] 
+		then
+			noGuiSrvName="${params[j+1]}"
+		fi
+	done
 fi
-
-for (( j=0; j<${#params[@]}; j++ ))
-do
-	if [ "${params[j]}" == "-n" ] || [ "${params[j]}" == "--noGui" ] 
-	then
-		isNoGui=1
-		export SPLASH="" 
-		unset DISPLAY   
-	fi
-
-	if [ "${params[j]}" == "-S" ] || [ "${params[j]}" == "--server" ] 
-	then
-		noGuiSrvName="${params[j+1]}"
-	fi
-done
 
 ## If nogui: simply set a -D flag to java; so it's easier to detect using 'ps' or 'top' what server we are monitoring
 if [ ${isNoGui} -gt 0 ]
@@ -708,30 +775,31 @@ fi
 
 
 #------------------------------------------------------------------------
-#--- SET memory parameters, if 64 bit java: add more memory
+#--- Memory parameters (set at the top: DBXTUNE_JVM_MEMORY_PARAMS / DBXTUNE_JVM_GC_PARAMS)
 #------------------------------------------------------------------------
-export JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS_32}
-export JVM_GC_PARAMS=${JVM_GC_PARAMS_32}
-java com.dbxtune.utils.JavaBitness
-if [ $? -eq 64 ]
+if [ ${quietMode} -eq 0 ]
 then
-	export JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS_64}
-	export JVM_GC_PARAMS=${JVM_GC_PARAMS_64}
-	echo "NOTE: Java is a 64 bit, DbxTune will be allowed to use more memory"
+	echo "JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS}"
+	echo "JVM_GC_PARAMS=${JVM_GC_PARAMS}"
 fi
-echo "JVM_MEMORY_PARAMS=${JVM_MEMORY_PARAMS}"
-echo "JVM_GC_PARAMS=${JVM_GC_PARAMS}"
 
 #------------------------------------------------------------------------
 #--- Add various command line switches depending on platform
 #------------------------------------------------------------------------
-OS=$(uname)
-if [ "${OS}" == "Darwin" ]
+if [ ${isCliTool} -gt 0 ]
 then
-	echo ""
-	echo "================================================================"
-	echo "Mac OS: doing some specific settings for Java/Swing on Mac"
-	echo "----------------------------------------------------------------"
+	export JVM_PARAMS="$JVM_PARAMS -Djava.awt.headless=true"
+fi
+OS=$(uname)
+if [ "${OS}" == "Darwin" ] && [ ${isCliTool} -eq 0 ]
+then
+	if [ ${quietMode} -eq 0 ]
+	then
+		echo ""
+		echo "================================================================"
+		echo "Mac OS: doing some specific settings for Java/Swing on Mac"
+		echo "----------------------------------------------------------------"
+	fi
 	OS=mac
 	export JVM_PARAMS="$JVM_PARAMS -Xdock:name=${longAppName}"
 	export JVM_PARAMS="$JVM_PARAMS -Xdock:icon=${APPL_HOME}/lib/${shortAppName}_icon_32.gif"
@@ -741,7 +809,10 @@ then
 	export JVM_PARAMS="$JVM_PARAMS -Dapple.awt.textantialiasing=true"
 	export JVM_PARAMS="$JVM_PARAMS -Dcom.apple.macos.smallTabs=true"
 fi
-echo "JVM_PARAMS=${JVM_PARAMS}"
+if [ ${quietMode} -eq 0 ]
+then
+	echo "JVM_PARAMS=${JVM_PARAMS}"
+fi
 
 
 #------------------------------------------------------------------------
@@ -754,17 +825,34 @@ export JVM_OOM_PARAMS="-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=${dumpDi
 #------------------------------------------------------------------------
 #--- Start the process (in loop if shutdown-with-restart)
 #------------------------------------------------------------------------
-echo ""
-echo "================================================================"
-echo "Starting ${longAppName}"
-echo "Using: ${javaMainClass} ${javaMainParams} $@"
-echo "----------------------------------------------------------------"
+if [ ${quietMode} -eq 0 ]
+then
+	echo ""
+	echo "================================================================"
+	echo "Starting ${longAppName}"
+	echo "Using: ${javaMainClass} ${javaMainParams} $@"
+	echo "----------------------------------------------------------------"
+fi
+
+## DBXTUNE_DRYRUN=1: only print the java command line (with a marker DbxCentral looks for), do not start java
+dryRunPrefix=""
+case "${DBXTUNE_DRYRUN}" in
+	1 | [Tt][Rr][Uu][Ee]) dryRunPrefix="DBXTUNE_DRYRUN_CMD: " ;;
+esac
 
 osRc=0
 while true
 do
-	echo java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
-	     java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} $@
+	if [ ${quietMode} -eq 0 ] || [ -n "${dryRunPrefix}" ]
+	then
+		echo "${dryRunPrefix}"java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME=${APPL_HOME} -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} "$@"
+	fi
+	if [ -n "${dryRunPrefix}" ]
+	then
+		exit 0
+	fi
+
+	java ${jvmNoGuiSwitch} ${JVM_MEMORY_PARAMS} ${JVM_GC_PARAMS} ${JVM_OOM_PARAMS} ${JVM_PARAMS} -Duser.language=en -Dsybase.home="${SYBASE}" -DSYBASE="${SYBASE}" -DAPPL_HOME="${APPL_HOME}" -D${APPL_HOME_propName}="${APPL_HOME}" -D${APPL_SAVE_DIR_propName}="${APPL_SAVE_DIR}" -DDBXTUNE_ORIG_CWD="${ORIG_CWD}" ${EXTRA} ${DBXTUNE_JVM_SWITCHES} ${DEBUG_OPTIONS} ${SPLASH} ${javaMainClass} ${javaMainParams} "$@"
 	osRc=$?
 
 	## OS Retcun code 8 = restart	     

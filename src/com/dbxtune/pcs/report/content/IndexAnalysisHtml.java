@@ -28,6 +28,8 @@ import java.util.Map;
 
 import org.apache.commons.text.StringEscapeUtils;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+
 /**
  * The "Index Analysis" section of Table Information, the same for every vendor.
  * <p>
@@ -40,6 +42,7 @@ import org.apache.commons.text.StringEscapeUtils;
 public class IndexAnalysisHtml
 {
 	/** Unused Indexes: the usage counters must cover at least this many days, else they say too little. The same for all vendors. */
+	@PropDoc(unit = "days", desc = "Daily Summary Report, index analysis (all DBMS types): indexes are only reported as unused when the usage counters cover at least this many days (server running time, counter or index age), else they say too little.")
 	public static final String PROPKEY_unused_minDays = "DailySummaryReport.IndexAnalysis.unused.minDays";
 	public static final int    DEFAULT_unused_minDays = 7;
 

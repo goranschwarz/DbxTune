@@ -60,7 +60,9 @@ import com.dbxtune.ui.rsyntaxtextarea.RSyntaxUtilitiesX;
 import com.dbxtune.ui.tooltip.suppliers.ToolTipSupplierAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of CompletionProviderAbstract.")
 public abstract class CompletionProviderAbstract
 extends DefaultCompletionProvider
 {

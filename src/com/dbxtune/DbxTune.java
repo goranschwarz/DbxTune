@@ -85,6 +85,7 @@ import com.dbxtune.sql.IDbmsVersionHelper;
 import com.dbxtune.tools.tailw.LogTailWindow;
 import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.Encrypter;
 import com.dbxtune.utils.JavaUtils;
@@ -100,6 +101,7 @@ import com.dbxtune.utils.SwingExceptionHandler;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropCatalogHarvest;
 
 /**
  * NOT YET EVEN CLOSE TO BE FINNISHED
@@ -113,6 +115,8 @@ public abstract class DbxTune
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	private static String _mainClassName = "unknown"; // this is set in main() by looking at the stack trace, by getting the last entry";
+	private static String   _mainClassFullName = "unknown"; // set in main(): com.dbxtune.AseTune
+	private static String[] _mainArgs = new String[0];      // set in main(): the program arguments
 
 	public static final String DBXTUNE_NOGUI_INFO_CONFIG = "DBXTUNE_NOGUI_INFO_CONFIG";
 
@@ -362,7 +366,7 @@ public abstract class DbxTune
 
 		// Are we in GUI mode or not
 		_gui = true;
-		if (cmd.hasOption("noGui") || cmd.hasOption("cfgWizardNoGui"))
+		if (cmd.hasOption("noGui") || cmd.hasOption("cfgWizardNoGui") || cmd.hasOption("propCatalogNoGui"))
 //		if ( ! hasGui() )
 		{
 			_gui = false;
@@ -380,9 +384,9 @@ public abstract class DbxTune
 //		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", "dbxtune.user.properties");
 //		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  "iqtune.save.properties");
 //		final String IQTUNE_HOME           = System.getProperty("IQTUNE_HOME");
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME",      getConfigFileName());
-		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", getUserConfigFileName());
-		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  getSaveConfigFileName());
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME,      getConfigFileName());
+		final String USER_CONFIG_FILE_NAME = System.getProperty(DbxEnvironment.USER_CONFIG_FILE_NAME, getUserConfigFileName());
+		final String TMP_CONFIG_FILE_NAME  = System.getProperty(DbxEnvironment.TMP_CONFIG_FILE_NAME,  getSaveConfigFileName());
 		final String APP_HOME              = System.getProperty(getAppHomeEnvName());
 
 		String defaultPropsFile     = (APP_HOME                   != null) ? APP_HOME                   + File.separator + CONFIG_FILE_NAME      : CONFIG_FILE_NAME;
@@ -563,6 +567,19 @@ public abstract class DbxTune
 			System.out.println("WIZARD_CONFIG_FILE: " + cfgFile); // same output as the GUI wizard (read by DbxInstaller)
 
 			throw new NormalExitException("Done after --cfgWizardNoGui switch.");
+		}
+
+		//-------------------------------
+		// --propCatalogNoGui <filename>: Write the descriptions of this tool's CM options, alarms, writers (CmSettingsHelper) for the property catalog, and exit
+		//-------------------------------
+		if (cmd.hasOption("propCatalogNoGui"))
+		{
+			createCountersWithoutConnection();
+
+			int cnt = PropCatalogHarvest.writeToolFile(cmd.getOptionValue("propCatalogNoGui"));
+			System.out.println("PROP_CATALOG_FILE: " + cnt + " entries written to '" + cmd.getOptionValue("propCatalogNoGui") + "'.");
+
+			throw new NormalExitException("Done after --propCatalogNoGui switch.");
 		}
 
 		//-------------------------------
@@ -1085,7 +1102,7 @@ public abstract class DbxTune
 							if (_logger.isDebugEnabled())
 								_logger.info("No DBMS password was specified. But the password '" + asePasswd + "', for user '" + aseUser + "', DBMS Server '" + aseServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-							if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+							if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 								System.out.println("#### DEBUG ####: No DBMS password was specified. But the password '" + asePasswd + "', for user '" + aseUser + "', DBMS Server '" + aseServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 							storeConfigProps.setProperty("conn.dbmsPassword", asePasswd, true); // should we encrypt the passwd or not
@@ -1196,7 +1213,7 @@ public abstract class DbxTune
 						if (_logger.isDebugEnabled())
 							_logger.debug("No SSH password was specified. But the password '" + sshPasswd + "', for user '" + sshUser + "', SSH Server '" + sshServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-						if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+						if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 							System.out.println("#### DEBUG ####: No SSH password was specified. But the password '" + sshPasswd + "', for user '" + sshUser + "', SSH Server '" + sshServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 						storeConfigProps.setProperty("conn.sshPassword", sshPasswd, true); // should we encrypt the passwd or not
@@ -1490,7 +1507,12 @@ if (_gui && startEvenIfGui_justToTestTheService)
 				conf.setProperty("dbxtune.dbms.srvAliasName",   dbmsSrvAliasName == null ? "" : dbmsSrvAliasName); // on null: set it to ""
 				conf.setProperty("dbxtune.dbms.srvOrAliasName", dbmsSrvOrAliasName);
 				conf.setProperty("dbxtune.refresh.rate",        storeConfigProps.getProperty("offline.sampleTime", ""));
-				
+
+				// The command line this collector runs with (passwords masked): DbxCentral compares it with what the start script would run now
+				RuntimeMXBean rtBean = ManagementFactory.getRuntimeMXBean();
+				conf.setProperty("dbxtune.cmdline", StringUtil.maskCommandLinePasswords(
+						"java " + String.join(" ", rtBean.getInputArguments()) + " " + _mainClassFullName + " " + String.join(" ", _mainArgs)));
+
 				conf.setProperty("dbxtune.management.host",     noGuiMngmntSrv.getListenerHost());
 				conf.setProperty("dbxtune.management.port",     noGuiMngmntSrv.getPort());
 				conf.setProperty("dbxtune.management.info",     noGuiMngmntSrv.getExInfo());
@@ -2079,6 +2101,8 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		pw.println("                               --cfgWizard from DbxInstaller and the CM defaults, and exit.");
 		pw.println("  --cfgTemplate <level>        Template level for --cfgWizardNoGui: SMALL|MEDIUM|LARGE|ALL (default LARGE)");
 		pw.println("  --cfgNoHostMon               For --cfgWizardNoGui: do not record any Host Monitoring CM (CmOsXxx).");
+		pw.println("  --propCatalogNoGui <filename> Write the descriptions of the CM options, alarms and writers to a file");
+		pw.println("                               (for the property catalog, ant target 'propdoc-cm'), and exit.");
 		pw.println("  ");                          
 		pw.println("  -U,--user <user>             Username when connecting to server.");
 		pw.println("  -P,--passwd <passwd>         Password when connecting to server. null=noPasswd");
@@ -2198,6 +2222,7 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		options.addOption( Option.builder().longOpt("cfgWizardNoGui"   ).hasArg(true ).build() );
 		options.addOption( Option.builder().longOpt("cfgTemplate"      ).hasArg(true ).build() );
 		options.addOption( Option.builder().longOpt("cfgNoHostMon"     ).hasArg(false).build() );
+		options.addOption( Option.builder().longOpt("propCatalogNoGui" ).hasArg(true ).build() );
 
 		options.addOption( Option.builder("U").longOpt("user"          ).hasArg(true ).build() );
 		options.addOption( Option.builder("P").longOpt("passwd"        ).hasArg(true ).build() );
@@ -2210,8 +2235,9 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		options.addOption( Option.builder("p").longOpt("sshPasswd"     ).hasArg(true ).build() );
 		options.addOption( Option.builder("k").longOpt("sshKeyFile"    ).hasArg(true ).build() );
 		options.addOption( Option.builder("s").longOpt("sshServer"     ).hasArg(true ).build() );
-		options.addOption( Option.builder("localHostMon"               ).hasArg(false).build() );
-		options.addOption( Option.builder("localHostMonWrapperCmd"     ).hasArg(true ).build() );
+		// Long names only: both -localHostMon (DefaultParser accepts a long name after one dash, as written in older start scripts) and --localHostMon work
+		options.addOption( Option.builder().longOpt("localHostMon"          ).hasArg(false).build() );
+		options.addOption( Option.builder().longOpt("localHostMonWrapperCmd").hasArg(true ).build() );
 
 		options.addOption( Option.builder("L").longOpt("logfile"       ).hasArg(true ).build() );
 		options.addOption( Option.builder("H").longOpt("homedir"       ).hasArg(true ).build() );
@@ -2359,6 +2385,8 @@ if (_gui && startEvenIfGui_justToTestTheService)
 		StackTraceElement[] stack = Thread.currentThread().getStackTrace();
 		StackTraceElement main = stack[stack.length - 1];
 		_mainClassName = main.getClassName().toLowerCase();
+		_mainClassFullName = main.getClassName();
+		_mainArgs = args == null ? new String[0] : args.clone();
 		int lastDot = _mainClassName.lastIndexOf('.');
 		if (lastDot != -1)
 			_mainClassName = _mainClassName.substring(lastDot+1);
@@ -2366,7 +2394,7 @@ if (_gui && startEvenIfGui_justToTestTheService)
 
 		// if we want to print input arguments
 		//System.setProperty("dbxtune.print.input.args", "true");
-		if ( System.getProperty("dbxtune.print.input.args") != null )
+		if ( System.getProperty(DbxEnvironment.DBXTUNE_PRINT_INPUT_ARGS) != null )
 		{
 			for (int i=0; i<args.length; i++)
 			{

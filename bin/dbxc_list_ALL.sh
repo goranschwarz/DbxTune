@@ -107,13 +107,13 @@ then
 		for pid in ${pidList}
 		do
 			fullCmd=$(ps -ww --pid ${pid} --format cmd | grep java)
-			params=( $( getopt -q -o D:S:A: -l serverAlias: -- ${fullCmd} ) )
+			params=( $( getopt -q -o D:S:A: -l serverAlias:,server: -- ${fullCmd} ) )
 			srvNameOrAlias=""
 			withAliasDesc=""
 
 			for (( j=0; j<${#params[@]}; j++ ))
 			do
-				if [ "${params[j]}" == "-S" ]
+				if [ "${params[j]}" == "-S" ] || [ "${params[j]}" == "--server" ]
 				then
 					srvName=${params[j+1]}
 				fi

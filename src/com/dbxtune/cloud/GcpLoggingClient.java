@@ -21,17 +21,15 @@
 package com.dbxtune.cloud;
 
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.invoke.MethodHandles;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -58,7 +56,8 @@ public class GcpLoggingClient
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
-	private static final String LOGGING_ENTRIES_URL = "https://logging.googleapis.com/v2/entries:list";
+	private static final String LOGGING_API_V2_URL  = "https://logging.googleapis.com/v2/";
+	private static final String LOGGING_ENTRIES_URL = LOGGING_API_V2_URL + "entries:list";
 
 	/**
 	 * Matches Cloud SQL Postgres fixed log_line_prefix:
@@ -92,7 +91,7 @@ public class GcpLoggingClient
 
 	private final CloudConfig          _config;
 	private final GcpCredentialsHelper _credentialsHelper;
-	private final HttpClient           _httpClient;
+	private final GcpHttpClient        _httpClient;
 
 	/**
 	 * Cloud Logging delivers entries late and out of order (an entry can arrive after a newer one).
@@ -104,18 +103,28 @@ public class GcpLoggingClient
 	private static final long MAX_LATE_ARRIVAL_SEC  = 3600;
 	private static final int  MAX_PAGES_PER_POLL    = 20;
 	private static final int  MAX_REMEMBERED_IDS    = 50_000;
+	/** Retry interval (5 min) when auto-detecting a routed central Log View fails with HTTP 403 or transient connectivity errors */
+	private static final long RESOLVE_RETRY_MS      = 300_000L;
 
 	private       Instant              _watermarkInstant;   // the newest receiveTimestamp we have read
 	private final Set<String>          _recentInsertIds = new LinkedHashSet<>();
 	private       long                 _syntheticRowId  = 0L;
 
+	private       List<String>         _resolvedResourceNames;
+	private       SinkRoutingInfo      _cachedSinkRouting;
+	private       long                 _resolutionFailedAtMs = 0L;
+	private       String               _lastResolutionError  = null;
+
 	public GcpLoggingClient(CloudConfig config, GcpCredentialsHelper credentialsHelper)
+	{
+		this(config, credentialsHelper, new GcpHttpClient(Duration.ofSeconds(10)));
+	}
+
+	GcpLoggingClient(CloudConfig config, GcpCredentialsHelper credentialsHelper, GcpHttpClient httpClient)
 	{
 		_config            = config;
 		_credentialsHelper = credentialsHelper;
-		_httpClient        = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(10))
-			.build();
+		_httpClient        = httpClient != null ? httpClient : new GcpHttpClient(Duration.ofSeconds(10));
 		// Start tailing from now (minus 60 seconds to catch recent startup/connection events on initial connect)
 		_watermarkInstant  = Instant.now().minusSeconds(60);
 	}
@@ -123,46 +132,37 @@ public class GcpLoggingClient
 	/**
 	 * Test connectivity and permissions to GCP Cloud Logging for this Cloud SQL instance.
 	 */
-	public String testConnection()
+	public synchronized String testConnection()
 	throws IOException
 	{
-		String token = _credentialsHelper.getAccessToken();
-		String filter = buildFilter(Instant.now().minusSeconds(3600));
+		String       token         = _credentialsHelper.getAccessToken();
+		List<String> resourceNames = resolveResourceNames(token, true);
+		String       filter        = buildFilter(Instant.now().minusSeconds(3600));
 
 		ObjectNode reqJson = MAPPER.createObjectNode();
 		ArrayNode resNames = reqJson.putArray("resourceNames");
-		resNames.add("projects/" + _config.getProjectId());
+		for (String rn : resourceNames)
+			resNames.add(rn);
 		reqJson.put("filter", filter);
 		reqJson.put("orderBy", "timestamp desc");
 		reqJson.put("pageSize", 1);
 
-		HttpRequest req = HttpRequest.newBuilder()
-			.uri(URI.create(LOGGING_ENTRIES_URL))
-			.timeout(Duration.ofSeconds(15))
-			.header("Authorization", "Bearer " + token)
-			.header("Content-Type", "application/json")
-			.POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(reqJson)))
-			.build();
-
-		try
+		GcpHttpClient.Response resp = _httpClient.postJson(
+			LOGGING_ENTRIES_URL, token, MAPPER.writeValueAsString(reqJson), Duration.ofSeconds(15));
+		if (resp.statusCode() != 200)
 		{
-			HttpResponse<String> resp = _httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-			if (resp.statusCode() != 200)
-			{
-				throw new IOException("GCP Cloud Logging returned HTTP " + resp.statusCode() + ": " + resp.body());
-			}
-			JsonNode root = MAPPER.readTree(resp.body());
-			JsonNode entries = root.path("entries");
-			int count = entries.isArray() ? entries.size() : 0;
-			return "Connected to GCP Cloud Logging ('cloudsql.googleapis.com/postgres.log') for '"
-				+ _config.getGcpDatabaseId() + "' (verified read access; recent entries in last hour: "
-				+ (count > 0 ? "yes" : "0") + ").";
+			throw new IOException("GCP Cloud Logging returned HTTP " + resp.statusCode() + " for resourceNames=" + resourceNames + ": " + resp.body());
 		}
-		catch (InterruptedException ex)
-		{
-			Thread.currentThread().interrupt();
-			throw new IOException("Interrupted while testing GCP Cloud Logging connection", ex);
-		}
+		JsonNode root = MAPPER.readTree(resp.body());
+		JsonNode entries = root.path("entries");
+		int count = entries.isArray() ? entries.size() : 0;
+		String defaultRes = "projects/" + _config.getProjectId();
+		String viaInfo = (resourceNames.size() == 1 && defaultRes.equals(resourceNames.get(0)))
+			? ""
+			: " via " + resourceNames;
+		return "Connected to GCP Cloud Logging ('cloudsql.googleapis.com/postgres.log') for '"
+			+ _config.getGcpDatabaseId() + "'" + viaInfo + " (verified read access; recent entries in last hour: "
+			+ (count > 0 ? "yes" : "0") + ").";
 	}
 
 	/**
@@ -173,6 +173,17 @@ public class GcpLoggingClient
 	{
 		String token   = _credentialsHelper.getAccessToken();
 		int    maxRows = _config.getMaxLogRowsPerSample();
+
+		List<String> resourceNames;
+		try
+		{
+			resourceNames = resolveResourceNames(token, false);
+		}
+		catch (IOException ex)
+		{
+			// Logged once per retry window inside resolveResourceNames(); return empty list during cooldown to avoid stacktrace spam every sample
+			return Collections.emptyList();
+		}
 
 		// On receiveTimestamp (late entries are read too), with an overlap that the insertId check removes
 		Instant prevWatermark = _watermarkInstant;
@@ -186,36 +197,38 @@ public class GcpLoggingClient
 		{
 			ObjectNode reqJson = MAPPER.createObjectNode();
 			ArrayNode resNames = reqJson.putArray("resourceNames");
-			resNames.add("projects/" + _config.getProjectId());
+			for (String rn : resourceNames)
+				resNames.add(rn);
 			reqJson.put("filter", filter);
 			reqJson.put("orderBy", "timestamp asc");
 			reqJson.put("pageSize", 1000);
 			if (StringUtil.hasValue(pageToken))
 				reqJson.put("pageToken", pageToken);
 
-			HttpRequest req = HttpRequest.newBuilder()
-				.uri(URI.create(LOGGING_ENTRIES_URL))
-				.timeout(Duration.ofSeconds(15))
-				.header("Authorization", "Bearer " + token)
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(reqJson)))
-				.build();
-
-			HttpResponse<String> resp;
+			GcpHttpClient.Response resp;
 			try
 			{
-				resp = _httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+				resp = _httpClient.postJson(
+					LOGGING_ENTRIES_URL, token, MAPPER.writeValueAsString(reqJson), Duration.ofSeconds(15));
 			}
-			catch (InterruptedException ex)
+			catch (IOException ex)
 			{
-				Thread.currentThread().interrupt();
 				_watermarkInstant = prevWatermark; // read it all again next time (the insertId check removes what was already read)
-				throw new IOException("Interrupted while polling GCP Cloud Logging", ex);
+				throw ex;
 			}
 			if (resp.statusCode() != 200)
 			{
 				_watermarkInstant = prevWatermark;
-				throw new IOException("GCP Cloud Logging returned HTTP " + resp.statusCode() + ": " + resp.body());
+				// If auto-detected Log View access was revoked/deleted (403/404), re-enter 5-minute discovery instead of failing forever
+				if ((resp.statusCode() == 403 || resp.statusCode() == 404) && _config.getResolvedLogResourceNames().isEmpty())
+				{
+					_resolvedResourceNames = null;
+					String msg = "GCP Cloud Logging returned HTTP " + resp.statusCode() + " for auto-detected resourceNames="
+						+ resourceNames + ": " + resp.body();
+					recordResolutionFailure(msg, false);
+					return Collections.emptyList();
+				}
+				throw new IOException("GCP Cloud Logging returned HTTP " + resp.statusCode() + " for resourceNames=" + resourceNames + ": " + resp.body());
 			}
 
 			result.addAll(parseEntriesListResponse(resp.body()));
@@ -235,10 +248,832 @@ public class GcpLoggingClient
 		return result;
 	}
 
+	/**
+	 * Resolve the Cloud Logging <code>resourceNames</code> to pass to <code>entries:list</code>:
+	 * <ol>
+	 *   <li>If <code>conn.hostmon.cloud.logResourceNames</code> is configured, use it directly.</li>
+	 *   <li>Otherwise inspect <code>GET /v2/projects/&lt;projectId&gt;/sinks</code> once:
+	 *     <ul>
+	 *       <li>When the <code>_Default</code> sink is enabled (standard setup), use <code>["projects/&lt;projectId&gt;"]</code>.</li>
+	 *       <li>When <code>_Default</code> is disabled (or excludes Cloud SQL) and logs are routed via a sink to a centralized
+	 *           Cloud Logging bucket (e.g. <code>logging.googleapis.com/projects/&lt;log-project&gt;/locations/&lt;region&gt;/buckets/&lt;bucket&gt;</code>),
+	 *           automatically discover and probe candidate Log Views on that bucket (from <code>logScopes</code>, <code>/views</code>,
+	 *           and standard names <code>&lt;projectId&gt;</code>, <code>cloudsql</code>, <code>dbxtune</code>, <code>_AllLogs</code>, <code>_Default</code>).</li>
+	 *     </ul>
+	 *   </li>
+	 * </ol>
+	 */
+	private List<String> resolveResourceNames(String token, boolean forceRetry)
+	throws IOException
+	{
+		List<String> explicit = _config.getResolvedLogResourceNames();
+		if (!explicit.isEmpty())
+		{
+			_resolvedResourceNames = explicit;
+			_resolutionFailedAtMs  = 0L;
+			_lastResolutionError   = null;
+			return _resolvedResourceNames;
+		}
+
+		if (_resolvedResourceNames != null)
+			return _resolvedResourceNames;
+
+		long now = System.currentTimeMillis();
+		if (!forceRetry && _resolutionFailedAtMs > 0L && (now - _resolutionFailedAtMs) < RESOLVE_RETRY_MS && _lastResolutionError != null)
+		{
+			throw new IOException(_lastResolutionError);
+		}
+
+		String projectId   = _config.getProjectId();
+		String defaultRes  = "projects/" + projectId;
+		String probeFilter = buildFilter(Instant.now().minusSeconds(3600));
+
+		GcpHttpClient.Response sinksResp;
+		try
+		{
+			sinksResp = _httpClient.get(LOGGING_API_V2_URL + "projects/" + encodePathSegment(projectId) + "/sinks", token, Duration.ofSeconds(10));
+		}
+		catch (IOException ex)
+		{
+			// Network / connectivity failure MUST NOT poison _resolvedResourceNames: keep 5-minute retry alive
+			String msg = "GCP Cloud Logging connectivity check failed while reading Log Router sinks for project '" + projectId + "': " + ex.getMessage();
+			recordResolutionFailure(msg, forceRetry);
+			throw new IOException(msg, ex);
+		}
+
+		SinkRoutingInfo routing;
+		if (sinksResp.statusCode() == 200)
+		{
+			routing = parseSinkRouting(sinksResp.body(), projectId);
+			_cachedSinkRouting = routing;
+		}
+		else if (sinksResp.statusCode() == 403 || sinksResp.statusCode() == 404)
+		{
+			if (_cachedSinkRouting != null && (_cachedSinkRouting.defaultSinkDisabled || _cachedSinkRouting.defaultSinkExcludesPostgres))
+			{
+				// Keep previously discovered sink routing rather than falling back to a disabled '_Default' bucket
+				routing = _cachedSinkRouting;
+			}
+			else
+			{
+				// Minimal custom role lacking logging.sinks.list -> verify read access on projects/<projectId> before caching it
+				try
+				{
+					int defStatus = probeResourceName(defaultRes, probeFilter, token);
+					if (defStatus == 200)
+					{
+						_resolvedResourceNames = Collections.singletonList(defaultRes);
+						_resolutionFailedAtMs  = 0L;
+						_lastResolutionError   = null;
+						return _resolvedResourceNames;
+					}
+					String msg = "GCP Cloud Logging access check got HTTP " + defStatus + " on '" + defaultRes
+						+ "' (and HTTP " + sinksResp.statusCode() + " on '/sinks'). Grant 'roles/logging.viewer' (or 'roles/logging.viewAccessor' + '"
+						+ CloudConfig.PROPKEY_logResourceNames + "' for centralized log buckets).";
+					recordResolutionFailure(msg, forceRetry);
+					throw new IOException(msg);
+				}
+				catch (IOException probeEx)
+				{
+					if (_lastResolutionError != null && _lastResolutionError.equals(probeEx.getMessage()))
+						throw probeEx;
+					String msg = "GCP Cloud Logging connectivity check failed on '" + defaultRes + "': " + probeEx.getMessage();
+					recordResolutionFailure(msg, forceRetry);
+					throw new IOException(msg, probeEx);
+				}
+			}
+		}
+		else
+		{
+			// Transient HTTP error (e.g. 401/429/500/503) -> keep 5-minute retry alive without caching fallback
+			String msg = "GCP Cloud Logging '/v2/projects/" + projectId + "/sinks' returned HTTP " + sinksResp.statusCode() + ": " + sinksResp.body();
+			recordResolutionFailure(msg, forceRetry);
+			throw new IOException(msg);
+		}
+
+		if (!routing.defaultSinkDisabled && !routing.defaultSinkExcludesPostgres)
+		{
+			_resolvedResourceNames = Collections.singletonList(defaultRes);
+			_resolutionFailedAtMs  = 0L;
+			_lastResolutionError   = null;
+			return _resolvedResourceNames;
+		}
+
+		// _Default sink does not store postgres.log locally -> gather candidate Log Views from logScopes and routed sinks
+		Set<String> candidates = new LinkedHashSet<>();
+
+		GcpHttpClient.Response scopesResp = sendGetOptional(LOGGING_API_V2_URL + "projects/" + encodePathSegment(projectId) + "/locations/global/logScopes", token);
+		if (scopesResp != null && scopesResp.statusCode() == 200)
+		{
+			candidates.addAll(parseCustomLogScopeResources(scopesResp.body(), projectId));
+		}
+
+		for (String dest : routing.routedDestinations)
+		{
+			List<String> listedViews = Collections.emptyList();
+			if (dest.contains("/buckets/"))
+			{
+				GcpHttpClient.Response viewsResp = sendGetOptional(LOGGING_API_V2_URL + dest + "/views", token);
+				if (viewsResp != null && viewsResp.statusCode() == 200)
+				{
+					listedViews = parseBucketViews(viewsResp.body());
+				}
+			}
+			candidates.addAll(buildBucketViewCandidates(dest, projectId, listedViews));
+		}
+
+		if (candidates.isEmpty())
+		{
+			String msg = "GCP Cloud Logging '_Default' sink in project '" + projectId + "' is disabled, and no project-level Cloud Logging bucket sink was found "
+				+ "(logs are likely routed by a Folder/Organization sink to a central log bucket). "
+				+ "Configure '" + CloudConfig.PROPKEY_logResourceNames + "=projects/<log-project>/locations/<region>/buckets/<bucket>/views/<view>' "
+				+ "and grant 'roles/logging.viewAccessor' to the Service Account on that view.";
+			recordResolutionFailure(msg, forceRetry);
+			throw new IOException(msg);
+		}
+
+		int lastStatus = 0;
+		try
+		{
+			for (String candidate : candidates)
+			{
+				int status = probeResourceName(candidate, probeFilter, token);
+				if (status == 200)
+				{
+					_resolvedResourceNames = Collections.singletonList(candidate);
+					_resolutionFailedAtMs  = 0L;
+					_lastResolutionError   = null;
+					_logger.info("GCP Cloud Logging: '_Default' sink in project '" + projectId + "' is disabled; auto-detected routed Log View '"
+						+ candidate + "' (via sink " + routing.sinkNames + ") for '" + _config.getGcpDatabaseId() + "'.");
+					return _resolvedResourceNames;
+				}
+				lastStatus = status;
+			}
+		}
+		catch (IOException ex)
+		{
+			String msg = "GCP Cloud Logging connectivity error while probing Log Views " + candidates + ": " + ex.getMessage();
+			recordResolutionFailure(msg, forceRetry);
+			throw new IOException(msg, ex);
+		}
+
+		String primaryBucket = routing.routedDestinations.isEmpty() ? "<central-bucket>" : routing.routedDestinations.get(0);
+		String statusDetail  = (lastStatus == 403) ? (lastStatus + " (PERMISSION_DENIED)") : String.valueOf(lastStatus);
+		String msg = "GCP Cloud Logging '_Default' sink in project '" + projectId + "' is disabled; logs are routed via sink "
+			+ routing.sinkNames + " to '" + primaryBucket + "', but this Service Account got HTTP " + statusDetail
+			+ " when probing Log Views " + candidates + ". "
+			+ "Fix: grant 'roles/logging.viewAccessor' to the collector's Service Account on a Log View in '" + primaryBucket + "' "
+			+ "(e.g. 'views/cloudsql', 'views/" + projectId + "', or 'views/_AllLogs' — auto-detected with no config changes!), "
+			+ "or if using a custom view name, also set '" + CloudConfig.PROPKEY_logResourceNames + "=" + primaryBucket + "/views/<VIEW_NAME>'.";
+		recordResolutionFailure(msg, forceRetry);
+		throw new IOException(msg);
+	}
+
+	private void recordResolutionFailure(String msg, boolean fromTestConnection)
+	{
+		boolean firstOrExpired = (_resolutionFailedAtMs == 0L) || ((System.currentTimeMillis() - _resolutionFailedAtMs) >= RESOLVE_RETRY_MS);
+		_resolutionFailedAtMs = System.currentTimeMillis();
+		_lastResolutionError  = msg;
+		if (!fromTestConnection && firstOrExpired)
+		{
+			_logger.warn(msg + " (Will re-check automatically every " + (RESOLVE_RETRY_MS / 60_000L) + " minutes.)");
+		}
+	}
+
+	/** Package-private helper for unit tests to simulate the 5-minute cooldown expiring without sleeping. */
+	void expireResolutionCooldownForTest()
+	{
+		if (_resolutionFailedAtMs > 0L)
+			_resolutionFailedAtMs = System.currentTimeMillis() - RESOLVE_RETRY_MS - 1000L;
+	}
+
+	/** Package-private getter for unit tests to inspect cached resourceNames state. */
+	List<String> getResolvedResourceNamesForTest()
+	{
+		return _resolvedResourceNames;
+	}
+
+	private GcpHttpClient.Response sendGetOptional(String url, String token)
+	{
+		try
+		{
+			return _httpClient.get(url, token, Duration.ofSeconds(10));
+		}
+		catch (Exception ex)
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("Optional GCP Cloud Logging metadata GET '" + url + "' failed: " + ex.getMessage());
+			return null;
+		}
+	}
+
+	private int probeResourceName(String resourceName, String filter, String token)
+	throws IOException
+	{
+		ObjectNode reqJson = MAPPER.createObjectNode();
+		reqJson.putArray("resourceNames").add(resourceName);
+		reqJson.put("filter", filter);
+		reqJson.put("orderBy", "timestamp desc");
+		reqJson.put("pageSize", 1);
+
+		GcpHttpClient.Response resp = _httpClient.postJson(
+			LOGGING_ENTRIES_URL, token, MAPPER.writeValueAsString(reqJson), Duration.ofSeconds(10));
+		return resp.statusCode();
+	}
+
+	private static String encodePathSegment(String s)
+	{
+		return URLEncoder.encode(s != null ? s : "", StandardCharsets.UTF_8);
+	}
+
+	/** Package-private holder &amp; parsers for unit testing Log Router sink / view discovery */
+	static class SinkRoutingInfo
+	{
+		boolean      defaultSinkDisabled         = false;
+		boolean      defaultSinkExcludesPostgres = false;
+		List<String> sinkNames                   = new ArrayList<>();
+		List<String> routedDestinations          = new ArrayList<>();
+	}
+
+	static SinkRoutingInfo parseSinkRouting(String sinksJson, String sourceProjectId)
+	{
+		SinkRoutingInfo info = new SinkRoutingInfo();
+		if (StringUtil.isNullOrBlank(sinksJson))
+			return info;
+
+		try
+		{
+			JsonNode root  = MAPPER.readTree(sinksJson);
+			JsonNode sinks = root.path("sinks");
+			if (!sinks.isArray())
+				return info;
+
+			String localDefaultBucket = "projects/" + sourceProjectId + "/locations/global/buckets/_Default";
+
+			for (JsonNode sink : sinks)
+			{
+				String  name     = sink.path("name").asText("");
+				boolean disabled = sink.path("disabled").asBoolean(false);
+				String  dest     = sink.path("destination").asText("");
+
+				if ("_Default".equals(name))
+				{
+					info.defaultSinkDisabled = disabled;
+					for (JsonNode excl : sink.path("exclusions"))
+					{
+						if (excl.path("disabled").asBoolean(false))
+							continue;
+						String exFilter = excl.path("filter").asText("").toLowerCase();
+						if (exFilter.contains("cloudsql_database") || exFilter.contains("postgres.log"))
+							info.defaultSinkExcludesPostgres = true;
+					}
+					continue;
+				}
+
+				if ("_Required".equals(name) || disabled)
+					continue;
+
+				if (dest.startsWith("logging.googleapis.com/"))
+				{
+					String stripped = dest.substring("logging.googleapis.com/".length()).trim();
+					if (!stripped.isEmpty() && !localDefaultBucket.equals(stripped) && !info.routedDestinations.contains(stripped))
+					{
+						info.sinkNames.add(name);
+						info.routedDestinations.add(stripped);
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("Failed parsing GCP Logging sinks JSON: " + ex.getMessage());
+		}
+		return info;
+	}
+
+	static List<String> parseCustomLogScopeResources(String logScopesJson, String sourceProjectId)
+	{
+		List<String> list = new ArrayList<>();
+		if (StringUtil.isNullOrBlank(logScopesJson))
+			return list;
+
+		String defaultProj = "projects/" + sourceProjectId;
+		try
+		{
+			JsonNode root = MAPPER.readTree(logScopesJson);
+			for (JsonNode scope : root.path("logScopes"))
+			{
+				for (JsonNode rn : scope.path("resourceNames"))
+				{
+					String val = rn.asText("").trim();
+					if (!val.isEmpty() && !defaultProj.equals(val) && !list.contains(val))
+						list.add(val);
+				}
+			}
+		}
+		catch (Exception ignore) {}
+		return list;
+	}
+
+	static List<String> parseBucketViews(String viewsJson)
+	{
+		List<String> list = new ArrayList<>();
+		if (StringUtil.isNullOrBlank(viewsJson))
+			return list;
+
+		try
+		{
+			JsonNode root = MAPPER.readTree(viewsJson);
+			for (JsonNode v : root.path("views"))
+			{
+				String name = v.path("name").asText("").trim();
+				if (!name.isEmpty())
+					list.add(name);
+			}
+		}
+		catch (Exception ignore) {}
+		return list;
+	}
+
+	static List<String> buildBucketViewCandidates(String dest, String sourceProjectId, List<String> listedViews)
+	{
+		Set<String> ordered = new LinkedHashSet<>();
+		if (StringUtil.isNullOrBlank(dest))
+			return Collections.emptyList();
+
+		if (dest.contains("/views/"))
+		{
+			ordered.add(dest);
+			return new ArrayList<>(ordered);
+		}
+
+		if (dest.contains("/buckets/"))
+		{
+			// Preferred view names first (least-privilege Cloud SQL / DbxTune / per-project views, then _AllLogs / _Default)
+			String[] preferredIds = new String[] { sourceProjectId, "cloudsql", "dbxtune", "_AllLogs", "_Default" };
+
+			if (listedViews != null && !listedViews.isEmpty())
+			{
+				for (String pref : preferredIds)
+				{
+					String full = dest + "/views/" + pref;
+					if (listedViews.contains(full))
+						ordered.add(full);
+				}
+				ordered.addAll(listedViews);
+			}
+
+			// Always include standard candidate view names too (in case logging.views.list returned 403 because IAM is view-scoped)
+			for (String pref : preferredIds)
+			{
+				if (StringUtil.hasValue(pref))
+					ordered.add(dest + "/views/" + pref);
+			}
+
+			// Fallback: destination project container itself (works if the SA has roles/logging.viewer + view access at project level)
+			if (dest.startsWith("projects/"))
+			{
+				int secondSlash = dest.indexOf('/', "projects/".length());
+				if (secondSlash > 0)
+					ordered.add(dest.substring(0, secondSlash));
+			}
+		}
+		else
+		{
+			ordered.add(dest);
+		}
+
+		return new ArrayList<>(ordered);
+	}
+
 	/** The newest receiveTimestamp read so far (package-private: for the test) */
 	Instant getWatermark()
 	{
 		return _watermarkInstant;
+	}
+
+	/**
+	 * Interactive diagnostic check used by <code>gcpconntest</code>:
+	 * <ol>
+	 *   <li>Fetches the latest <code>maxRecords</code> entries from <code>cloudsql.googleapis.com/postgres.log</code>
+	 *       (waiting briefly if <code>expectedMarker</code> was just emitted over JDBC).</li>
+	 *   <li>If 0 entries are found in the last 1 hour, progressively expands the search window (24h -&gt; 7d -&gt; 30d).</li>
+	 *   <li>If still 0 entries (or on error), inspects Log Router sinks, instance <code>logName</code>s, project <code>database_id</code>s,
+	 *       and raw project logs to explain why no records are arriving.</li>
+	 * </ol>
+	 *
+	 * @return <code>true</code> if Cloud Logging API access succeeded (even if the instance genuinely has 0 log lines),
+	 *         <code>false</code> on authentication / permission / routing error.
+	 */
+	public boolean diagnoseErrorLog(int maxRecords, String expectedMarker, String dbmsLogMinMessages, PrintStream out)
+	{
+		if (maxRecords <= 0)
+			maxRecords = 10;
+
+		out.println("--------------------------------------------------------------------------");
+		out.println(" GCP Cloud Logging Diagnostics (CmErrorLog)");
+		out.println("--------------------------------------------------------------------------");
+
+		String token;
+		try
+		{
+			token = _credentialsHelper.getAccessToken();
+		}
+		catch (Exception ex)
+		{
+			out.println("ERROR: Failed to obtain GCP OAuth2 access token: " + ex.getMessage());
+			return false;
+		}
+
+		List<String> resourceNames;
+		try
+		{
+			resourceNames = resolveResourceNames(token, true);
+		}
+		catch (IOException ex)
+		{
+			out.println("ERROR: " + ex.getMessage());
+			printSinkAndRoutingDiagnostics(token, out);
+			return false;
+		}
+
+		out.println("Target Database ID: " + _config.getGcpDatabaseId());
+		out.println("Log Resource Names: " + resourceNames);
+		out.println("Expected Log Name:  projects/" + _config.getProjectId() + "/logs/cloudsql.googleapis.com%2Fpostgres.log");
+
+		Duration[] windows     = new Duration[] { Duration.ofHours(1), Duration.ofHours(24), Duration.ofDays(7), Duration.ofDays(30) };
+		String[]   windowNames = new String[]   { "1 hour",            "24 hours",           "7 days",           "30 days"           };
+
+		List<CloudLogEntry> foundEntries = Collections.emptyList();
+		String              foundWindow  = null;
+
+		try
+		{
+			// 1. Check last 1 hour first (with brief retries if a JDBC marker was just emitted and hasn't landed yet)
+			int maxMarkerAttempts = StringUtil.hasValue(expectedMarker) ? 4 : 1;
+			for (int attempt = 1; attempt <= maxMarkerAttempts; attempt++)
+			{
+				Instant since = Instant.now().minus(windows[0]);
+				foundEntries  = fetchRecentLogEntries(token, resourceNames, buildFilter(since), maxRecords);
+				if (containsMarker(foundEntries, expectedMarker) || attempt == maxMarkerAttempts)
+				{
+					if (!foundEntries.isEmpty())
+						foundWindow = windowNames[0];
+					break;
+				}
+
+				if (attempt == 1)
+					out.println("Waiting briefly for JDBC test marker '" + expectedMarker + "' to be ingested into Cloud Logging...");
+				try { Thread.sleep(3000L); }
+				catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+			}
+
+			// 2. If 0 entries in last 1 hour -> expand search window progressively (24h -> 7d -> 30d)
+			if (foundEntries.isEmpty())
+			{
+				for (int w = 1; w < windows.length; w++)
+				{
+					out.println("No entries in last " + windowNames[w - 1] + " -> expanding search window to last " + windowNames[w] + "...");
+					Instant since = Instant.now().minus(windows[w]);
+					foundEntries  = fetchRecentLogEntries(token, resourceNames, buildFilter(since), maxRecords);
+					if (!foundEntries.isEmpty())
+					{
+						foundWindow = windowNames[w];
+						break;
+					}
+				}
+			}
+		}
+		catch (IOException ex)
+		{
+			out.println("ERROR querying Cloud Logging: " + ex.getMessage());
+			printSinkAndRoutingDiagnostics(token, out);
+			return false;
+		}
+
+		// 3. Print fetched records if any were found
+		if (!foundEntries.isEmpty())
+		{
+			boolean markerSeen = containsMarker(foundEntries, expectedMarker);
+			out.println("");
+			out.println("Found " + foundEntries.size() + " Postgres log record(s) (search window: last " + foundWindow
+				+ (StringUtil.hasValue(expectedMarker) ? ", JDBC test marker seen: " + (markerSeen ? "YES" : "NO (may still be ingesting or filtered)") : "")
+				+ "):");
+
+			int idx = 0;
+			for (CloudLogEntry e : foundEntries)
+			{
+				idx++;
+				String msg = e.getMessage() != null ? e.getMessage().replace('\n', ' ').replace('\r', ' ') : "";
+				if (msg.length() > 160)
+					msg = msg.substring(0, 157) + "...";
+				out.println(String.format("  [%d] %s | %-7s | %-5s | db=%s user=%s | %s",
+					idx,
+					e.getLogTime(),
+					e.getErrorSeverity(),
+					e.getSqlStateCode(),
+					e.getDatabaseName() != null ? e.getDatabaseName() : "-",
+					e.getUserName()     != null ? e.getUserName()     : "-",
+					msg));
+			}
+
+			if (!"1 hour".equals(foundWindow))
+			{
+				out.println("");
+				out.println("NOTE: No log entries occurred in the last 1 hour (newest entry above is from window '" + foundWindow + "').");
+				out.println("      Note that CmErrorLog starts tailing from (now - 60s), so quiet servers show 0 rows until new log events occur.");
+				if (StringUtil.hasValue(expectedMarker) && !markerSeen)
+				{
+					printWhyMarkerMissingHint(dbmsLogMinMessages, out);
+				}
+			}
+			else if (StringUtil.hasValue(expectedMarker) && !markerSeen)
+			{
+				out.println("");
+				printWhyMarkerMissingHint(dbmsLogMinMessages, out);
+			}
+			return true;
+		}
+
+		// 4. Still 0 records across 30 days -> investigate WHY!
+		out.println("");
+		out.println("WARNING: 0 Postgres errorlog records found even in the last 30 days! Running root-cause checks...");
+		runZeroRecordsDiagnostics(token, resourceNames, dbmsLogMinMessages, out);
+		return true;
+	}
+
+	private static boolean containsMarker(List<CloudLogEntry> entries, String marker)
+	{
+		if (StringUtil.isNullOrBlank(marker) || entries == null)
+			return false;
+		for (CloudLogEntry e : entries)
+		{
+			if (e.getMessage() != null && e.getMessage().contains(marker))
+				return true;
+		}
+		return false;
+	}
+
+	private void printWhyMarkerMissingHint(String dbmsLogMinMessages, PrintStream out)
+	{
+		out.println("NOTE: The freshly emitted JDBC marker was not seen yet in 'postgres.log'. Possible reasons:");
+		out.println("  - GCP Cloud Logging ingestion lag (occasionally 10-30s on busy regions).");
+		if (StringUtil.hasValue(dbmsLogMinMessages))
+			out.println("  - PostgreSQL log_min_messages='" + dbmsLogMinMessages + "' (if set to 'fatal'/'panic', LOG/WARNING messages are suppressed).");
+		out.println("  - A Log Router exclusion filter may drop WARNING/INFO entries, or JDBC '-S' points to a different instance than '-s " + _config.getGcpDatabaseId() + "'.");
+	}
+
+	/**
+	 * Fetch up to <code>maxRecords</code> newest entries matching <code>filter</code> (returned in chronological oldest-to-newest order),
+	 * following <code>nextPageToken</code> when Cloud Logging returns empty intermediate scan pages, without mutating live tail watermarks.
+	 */
+	private List<CloudLogEntry> fetchRecentLogEntries(String token, List<String> resourceNames, String filter, int maxRecords)
+	throws IOException
+	{
+		List<JsonNode> rawNewestFirst = new ArrayList<>();
+		String pageToken = null;
+		int    pages     = 0;
+		int    fetchSize = Math.max(maxRecords * 2, 20); // extra room for DETAIL/STATEMENT continuation lines
+
+		do
+		{
+			ObjectNode reqJson = MAPPER.createObjectNode();
+			ArrayNode resNames = reqJson.putArray("resourceNames");
+			for (String rn : resourceNames)
+				resNames.add(rn);
+			reqJson.put("filter", filter);
+			reqJson.put("orderBy", "timestamp desc");
+			reqJson.put("pageSize", fetchSize);
+			if (StringUtil.hasValue(pageToken))
+				reqJson.put("pageToken", pageToken);
+
+			GcpHttpClient.Response resp = _httpClient.postJson(
+				LOGGING_ENTRIES_URL, token, MAPPER.writeValueAsString(reqJson), Duration.ofSeconds(15));
+
+			if (resp.statusCode() != 200)
+			{
+				throw new IOException("HTTP " + resp.statusCode() + " for resourceNames=" + resourceNames + ": " + resp.body());
+			}
+
+			JsonNode root    = MAPPER.readTree(resp.body());
+			JsonNode entries = root.path("entries");
+			if (entries.isArray())
+			{
+				for (JsonNode item : entries)
+					rawNewestFirst.add(item);
+			}
+			pageToken = root.path("nextPageToken").asText("");
+			pages++;
+		}
+		while (StringUtil.hasValue(pageToken) && pages < 10 && rawNewestFirst.size() < fetchSize);
+
+		if (rawNewestFirst.isEmpty())
+			return Collections.emptyList();
+
+		// Reverse into chronological order so DETAIL / STATEMENT continuation records merge into their parent entry
+		List<JsonNode> chronological = new ArrayList<>(rawNewestFirst);
+		Collections.reverse(chronological);
+
+		List<CloudLogEntry> parsed = parseEntryNodesStateless(chronological);
+		if (parsed.size() > maxRecords)
+			return new ArrayList<>(parsed.subList(parsed.size() - maxRecords, parsed.size()));
+		return parsed;
+	}
+
+	private List<CloudLogEntry> parseEntryNodesStateless(List<JsonNode> chronologicalNodes)
+	{
+		List<CloudLogEntry> result = new ArrayList<>();
+		CloudLogEntry lastPrimaryEntry = null;
+		long rowId = 0L;
+
+		for (JsonNode item : chronologicalNodes)
+		{
+			String receiveIso   = item.path("receiveTimestamp").asText("");
+			String timestampIso = item.path("timestamp").asText("");
+			if (StringUtil.isNullOrBlank(timestampIso))
+				timestampIso = receiveIso;
+
+			Timestamp logTime = null;
+			if (StringUtil.hasValue(timestampIso))
+			{
+				try { logTime = Timestamp.from(Instant.parse(timestampIso)); }
+				catch (Exception ignore) {}
+			}
+			if (logTime == null)
+				logTime = new Timestamp(System.currentTimeMillis());
+
+			String insertId      = item.path("insertId").asText("");
+			String cloudSeverity = item.path("severity").asText("INFO");
+			String textPayload   = item.path("textPayload").asText("");
+			if (StringUtil.isNullOrBlank(textPayload) && item.has("jsonPayload"))
+			{
+				JsonNode jp = item.get("jsonPayload");
+				textPayload = jp.path("message").asText(jp.toString());
+			}
+
+			CloudLogEntry parsed = parseSingleLogPayload(textPayload, logTime, cloudSeverity, insertId);
+			if (parsed == null)
+				continue;
+
+			if (isContinuationSeverity(parsed.getErrorSeverity()) && lastPrimaryEntry != null
+				&& sameProcess(lastPrimaryEntry.getProcessId(), parsed.getProcessId()))
+			{
+				attachContinuationField(lastPrimaryEntry, parsed.getErrorSeverity(), parsed.getMessage());
+			}
+			else
+			{
+				rowId++;
+				parsed.setRowId(rowId);
+				parsed.setLogfile("cloudsql.googleapis.com/postgres.log");
+				if (StringUtil.isNullOrBlank(parsed.getSqlStateCode()))
+					parsed.setSqlStateCode(inferSqlState(parsed.getErrorSeverity(), parsed.getMessage()));
+				result.add(parsed);
+				lastPrimaryEntry = parsed;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * When 0 records were returned for the expected filter across 30 days, probe progressively broader filters
+	 * and Log Router sinks to pinpoint why.
+	 */
+	private void runZeroRecordsDiagnostics(String token, List<String> resourceNames, String dbmsLogMinMessages, PrintStream out)
+	{
+		// Check A: Log Router sinks in the Cloud SQL project
+		printSinkAndRoutingDiagnostics(token, out);
+
+		String since7d = Instant.now().minus(Duration.ofDays(7)).toString();
+
+		// Check B: Same database_id, WITHOUT the logName=".../postgres.log" restriction
+		String instanceOnlyFilter = "resource.type=\"cloudsql_database\""
+			+ " AND resource.labels.database_id=\"" + _config.getGcpDatabaseId() + "\""
+			+ " AND timestamp>=\"" + since7d + "\"";
+		List<JsonNode> instanceEntries = queryRawSample(token, resourceNames, instanceOnlyFilter, 20);
+		if (!instanceEntries.isEmpty())
+		{
+			Set<String> logNames = new LinkedHashSet<>();
+			for (JsonNode n : instanceEntries)
+				logNames.add(n.path("logName").asText(""));
+			out.println("  [Check Instance Logs] Found entries for '" + _config.getGcpDatabaseId() + "' under OTHER logName(s): " + logNames);
+			out.println("                        (Expected 'projects/" + _config.getProjectId() + "/logs/cloudsql.googleapis.com%2Fpostgres.log'.)");
+			return;
+		}
+		out.println("  [Check Instance Logs] 0 entries of ANY logName for database_id='" + _config.getGcpDatabaseId() + "' in last 7 days.");
+
+		// Check C: Any cloudsql_database in resourceNames (catches wrong instance ID or wrong project ID!)
+		String anyCloudSqlFilter = "resource.type=\"cloudsql_database\" AND timestamp>=\"" + since7d + "\"";
+		List<JsonNode> anySqlEntries = queryRawSample(token, resourceNames, anyCloudSqlFilter, 50);
+		if (!anySqlEntries.isEmpty())
+		{
+			Set<String> dbIds = new LinkedHashSet<>();
+			for (JsonNode n : anySqlEntries)
+				dbIds.add(n.path("resource").path("labels").path("database_id").asText(""));
+			out.println("  [Check Database IDs]  MISMATCH! Found Cloud SQL logs in " + resourceNames + " for OTHER database_id(s): " + dbIds);
+			out.println("                        Your configured database_id is '" + _config.getGcpDatabaseId() + "'. Fix '-s <project>:<instance>' to match!");
+			return;
+		}
+		out.println("  [Check Database IDs]  0 'cloudsql_database' entries at all in " + resourceNames + " in last 7 days.");
+
+		// Check D: Any log entry at all in resourceNames (no filter)
+		List<JsonNode> anyEntries = queryRawSample(token, resourceNames, null, 10);
+		if (!anyEntries.isEmpty())
+		{
+			Set<String> seenTypes = new LinkedHashSet<>();
+			boolean onlyAudit = true;
+			for (JsonNode n : anyEntries)
+			{
+				String ln = n.path("logName").asText("");
+				String rt = n.path("resource").path("type").asText("");
+				seenTypes.add(rt + " (" + ln + ")");
+				if (!ln.contains("cloudaudit.googleapis.com"))
+					onlyAudit = false;
+			}
+			out.println("  [Check Visible Logs]  This Service Account CAN see logs in " + resourceNames + ": " + seenTypes);
+			if (onlyAudit)
+			{
+				out.println("  --> CAUSE: Only '_Required' audit logs (cloudaudit.googleapis.com) are visible here!");
+				out.println("      Either '_Default' sink is disabled/filtered (routing non-audit logs to another bucket/project),");
+				out.println("      or the Service Account only has access to '_Required' and lacks 'roles/logging.viewer' / 'roles/logging.viewAccessor' on the bucket storing 'postgres.log'.");
+			}
+		}
+		else
+		{
+			out.println("  [Check Visible Logs]  0 log entries of ANY type are visible to this Service Account in " + resourceNames + ".");
+			out.println("      Verify IAM role 'roles/logging.viewer' (or 'roles/logging.viewAccessor' for custom buckets/views).");
+		}
+
+		if (StringUtil.hasValue(dbmsLogMinMessages))
+		{
+			out.println("  [Check Postgres Conf] PostgreSQL log_min_messages='" + dbmsLogMinMessages + "'"
+				+ (StringUtil.hasValue(_config.getLogFilter()) ? ", extra conn.hostmon.cloud.logFilter='" + _config.getLogFilter() + "'" : "") + ".");
+		}
+	}
+
+	private void printSinkAndRoutingDiagnostics(String token, PrintStream out)
+	{
+		String projectId = _config.getProjectId();
+		GcpHttpClient.Response sinksResp = sendGetOptional(LOGGING_API_V2_URL + "projects/" + encodePathSegment(projectId) + "/sinks", token);
+		if (sinksResp == null)
+			return;
+		if (sinksResp.statusCode() != 200)
+		{
+			out.println("  [Check Log Sinks]     Could not read '/v2/projects/" + projectId + "/sinks' (HTTP " + sinksResp.statusCode() + ").");
+			return;
+		}
+
+		try
+		{
+			JsonNode sinks = MAPPER.readTree(sinksResp.body()).path("sinks");
+			if (!sinks.isArray() || sinks.isEmpty())
+				return;
+
+			out.println("  [Check Log Sinks]     Log Router sinks in project '" + projectId + "':");
+			for (JsonNode s : sinks)
+			{
+				String  name     = s.path("name").asText("");
+				boolean disabled = s.path("disabled").asBoolean(false);
+				String  dest     = s.path("destination").asText("");
+				out.println("    - sink='" + name + "', status=" + (disabled ? "DISABLED" : "ENABLED") + ", destination='" + dest + "'");
+				for (JsonNode excl : s.path("exclusions"))
+				{
+					if (!excl.path("disabled").asBoolean(false))
+						out.println("        exclusion '" + excl.path("name").asText("") + "': " + excl.path("filter").asText(""));
+				}
+			}
+		}
+		catch (Exception ignore) {}
+	}
+
+	private List<JsonNode> queryRawSample(String token, List<String> resourceNames, String filter, int pageSize)
+	{
+		List<JsonNode> list = new ArrayList<>();
+		try
+		{
+			ObjectNode reqJson = MAPPER.createObjectNode();
+			ArrayNode resNames = reqJson.putArray("resourceNames");
+			for (String rn : resourceNames)
+				resNames.add(rn);
+			if (StringUtil.hasValue(filter))
+				reqJson.put("filter", filter);
+			reqJson.put("orderBy", "timestamp desc");
+			reqJson.put("pageSize", pageSize);
+
+			GcpHttpClient.Response resp = _httpClient.postJson(
+				LOGGING_ENTRIES_URL, token, MAPPER.writeValueAsString(reqJson), Duration.ofSeconds(10));
+			if (resp.statusCode() == 200)
+			{
+				JsonNode entries = MAPPER.readTree(resp.body()).path("entries");
+				if (entries.isArray())
+				{
+					for (JsonNode n : entries)
+						list.add(n);
+				}
+			}
+		}
+		catch (Exception ignore) {}
+		return list;
 	}
 
 	private String buildFilter(Instant sinceInstant)

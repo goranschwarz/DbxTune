@@ -111,6 +111,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class PersistWriterJdbc
@@ -123,6 +125,7 @@ public class PersistWriterJdbc
 	** DEFINITIONS
 	**---------------------------------------------------
 	*/
+	@PropDoc(level = Level.INTERNAL, desc = "Prefix of the recording writer's properties, also used for `PersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `PersistWriterJdbc.ase.option.ENABLE_BULK_LOAD` (when the recording database is ASE).")
 	public static final String PROPKEY_BASE                      = "PersistWriterJdbc.";
 	public static final String PROPKEY_PART_jdbcDriver           = "jdbcDriver";
 	public static final String PROPKEY_PART_jdbcUrl              = "jdbcUrl";
@@ -130,51 +133,80 @@ public class PersistWriterJdbc
 	public static final String PROPKEY_PART_jdbcPassword         = "jdbcPasswd";
 	public static final String PROPKEY_PART_startH2NetworkServer = "startH2NetworkServer";
 
+	@PropDoc(desc = "Recording database: JDBC driver class. Normally `org.h2.Driver` (an H2 database file).")
 	public static final String PROPKEY_jdbcDriver                = "PersistWriterJdbc.jdbcDriver";
+
+	@PropDoc(desc = "Recording database: JDBC URL. Variables like `${DBXTUNE_SAVE_DIR}`, `${SERVERNAME}` and `${DATE:format=yyyy-MM-dd;roll=true}` (a new database every day) can be used.")
 	public static final String PROPKEY_jdbcUrl                   = "PersistWriterJdbc.jdbcUrl";
+
+	@PropDoc(desc = "Recording database: user name.")
 	public static final String PROPKEY_jdbcUsername              = "PersistWriterJdbc.jdbcUser";
+
+	@PropDoc(sensitive = true, desc = "Recording database: password.")
 	public static final String PROPKEY_jdbcPassword              = "PersistWriterJdbc.jdbcPasswd";
+
+	@PropDoc(desc = "Start the H2 TCP/web server, so others (for example DbxCentral, or a GUI in offline mode) can read the recording while it is written.")
 	public static final String PROPKEY_startH2NetworkServer      = "PersistWriterJdbc.startH2NetworkServer";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: reuse (cache) the prepared statements used for the inserts instead of preparing them each time. Set to `true` automatically when the recording database is ASE with DYNAMIC_PREPARE.")
 	public static final String PROPKEY_cachePreparedStatements   = "PersistWriterJdbc.cachePreparedStatements";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: keep the connection open between samples. `false` = connect and disconnect for every sample.")
 	public static final String PROPKEY_jdbcKeepConnOpen          = "PersistWriterJdbc.jdbcKeepConnOpen";
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): start a new database file when the date (formatted with `PersistWriterJdbc.h2DateParseFormat`) changes. The `roll` modifier of `${DATE}` in the JDBC URL overrides it.")
 	public static final String PROPKEY_h2NewDbOnDateChange       = "PersistWriterJdbc.h2NewDbOnDateChange";
+
 	/** Prefix for: action, keepBackup, spaceFactor, spaceMarginMb, jar.format.N */
+	@PropDoc(level = Level.ADVANCED, desc = "Prefix for the settings used when an old format H2 recording file is upgraded at start: `keepBackup` (keep the old file), `spaceFactor` and `spaceMarginMb` (free disk space needed for the copy).")
 	public static final String PROPKEY_h2OldFormatPrefix         = "PersistWriterJdbc.h2.oldFormat.";
+
+	@PropDoc(level = Level.ADVANCED, desc = "What to do at start when the H2 recording file has a format the current H2 can not read: `COPY_UPGRADE` = copy it into a new file in the current format (the start is delayed while copying), `ERROR` = log what to do and stop the collector.")
 	public static final String PROPKEY_h2OldFormatAction         = PROPKEY_h2OldFormatPrefix + "action";
 	public static final OldFormatAction DEFAULT_h2OldFormatAction = OldFormatAction.COPY_UPGRADE;
 	public static final boolean DEFAULT_h2OldFormatKeepBackup     = false;
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): date format (Java SimpleDateFormat) used for the date in the database file name, and when to roll over to a new file. The `format` modifier of `${DATE}` in the JDBC URL overrides it.")
 	public static final String PROPKEY_h2DateParseFormat         = "PersistWriterJdbc.h2DateParseFormat";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): when spillover is allowed (`PersistWriterJdbc.h2.allow.spilloverDb`) and more samples than this wait to be saved, a new (spillover) database file is created. At most once an hour.")
 	public static final String PROPKEY_h2_queueSizeWarning_createNewDbThreshold = "PersistWriterJdbc.h2.queueSizeWarning.createNewDbThreshold";
 	public static final int    DEFAULT_h2_queueSizeWarning_createNewDbThreshold = 40;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: save the DDL Storage information on its own connection. `false` = use the main connection of the recording writer.")
 	public static final String  PROPKEY_ddlInfoStorage_usePrivateConnection     = "PersistWriterJdbc.ddlInfoStorage.usePrivateConnection";
 	public static final boolean DEFAULT_ddlInfoStorage_usePrivateConnection     = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database: save the SQL Capture information on its own connection. `false` = use the main connection of the recording writer.")
 	public static final String  PROPKEY_sqlCaptureStorage_usePrivateConnection  = "PersistWriterJdbc.sqlCaptureStorage.usePrivateConnection";
 	public static final boolean DEFAULT_sqlCaptureStorage_usePrivateConnection  = true;
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): the SHUTDOWN type used on the old database file at database rollover: `DEFAULT`, `IMMEDIATELY`, `COMPACT` or `DEFRAG`.")
 	public static final String  PROPKEY_h2_shutdown_dueToDatabaseRollover_type       = "PersistWriterJdbc.h2.shutdown.dueToDatabaseRollover.type";
 	public static final String  DEFAULT_h2_shutdown_dueToDatabaseRollover_type       = H2ShutdownType.DEFRAG.toString();
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (H2): do the shutdown of the old database file (and the Daily Summary Report) at database rollover in a background thread, so the recording to the new file can start at once.")
 	public static final String  PROPKEY_h2_shutdown_dueToDatabaseRollover_inBgThread = "PersistWriterJdbc.h2.shutdown.dueToDatabaseRollover.inBgThread";
 	public static final boolean DEFAULT_h2_shutdown_dueToDatabaseRollover_inBgThread = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database (not H2): create the Daily Summary Report at database rollover in a background thread.")
 	public static final String  PROPKEY_dailyReport_dueToDatabaseRollover_inBgThread = "PersistWriterJdbc.dailyReport.dueToDatabaseRollover.inBgThread";
 	public static final boolean DEFAULT_dailyReport_dueToDatabaseRollover_inBgThread = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Recording database (H2): allow a new (spillover) database file to be created when too many samples wait to be saved (see `PersistWriterJdbc.h2.queueSizeWarning.createNewDbThreshold`).")
 	public static final String  PROPKEY_h2_allowSpilloverDb              = "PersistWriterJdbc.h2.allow.spilloverDb";
 	public static final boolean DEFAULT_h2_allowSpilloverDb              = false;
 
+	@PropDoc(level = Level.INTERNAL, desc = "Test only: simulate a full disk in the recording database. A disk full shutdown is done when the file `DbxTune.pcs.isSevereProblem.simulateDiskFull.deleteme` exists in the Java temp directory.")
 	public static final String  PROPKEY_isSevereProblem_simulateDiskFull = "DbxTune.pcs.isSevereProblem.simulateDiskFull.enabled";
 	public static final boolean DEFAULT_isSevereProblem_simulateDiskFull = false;
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database: save the extended description of the alarms as HTML. `false` = plain text.")
 	public static final String  PROPKEY_alarms_saveAsHtml                = "PersistWriterJdbc.alarms.saveAsHtml";
 	public static final boolean DEFAULT_alarms_saveAsHtml                = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Recording database: also save the `END-OF-SCAN` events in the alarm history table.")
 	public static final String  PROPKEY_alarms_saveHistory_endOfScan     = "PersistWriterJdbc.alarms.saveHistory.endOfScan";
 	public static final boolean DEFAULT_alarms_saveHistory_endOfScan     = false;
 	/*---------------------------------------------------
@@ -1925,7 +1957,7 @@ public class PersistWriterJdbc
 				cp.setAppName(appName);
 
 				_logger.info("Open a dedicated connection to store 'DDL Information' at '" + cp.getUrl() + "' with application name '" + appName + "'.");
-				_ddlStorageConn = DbxConnection.connect(null, connProp);
+				_ddlStorageConn = DbxConnection.connect(null, cp);
 			}
 
 			// SQL Capture connection
@@ -1936,7 +1968,7 @@ public class PersistWriterJdbc
 				cp.setAppName(appName);
 
 				_logger.info("Open a dedicated connection to store 'SQL Capture Information' at '" + cp.getUrl() + "' with application name '" + appName + "'.");
-				_sqlCaptureStorageConn = DbxConnection.connect(null, connProp);
+				_sqlCaptureStorageConn = DbxConnection.connect(null, cp);
 			}
 
 			// Write info about what JDBC driver we connects via.
@@ -3431,6 +3463,9 @@ public class PersistWriterJdbc
 
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                    , cm.getName());
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                 , cm.isActive()        + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"               , cm.getProblemDesc());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"            , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"              , cm.getPostponeTime() + "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"              , cm.getQueryTimeout() + "");
 					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero", cm.isNegativeDiffCountersToZero() + "");
@@ -4236,18 +4271,40 @@ public class PersistWriterJdbc
 				//--------------------------------------
 				for (CountersModel cm : cont.getCounterObjects())
 				{
-					saveCounterData(conn, schemaName, cm, sessionStartTime, sessionSampleTime);
+					try
+					{
+						saveCounterData(conn, schemaName, cm, sessionStartTime, sessionSampleTime);
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveCounterData() for CM '" + (cm == null ? "null" : cm.getName()) + "'. Skipping this CM so remaining CMs and MonSessionSamples can still be committed.", ex);
+					}
 				}
 			}
 				
 			// CLOSE the transaction
 			conn.commit();
 		}
+		catch (PersistWriterSevereException e)
+		{
+			try
+			{
+				if ( ! conn.isClosed() && conn.getAutoCommit() == false )
+					conn.rollback();
+			}
+			catch (SQLException e2) {}
+
+			throw e;
+		}
 		catch (SQLException e)
 		{
 			try 
 			{
-				if (conn.getAutoCommit() == true)
+				if ( ! conn.isClosed() && conn.getAutoCommit() == false )
 					conn.rollback();
 			}
 			catch (SQLException e2) {}
@@ -4257,7 +4314,11 @@ public class PersistWriterJdbc
 		}
 		finally
 		{
-			try { conn.setAutoCommit(true); }
+			try
+			{
+				if ( ! conn.isClosed() )
+					conn.setAutoCommit(true);
+			}
 			catch (SQLException e2) { _logger.error("Problems when setting AutoCommit to true.", e2); }
 
 			_inSaveSample = false;
@@ -4402,6 +4463,11 @@ public class PersistWriterJdbc
 			_logger.debug("saveDdl: conn == null.");
 			return false;
 		}
+		if (isShutdownWithNoWait())
+		{
+			_logger.info("saveDdl: Discard entry for CM '" + cm.getName() + "' due to 'ShutdownWithNoWait'.");
+			return false;
+		}
 
 		// Do some checks...
 		try
@@ -4413,6 +4479,13 @@ public class PersistWriterJdbc
 			}
 		}
 		catch (SQLException ignore) { }
+
+		if (shouldSkipDdlDueToBackoff(cm))
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("saveDdl: Skipping DDL retry for CM '" + cm.getName() + "' during backoff window after previous non-severe DDL failure.");
+			return false;
+		}
 		
 		
 		//------------------------------
@@ -4426,13 +4499,40 @@ public class PersistWriterJdbc
 		}
 		catch (SQLException e)
 		{
-			_logger.warn("SQLException, Error writing DDL to Persistent Counter DB.", e);
-			isSevereProblem(conn, e);
+			// dbDdlExec() already ran isSevereProblem() if the failure came from DDL execution.
+			// Check closed / shutdownWithNoWait first to avoid duplicate side effects, while still
+			// invoking isSevereProblem() if SQLException originated before dbDdlExec (e.g. getColumns/rsmd).
+			boolean closed = false;
+			try { closed = conn.isClosed(); } catch (SQLException ignore) {}
+			boolean severe = isShutdownWithNoWait() || (!closed && isSevereProblem(conn, e));
+			if (!closed)
+			{
+				try { closed = conn.isClosed(); } catch (SQLException ignore) {}
+			}
 
-			throw new RuntimeException("SQLException, Error writing DDL to Persistent Counter DB. Caught: " + e);
-			//return false;
+			if (severe || closed)
+			{
+				_logger.error("Severe/connection SQLException writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB (severe=" + severe + ", closed=" + closed + "). Aborting this sample for writer.", e);
+				throw new PersistWriterSevereException("SQLException, Severe/connection error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB. Caught: " + e, e);
+			}
+
+			int failCount = recordDdlFailure(cm, e);
+			if (failCount <= DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES)
+			{
+				_logger.error("SQLException, Error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB (attempt " + failCount + "/" + DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES
+						+ "). Skipping DDL/storage for this CM so remaining CMs can still be persisted."
+						+ (failCount == DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES ? " Backing off retries for " + (getDdlFailBackoffMs() / 1000L) + "s (or until CM columns change)." : ""), e);
+			}
+			else
+			{
+				_logger.error("SQLException, Periodic DDL retry still failing for CM '" + cm.getName() + "' (attempt " + failCount
+						+ "). Skipping this CM; next retry in " + (getDdlFailBackoffMs() / 1000L) + "s. Caught: " + e);
+			}
+
+			return false;
 		}
 
+		clearDdlFailure(cm);
 		return true;
   	} // end: method
 
@@ -4475,9 +4575,16 @@ public class PersistWriterJdbc
 		int rateRows    = 0;
 		if (cm.hasValidSampleData())
 		{
-    		if (cm.hasAbsData()  && cm.isPersistCountersAbsEnabled())  {counterType += 1; absRows  = save(conn, schemaName, cm, ABS,  sessionStartTime, sessionSampleTime);}
-    		if (cm.hasDiffData() && cm.isPersistCountersDiffEnabled()) {counterType += 2; diffRows = save(conn, schemaName, cm, DIFF, sessionStartTime, sessionSampleTime);}
-    		if (cm.hasRateData() && cm.isPersistCountersRateEnabled()) {counterType += 4; rateRows = save(conn, schemaName, cm, RATE, sessionStartTime, sessionSampleTime);}
+			if ( ! isDdlCreated(cm) )
+			{
+				_logger.debug("saveCounterData: Skipping counter rows for CM '" + cm.getName() + "' because its DDL has not been created.");
+			}
+			else
+			{
+				if (cm.hasAbsData()  && cm.isPersistCountersAbsEnabled())  {counterType += 1; absRows  = save(conn, schemaName, cm, ABS,  sessionStartTime, sessionSampleTime);}
+				if (cm.hasDiffData() && cm.isPersistCountersDiffEnabled()) {counterType += 2; diffRows = save(conn, schemaName, cm, DIFF, sessionStartTime, sessionSampleTime);}
+				if (cm.hasRateData() && cm.isPersistCountersRateEnabled()) {counterType += 4; rateRows = save(conn, schemaName, cm, RATE, sessionStartTime, sessionSampleTime);}
+			}
 		}
 		
 		if (isShutdownWithNoWait())
@@ -4495,11 +4602,22 @@ public class PersistWriterJdbc
 			{
 				for (Map.Entry<String,TrendGraphDataPoint> entry : tgdMap.entrySet()) 
 				{
-				//	String              key  = entry.getKey();
+					String              key  = entry.getKey();
 					TrendGraphDataPoint tgdp = entry.getValue();
 
-					saveGraphData(conn, schemaName, cm, tgdp, sessionStartTime, sessionSampleTime);
-					graphCount++;
+					try
+					{
+						saveGraphData(conn, schemaName, cm, tgdp, sessionStartTime, sessionSampleTime);
+						graphCount++;
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveGraphData() for CM '" + cm.getName() + "', graph '" + (tgdp == null ? key : tgdp.getName()) + "'. Skipping this graph and continuing.", ex);
+					}
 				}
 			}
 		}
@@ -5468,37 +5586,41 @@ public class PersistWriterJdbc
 			if (_logger.isDebugEnabled())
 				_logger.debug("DEBUG: saveDdlDetails() SAVING " + ddlDetails.getFullObjectName());
 
-			String sql = getTableInsertStr(conn, schemaName, DDL_STORAGE, null, true);
-//			PreparedStatement pstmt = conn.prepareStatement(sql);
-//			PreparedStatement pstmt = PreparedStatementCache.getPreparedStatement(conn, sql);
-			PreparedStatement pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
+			int rowcount;
+			synchronized (conn)
+			{
+				String sql = getTableInsertStr(conn, schemaName, DDL_STORAGE, null, true);
+//				PreparedStatement pstmt = conn.prepareStatement(sql);
+//				PreparedStatement pstmt = PreparedStatementCache.getPreparedStatement(conn, sql);
+				PreparedStatement pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
 
-			// TODO: check MetaData for length of 'dependList' column
-			String dependList = StringUtil.toCommaStr(ddlDetails.getDependList());
-			if (dependList.length() > 1500)
-				dependList = dependList.substring(0, 1497) + "...";
+				// TODO: check MetaData for length of 'dependList' column
+				String dependList = StringUtil.toCommaStr(ddlDetails.getDependList());
+				if (dependList.length() > 1500)
+					dependList = dependList.substring(0, 1497) + "...";
 
-			int col = 1;
+				int col = 1;
 
-			// NOTE: ddlDetails.getSearchDbname() & ddlDetails.getSearchObjectName() is/should NOT be stored
-			
-			pstmt.setString(col++, ddlDetails.getDbname());
-			pstmt.setString(col++, ddlDetails.getOwner());
-			pstmt.setString(col++, ddlDetails.getObjectName());
-			pstmt.setString(col++, ddlDetails.getType());
-			pstmt.setString(col++, ddlDetails.getCrdate()     == null ? null : ddlDetails.getCrdate()    .toString() );
-			pstmt.setString(col++, ddlDetails.getSampleTime() == null ? null : ddlDetails.getSampleTime().toString() );
-			pstmt.setString(col++, ddlDetails.getSource());
-			pstmt.setString(col++, ddlDetails.getDependParent());
-			pstmt.setInt   (col++, ddlDetails.getDependLevel());
-			pstmt.setString(col++, dependList);
-			pstmt.setString(col++, ddlDetails.getObjectText());
-			pstmt.setString(col++, ddlDetails.getDependsText());
-			pstmt.setString(col++, ddlDetails.getOptdiagText());
-			pstmt.setString(col++, ddlDetails.getExtraInfoText());
+				// NOTE: ddlDetails.getSearchDbname() & ddlDetails.getSearchObjectName() is/should NOT be stored
+				
+				pstmt.setString(col++, ddlDetails.getDbname());
+				pstmt.setString(col++, ddlDetails.getOwner());
+				pstmt.setString(col++, ddlDetails.getObjectName());
+				pstmt.setString(col++, ddlDetails.getType());
+				pstmt.setString(col++, ddlDetails.getCrdate()     == null ? null : ddlDetails.getCrdate()    .toString() );
+				pstmt.setString(col++, ddlDetails.getSampleTime() == null ? null : ddlDetails.getSampleTime().toString() );
+				pstmt.setString(col++, ddlDetails.getSource());
+				pstmt.setString(col++, ddlDetails.getDependParent());
+				pstmt.setInt   (col++, ddlDetails.getDependLevel());
+				pstmt.setString(col++, dependList);
+				pstmt.setString(col++, ddlDetails.getObjectText());
+				pstmt.setString(col++, ddlDetails.getDependsText());
+				pstmt.setString(col++, ddlDetails.getOptdiagText());
+				pstmt.setString(col++, ddlDetails.getExtraInfoText());
 
-			int rowcount = pstmt.executeUpdate();
-			pstmt.close();
+				rowcount = pstmt.executeUpdate();
+				pstmt.close();
+			}
 
 //System.out.println("PersistWriterJdb.saveDdlDetails(): rowcount=" + rowcount + ", dbname='" + ddlDetails.getDbname() + "', schema='" + ddlDetails.getOwner() + "', objectName='" + ddlDetails.getObjectName() + "', source='" + ddlDetails.getSource() + "'.");
 
@@ -5519,6 +5641,93 @@ public class PersistWriterJdbc
 			isSevereProblem(conn, e);
 			return false;
 		}
+	}
+
+	/**
+	 * Read back {@code extraInfoText} from {@code MonDdlStorage} (for example an execution plan stored under
+	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code XmlPlanCache}
+	 * can recover entries after memory purges or mid-day collector restarts without re-querying the DBMS or Cloud API.
+	 * <p>
+	 * Gated by the O(1) in-memory {@link #isDdlDetailsStored(String, String)} set so cache misses execute 0 SQL.
+	 */
+	@Override
+	public String getDdlDetailsExtraInfoText(String dbname, String objectName)
+	{
+		if (StringUtil.isNullOrBlank(dbname) || StringUtil.isNullOrBlank(objectName))
+			return null;
+
+		// Fast O(1) gate: do not touch JDBC if this key is not in MonDdlStorage
+		if ( ! isDdlDetailsStored(dbname, objectName) )
+			return null;
+
+		if (_connStatus_inProgress || isShutdownWithNoWait() || ! isSessionStarted())
+			return null;
+
+		// Prefer the private DDL storage connection to avoid contending with _mainConn
+		DbxConnection conn = (_ddlStorageConn != null) ? _ddlStorageConn : _mainConn;
+		if (conn == null)
+			return null;
+
+		String tabNameQuoted = getTableName(conn, getSchemaName(), DDL_STORAGE, null, true);
+
+		// Fast PK lookup: PRIMARY KEY (dbname, owner, objectName), where statement_cache uses owner = dbname
+		String sqlPk = conn.quotifySqlString(
+				"select [extraInfoText] from " + tabNameQuoted
+				+ " where [dbname] = ? and [owner] = ? and [objectName] = ?");
+
+		// Fallback when owner != dbname (still uses leading PK column dbname)
+		String sqlNoOwner = conn.quotifySqlString(
+				"select [extraInfoText] from " + tabNameQuoted
+				+ " where [dbname] = ? and [objectName] = ?");
+
+		try
+		{
+			synchronized (conn)
+			{
+				if (conn.isClosed())
+					return null;
+
+				try (PreparedStatement pstmt = conn.prepareStatement(sqlPk))
+				{
+					pstmt.setString(1, dbname);
+					pstmt.setString(2, dbname);
+					pstmt.setString(3, objectName);
+					try (ResultSet rs = pstmt.executeQuery())
+					{
+						if (rs.next())
+						{
+							String val = rs.getString(1);
+							if (StringUtil.hasValue(val))
+								return val;
+						}
+					}
+				}
+
+				try (PreparedStatement pstmt = conn.prepareStatement(sqlNoOwner))
+				{
+					pstmt.setString(1, dbname);
+					pstmt.setString(2, objectName);
+					try (ResultSet rs = pstmt.executeQuery())
+					{
+						if (rs.next())
+						{
+							String val = rs.getString(1);
+							if (StringUtil.hasValue(val))
+								return val;
+						}
+					}
+				}
+			}
+		}
+		catch (SQLException ex)
+		{
+			// Table not created yet (42S02) or connection closing during rollover: treat as cache miss
+			if ("42S02".equals(ex.getSQLState()))
+				_logger.debug("getDdlDetailsExtraInfoText(): MonDdlStorage not found yet for dbname='" + dbname + "', objectName='" + objectName + "'.");
+			else
+				_logger.warn("getDdlDetailsExtraInfoText(): Error reading MonDdlStorage for dbname='" + dbname + "', objectName='" + objectName + "'. Caught: " + ex.getMessage());
+		}
+		return null;
 	}
 	//---------------------------------------------
 	// END: DDL Lookup

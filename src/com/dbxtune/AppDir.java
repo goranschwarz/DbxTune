@@ -51,6 +51,7 @@ import org.apache.commons.io.filefilter.WildcardFileFilter;
 import org.apache.commons.lang3.StringUtils;
 
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.JavaUtils;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
@@ -78,7 +79,7 @@ public class AppDir
 //		return System.getProperty("user.home") + sep + ".dbxtune" + (appendSeparator ? sep : "");
 		
 		String dbxUserHome = System.getProperty("user.home") + sep + ".dbxtune";
-		dbxUserHome = System.getProperty("DBXTUNE_USER_HOME", dbxUserHome);
+		dbxUserHome = System.getProperty(DbxEnvironment.DBXTUNE_USER_HOME, dbxUserHome);
 
 		if (appendSeparator)
 			dbxUserHome += sep;
@@ -87,10 +88,10 @@ public class AppDir
 	}
 	
 	/** Where is DbxTune Collector directories located */
-	public static String getAppDataDir() { return System.getProperty("DBXTUNE_SAVE_DIR", getDbxUserHomeDir(true) + "data"); }
-	public static String getAppLogDir()  { return System.getProperty("DBXTUNE_LOG_DIR" , getDbxUserHomeDir(true) + "log"); }
-	public static String getAppConfDir() { return System.getProperty("DBXTUNE_CONF_DIR", getDbxUserHomeDir(true) + "conf"); }
-	public static String getAppInfoDir() { return System.getProperty("DBXTUNE_INFO_DIR", getDbxUserHomeDir(true) + "info"); }
+	public static String getAppDataDir() { return System.getProperty(DbxEnvironment.DBXTUNE_SAVE_DIR, getDbxUserHomeDir(true) + "data"); }
+	public static String getAppLogDir()  { return System.getProperty(DbxEnvironment.DBXTUNE_LOG_DIR , getDbxUserHomeDir(true) + "log"); }
+	public static String getAppConfDir() { return System.getProperty(DbxEnvironment.DBXTUNE_CONF_DIR, getDbxUserHomeDir(true) + "conf"); }
+	public static String getAppInfoDir() { return System.getProperty(DbxEnvironment.DBXTUNE_INFO_DIR, getDbxUserHomeDir(true) + "info"); }
 
 	public static List<String> checkCreateAppDir(String dbxUserHome, PrintStream ps, CommandLine cmd)
 //	throws Exception
@@ -261,6 +262,7 @@ public class AppDir
 //						createSymbolicLink(dbxcBinStr + "start_ALL.ps1",        dbxHomeBin + "dbxc_start_ALL.ps1", ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 //						createSymbolicLink(dbxcBinStr + "stop_ALL.ps1",         dbxHomeBin + "dbxc_stop_ALL.ps1",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 						createSymbolicLink(dbxcBinStr + "dbxPassword.bat",      dbxHomeBin + "dbxPassword.bat",    ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
+						createSymbolicLink(dbxcBinStr + "dbxConfUpdate.bat",    dbxHomeBin + "dbxConfUpdate.bat",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 //						createSymbolicLink(dbxcBinStr + "list_ALL.bat",         dbxHomeBin + "dbxc_list_ALL.bat",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 //						createSymbolicLink(dbxcBinStr + "start_ALL.bat",        dbxHomeBin + "dbxc_start_ALL.bat", ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 //						createSymbolicLink(dbxcBinStr + "stop_ALL.bat",         dbxHomeBin + "dbxc_stop_ALL.bat",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
@@ -289,6 +291,7 @@ public class AppDir
 						createSymbolicLink(dbxcBinStr + "start_ALL.sh",        dbxHomeBin + "dbxc_start_ALL.sh", ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 						createSymbolicLink(dbxcBinStr + "stop_ALL.sh",         dbxHomeBin + "dbxc_stop_ALL.sh",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 						createSymbolicLink(dbxcBinStr + "dbxPassword.sh",      dbxHomeBin + "dbxPassword.sh",    ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
+						createSymbolicLink(dbxcBinStr + "dbxConfUpdate.sh",    dbxHomeBin + "dbxConfUpdate.sh",  ps, logList, "- Soft link to the DBXTUNE_HOME software install, instead of copy. Easier for new SW releases.");
 						
 						
 						copyFileToDir(srcDir + "start_dbxcentral.sh",       dbxcBin, ps, logList, "- Change this for customer specializations to DbxCentral Server.");

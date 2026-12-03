@@ -168,6 +168,45 @@
 		overflow-y: auto;
 	}
 
+	/* Server dropdown menu icons: fixed width + subtle semantic palette (light & dark themes) */
+	.btn-group .dropdown-item {
+		cursor: pointer;
+	}
+	.dbx-srv-mi-ico {
+		margin-right: 0.4rem;
+		font-size: 0.92em;
+	}
+	.dbx-ico-graph  { color: #2563eb; }
+	.dbx-ico-table  { color: #0891b2; }
+	.dbx-ico-fire   { color: #e0531f; }
+	.dbx-ico-report { color: #16a34a; }
+	.dbx-ico-sched  { color: #7c3aed; }
+	.dbx-ico-qstore { color: #0284c7; }
+	.dbx-ico-rec    { color: #0f766e; }
+	.dbx-ico-log    { color: #4b5563; }
+	.dbx-ico-cfg    { color: #475569; }
+	.dbx-ico-alarm  { color: #d97706; }
+	.dbx-ico-space  { color: #0d9488; }
+	.dbx-ico-info   { color: #2563eb; }
+
+	[data-theme="dark"] .dbx-ico-graph  { color: #60a5fa; }
+	[data-theme="dark"] .dbx-ico-table  { color: #22d3ee; }
+	[data-theme="dark"] .dbx-ico-fire   { color: #fb923c; }
+	[data-theme="dark"] .dbx-ico-report { color: #4ade80; }
+	[data-theme="dark"] .dbx-ico-sched  { color: #a78bfa; }
+	[data-theme="dark"] .dbx-ico-qstore { color: #38bdf8; }
+	[data-theme="dark"] .dbx-ico-rec    { color: #5eead4; }
+	[data-theme="dark"] .dbx-ico-log    { color: #cbd5e1; }
+	[data-theme="dark"] .dbx-ico-cfg    { color: #94a3b8; }
+	[data-theme="dark"] .dbx-ico-alarm  { color: #fbbf24; }
+	[data-theme="dark"] .dbx-ico-space  { color: #2dd4bf; }
+	[data-theme="dark"] .dbx-ico-info   { color: #60a5fa; }
+
+	.dropdown-item:active .dbx-srv-mi-ico,
+	.dropdown-item.active .dbx-srv-mi-ico {
+		color: inherit;
+	}
+
 	.dropdown-submenu {
 		position: relative;
 	}
@@ -236,6 +275,7 @@
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="dbx-tools-menu" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tools</a>
           <div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
+            <a class="dropdown-item" href="/top-sql.html">&#128293; Top SQL Explorer</a>
             <div class="dbx-dropdown-submenu">
               <a class="dropdown-item" href="#">&#128202; Showplan</a>
               <div class="dropdown-menu">
@@ -251,6 +291,11 @@
               <a class="dropdown-item" href="#">&#128274; Deadlock</a>
               <div class="dropdown-menu">
                 <a class="dropdown-item" href="/deadlock/sqlserver">SQL Server</a>
+                <a class="dropdown-item" href="/deadlock/ase">SAP ASE (Sybase)</a>
+                <a class="dropdown-item" href="/deadlock/postgres">Postgres</a>
+                <a class="dropdown-item" href="/deadlock/oracle">Oracle</a>
+                <a class="dropdown-item" href="/deadlock/mysql">MySQL</a>
+                <a class="dropdown-item" href="/deadlock/db2">Db2</a>
               </div>
             </div>
             <a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
@@ -1473,22 +1518,22 @@ List of stuff that can be done
 //						console.log("Error parsing 'ccMgtInfo' into JSON Object. ccMgtInfo='" + ccMgtInfo + "', ex='" + ex + "'.");
 //					}
 //				}
-				const ccMgtButton = '    <a class="dropdown-item" href="/config.html?srvName='+serverName+'" target="_blank"><b>View</b>/Change Collector <b>Configuration</b></a>'
+				const ccMgtButton = '    <a class="dropdown-item" href="/config.html?srvName='+serverName+'" target="_blank"><i class="fa-solid fa-gear fa-fw dbx-srv-mi-ico dbx-ico-cfg"></i><b>View</b>/Change Collector <b>Configuration</b></a>'
 
 				let collectorMenuOptions = '';
 				if (srvSession.productString === 'SqlServerTune')
 				{
 					collectorMenuOptions = ''
-						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=sqlserver-job-scheduler-report"                                     , "Job Scheduler Report for Today")\'>SQL Agent/Scheduler <b>Report</b> for <b>Today</b></a>'
-						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=sqlserver-job-scheduler-timeline&startTime=TODAY&onlyLevelZero=true", "Job Scheduler Activity View Today")\'>SQL Agent/Scheduler <b>Timeline</b> View for <b>Today</b></a>'
-						+ '    <a class="dropdown-item" href=\'/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=default&openQueryStore=1\'     onclick=\'window.open(this.href,"_blank");return false;\'>&#128202; <b>Query Store</b> Dialog</a>'
+						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=sqlserver-job-scheduler-report"                                     , "Job Scheduler Report for Today")\'><i class="fa-solid fa-calendar-check fa-fw dbx-srv-mi-ico dbx-ico-sched"></i>SQL Agent/Scheduler <b>Report</b> for <b>Today</b></a>'
+						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=sqlserver-job-scheduler-timeline&startTime=TODAY&onlyLevelZero=true", "Job Scheduler Activity View Today")\'><i class="fa-solid fa-chart-gantt fa-fw dbx-srv-mi-ico dbx-ico-sched"></i>SQL Agent/Scheduler <b>Timeline</b> View for <b>Today</b></a>'
+						+ '    <a class="dropdown-item" href=\'/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=default&openQueryStore=1\'     onclick=\'window.open(this.href,"_blank");return false;\'><i class="fa-solid fa-database fa-fw dbx-srv-mi-ico dbx-ico-qstore"></i><b>Query Store</b> Dialog</a>'
 						+ '    <div class="dropdown-divider"></div>';
 				}
 				if (srvSession.productString === 'OracleTune')
 				{
 					collectorMenuOptions = ''
-						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=oracle-job-scheduler-report"                   , "Job Scheduler Report for Today")\'>Oracle Scheduler <b>Report</b> for <b>Today</b></a>'
-						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=oracle-job-scheduler-timeline&startTime=TODAY", "Job Scheduler Timeline for Today")\'>Oracle Scheduler <b>Timeline</b> View for <b>Today</b></a>'
+						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=oracle-job-scheduler-report"                   , "Job Scheduler Report for Today")\'><i class="fa-solid fa-calendar-check fa-fw dbx-srv-mi-ico dbx-ico-sched"></i>Oracle Scheduler <b>Report</b> for <b>Today</b></a>'
+						+ '    <a class="dropdown-item" onclick=\'return loadUrlWithProgressBarIntoNewTab("/api/cc/reports?srvName='+serverName+'&reportName=oracle-job-scheduler-timeline&startTime=TODAY", "Job Scheduler Timeline for Today")\'><i class="fa-solid fa-chart-gantt fa-fw dbx-srv-mi-ico dbx-ico-sched"></i>Oracle Scheduler <b>Timeline</b> View for <b>Today</b></a>'
 						+ '    <div class="dropdown-divider"></div>';
 				}
 
@@ -1503,10 +1548,10 @@ List of stuff that can be done
 						+ '    <span id="btn-qa-normal-muted-'+serverName+'" class="badge rounded-pill" style="background:#6c757d;color:#fff;display:none;margin-left:2px;cursor:pointer;" title="Click to reveal muted alarms" onclick="alarmPanelRevealMuted(event)">&#128276;</span>'
 						+ '  </button>'
 						+ '  <div class="dropdown-menu">'
-						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=default" onclick=\'return openGraphPage("server-ssp", "'+serverName+'", "")\'>Show <b>System Selected</b> Graphs</a>'
-						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=all"     onclick=\'return openGraphPage("server-all", "'+serverName+'", "")\'>Show <b>ALL</b> Available Graphs</a>'
-						+ '    <a class="dropdown-item" href="#" onclick=\'dbxOpenGraphPickerModal("' + serverName + '", "' + startTime + '"); return false;\'>Select <b>Graphs</b> to View...</a>'
-						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&openCounterDetails=1" onclick=\'return openGraphPage("server-ssp", "'+serverName+'", "&openCounterDetails=1")\'>Show <b>Counter Details</b></a>'
+						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=default" onclick=\'return openGraphPage("server-ssp", "'+serverName+'", "")\'><i class="fa-solid fa-chart-line fa-fw dbx-srv-mi-ico dbx-ico-graph"></i>Show <b>System Selected</b> Graphs</a>'
+						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=all"     onclick=\'return openGraphPage("server-all", "'+serverName+'", "")\'><i class="fa-solid fa-chart-area fa-fw dbx-srv-mi-ico dbx-ico-graph"></i>Show <b>ALL</b> Available Graphs</a>'
+						+ '    <a class="dropdown-item" href="#" onclick=\'dbxOpenGraphPickerModal("' + serverName + '", "' + startTime + '"); return false;\'><i class="fa-solid fa-list-check fa-fw dbx-srv-mi-ico dbx-ico-graph"></i>Select <b>Graphs</b> to View...</a>'
+						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&openCounterDetails=1" onclick=\'return openGraphPage("server-ssp", "'+serverName+'", "&openCounterDetails=1")\'><i class="fa-solid fa-table fa-fw dbx-srv-mi-ico dbx-ico-table"></i>Show <b>Counter Details</b></a>'
 //						+ '    <div class="dropdown-submenu">'
 //						+ '      <a class="dropdown-item dropdown-toggle" href="#">Browse <b>Graphs</b> by Collector Name</a>'
 //						+ '      <div class="dropdown-menu">'
@@ -1514,21 +1559,22 @@ List of stuff that can be done
 //						+ '      </div>'
 //						+ '    </div>'
 						+ '    <div class="dropdown-divider"></div>'
-						+ '    <a class="dropdown-item" href="/report?op=viewLatest&name='+serverName+'" target="_blank">Open <b>Latest</b> Daily Summary Report</a>'
-						+ '    <a class="dropdown-item" href="/overview#dsr-srv-'+serverName+'" target="_blank">View <b>List</b> of <b>all</b> Daily Summary Report for this Server</a>'
-						+ '    <a class="dropdown-item" href="/overview?op=dsr-current-srv&srv='+serverName+'" target="_blank"><b>Create</b> Daily Summary Report on Current Recording</a>'
+						+ '    <a class="dropdown-item" href="/top-sql.html?srv='+serverName+'&hours=4" target="_blank"><i class="fa-solid fa-fire fa-fw dbx-srv-mi-ico dbx-ico-fire"></i><b>Top SQL Explorer</b> (Last X Hours)</a>'
+						+ '    <a class="dropdown-item" href="/report?op=viewLatest&name='+serverName+'" target="_blank"><i class="fa-solid fa-file-lines fa-fw dbx-srv-mi-ico dbx-ico-report"></i>Open <b>Latest</b> Daily Summary Report</a>'
+						+ '    <a class="dropdown-item" href="/overview#dsr-srv-'+serverName+'" target="_blank"><i class="fa-solid fa-folder-open fa-fw dbx-srv-mi-ico dbx-ico-report"></i>View <b>List</b> of <b>all</b> Daily Summary Report for this Server</a>'
+						+ '    <a class="dropdown-item" href="/overview?op=dsr-current-srv&srv='+serverName+'" target="_blank"><i class="fa-solid fa-circle-plus fa-fw dbx-srv-mi-ico dbx-ico-report"></i><b>Create</b> Daily Summary Report on Current Recording</a>'
 						+ '    <div class="dropdown-divider"></div>'
 						+ collectorMenuOptions
-						+ '    <a class="dropdown-item" href="/overview#offline-srv-'+serverName+'" target="_blank">View <b>List</b> of all <b>Recordings</b> for this Server</a>'
+						+ '    <a class="dropdown-item" href="/overview#offline-srv-'+serverName+'" target="_blank"><i class="fa-solid fa-box-archive fa-fw dbx-srv-mi-ico dbx-ico-rec"></i>View <b>List</b> of all <b>Recordings</b> for this Server</a>'
 						+ '    <div class="dropdown-divider"></div>'
-						+ '    <a class="dropdown-item" href="/log?name='+serverName+'.console&tail=5000" target="_blank"><b>Tail</b> Collector Console File</a>'
+						+ '    <a class="dropdown-item" href="/log?name='+serverName+'.console&tail=5000" target="_blank"><i class="fa-solid fa-terminal fa-fw dbx-srv-mi-ico dbx-ico-log"></i><b>Tail</b> Collector Console File</a>'
 						+ '    <div class="dropdown-divider"></div>'
 						+ ccMgtButton
-						+ '    <a class="dropdown-item" href="#" onclick=\'histAlarmOpen("' + serverName + '"); return false;\'>View <b>Historical Alarms</b></a>'
+						+ '    <a class="dropdown-item" href="#" onclick=\'histAlarmOpen("' + serverName + '"); return false;\'><i class="fa-solid fa-clock-rotate-left fa-fw dbx-srv-mi-ico dbx-ico-alarm"></i>View <b>Historical Alarms</b></a>'
 						+ '    <div class="dropdown-divider"></div>'
-						+ '    <a class="dropdown-item" href="/api/space/forecast?sparklineWidth=default&days=default&period=default&outType=default&type=all&srv='+serverName+'" target="_blank">Space Forecast Report</a>'
+						+ '    <a class="dropdown-item" href="/api/space/forecast?sparklineWidth=default&days=default&period=default&outType=default&type=all&srv='+serverName+'" target="_blank"><i class="fa-solid fa-hard-drive fa-fw dbx-srv-mi-ico dbx-ico-space"></i>Space Forecast Report</a>'
 						+ ((_serverInfoContent[serverName] = tt) && '') // store tt in map (side-effect in expression)
-					+ '    <a class="dropdown-item dbx-server-info-link" data-srvname="'+serverName+'" href="#">Server <b>Info</b></a>'
+					+ '    <a class="dropdown-item dbx-server-info-link" data-srvname="'+serverName+'" href="#"><i class="fa-solid fa-circle-info fa-fw dbx-srv-mi-ico dbx-ico-info"></i>Server <b>Info</b></a>'
 						+ '  </div>'
 						+ '</div>';
 			}
@@ -1662,6 +1708,28 @@ List of stuff that can be done
 
 			// Enable bootstrap tooltip...
 			$('[data-bs-toggle="tooltip"]').tooltip();
+
+			// Also open/toggle the server dropdown menu on right-click (closing any other open dropdown first,
+			// since Bootstrap's clearMenus ignores button===2; links inside .dropdown-menu keep native right-click)
+			$('#dbx-quick-access-server-list').on('contextmenu', '.btn-group > button.dropdown-toggle', function(e) {
+				e.preventDefault();
+				e.stopPropagation();
+				var btn = this;
+				document.querySelectorAll('[data-bs-toggle="dropdown"].show').forEach(function(openEl) {
+					if (openEl !== btn) {
+						var inst = bootstrap.Dropdown.getInstance(openEl);
+						if (inst) inst.hide();
+					}
+				});
+				bootstrap.Dropdown.getOrCreateInstance(btn).toggle();
+			});
+			$(document).on('contextmenu.dbxSrvMenu', function(e) {
+				if ($(e.target).closest('.dropdown-menu').length) return;
+				document.querySelectorAll('#dbx-quick-access-server-list [data-bs-toggle="dropdown"].show').forEach(function(openEl) {
+					var inst = bootstrap.Dropdown.getInstance(openEl);
+					if (inst) inst.hide();
+				});
+			});
 
 			// Initialize Server Info modal trigger (set up after HTML is in DOM)
 			$('#dbx-quick-access-server-list').on('click', '.dbx-server-info-link', function(e) {

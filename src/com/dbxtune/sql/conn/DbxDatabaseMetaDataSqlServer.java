@@ -32,12 +32,15 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DbxDatabaseMetaDataSqlServer 
 extends DbxDatabaseMetaData
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	
+	@PropDoc(level = Level.ADVANCED, desc = "Use the JDBC driver's own `getIndexInfo()` instead of DbxTune's version, which also shows columnstore indexes.")
 	public static final String  PROPKEY_useOriginImpementation_getIndexInfo = "DbxDatabaseMetaDataSqlServer.useOriginImpementation.getIndexInfo";
 	public static final boolean DEFAULT_useOriginImpementation_getIndexInfo = false;
 

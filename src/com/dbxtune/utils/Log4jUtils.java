@@ -45,6 +45,8 @@ import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.apache.logging.log4j.core.filter.AbstractFilter;
 import org.apache.logging.log4j.core.layout.PatternLayout;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+
 public class Log4jUtils
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
@@ -215,6 +217,7 @@ public class Log4jUtils
 	public static final Level DEFAULT_ROOT_LEVEL = Level.INFO;
 
 	/** A saved log level looks like: <code>log4j.logger.com.dbxtune.cm.ase.CmSummary=DEBUG</code> */
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Prefix of a saved log level: `log4j.logger.<loggerName>=DEBUG` (`ROOT` = the root logger). Written when a log level is changed and saved, and set again at startup.")
 	public static final String PROPKEY_PREFIX_savedLogLevel = "log4j.logger.";
 
 	/** Where log levels are saved, null = they can't be saved */

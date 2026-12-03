@@ -82,26 +82,34 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class CentralPersistWriterJdbc 
 extends CentralPersistWriterBase
 {
 	private final Logger _logger = LoggerFactory.getLogger(this.getClass().getName());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not a setting: the prefix of the `CentralPersistWriterJdbc.*` settings (also used for `CentralPersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `.ENABLE_BULK_LOAD`).")
 	public static final String PROPKEY_BASE          = "CentralPersistWriterJdbc.";
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's database: JDBC driver class (normally `org.h2.Driver`).")
 	public static final String PROPKEY_JDBC_DRIVER   = "CentralPersistWriterJdbc.driver";
 	public static final String DEFAULT_JDBC_DRIVER   = "org.h2.Driver";
 	
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's database: JDBC URL. `${DBXTUNE_SAVE_DIR}` can be used.")
 	public static final String PROPKEY_JDBC_URL      = "CentralPersistWriterJdbc.url";
 	public static final String DEFAULT_JDBC_URL      = "jdbc:h2:file:${DBXTUNE_SAVE_DIR}/DBXTUNE_CENTRAL_DB";
 	
+	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's database: user name.")
 	public static final String PROPKEY_JDBC_USERNAME = "CentralPersistWriterJdbc.username";
 	public static final String DEFAULT_JDBC_USERNAME = "sa";
 
+	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "DbxCentral's database: password.")
 	public static final String PROPKEY_JDBC_PASSWORD = "CentralPersistWriterJdbc.password";
 	public static final String DEFAULT_JDBC_PASSWORD = "";
 	
+	@PropDoc(tools = "central", desc = "Which alarm events from the collectors are saved in DbxCentral's database: a comma separated list of RAISE, RE-RAISE, CANCEL.")
 	public static final String PROPKEY_ALARM_EVENTS_STORE = "CentralPersistWriterJdbc.alarm.events.store";
 	public static final String DEFAULT_ALARM_EVENTS_STORE = "RAISE, CANCEL";
 	
@@ -109,12 +117,22 @@ extends CentralPersistWriterBase
 ////	public static final int     DEFAULT_H2_AUTO_DEFRAG_TIME = 400; // 400 = 04:00 == 4 in the morning (NOTE: do not specify 0400, then it will be in "octal" and the value 256 )
 //	public static final int     DEFAULT_H2_AUTO_DEFRAG_TIME = -1; // -1 == DISABLED
 	
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "MB", desc = "When the free disk space in the data directory is below this, the oldest recording files are removed at once (the DataDirectoryCleaner job), without waiting for its schedule.")
 	public static final String  PROPKEY_H2_CLEANUP_THRESHOLD_MB = "CentralPersistWriterJdbc.h2.cleanup.threshold.mb";
 	public static final int     DEFAULT_H2_CLEANUP_THRESHOLD_MB = 250;
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, restartRequired = true, desc = "H2 option REUSE_SPACE (TRUE/FALSE) added to DbxCentral's database URL. Empty = the H2 default.")
+	public static final String  PROPKEY_H2_REUSE_SPACE = "dbxtune.h2.REUSE_SPACE";
+
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "ms", restartRequired = true, desc = "H2 option RETENTION_TIME added to DbxCentral's database URL: how long H2 keeps old, already written data before it reuses the space. -1 = not added (H2 default).")
+	public static final String  PROPKEY_H2_RETENTION_TIME = "dbxtune.h2.RETENTION_TIME";
+	public static final int     DEFAULT_H2_RETENTION_TIME = 45_000; // This is the H2 DEFAULT value
+
+	@PropDoc(tools = "central", level = Level.ADVANCED, desc = "Save details about each received sample (Counter Model, number of rows and graphs) in DbxCentral's database.")
 	public static final String  PROPKEY_SAVE_SESSION_SAMPLE_DETAILS = "CentralPersistWriterJdbc.save.SESSION_SAMPLE_DETAILS";
 	public static final boolean DEFAULT_SAVE_SESSION_SAMPLE_DETAILS = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Keep every received sample of `CmActiveStatements` in a history table, not only the last one, so active statements can be looked at back in time.")
 	private static final String  PROPKEY_storeHistoryForCmActiveStatements = "CentralPersistWriterJdbc.save.history.for.CmActiveStatements";
 	private static final boolean DEFAULT_storeHistoryForCmActiveStatements = true;
 
@@ -358,7 +376,7 @@ extends CentralPersistWriterBase
 //				}
 				if ( ! urlMap.containsKey("REUSE_SPACE") )
 				{
-					String h2ReuseSpace = getConfig().getProperty("dbxtune.h2.REUSE_SPACE", null);
+					String h2ReuseSpace = getConfig().getProperty(PROPKEY_H2_REUSE_SPACE, null);
 					if (h2ReuseSpace != null)
 					{
 						h2ReuseSpace = h2ReuseSpace.toUpperCase().trim();
@@ -398,7 +416,7 @@ extends CentralPersistWriterBase
 				if ( ! urlMap.containsKey("RETENTION_TIME") )
 				{
 //					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", -1);
-					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", 45_000); // This is the H2 DEFAULT value
+					int h2RetentionTime = getConfig().getIntProperty(PROPKEY_H2_RETENTION_TIME, DEFAULT_H2_RETENTION_TIME);
 //					int h2RetentionTime = getConfig().getIntProperty("dbxtune.h2.RETENTION_TIME", 600_000); // default 10 minutes
 					if (h2RetentionTime > -1) // set to -1 to disable this option
 					{

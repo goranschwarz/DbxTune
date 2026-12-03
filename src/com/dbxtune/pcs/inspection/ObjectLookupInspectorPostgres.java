@@ -35,7 +35,6 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.Version;
 import com.dbxtune.cm.CounterSampleCatalogIteratorPostgres;
-import com.dbxtune.cm.postgres.CmErrorLog;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
 import com.dbxtune.pcs.PersistentCounterHandler;
@@ -48,21 +47,27 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class ObjectLookupInspectorPostgres
 extends ObjectLookupInspectorAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_xmlPlan_parseAndSendTables  = Version.getAppName() + "." + ObjectLookupInspectorPostgres.class.getSimpleName() + ".xmlPlan.parse.send.tables";
 	public static final boolean DEFAULT_xmlPlan_parseAndSendTables  = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: when a cursor (pg_cursors) is looked up, parse its SQL statement and send the tables it uses to the DDL Storage too.")
 	public static final String  PROPKEY_cursor_parseAndSendTables   = Version.getAppName() + "." + ObjectLookupInspectorPostgres.class.getSimpleName() + ".cursor.parse.send.tables";
 	public static final boolean DEFAULT_cursor_parseAndSendTables   = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.")
 	public static final String  PROPKEY_view_parseAndSendTables     = Version.getAppName() + "." + ObjectLookupInspectorPostgres.class.getSimpleName() + ".view.parse.send.tables";
 	public static final boolean DEFAULT_view_parseAndSendTables     = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "DDL Storage: when a function or procedure is looked up, parse its source and send the tables it uses to the DDL Storage too.")
 	public static final String  PROPKEY_function_parseAndSendTables = Version.getAppName() + "." + ObjectLookupInspectorPostgres.class.getSimpleName() + ".function.parse.send.tables";
 	public static final boolean DEFAULT_function_parseAndSendTables = true;
 
@@ -91,6 +96,8 @@ extends ObjectLookupInspectorAbstract
 		
 		if (PersistentCounterHandler.STATEMENT_CACHE_NAME.equals(entry._dbname))
 			entry.setStatementCacheEntry(true);
+		else if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(entry._dbname))
+			return false;
 
 		// allow inspection
 		return true;
@@ -122,50 +129,34 @@ extends ObjectLookupInspectorAbstract
 		{
 			List<DdlDetails> storeList = new ArrayList<>();
 
-			// If the source is "CmErrorlog", then the qe.source will contain both the "source" AND the Actual data
-			// So we do NOT need to look things up here (Just create a storage object and return that)
-			// Possible: Parse the Execution plan's SQL Text and grab table names for DDL Lookup...
-
+			// Statement-cache entries carry "<source>|<execPlan>" in qe._source (for example from
+			// "CmErrorLog", "GcpQueryInsights", or "XmlPlanCache" after midnight H2 rollover).
+			// No DBMS lookup is needed here -- store the payload directly in MonDdlStorage.extraInfoText.
 			String objectName  = qe._objectName;
 			int    dependLevel = qe._dependLevel;
-			String source      = qe._source;
-			String execPlan    = null;
-			if (source.startsWith(CmErrorLog.CM_NAME + "|"))
+			String rawSource   = qe._source;
+			int    sepPos      = (rawSource != null) ? rawSource.indexOf('|') : -1;
+			if (sepPos > 0 && sepPos < 64)
 			{
-				execPlan = source.substring( CmErrorLog.CM_NAME.length() + 1 );
-				source   = CmErrorLog.CM_NAME;
+				String source   = rawSource.substring(0, sepPos).trim();
+				String execPlan = rawSource.substring(sepPos + 1);
 
-				DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, objectName);
-				storeEntry.setCrdate( new Timestamp(System.currentTimeMillis()) );
-				storeEntry.setSource( source );
-				storeEntry.setDependLevel( dependLevel );
-//				entry.setOwner("ssql");
-				storeEntry.setOwner(dbname);
-				storeEntry.setType("SS");
-				storeEntry.setSampleTime( new Timestamp(System.currentTimeMillis()) );
+				if (StringUtil.hasValue(source) && StringUtil.hasValue(execPlan))
+				{
+					DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, objectName);
+					storeEntry.setCrdate( new Timestamp(System.currentTimeMillis()) );
+					storeEntry.setSource( source );
+					storeEntry.setDependLevel( dependLevel );
+					storeEntry.setOwner(dbname);
+					storeEntry.setType("SS");
+					storeEntry.setSampleTime( new Timestamp(System.currentTimeMillis()) );
 
-				// Set the EXEC PLAN TEXT to store
-				storeEntry.setExtraInfoText( execPlan ); // AseTune uses setExtraInfoText(), so lets stick with that
+					// Set the EXEC PLAN TEXT to store
+					storeEntry.setExtraInfoText( execPlan ); // AseTune uses setExtraInfoText(), so lets stick with that
 
-				// Set ExtraInfoText (if we have extra information about the Execution Plan, if we did some investigations)
-				// This could be: HEAVY Table scan... Unusual Something (see InspectorSqlServer for example) 
-				//storeEntry.setObjectText(sb.toString());
-
-//				if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_xmlPlan_parseAndSendTables, DEFAULT_xmlPlan_parseAndSendTables))
-//				{
-//					String sqlText = SqlServerUtils.getSqlTextFromXmlPlan(xmlPlan);
-//
-//					// Get list of tables in the SQL Text and add them for a DDL Lookup/Store
-//					Set<String> tableList = SqlParserUtils.getTables(sqlText);
-//					for (String tableName : tableList)
-//					{
-////System.out.println("doObjectInfoLookup(): ---->>>> pch.addDdl ---->>>> dbname='" + dbname + "', tableName='" + tableName + "', source='"+this.getClass().getSimpleName() + ".xmlPlan.sql'");
-//						pch.addDdl(dbname, tableName, this.getClass().getSimpleName() + ".xmlPlan.sql");
-//					}
-//				}
-
-				// Finally add the entry to the "SAVE LIST"
-				storeList.add(storeEntry);
+					// Finally add the entry to the "SAVE LIST"
+					storeList.add(storeEntry);
+				}
 			}
 			
 			
@@ -173,6 +164,12 @@ extends ObjectLookupInspectorAbstract
 		}
 		
 		
+		if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+		{
+			pch.markDdlDetailsAsDiscarded(dbname, qe._objectName);
+			return Collections.emptyList();
+		}
+
 		DbxConnection conn = null;
 		try
 		{
@@ -183,7 +180,18 @@ extends ObjectLookupInspectorAbstract
 		}
 		catch (Exception ex)
 		{
-			_logger.error("DDL Lookup: Problems getting a connection to Postgres database '" + dbname + "'.", ex);
+			if (ex instanceof SQLException)
+				pch.incDdlLookupIssue((SQLException) ex);
+
+			if (CounterSampleCatalogIteratorPostgres.isSkippedDatabase(dbname))
+			{
+				pch.markDdlDetailsAsDiscarded(dbname, qe._objectName);
+				_logger.info("DDL Lookup: Skipping object '" + qe._objectName + "' in database '" + dbname + "' because the database is in the skip list.");
+			}
+			else
+			{
+				_logger.error("DDL Lookup: Problems getting a connection to Postgres database '" + dbname + "'.", ex);
+			}
 			return Collections.emptyList();   // <<<<<<<<<<------------<<<<<<<<<<------------<<<<<<<<<<------------
 		}
 		finally

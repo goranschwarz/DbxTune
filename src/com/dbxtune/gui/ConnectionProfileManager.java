@@ -91,9 +91,11 @@ import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of ConnectionProfileManager.")
 public class ConnectionProfileManager
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
@@ -476,6 +478,11 @@ public class ConnectionProfileManager
 			if (filename.equals(DEFAULT_STORAGE_FILE))
 			{
 				createStorageFile(filename);
+			}
+			else if (java.awt.GraphicsEnvironment.isHeadless())
+			{
+				_logger.warn("Connection Profile Manager storage file '" + filename + "' does not exist (headless mode; skipping creation prompt).");
+				return;
 			}
 			else
 			{

@@ -336,6 +336,7 @@ import com.dbxtune.utils.AseSqlScriptReader;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.Encrypter;
 import com.dbxtune.utils.FileUtils;
@@ -354,6 +355,7 @@ import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.WatchdogIsFileChanged;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.AzureDataStudio;
 import com.dbxtune.xmenu.SqlSentryPlanExplorer;
 import com.dbxtune.xmenu.TablePopupFactory;
@@ -374,6 +376,7 @@ import net.miginfocom.swing.MigLayout;
  * the results of the query in a scrolling JTable component.
  **/
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of QueryWindow.")
 public class QueryWindow
 //	extends JFrame
 //	extends JDialog
@@ -835,10 +838,10 @@ public class QueryWindow
 		// -----------------------------------------------------------------
 		// CHECK/SETUP information from the CommandLine switches
 		// -----------------------------------------------------------------
-		final String CONFIG_FILE_NAME      = System.getProperty("CONFIG_FILE_NAME",      "conf" + File.separatorChar + "dbxtune.properties");
-		final String USER_CONFIG_FILE_NAME = System.getProperty("USER_CONFIG_FILE_NAME", "conf" + File.separatorChar + "dbxtune.user.properties");
-		final String TMP_CONFIG_FILE_NAME  = System.getProperty("TMP_CONFIG_FILE_NAME",  "conf" + File.separatorChar + "sqlw.save.properties");
-		final String SQLW_HOME             = System.getProperty("SQLW_HOME");
+		final String CONFIG_FILE_NAME      = System.getProperty(DbxEnvironment.CONFIG_FILE_NAME,      "conf" + File.separatorChar + "dbxtune.properties");
+		final String USER_CONFIG_FILE_NAME = System.getProperty(DbxEnvironment.USER_CONFIG_FILE_NAME, "conf" + File.separatorChar + "dbxtune.user.properties");
+		final String TMP_CONFIG_FILE_NAME  = System.getProperty(DbxEnvironment.TMP_CONFIG_FILE_NAME,  "conf" + File.separatorChar + "sqlw.save.properties");
+		final String SQLW_HOME             = System.getProperty(DbxEnvironment.SQLW_HOME);
 		
 		String defaultPropsFile     = (SQLW_HOME                  != null) ? SQLW_HOME                  + File.separator + CONFIG_FILE_NAME      : CONFIG_FILE_NAME;
 		String defaultUserPropsFile = (AppDir.getDbxUserHomeDir() != null) ? AppDir.getDbxUserHomeDir() + File.separator + USER_CONFIG_FILE_NAME : USER_CONFIG_FILE_NAME;
@@ -905,7 +908,7 @@ public class QueryWindow
 		//---------------------------------------------------------------
 		String aseUsername  = System.getProperty("user.name"); 
 		String asePassword  = null;
-		String aseServer    = System.getenv("DSQUERY");
+		String aseServer    = System.getenv(DbxEnvironment.DSQUERY);
 		String aseDbname    = "";
 		String jdbcUsername = System.getProperty("user.name");
 		String jdbcPassword = null;
@@ -1381,7 +1384,7 @@ public class QueryWindow
 				public void actionPerformed(ActionEvent e)
 				{
 					// get the file, if not found... give it a default...
-					String filename = System.getenv("DBXTUNE_JVM_PARAMETER_FILE");
+					String filename = System.getenv(DbxEnvironment.DBXTUNE_JVM_PARAMETER_FILE);
 					if (StringUtil.isNullOrBlank(filename))
 					{
 						//-----------------------------------------------------
@@ -5210,7 +5213,7 @@ _queryErrStrip.setShowMarkedOccurrences(false); // This is a *temporary* workaro
 	private void action_cloneConnect(ActionEvent e)
 	{
 		// Get environemnt
-		final String SQLW_HOME = System.getProperty("SQLW_HOME");
+		final String SQLW_HOME = System.getProperty(DbxEnvironment.SQLW_HOME);
 
 		// Create base command
 		String baseCmd = "sqlw.bat";
@@ -5910,7 +5913,7 @@ _queryErrStrip.setShowMarkedOccurrences(false); // This is a *temporary* workaro
 		File currentFilePath = new File(_query_txt.getFileFullPath()).getParentFile();
 
 		// If currentFilePath points to "HOME", then bring up the default save place at $HOME/.dbxtune/saved_files
-		final String SQLW_HOME = System.getProperty("SQLW_HOME", "");
+		final String SQLW_HOME = System.getProperty(DbxEnvironment.SQLW_HOME, "");
 		if (currentFilePath != null && currentFilePath.toString().equals(SQLW_HOME))
 		{
 			File defaultSaveAsDir = new File(AppDir.getDbxUserHomeDir() + File.separator + "saved_files");
@@ -6835,9 +6838,9 @@ _queryErrStrip.setShowMarkedOccurrences(false); // This is a *temporary* workaro
 		//FIXME: Jps.java -- to get othet running applications...
 		//       This will also cover when you start several windows but from the command line (or not cloning)
 
-		if (System.getenv("SQLW_CLONE_CONNECT_PROPS") != null)
+		if (System.getenv(DbxEnvironment.SQLW_CLONE_CONNECT_PROPS) != null)
 		{
-			String propPropStr = System.getenv("SQLW_CLONE_CONNECT_PROPS");
+			String propPropStr = System.getenv(DbxEnvironment.SQLW_CLONE_CONNECT_PROPS);
 			_logger.info("SQLW_CLONE_CONNECT_PROPS was passed with the values: " + propPropStr);
 			
 			PropPropEntry ppe = new PropPropEntry(propPropStr);

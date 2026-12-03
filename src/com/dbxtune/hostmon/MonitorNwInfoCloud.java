@@ -76,9 +76,8 @@ extends MonitorNwInfoLinux
 
 			long rBytes = snap.getNetRxBytesTotal();
 			long tBytes = snap.getNetTxBytesTotal();
-			// Estimate packet count assuming ~1024B average payload if packet counter is not exposed by Cloud SQL
-			long rPkts  = Math.max(0L, rBytes / 1024L);
-			long tPkts  = Math.max(0L, tBytes / 1024L);
+			long rPkts  = 0L; // Packets are not exposed by Cloud SQL
+			long tPkts  = 0L;
 
 			String[] vals = new String[] {
 				"cloudsql-nic0",

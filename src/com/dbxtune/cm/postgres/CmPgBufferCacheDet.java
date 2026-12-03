@@ -315,6 +315,14 @@ extends CountersModel
 	}
 
 	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"reldatabase", "dbname",
+			"relfilenode", "relation_name");
+	}
+
+	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		String topRows = "";

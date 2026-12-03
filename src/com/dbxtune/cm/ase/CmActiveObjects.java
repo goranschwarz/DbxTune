@@ -23,6 +23,7 @@ package com.dbxtune.cm.ase;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -183,6 +184,16 @@ extends CountersModel
 		//       This can happen for example on self joins (or when the same table is refrerenced more than once in the a SQL Statement)
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"DBID",        "DBName",
+			"ObjectID",    "ObjectName",
+			"IndexID",     "IndexName",
+			"PartitionID", "PartitionName");
 	}
 
 	@Override

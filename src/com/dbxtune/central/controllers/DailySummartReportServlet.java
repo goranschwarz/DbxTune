@@ -59,6 +59,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.Gson;
 
@@ -74,6 +76,7 @@ public class DailySummartReportServlet extends HttpServlet
 	public static final String DSR_TMP_SUBDIR = "tmp-dsr";
 
 	/** How many hours do we keep "on demand" created reports in the DSR_TMP_SUBDIR, before they are removed */
+	@PropDoc(level = Level.ADVANCED, unit = "hours", desc = "How long a Daily Summary Report created on demand from the web page is kept before it is removed.")
 	public static final String  PROPKEY_tmpReportKeepHours = "DailySummaryReportServlet.tmp.report.keep.hours";
 	public static final int     DEFAULT_tmpReportKeepHours = 24;
 

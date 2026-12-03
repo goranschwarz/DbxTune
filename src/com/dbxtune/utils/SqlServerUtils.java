@@ -52,6 +52,8 @@ import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlServerUtils
 {
@@ -1677,9 +1679,13 @@ public class SqlServerUtils
 	 * If <code>skipBuiltIn=true</code> the built-in subsystem switch is bypassed
 	 * entirely for messages matched by this profile's trigger.
 	 */
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Comma separated list of user defined profiles that reformat SQL Agent job step messages. Each profile is set with `SqlServer.jobMessageFormatter.profile.<name>.*`.")
 	static final String PROPKEY_JMF_PROFILES = "SqlServer.jobMessageFormatter.profiles";
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Settings of a job message profile: `<name>.trigger` (regex that activates it), `<name>.subsystems`, `<name>.skipBuiltIn`, `<name>.rules` (rule names, in order) and `<name>.rule.<ruleName>` (`regex=replacement`).")
 	static final String PROPKEY_JMF_PROFILE  = "SqlServer.jobMessageFormatter.profile.";
 
+	@PropDoc(level = Level.INTERNAL, desc = "Debug: reload the job message profiles from the configuration on every call (adds overhead).")
 	static final String  PROPKEY_JMF_DEBUG_ALWAYS_RELOAD = "SqlServer.jobMessageFormatter.debug.always.reload";
 	static final boolean DEFAULT_JMF_DEBUG_ALWAYS_RELOAD = false;
 	

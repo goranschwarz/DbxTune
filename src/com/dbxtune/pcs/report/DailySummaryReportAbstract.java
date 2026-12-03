@@ -65,6 +65,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -73,6 +75,7 @@ implements IDailySummaryReport
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Base URL (like `http://dbxtune-vm.acme.internal:8080`) the Daily Summary Report and the LLM client use to call DbxCentral's REST API (skip entries, space forecasts, LLM config). Empty = built from `PersistWriterToHttpJson.url`, or this host and DbxCentral's web port.")
 	public static final String PROPKEY_DbxCentralInternalBaseUrl = "DbxCentral.internal.base.url";
 	public static final String DEFAULT_DbxCentralInternalBaseUrl = "";
 	
@@ -284,10 +287,11 @@ implements IDailySummaryReport
 		String srvName = content.getServerName();
 		srvName = FileUtils.toSafeFileName(srvName);
 
-		// Nothing To Report (NTR) or For Your Information (FYI)? Nothing = an issue
+		// Nothing To Report (NTR), For Your Information (FYI), or Warning (WARN)? Nothing = ERROR (something urgent to act on)
 		String ntr = "";
-		if (content.getIssueLevel() == IReportEntry.IssueLevel.NONE) ntr = ".-NTR-";
-		if (content.getIssueLevel() == IReportEntry.IssueLevel.FYI ) ntr = ".-FYI-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.NONE   ) ntr = ".-NTR-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.FYI    ) ntr = ".-FYI-";
+		if (content.getIssueLevel() == IReportEntry.IssueLevel.WARNING) ntr = ".-WARN-";
 
 		// Filename
 		String saveToFileName = saveDir + File.separatorChar + srvName + "." + ts + ntr + ".html";

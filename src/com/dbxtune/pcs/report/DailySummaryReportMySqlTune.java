@@ -22,6 +22,7 @@ package com.dbxtune.pcs.report;
 
 import com.dbxtune.pcs.report.content.DbmsConfigIssues;
 import com.dbxtune.pcs.report.content.mysql.MySqlChattyStatements;
+import com.dbxtune.pcs.report.content.mysql.MySqlDeadlocks;
 import com.dbxtune.pcs.report.content.mysql.MySqlErrorLog;
 import com.dbxtune.pcs.report.content.mysql.MySqlLoadOverview;
 import com.dbxtune.pcs.report.content.mysql.MySqlLongRunningStmnts;
@@ -61,7 +62,8 @@ extends DailySummaryReportDefault
 		addReportEntry( new MySqlTopTableAccess(this)    );
 		addReportEntry( new MySqlLongRunningStmnts(this) );
 
-		// Error Log and Replication
+		// Deadlocks, Error Log and Replication
+		addReportEntry( new MySqlDeadlocks(this)         );
 		addReportEntry( new MySqlErrorLog(this)          );
 		addReportEntry( new MySqlReplication(this)       );
 

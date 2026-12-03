@@ -26,6 +26,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.LinkedList;
 import java.util.regex.Pattern;
@@ -163,7 +164,7 @@ public class DbxTuneLogServlet extends HttpServlet
 		// Open file and itterate
 		File f = new File(LOG_DIR + "/" + inputName);
 		try ( FileInputStream in = new FileInputStream(f); 
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 			// start array
 			gen.writeStartArray();
@@ -504,7 +505,7 @@ public class DbxTuneLogServlet extends HttpServlet
 		out.println("<pre id='log'>");
 
 		try ( FileInputStream in = new FileInputStream(f); 
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 //			_resp.setContentLengthLong(f.length() * 2);
 			
@@ -729,7 +730,7 @@ public class DbxTuneLogServlet extends HttpServlet
 		try
 		{
 			FileInputStream in = new FileInputStream(f);
-			BufferedReader br = new BufferedReader(new InputStreamReader(in));
+			BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 
 			String line;
 			while ((line = br.readLine()) != null)

@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -201,6 +202,13 @@ extends CountersModel
 		pkCols.add("EVENT_ID");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"EVENT_ID", "EVENT");
 	}
 
 	/** If we can't read the views: disable the CM, and tell what to do about it */

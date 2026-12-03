@@ -28,6 +28,8 @@ import java.util.Scanner;
 
 import org.apache.commons.io.IOUtils;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.github.vertical_blank.sqlformatter.SqlFormatter;
 import com.github.vertical_blank.sqlformatter.core.FormatConfig;
 import com.github.vertical_blank.sqlformatter.languages.Dialect;
@@ -96,6 +98,7 @@ public class SqlUtils
 //		}
 //	}
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String PROPKEY_SQL_VENDOR = "sql.vendor";
 	
 
@@ -179,10 +182,10 @@ public class SqlUtils
 	private static String formatUsingWindowsBinary(String sql)
 	throws Exception
 	{
-		String dbxTuneHome = System.getenv("DBXTUNE_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty("DBXTUNE_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getenv("APPL_HOME");
-		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty("APPL_HOME");
+		String dbxTuneHome = System.getenv(DbxEnvironment.DBXTUNE_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty(DbxEnvironment.DBXTUNE_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getenv(DbxEnvironment.APPL_HOME);
+		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty(DbxEnvironment.APPL_HOME);
 		
 		String progDir      = System.getProperties().getProperty("dbxtune.sql.pretty.print.dir",      new File(dbxTuneHome + "/resources/bin").toString());
 		String progCmd      = System.getProperties().getProperty("dbxtune.sql.pretty.print.cmd",      "SqlFormatter");

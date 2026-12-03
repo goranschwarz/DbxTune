@@ -28,6 +28,7 @@
 	// Shared state
 	// -------------------------------------------------------------------------
 	var pev2app         = undefined;
+	var _pgShowplanZoom = undefined;
 	var _ssShowplanZoom = undefined;
 	var _sspWaitChart   = null;    // Chart.js instance for Plan Analysis wait bar
 
@@ -235,6 +236,7 @@
 			localStorage.setItem(scrPfx + keyPrefix + 'top',  t);
 		} catch(ex) {}
 	}
+	window.pgShowplanToggleExpand  = function () { _toggleShowplanDlgExpand('dbx-view-pgShowplan-dialog',  'pgShowplan-dlg-');  };
 	window.ssShowplanToggleExpand  = function () { _toggleShowplanDlgExpand('dbx-view-ssShowplan-dialog',  'ssShowplan-dlg-');  };
 	window.aseShowplanToggleExpand = function () { _toggleShowplanDlgExpand('dbx-view-aseShowplan-dialog', 'aseShowplan-dlg-'); };
 	window.oraShowplanToggleExpand = function () { _toggleShowplanDlgExpand('dbx-view-oraShowplan-dialog', 'oraShowplan-dlg-'); };
@@ -286,6 +288,9 @@
 			'html.dbx-sp-dark .missing-index { color: #6fcf87; }',
 			/* connector arrows: SVG polygons drawn by qp.js with fill #E3E3E3 + black outline */
 			'html.dbx-sp-dark .qp-root svg polygon, html.dbx-sp-dark .qp-root svg polyline, html.dbx-sp-dark .qp-root svg path { fill: var(--sp-bg-3); stroke: var(--sp-edge); }',
+			/* PEV2 (vendored pev2.css, not edited) in DARK mode: splitpanes default pane bg is hardcoded #f2f2f2 */
+			'html.dbx-sp-dark .default-theme.splitpanes .splitpanes__pane { background-color: var(--sp-bg-2); color: var(--sp-text); }',
+			'html.dbx-sp-dark .plan-container { color: var(--sp-text); }',
 			/* Prism's own CSS sets code/pre blocks (SQL Text, Parameters, XML Plan, ASE Raw Plan Text -
 			   all share the .dbx-view-sqltext-content class, see _injectHtml() markup below) to a flat
 			   font-size:1em, which reads noticeably bigger than the rest of this dialog's UI text (mostly
@@ -308,27 +313,128 @@
 
 		document.body.insertAdjacentHTML('beforeend', [
 			// ---- Postgres Execution Plan dialog ----
-			// light/dark: data-bs-theme is set when a dialog opens (DbxShowplanTheme.apply, see the show.bs.modal hook below)
+			// Unified with the SQL Server / ASE / Oracle dialogs: draggable/resizable chrome, Theme dropdown,
+			// sticky toolbar with "Use PEV2" renderer toggle, Plan Analysis with [Node N] jump, SQL Text,
+			// Table Information (DDL Storage), LLM Optimization Advice / Prompt Preview, Raw Plan, and
+			// sticky resizable Properties pane.
 			"<div class='modal fade' id='dbx-view-pgShowplan-dialog' tabindex='-1' role='dialog' aria-labelledby='dbx-view-pgShowplan-dialog' aria-hidden='true'>",
-			"	<div class='modal-dialog modal-dialog-centered mw-100 w-75' role='document'>",
-			"		<div class='modal-content' style='height: 80vh;'>",
-			"			<div class='modal-header'>",
-			"				<h5 class='modal-title'><b>Postgres Execution Plan:</b> <span id='dbx-view-pgShowplan-objectName'></span></h5>",
-			"				<button type='button' class='btn-close' data-bs-dismiss='modal' aria-label='Close'></button>",
+			"	<div class='modal-dialog modal-dialog-centered mw-100' role='document'>",
+			"		<div class='modal-content'>",
+			"			<div class='modal-header' style='cursor:move;'>",
+			"				<span style='color:var(--sp-text-6);margin-right:6px;font-size:1.1em;' title='Drag to move'>&#x2630;</span>",
+			"				<div style='flex:1;min-width:0;'>",
+			"					<h5 class='modal-title' style='margin-bottom:1px;'><b>PostgreSQL Showplan</b> <span id='dbx-view-pgShowplan-plantype' style='font-size:0.78em;font-weight:normal;margin-left:6px;'></span><b>:</b> <span id='dbx-view-pgShowplan-objectName'></span></h5>",
+			"					<div id='dbx-view-pgShowplan-timestamps' style='font-size:0.75em;color:var(--sp-text-5);'></div>",
+			"				</div>",
+			"				<div style='display:flex;align-items:center;flex-shrink:0;'>",
+			"					<span id='dbx-pgp-theme' style='font-size:0.8rem;' title='Colours for the Showplan only (Auto = same as the page)'></span>",
+			"					<button type='button' class='btn border-0 p-0 lh-1 opacity-50' style='margin-left:8px;font-size:1.3rem;' title='Expand/restore dialog size' aria-label='Expand/restore dialog size' onclick='pgShowplanToggleExpand();'><span aria-hidden='true'>&#9974;</span></button>",
+			"					<button type='button' class='btn-close' style='margin-left:8px;' data-bs-dismiss='modal' aria-label='Close'></button>",
+			"				</div>",
 			"			</div>",
-			"			<div class='modal-body' style='overflow-x: auto;'>",
-			"				<div class='scroll-tree'>",
-			"					<button type='button' class='btn btn-outline-secondary btn-sm' onclick='$(\"#dbx-view-pgShowplan-content\").toggle();'>Hide/Show Below Execution Plan</button>",
-			"					<br>",
-			"					<div id='dbx-view-pgShowplan-content' class='dbx-view-pgShowplan-content'></div>",
-			"					<br>",
-			"					<button type='button' class='btn btn-outline-secondary btn-sm' onclick='$(\"#dbx-view-pgShowplan-sqlContent\").toggle();'>Hide/Show Below SQL Text</button>",
-			"					<button type='button' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanFormatSql();'>Format Below SQL Text</button>",
-			_sqlFmtBtn('dbx-view-pgShowplan-sqlFmtPanel', 'pgShowplanFormatSql', ''),
-			"					<div id='dbx-view-pgShowplan-sqlFmtPanel'></div>",
-			"					<pre><code id='dbx-view-pgShowplan-sqlContent' class='language-sql line-numbers dbx-view-sqltext-content'></code></pre>",
-			"					<button type='button' class='btn btn-outline-secondary btn-sm' onclick='$(\"#dbx-view-pgShowplan-planContent\").toggle();'>Hide/Show Below Plan Text</button>",
-			"					<pre><code id='dbx-view-pgShowplan-planContent' class='language-json line-numbers dbx-view-sqltext-content'></code></pre>",
+			"			<div class='modal-body' style='overflow-x:auto;padding:8px 12px;'>",
+			"				<div class='scroll-tree' style='width:100%;display:flex;align-items:flex-start;'>",
+			"					<div id='dbx-pgp-sections' style='flex:1 1 auto;min-width:0;'>",
+
+			"				<!-- Execution Plan -->",
+			"				<details open id='dbx-pgp-sect-plan' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='position:sticky;top:0;z-index:3;background:var(--sp-bg-2);cursor:pointer;padding:5px 10px;line-height:20px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128202; Execution Plan</summary>",
+			"					<div style='padding:4px 8px 10px 8px;'>",
+			"						<div style='position:sticky;top:30px;z-index:2;background:var(--sp-bg-2);padding:4px 0;box-shadow:0 3px 4px -3px var(--sp-shadow-2);display:flex;align-items:center;flex-wrap:wrap;row-gap:4px;column-gap:6px;'>",
+			"						<button type='button' id='dbx-view-pgShowplan-redrawBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanRedraw();'>&#8635; Redraw</button>",
+			"						<button type='button' id='dbx-view-pgShowplan-zoomBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleZoom();'>&#128269; Enable Zoom</button>",
+			"						<button type='button' id='dbx-view-pgShowplan-zoomFitBtn' class='btn btn-outline-secondary btn-sm' style='display:none;' onclick='pgShowplanZoomToFit();'>&#8862; Zoom to Fit</button>",
+			"						<span id='dbx-view-pgShowplan-warnMbWrap' style='display:none;font-size:0.8em;margin-left:14px;' title='A Seq Scan on a table whose DDL Storage size exceeds this threshold is flagged in the diagram with a red border and raises a Plan Analysis warning. Default 100 MB.'>Options: Big table &gt; <input type='number' id='dbx-view-pgShowplan-warnMb' style='width:60px;padding:1px 4px;font-size:0.85em;' min='0' step='1' onchange='pgShowplanSetTableSizeWarnMb(this.value);'> MB</span>",
+			"						<span id='dbx-view-pgShowplan-findingsBtn' style='display:none;font-size:0.85em;margin-left:14px;cursor:pointer;font-weight:600;' onclick='pgShowplanGotoAnalysis();' title='Jump to the Plan Analysis section below'></span>",
+			"						<div style='display:flex;align-items:center;gap:6px;margin-left:auto;'>",
+			"						<button type='button' id='dbx-view-pgShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleProps();'>&#128203; Hide Properties</button>",
+			"						<button type='button' id='dbx-view-pgShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
+			"						<button type='button' id='dbx-view-pgShowplan-rendererBtn' class='btn btn-outline-secondary btn-sm' title='Switch between the built-in DbxTune plan diagram and the vendored Dalibo PEV2 renderer' onclick='pgShowplanToggleRenderer();'>&#8646; Use PEV2</button>",
+			"						</div>",
+			"						</div>",
+			"						<div id='dbx-view-pgShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
+			"							<div id='dbx-view-pgShowplan-summaryBar' style='display:none;'></div>",
+			"							<div id='dbx-view-pgShowplan-content' class='dbx-view-pgShowplan-content' style='overflow:auto;'>",
+			"								<div id='dbx-view-pgShowplan-zoomTarget' style='width:max-content;min-width:100%;'></div>",
+			"							</div>",
+			"							<div id='dbx-view-pgShowplan-pev2Wrap' style='display:none;width:100%;'>",
+			"								<div id='dbx-view-pgShowplan-pev2Host'></div>",
+			"							</div>",
+			"						</div>",
+			"					</div>",
+			"				</details>",
+
+			"				<!-- Plan Analysis -->",
+			"				<details id='dbx-view-pgShowplan-analysis' style='display:none;border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary id='dbx-view-pgShowplan-analysis-summary' style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128270; Plan Analysis</summary>",
+			"					<div id='dbx-view-pgShowplan-analysis-body' style='padding:4px 12px 8px 12px;'></div>",
+			"				</details>",
+
+			"				<!-- SQL Text -->",
+			"				<details open id='dbx-pgp-sect-sql' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; SQL Text</summary>",
+			"					<div style='padding:4px 8px 8px 8px;'>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='pgShowplanFormatSql();'>Format SQL</button>",
+			_sqlFmtBtn('dbx-view-pgShowplan-sqlFmtPanel', 'pgShowplanFormatSql', 'margin-bottom:4px;'),
+			"						<div id='dbx-view-pgShowplan-sqlFmtPanel'></div>",
+			"						<div style='position:relative;'>",
+			"							<button onclick='dbxCopyCodeBlock(\"dbx-view-pgShowplan-sqlContent\");' style='position:absolute;right:6px;top:6px;z-index:10;font-size:0.75em;padding:1px 8px;cursor:pointer;background:var(--sp-bg-btn);border:1px solid var(--sp-border-btn);border-radius:3px;opacity:0.85;'>Copy</button>",
+			"							<pre data-sp-cap='sql'><code id='dbx-view-pgShowplan-sqlContent' class='language-sql line-numbers dbx-view-sqltext-content'></code></pre>",
+			"						</div>",
+			"					</div>",
+			"				</details>",
+
+			"				<!-- Table Information (lazy-loaded on first expand) -->",
+			"				<details id='dbx-pgp-sect-tableinfo' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128220; Table Information</summary>",
+			"					<div id='dbx-pgp-tableinfo-body' data-sp-cap='tableinfo' style='padding:4px 8px 8px 8px;overflow-x:auto;'>",
+			"						<span style='color:var(--sp-text-5);font-size:0.85em;'>&#9203; Loading table information…</span>",
+			"					</div>",
+			"				</details>",
+
+			"				<!-- LLM Optimization Advice (lazy-loaded on first expand) -->",
+			"				<details id='dbx-pgp-sect-llm' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#129302; LLM Optimization Advice<span class='dbx-llm-summary-info' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
+			"					<div style='padding:4px 8px 8px 8px;'>",
+			"						<div id='dbx-pgp-llm-body'>",
+			"							<span style='color:var(--sp-text-5);font-size:0.85em;'>Expand to ask an LLM for optimization advice.</span>",
+			"						</div>",
+			"					</div>",
+			"				</details>",
+
+			"				<!-- LLM Prompt Preview (always available alongside LLM Optimization Advice) -->",
+			"				<details id='dbx-pgp-sect-llmpreview' style='display:none;border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128203; LLM Prompt Preview<span style='font-weight:normal;color:var(--sp-text-5);'> - Ask your favourite LLM</span></summary>",
+			"					<div style='padding:4px 8px 8px 8px;'>",
+			"						<p class='text-muted' id='dbx-pgp-llmpreview-note' style='font-size:0.8em;'>This DbxCentral instance doesn't have LLM Optimization Advice turned on, so nothing gets sent anywhere - but here's the exact prompt it would send. Copy it into any LLM chat (claude.ai, chatgpt.com, ...) yourself for a quick manual shortcut into the same advice.</p>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='pgShowplanRefreshLlmPreview();'>&#8635; Build Prompt</button>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='pgShowplanCopyLlmPreview();'>&#128203; Copy Prompt</button>",
+			"						<div id='dbx-pgp-llmpreview-body' data-sp-cap='llmpreview'>",
+			"							<span style='color:var(--sp-text-5);font-size:0.85em;'>Expand to build the prompt.</span>",
+			"						</div>",
+			"					</div>",
+			"				</details>",
+
+			"				<!-- Raw Plan (collapsed by default) -->",
+			"				<details id='dbx-pgp-sect-raw' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan<span id='dbx-view-pgShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
+			"					<div style='padding:4px 8px 8px 8px;'>",
+			"						<div style='position:relative;'>",
+			"							<button onclick='dbxCopyCodeBlock(\"dbx-view-pgShowplan-planContent\");' style='position:absolute;right:6px;top:6px;z-index:10;font-size:0.75em;padding:1px 8px;cursor:pointer;background:var(--sp-bg-btn);border:1px solid var(--sp-border-btn);border-radius:3px;opacity:0.85;'>Copy</button>",
+			"							<pre data-sp-cap='plan'><code id='dbx-view-pgShowplan-planContent' class='language-json line-numbers dbx-view-sqltext-content'></code></pre>",
+			"						</div>",
+			"					</div>",
+			"				</details>",
+
+			"					</div>",
+			"					<div id='dbx-view-pgShowplan-propsSplit' title='Drag to resize' style='flex:0 0 6px;align-self:stretch;cursor:col-resize;background:var(--sp-bg-3);border-radius:3px;margin:0 4px;'></div>",
+			"					<div id='dbx-view-pgShowplan-propsPane' class='pg-plan-props-scroll' style='flex:0 0 320px;align-self:flex-start;position:sticky;top:4px;overflow:auto;background:var(--sp-bg);max-height:calc(100vh - 260px);border:1px solid var(--sp-border);border-radius:3px;padding:6px 10px 8px 10px;'>",
+			"						<div style='display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid var(--sp-border-2);margin-bottom:6px;padding-bottom:3px;'>",
+			"							<span style='font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--sp-text-5);'>Properties</span>",
+			"							<button type='button' title='Hide the Properties pane' aria-label='Hide the Properties pane' onclick='pgShowplanToggleProps();' style='border:0;background:none;cursor:pointer;color:var(--sp-text-6);font-size:15px;line-height:1;padding:0 2px;'>&times;</button>",
+			"						</div>",
+			"						<div id='dbx-view-pgShowplan-propsBody'></div>",
+			"					</div>",
 			"				</div>",
 			"			</div>",
 			"			<div class='modal-footer'>",
@@ -425,6 +531,7 @@
 			// graphWrap now holds only the diagram - the Properties pane moved out to the dialog-level
 			// column (see .scroll-tree above).
 			"						<div id='dbx-view-ssShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
+			"							<div id='dbx-view-ssShowplan-summaryBar' style='display:none;'></div>",
 			// #dbx-view-ssShowplan-content is the fixed-size SCROLL VIEWPORT; the inner zoomTarget is
 			// what both renderers draw into and what Panzoom scales. Zooming the viewport itself
 			// scales its own clipping box and leaves its scrollbars in play, which clipped the plan
@@ -521,7 +628,7 @@
 
 			"				<!-- ▶ XML Plan (collapsed by default) -->",
 			"				<details id='dbx-ssp-sect-xml' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; XML Plan</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; XML Plan<span id='dbx-view-ssShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<div style='position:relative;'>",
 			"							<button onclick='dbxCopyCodeBlock(\"dbx-view-ssShowplan-xmlContent\");' style='position:absolute;right:6px;top:6px;z-index:10;font-size:0.75em;padding:1px 8px;cursor:pointer;background:var(--sp-bg-btn);border:1px solid var(--sp-border-btn);border-radius:3px;opacity:0.85;'>Copy</button>",
@@ -610,11 +717,14 @@
 			"						<button type='button' id='dbx-view-aseShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='aseShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
 			"						</div>",
 			"						</div>",
-			"						<div id='dbx-view-aseShowplan-planSelectRow' style='display:none;margin-top:6px;font-size:0.85em;'>",
-			"							<label for='dbx-view-aseShowplan-planSelect' title='ASE cached several distinct compiled plans for this statement (e.g. one per differing parameter values) - pick which one to view.'>&#128203; Cached plan:</label>",
+			"						<div id='dbx-view-aseShowplan-planSelectRow' style='display:none;margin-top:6px;font-size:0.85em;align-items:center;flex-wrap:wrap;gap:6px;'>",
+			"							<label for='dbx-view-aseShowplan-planSelect' style='margin:0;' title='ASE cached several distinct compiled plans for this statement (e.g. one per differing parameter values) - pick which one to view.'>&#128203; Cached plan:</label>",
 			"							<select id='dbx-view-aseShowplan-planSelect' style='max-width:100%;padding:1px 4px;' onchange='aseShowplanSelectPlan(this.value);'></select>",
+			"							<span id='dbx-view-aseShowplan-planCompareVerdict' style='display:none;padding:1px 7px;border-radius:999px;font-size:0.88em;font-weight:600;border:1px solid var(--sp-border);'></span>",
+			"							<button type='button' id='dbx-view-aseShowplan-compareBtn' class='btn btn-outline-secondary btn-sm' style='display:none;padding:1px 8px;font-size:0.9em;' onclick='aseShowplanComparePlans();' title='Compare two cached execution plans side-by-side (structure, PreQueryTime/ExecTime, table/index access, operator tree, compile parameters, and LLM compare)'>&#8644; Compare Plans</button>",
 			"						</div>",
 			"						<div id='dbx-view-aseShowplan-graphFallback' class='ase-plan-fallback' style='display:none;'>Could not parse this plan into a diagram &mdash; see \"Raw Plan Text\" below.</div>",
+			"						<div id='dbx-view-aseShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			// #dbx-view-aseShowplan-graphViewport is the SCROLL VIEWPORT; the inner -graphContent is
 			// what the renderer draws into and what Panzoom transforms - the same split the SQL Server
 			// dialog uses, and for two reasons. Without a viewport a wide plan (an 83-operator one was
@@ -637,7 +747,7 @@
 
 			"				<!-- ▶ Raw Plan Text -->",
 			"				<details id='dbx-asp-sect-plan' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text<span id='dbx-view-aseShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='dbxCopyCodeBlock(\"dbx-view-aseShowplan-planContent\");'>Copy Plan Text</button>",
 			"						<pre data-sp-cap='plan'><code id='dbx-view-aseShowplan-planContent' class='line-numbers dbx-view-sqltext-content'></code></pre>",
@@ -758,6 +868,7 @@
 			"						</div>",
 			"						</div>",
 			"						<div id='dbx-view-oraShowplan-graphFallback' style='display:none;color:var(--sp-text-5);font-size:0.85em;font-style:italic;padding:6px 0;'></div>",
+			"						<div id='dbx-view-oraShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			"						<div id='dbx-view-oraShowplan-graphViewport' style='margin-top:6px;overflow:auto;max-width:100%;'>",
 			"							<div id='dbx-view-oraShowplan-graphContent' style='width:max-content;min-width:100%;'></div>",
 			"						</div>",
@@ -773,7 +884,7 @@
 			// The plan text is a table drawn with characters: it is only readable in a fixed-width font and without line wrapping
 			"				<!-- ▶ Raw Plan Text -->",
 			"				<details id='dbx-osp-sect-plan' style='border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
-			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text</summary>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#128196; Raw Plan Text<span id='dbx-view-oraShowplan-rawPlanInfo' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
 			"					<div style='padding:4px 8px 8px 8px;'>",
 			"						<button type='button' class='btn btn-outline-secondary btn-sm' style='margin-bottom:4px;' onclick='oraShowplanCopyPlan();'>Copy Plan Text</button>",
 			"						<pre data-sp-cap='plan' style='overflow:auto;margin:0;'><code id='dbx-view-oraShowplan-planContent' style='white-space:pre;font-size:0.8rem;'></code></pre>",
@@ -855,7 +966,8 @@
 		// functions also call apply() before drawing, the pg dialog is opened by Bootstrap data-bs-target only
 		$('#dbx-view-pgShowplan-dialog, #dbx-view-ssShowplan-dialog, #dbx-view-aseShowplan-dialog, #dbx-view-oraShowplan-dialog')
 			.on('show.bs.modal', function () { DbxShowplanTheme.refreshSwitches(); DbxShowplanTheme.apply(this); });
-		// The Showplan's own Theme dropdown (Auto / Light / Dark) in the SQL Server, ASE and Oracle dialog headers, left of the expand button
+		// The Showplan's own Theme dropdown (Auto / Light / Dark) in the Postgres, SQL Server, ASE and Oracle dialog headers, left of the expand button
+		DbxShowplanTheme.mountSwitch('#dbx-pgp-theme');
 		DbxShowplanTheme.mountSwitch('#dbx-ssp-theme');
 		DbxShowplanTheme.mountSwitch('#dbx-asp-theme');
 		DbxShowplanTheme.mountSwitch('#dbx-osp-theme');
@@ -1011,11 +1123,18 @@
 	};
 
 	function formatXml(xml) {
+		if (!xml) return '';
+		// If the XML is already multi-line indented (e.g. ASE show_cached_plan_in_xml uses \n + tabs),
+		// preserve its formatting instead of splitting only on \r\n or double-indenting it.
+		var nlMatches = xml.match(/\n/g);
+		if (nlMatches && nlMatches.length >= 5 && !/>\s*</.test(xml.split('\n')[0])) {
+			return xml.replace(/\r\n/g, '\n');
+		}
 		var formatted = '';
 		var reg = /(>)(<)(\/*)/g;
-		xml = xml.replace(reg, '$1\r\n$2$3');
+		xml = xml.replace(/\r\n/g, '\n').replace(reg, '$1\n$2$3');
 		var pad = 0;
-		jQuery.each(xml.split('\r\n'), function (index, node) {
+		jQuery.each(xml.split('\n'), function (index, node) {
 			var indent = 0;
 			if      (node.match(/.+<\/\w[^>]*>$/))    { indent = 0; }
 			else if (node.match(/^<\/\w/))             { if (pad !== 0) pad -= 1; }
@@ -1029,40 +1148,455 @@
 		return formatted;
 	}
 
+	function _formatPlanBytes(len) {
+		if (!len || len < 0) return '0 B';
+		if (len < 1024) return len.toLocaleString() + ' B';
+		if (len < 1048576) return (len / 1024).toFixed(1) + ' KB';
+		return (len / 1048576).toFixed(2) + ' MB';
+	}
+
+	function _formatRawPlanSummaryInfo(text, extraParts, fmtTag) {
+		if (!text) return '';
+		var str   = String(text);
+		var lines = str.split(/\r\n|\r|\n/).length;
+		var parts = [];
+		if (Array.isArray(extraParts)) {
+			for (var i = 0; i < extraParts.length; i++) {
+				if (extraParts[i]) parts.push(extraParts[i]);
+			}
+		}
+		parts.push(_formatPlanBytes(str.length));
+		parts.push(lines.toLocaleString() + (lines === 1 ? ' line' : ' lines'));
+		if (fmtTag) parts.push(fmtTag);
+		return ' (' + parts.join(' \u00b7 ') + ')';
+	}
+
+	function _formatAseXmlForDisplay(rawText) {
+		if (!rawText) return '';
+		var extracted = (typeof AseShowplan !== 'undefined' && AseShowplan.extractXml)
+			? AseShowplan.extractXml(rawText)
+			: null;
+		if (!extracted) return formatXml(rawText);
+		var out = [];
+		if (extracted.preamble) out.push(extracted.preamble);
+		out.push(formatXml(extracted.xml).trim());
+		if (extracted.postamble) out.push(extracted.postamble);
+		return out.join('\n');
+	}
+
+	function _aseUpdateRawPlanInfo(displayedText, isXml, parsed) {
+		var el = document.getElementById('dbx-view-aseShowplan-rawPlanInfo');
+		if (!el) return;
+		var txt = displayedText || '';
+		var extra = [];
+		if (isXml) {
+			var parsedCnt = (parsed && Array.isArray(parsed.plans)) ? parsed.plans.length : 0;
+			var totalCnt  = (parsed && parsed.totalPlanElements)
+				? parsed.totalPlanElements
+				: (txt ? (txt.match(/<plan(?:\s|>)/gi) || []).length : 0);
+			if (totalCnt > 0) {
+				if (parsedCnt > 0 && parsedCnt !== totalCnt) {
+					extra.push(totalCnt + ' plans (' + parsedCnt + ' parsed)');
+				} else {
+					extra.push(totalCnt + (totalCnt === 1 ? ' plan' : ' plans'));
+				}
+			}
+			el.textContent = _formatRawPlanSummaryInfo(txt, extra, 'XML');
+		} else {
+			if (parsed && Array.isArray(parsed.statements) && parsed.statements.length > 1) {
+				extra.push(parsed.statements.length + ' statements');
+			}
+			el.textContent = _formatRawPlanSummaryInfo(txt, extra, 'sp_showplan');
+		}
+	}
+
 	// -------------------------------------------------------------------------
-	// Postgres showplan functions
+	// Postgres showplan functions & renderer state
 	// -------------------------------------------------------------------------
-	window.pgShowplanGetSql = function (planText, setFields) {
+	var _pgShowplanRenderer        = 'dbx'; // 'dbx' (dbxShowplanPostgres.js) | 'pev2' (Dalibo PEV2)
+	var _pgShowplanRendererIsTemp  = false; // one-shot "Try Switch to: PEV2" (not persisted)
+	var _pgShowplanHorizontal      = true;  // left-to-right, matching SQL Server / ASE / Oracle
+	var _pgShowplanShowProps       = true;
+	var _pgShowplanTableSizeWarnMb = 100;
+	var _pgShowplanLastPlanText    = '';
+	var _pgShowplanLastSqlText     = '';
+	var _pgShowplanLastParsed      = null;
+	var _pgShowplanInited          = false;
+	try {
+		var _pgR = localStorage.getItem('dbxtune_pgShowplan_renderer');
+		if (_pgR === 'dbx' || _pgR === 'pev2') _pgShowplanRenderer = _pgR;
+		var _pgH = localStorage.getItem('dbxtune_pgShowplan_horizontal');
+		if (_pgH !== null) _pgShowplanHorizontal = _pgH === 'true';
+		var _pgP = localStorage.getItem('dbxtune_pgShowplan_showProps');
+		if (_pgP !== null) _pgShowplanShowProps = _pgP === 'true';
+		var _pgW = parseFloat(localStorage.getItem('dbxtune_pgShowplan_tableSizeWarnMb'));
+		if (!isNaN(_pgW) && _pgW >= 0) _pgShowplanTableSizeWarnMb = _pgW;
+	} catch (ex) {}
+
+	function _pgLsSet(key, val) { try { localStorage.setItem(key, val); } catch (ex) {} }
+
+	function _pgShowplanZoomTarget() {
+		var outer = document.getElementById('dbx-view-pgShowplan-content');
+		if (!outer) return null;
+		var inner = document.getElementById('dbx-view-pgShowplan-zoomTarget');
+		if (!inner) {
+			inner = document.createElement('div');
+			inner.id = 'dbx-view-pgShowplan-zoomTarget';
+			inner.style.width = 'max-content';
+			inner.style.minWidth = '100%';
+			outer.appendChild(inner);
+		}
+		return inner;
+	}
+
+	function _pgShowplanDisableZoom() {
+		if (_pgShowplanZoom === undefined) return;
+		var elem   = _pgShowplanZoomTarget();
+		var outer  = document.getElementById('dbx-view-pgShowplan-content');
+		var btn    = document.getElementById('dbx-view-pgShowplan-zoomBtn');
+		var fitBtn = document.getElementById('dbx-view-pgShowplan-zoomFitBtn');
+		try { _pgShowplanZoom.reset(); } catch (ex) {}
+		if (outer) outer.style.overflow = 'auto';
+		if (outer) outer.removeEventListener('wheel', _pgShowplanZoom.zoomWithWheel);
+		if (elem)  elem.removeEventListener('wheel', _pgShowplanZoom.zoomWithWheel);
+		try { _pgShowplanZoom.destroy(); } catch (ex) {}
+		_pgShowplanZoom = undefined;
+		if (btn) btn.innerHTML = '&#128269; Enable Zoom';
+		if (fitBtn) fitBtn.style.display = 'none';
+	}
+
+	window.pgShowplanToggleZoom = function () {
+		if (_pgShowplanZoom !== undefined) { _pgShowplanDisableZoom(); return; }
+		var elem   = _pgShowplanZoomTarget();
+		var outer  = document.getElementById('dbx-view-pgShowplan-content');
+		var btn    = document.getElementById('dbx-view-pgShowplan-zoomBtn');
+		var fitBtn = document.getElementById('dbx-view-pgShowplan-zoomFitBtn');
+		if (!elem) return;
+		if (typeof Panzoom === 'undefined') {
+			if (btn) { btn.disabled = true; btn.title = 'Zoom is unavailable - panzoom.min.js is not loaded on this page'; }
+			return;
+		}
+		if (outer) { outer.scrollTop = 0; outer.scrollLeft = 0; outer.style.overflow = 'hidden'; }
+		_pgShowplanZoom = Panzoom(elem, { maxScale: 2, minScale: 0.05, step: 0.05 });
+		(outer || elem).addEventListener('wheel', _pgShowplanZoom.zoomWithWheel);
+		if (btn) btn.innerHTML = '&#128269; Disable Zoom';
+		if (fitBtn) fitBtn.style.display = '';
+	};
+
+	window.pgShowplanZoomToFit = function () {
+		if (_pgShowplanZoom === undefined) return;
+		_panzoomZoomToFit(_pgShowplanZoom, _pgShowplanZoomTarget(), document.getElementById('dbx-view-pgShowplan-content'), true);
+	};
+
+	function _pgShowplanUnmountPev2() {
+		if (pev2app) {
+			try { pev2app.unmount(); } catch (ex) {}
+			pev2app = undefined;
+		}
+		var host = document.getElementById('dbx-view-pgShowplan-pev2Host');
+		if (host) host.innerHTML = '';
+	}
+
+	function _pgShowplanSyncToolbar() {
+		var isDbx = _pgShowplanRenderer === 'dbx';
+		var btn = document.getElementById('dbx-view-pgShowplan-rendererBtn');
+		if (btn) btn.innerHTML = isDbx ? '&#8646; Use PEV2' : '&#8646; Use DbxTune Plan';
+		var zoomBtn = document.getElementById('dbx-view-pgShowplan-zoomBtn');
+		if (zoomBtn) zoomBtn.style.display = isDbx ? '' : 'none';
+		var fitBtn = document.getElementById('dbx-view-pgShowplan-zoomFitBtn');
+		if (fitBtn && !isDbx) fitBtn.style.display = 'none';
+		var ori = document.getElementById('dbx-view-pgShowplan-orientationBtn');
+		if (ori) {
+			ori.style.display = isDbx ? '' : 'none';
+			ori.innerHTML = _pgShowplanHorizontal ? '&#8646; Top-to-Bottom' : '&#8646; Left-to-Right';
+		}
+		var pb = document.getElementById('dbx-view-pgShowplan-propsBtn');
+		if (pb) {
+			pb.style.display = isDbx ? '' : 'none';
+			pb.innerHTML = _pgShowplanShowProps ? '&#128203; Hide Properties' : '&#128203; Show Properties';
+		}
+		var tiBody  = document.getElementById('dbx-pgp-tableinfo-body');
+		var hasSrv  = !!(tiBody && tiBody.getAttribute('data-srv'));
+		var warnWrap = document.getElementById('dbx-view-pgShowplan-warnMbWrap');
+		if (warnWrap) warnWrap.style.display = (isDbx && hasSrv) ? '' : 'none';
+		var warnInput = document.getElementById('dbx-view-pgShowplan-warnMb');
+		if (warnInput && warnInput.value === '') warnInput.value = _pgShowplanTableSizeWarnMb;
+		var fb = document.getElementById('dbx-view-pgShowplan-findingsBtn');
+		if (fb && !fb.textContent) fb.style.display = 'none';
+		var showPane = isDbx && _pgShowplanShowProps;
+		var pane  = document.getElementById('dbx-view-pgShowplan-propsPane');
+		var split = document.getElementById('dbx-view-pgShowplan-propsSplit');
+		if (pane)  pane.style.display  = showPane ? '' : 'none';
+		if (split) split.style.display = showPane ? '' : 'none';
+	}
+
+	function _pgShowplanSetPlanType(parsed) {
+		var el = document.getElementById('dbx-view-pgShowplan-plantype');
+		if (!el) return;
+		var pi = (parsed && parsed.statements && parsed.statements.length && parsed.statements[0].steps[0])
+			? parsed.statements[0].steps[0].root._planInfo : null;
+		if (!pi) { el.innerHTML = ''; return; }
+		if (pi.hasActuals) {
+			el.innerHTML = '<span style="background:var(--sp-ok-chip-bg);color:var(--sp-ok-chip-text);border:1px solid var(--sp-ok-chip-border);border-radius:3px;padding:1px 6px;font-size:0.82em;" title="Actual execution plan (EXPLAIN ANALYZE)">&#10003; Actual</span>';
+		} else {
+			el.innerHTML = '<span style="background:var(--sp-est-chip-bg);color:var(--sp-est-chip-text);border:1px solid var(--sp-est-chip-border);border-radius:3px;padding:1px 6px;font-size:0.82em;" title="Estimated plan (no EXPLAIN ANALYZE runtime data)">Estimated</span>';
+		}
+	}
+
+	function _pgShowplanSetFindingsButton(findings) {
+		var el = document.getElementById('dbx-view-pgShowplan-findingsBtn');
+		if (!el) return;
+		var count = (findings || []).length;
+		if (!count) {
+			el.innerHTML = '';
+			el.style.display = 'none';
+			return;
+		}
+		var nErr  = findings.filter(function (f) { return f.severity === 'error';   }).length;
+		var nWarn = findings.filter(function (f) { return f.severity === 'warning'; }).length;
+		el.style.display = '';
+		el.style.color = nErr ? 'var(--sp-err-2)' : (nWarn ? 'var(--sp-warn-text-2)' : 'var(--sp-info)');
+		el.innerHTML = '&#9888; ' + count + ' finding' + (count !== 1 ? 's' : '') + ' — see Plan Analysis \u2193';
+	}
+
+	function _pgShowplanRenderFindings(findings) {
+		var details = document.getElementById('dbx-view-pgShowplan-analysis');
+		var summary = document.getElementById('dbx-view-pgShowplan-analysis-summary');
+		var bodyEl  = document.getElementById('dbx-view-pgShowplan-analysis-body');
+		if (!details || !summary || !bodyEl) return;
+
+		_pgShowplanSetFindingsButton(findings);
+		if (!findings || !findings.length) {
+			details.style.display = 'none';
+			bodyEl.innerHTML = '';
+			return;
+		}
+
+		var nErr  = findings.filter(function (f) { return f.severity === 'error';   }).length;
+		var nWarn = findings.filter(function (f) { return f.severity === 'warning'; }).length;
+		var nInfo = findings.length - nErr - nWarn;
+		var parts = [];
+		if (nErr)  parts.push('<span style="color:var(--sp-err-2);">&#10060; ' + nErr + ' error' + (nErr !== 1 ? 's' : '') + '</span>');
+		if (nWarn) parts.push('<span style="color:var(--sp-warn-text-2);">&#9888; ' + nWarn + ' warning' + (nWarn !== 1 ? 's' : '') + '</span>');
+		if (nInfo) parts.push('<span style="color:var(--sp-info);">&#8505;&#65039; ' + nInfo + ' info</span>');
+		summary.innerHTML = '&#128270; Plan Analysis &mdash; ' + parts.join(', ');
+
+		var isDark = !!(window.DbxShowplanTheme && DbxShowplanTheme.isDark());
+		var jumpFn = (_pgShowplanRenderer === 'dbx') ? 'pgShowplanJumpToNode' : null;
+		bodyEl.innerHTML = renderFindingsListHtml(findings, isDark, jumpFn);
+		details.style.display = '';
+	}
+
+	function _pgShowplanDrawPlan(planText, sqlText) {
+		_pgShowplanLastPlanText = planText || '';
+		_pgShowplanLastSqlText  = sqlText  || '';
+		_pgShowplanSyncToolbar();
+		_showplanFitPropsPane('pg');
+
+		var contentEl = document.getElementById('dbx-view-pgShowplan-content');
+		var zoomEl    = _pgShowplanZoomTarget();
+		var pev2Wrap  = document.getElementById('dbx-view-pgShowplan-pev2Wrap');
+		var summaryEl = document.getElementById('dbx-view-pgShowplan-summaryBar');
+		var pev2Host  = document.getElementById('dbx-view-pgShowplan-pev2Host');
+		if (!contentEl || !zoomEl || !pev2Wrap || !pev2Host) return;
+
+		var tiBody   = document.getElementById('dbx-pgp-tableinfo-body');
+		var tiSrv    = tiBody ? (tiBody.getAttribute('data-srv')    || '') : '';
+		var tiDbname = tiBody ? (tiBody.getAttribute('data-dbname') || '') : '';
+		var tiTs     = tiBody ? (tiBody.getAttribute('data-ts')     || '') : '';
+
+		var parsed = (typeof window.PostgresShowplan !== 'undefined') ? window.PostgresShowplan.parseText(planText) : null;
+		_pgShowplanLastParsed = parsed;
+		_pgShowplanSetPlanType(parsed);
+
+		if (_pgShowplanRenderer === 'pev2') {
+			if (window.PostgresShowplan && window.PostgresShowplan.closePanels) {
+				try { window.PostgresShowplan.closePanels(); } catch (ex) {}
+			}
+			_pgShowplanDisableZoom();
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
+			contentEl.style.display = 'none';
+			$(zoomEl).empty();
+			pev2Wrap.style.display = '';
+			_pgShowplanUnmountPev2();
+
+			if (parsed && window.PostgresShowplan && window.PostgresShowplan.collectFindings) {
+				window.PostgresShowplan.collectFindings(parsed, {
+					srv: tiSrv, dbname: tiDbname, ts: tiTs,
+					tableSizeWarnMb: _pgShowplanTableSizeWarnMb,
+					onFindingsChanged: _pgShowplanRenderFindings
+				});
+			} else {
+				_pgShowplanRenderFindings([]);
+			}
+
+			if (typeof Vue === 'undefined' || typeof pev2 === 'undefined') {
+				pev2Host.innerHTML = '<span class="text-danger">PEV2 (Vue 3 / pev2.umd.js) is not loaded on this page &mdash; switch to DbxTune Plan using the toolbar button.</span>';
+				return;
+			}
+			try {
+				pev2Host.innerHTML = "<pev2 style='min-height: 55vh;' :plan-source='plan' :plan-query='query' />";
+				var cleanQuery = (sqlText && sqlText.indexOf("-- No 'Query Text'") !== 0) ? sqlText : '';
+				var app = Vue.createApp({ data: function () { return { plan: planText, query: cleanQuery }; } });
+				app.component('pev2', pev2.Plan);
+				pev2app = app;
+				app.mount('#dbx-view-pgShowplan-pev2Host');
+			} catch (ex) {
+				pev2Host.innerHTML = '<span class="text-danger">PEV2 could not render this plan: '
+					+ escapeHtml(ex && ex.message ? ex.message : String(ex)) + '</span>';
+			}
+			return;
+		}
+
+		// Native DbxTune PostgreSQL renderer ('dbx')
+		_pgShowplanUnmountPev2();
+		pev2Wrap.style.display = 'none';
+		contentEl.style.display = '';
+
+		if (typeof window.PostgresShowplan === 'undefined') {
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
+			zoomEl.innerHTML = '<span class="text-danger">dbxShowplanPostgres.js is not loaded on this page &mdash; switch to PEV2 using the toolbar button.</span>';
+			_pgShowplanRenderFindings([]);
+			return;
+		}
+
+		if (!parsed) {
+			if (summaryEl) { summaryEl.style.display = 'none'; $(summaryEl).empty(); }
+			var why = window.PostgresShowplan.getLastParseError() || 'unrecognized plan format';
+			zoomEl.innerHTML = '<div style="color:var(--sp-text-5);font-style:italic;padding:8px 0;">'
+				+ 'No graphical plan to show &mdash; ' + escapeHtml(why)
+				+ '<br>The full plan text is available in the &quot;Raw Plan&quot; section below.'
+				+ '<br><button type="button" class="btn btn-outline-secondary btn-sm" '
+				+ 'style="margin-top:6px;font-style:normal;" onclick="pgShowplanTryPev2Once();">'
+				+ '&#8646; Try Switch to: PEV2</button></div>';
+			var propsBody = document.getElementById('dbx-view-pgShowplan-propsBody');
+			if (propsBody) propsBody.innerHTML = '';
+			_pgShowplanRenderFindings([]);
+			return;
+		}
+
+		if (summaryEl) summaryEl.style.display = '';
+		window.PostgresShowplan.render(zoomEl, parsed, {
+			horizontal:        _pgShowplanHorizontal,
+			srv:               tiSrv,
+			dbname:            tiDbname,
+			ts:                tiTs,
+			tableSizeWarnMb:   _pgShowplanTableSizeWarnMb,
+			summaryTarget:     summaryEl,
+			propsTarget:       (_pgShowplanShowProps ? document.getElementById('dbx-view-pgShowplan-propsBody') : null),
+			onFindingsChanged: _pgShowplanRenderFindings
+		});
+	}
+
+	function _pgShowplanRedrawLast() {
+		if (!_pgShowplanLastPlanText) { _pgShowplanSyncToolbar(); return; }
+		_pgShowplanDrawPlan(_pgShowplanLastPlanText, _pgShowplanLastSqlText);
+	}
+
+	window.pgShowplanRedraw = function () {
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanToggleRenderer = function () {
+		_pgShowplanRenderer = (_pgShowplanRenderer === 'dbx') ? 'pev2' : 'dbx';
+		_pgLsSet('dbxtune_pgShowplan_renderer', _pgShowplanRenderer);
+		_pgShowplanDisableZoom();
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanTryPev2Once = function () {
+		_pgShowplanRenderer = 'pev2';
+		_pgShowplanRendererIsTemp = true;
+		_pgShowplanDisableZoom();
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanToggleOrientation = function () {
+		_pgShowplanHorizontal = !_pgShowplanHorizontal;
+		_pgLsSet('dbxtune_pgShowplan_horizontal', _pgShowplanHorizontal ? 'true' : 'false');
+		_pgShowplanDisableZoom();
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanToggleProps = function () {
+		_pgShowplanShowProps = !_pgShowplanShowProps;
+		_pgLsSet('dbxtune_pgShowplan_showProps', _pgShowplanShowProps ? 'true' : 'false');
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanSetTableSizeWarnMb = function (val) {
+		var parsed = parseFloat(val);
+		if (isNaN(parsed) || parsed < 0) parsed = 100;
+		_pgShowplanTableSizeWarnMb = parsed;
+		_pgLsSet('dbxtune_pgShowplan_tableSizeWarnMb', String(parsed));
+		var input = document.getElementById('dbx-view-pgShowplan-warnMb');
+		if (input) input.value = parsed;
+		_pgShowplanRedrawLast();
+	};
+
+	window.pgShowplanGotoAnalysis = function () {
+		var details = document.getElementById('dbx-view-pgShowplan-analysis');
+		if (!details) return;
+		details.style.display = '';
+		details.open = true;
+		details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	};
+
+	window.pgShowplanJumpToNode = function (nodeId) {
+		var sect = document.getElementById('dbx-pgp-sect-plan');
+		if (sect && !sect.open) sect.open = true;
+		var box = document.querySelector('#dbx-view-pgShowplan-content .pg-plan-box[data-nodeid="' + nodeId + '"]');
+		if (!box) return;
+		box.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+		box.classList.remove('pg-plan-flash');
+		void box.offsetWidth;
+		box.classList.add('pg-plan-flash');
+		box.addEventListener('animationend', function handler() {
+			box.classList.remove('pg-plan-flash');
+			box.removeEventListener('animationend', handler);
+		});
+	};
+
+	function _pgExtractSqlAndQueryId(planText) {
 		var sqlText = undefined;
 		var queryId = undefined;
-
-		planText = planText.trim();
-		planText = planText.replace(/^duration: .* ms\s+plan:$/m, '').trim();
+		var cleaned = String(planText || '').trim();
+		cleaned = cleaned.replace(/^(?:[^\n]*?\bLOG:\s+)?duration:\s*[0-9.]+\s*ms\s+plan:\s*/i, '').trim();
 
 		try {
-			var json = JSON.parse(planText);
-			if (json.hasOwnProperty('Query Text'))       sqlText = json['Query Text'];
-			if (json.hasOwnProperty('Query Identifier')) queryId = json['Query Identifier'];
+			var json = JSON.parse(cleaned);
+			var first = Array.isArray(json) ? json[0] : json;
+			if (first && typeof first === 'object') {
+				if (first['Query Text'])       sqlText = first['Query Text'];
+				if (first['Query Identifier'] !== undefined && first['Query Identifier'] !== null) queryId = String(first['Query Identifier']);
+			}
 		} catch (e) { /* continue */ }
 
 		if (sqlText === undefined) {
-			if (/^Query Text: /.test(planText)) {
-				planText = planText.replace(/^Query Text: /, '').trim();
-				var endPos = planText.search(/^$/m);
-				sqlText = planText.substring(0, endPos).trim();
+			if (/^Query Text:\s*/i.test(cleaned)) {
+				var rest = cleaned.replace(/^Query Text:\s*/i, '').trim();
+				var endPos = rest.search(/^(?:\s*$|\s*\S.*\(cost=\d)/m);
+				sqlText = (endPos > 0 ? rest.substring(0, endPos) : rest).trim();
 			}
-			var startPos = planText.search(/Query Identifier: /m);
-			if (startPos !== -1) queryId = planText.substring(startPos + 'Query Identifier: '.length).trim();
 		}
+		if (queryId === undefined) {
+			var qm = /^\s*Query Identifier:\s*(.+)$/m.exec(cleaned);
+			if (qm) queryId = qm[1].trim();
+		}
+		return { sqlText: sqlText, queryId: queryId };
+	}
 
-		if (sqlText === undefined)
-			sqlText = "-- No 'Query Text' was found in the plan. The SQL Text *may* be available in the above Plan, under 'Query' tab.";
+	window.pgShowplanGetSql = function (planText, setFields, explicitSql, explicitObjectName) {
+		var ext = _pgExtractSqlAndQueryId(planText);
+		var sqlText = (explicitSql && String(explicitSql).trim()) ? String(explicitSql).trim() : ext.sqlText;
+		var queryId = (explicitObjectName && String(explicitObjectName).trim()) ? String(explicitObjectName).trim() : ext.queryId;
 
+		var displaySql = sqlText || "-- No 'Query Text' was found in the plan.";
 		if (setFields) {
-			$('#dbx-view-pgShowplan-sqlContent').text(sqlText);
-			$('#dbx-view-pgShowplan-objectName').text(queryId === undefined ? '--Unknown Query Identifier--' : queryId);
+			$('#dbx-view-pgShowplan-sqlContent').text(displaySql);
+			$('#dbx-view-pgShowplan-objectName').text(queryId || 'Execution Plan');
 		}
-		return sqlText;
+		return sqlText || '';
 	};
 
 	window.pgShowplanFormatSql = function (silent) {
@@ -1070,15 +1604,25 @@
 	};
 
 	window.pgShowplanOpenExternal = function () {
-		var planText = $('#dbx-view-pgShowplan-planContent').text();
+		var planText = _pgShowplanLastPlanText || $('#dbx-view-pgShowplan-planContent').text();
+		var sqlText  = _pgShowplanLastSqlText  || $('#dbx-view-pgShowplan-sqlContent').text();
+		if (sqlText && sqlText.indexOf("-- No 'Query Text'") === 0) sqlText = '';
+		var tiBody   = document.getElementById('dbx-pgp-tableinfo-body');
+		var params   = { plan: planText, sql: sqlText, dbVendor: 'PostgreSQL' };
+		if (tiBody) {
+			['srv', 'dbname', 'dbmsversion', 'workloaddata', 'savedcontext'].forEach(function (attr) {
+				var v = tiBody.getAttribute('data-' + attr);
+				if (v) params[attr === 'dbmsversion' ? 'dbmsVersion' : attr === 'workloaddata' ? 'workloadData' : attr === 'savedcontext' ? 'savedContext' : attr] = v;
+			});
+		}
 		var toUrl = '/showplan/postgres';
 		if (!window.location.toString().toLowerCase().startsWith('http')) toUrl = 'http://dbxtune.gorans.org' + toUrl;
-		submit_post_via_hidden_form(toUrl, { plan: planText });
+		submit_post_via_hidden_form(toUrl, params);
 	};
 
 	window.pgShowplanSaveToFile = function () {
-		var planText  = $('#dbx-view-pgShowplan-planContent').text();
-		var planName  = $('#dbx-view-pgShowplan-objectName').text() || 'name';
+		var planText = _pgShowplanLastPlanText || $('#dbx-view-pgShowplan-planContent').text();
+		var planName = ($('#dbx-view-pgShowplan-objectName').text() || 'plan').replace(/[^a-zA-Z0-9._-]+/g, '_');
 		var link = document.createElement('a');
 		link.href = URL.createObjectURL(new Blob([planText], { type: 'text/plain' }));
 		link.download = 'pg_execution_plan_' + planName + '.pgplan';
@@ -1087,13 +1631,272 @@
 	};
 
 	window.pgShowplanCopySql = function () {
-		var txt = $('#dbx-view-pgShowplan-sqlContent').text();
-		_copyText(txt);
+		_copyText($('#dbx-view-pgShowplan-sqlContent').text());
 	};
 
 	window.pgShowplanCopyPlan = function () {
-		var txt = $('#dbx-view-pgShowplan-planContent').text();
-		_copyText(txt);
+		_copyText(_pgShowplanLastPlanText || $('#dbx-view-pgShowplan-planContent').text());
+	};
+
+	function _pgShowplanFormatRawForDisplay(planText) {
+		var raw = String(planText || '');
+		var isJson = false;
+		var trimmed = raw.trim();
+		if ((trimmed.charAt(0) === '[' || trimmed.charAt(0) === '{') && trimmed.indexOf('\n') === -1) {
+			try {
+				raw = JSON.stringify(JSON.parse(trimmed), null, 2);
+				isJson = true;
+			} catch (e) {}
+		} else if (/^\s*[\[{]/.test(trimmed)) {
+			isJson = true;
+		}
+		return { text: raw, isJson: isJson };
+	}
+
+	function _pgShowplanExtractTablesAsync(sqlText, cb) {
+		var fromPlan = (window.PostgresShowplan && window.PostgresShowplan.extractTableNames && _pgShowplanLastParsed)
+			? window.PostgresShowplan.extractTableNames(_pgShowplanLastParsed) : [];
+		if (fromPlan.length) { cb(fromPlan); return; }
+		if (sqlText && window.DbxSqlTableNames && DbxSqlTableNames.extractTablesAsync) {
+			DbxSqlTableNames.extractTablesAsync(sqlText, cb);
+			return;
+		}
+		cb([]);
+	}
+
+	function _pgShowplanLoadTableInfo(body) {
+		var srv     = body.getAttribute('data-srv')     || '';
+		var dbname  = body.getAttribute('data-dbname')  || '';
+		var ts      = body.getAttribute('data-ts')      || '';
+		var sqlText = body.getAttribute('data-sqltext') || '';
+
+		if (!srv) {
+			body.setAttribute('data-loaded', 'true');
+			body.innerHTML = '<em style="color:var(--sp-text-5);">Table information is unavailable (no server context).</em>';
+			return;
+		}
+
+		body.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Extracting tables…</span>';
+		_pgShowplanExtractTablesAsync(sqlText, function (tables) {
+			if (!tables.length) {
+				body.setAttribute('data-loaded', 'true');
+				body.innerHTML = '<em style="color:var(--sp-text-5);">No tables were found in the plan or SQL text.</em>';
+				return;
+			}
+			body.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Loading table information…</span>';
+			$.ajax({
+				url:      '/api/cc/mgt/table-info',
+				data:     { srv: srv, dbVendor: 'PostgreSQL', dbname: dbname, tables: tables.join(','), ts: ts },
+				dataType: 'json',
+				success:  function (r) {
+					body.setAttribute('data-loaded', 'true');
+					if (r && r.html) {
+						var parsedMsg = '<div style="font-size:0.8em;color:var(--sp-text-2);margin-bottom:6px;">Tables: '
+							+ tables.map(function (t) { return '<code>' + escapeHtml(t) + '</code>'; }).join(', ')
+							+ '</div>';
+						body.innerHTML = parsedMsg + r.html;
+						if (typeof Prism !== 'undefined') Prism.highlightAllUnder(body);
+					} else {
+						body.innerHTML = '<em style="color:var(--sp-text-5);">No table information found in DDL Storage.</em>';
+					}
+				},
+				error:    function (xhr) {
+					body.setAttribute('data-loaded', 'true');
+					var msg = 'HTTP ' + xhr.status;
+					try { var j = JSON.parse(xhr.responseText); msg += ': ' + (j.message || j.error || ''); } catch (e) {}
+					body.innerHTML = '<span class="text-danger">Failed to load table info: ' + escapeHtml(msg) + '</span>';
+				}
+			});
+		});
+	}
+
+	function _pgShowplanLoadLlmAdvice(body) {
+		body.setAttribute('data-loaded', 'true');
+		if (typeof dbxLlmAdvice === 'undefined') {
+			body.innerHTML = '<em style="color:var(--sp-text-5);">dbxLlmAdvice.js is not loaded on this page.</em>';
+			return;
+		}
+		var tiBody       = document.getElementById('dbx-pgp-tableinfo-body');
+		var srv          = tiBody ? (tiBody.getAttribute('data-srv')          || '') : '';
+		var dbname       = tiBody ? (tiBody.getAttribute('data-dbname')       || '') : '';
+		var ts           = tiBody ? (tiBody.getAttribute('data-ts')           || '') : '';
+		var sqlText      = tiBody ? (tiBody.getAttribute('data-sqltext')      || '') : '';
+		var workloadData = tiBody ? (tiBody.getAttribute('data-workloaddata') || '') : '';
+		var dbmsVersion  = tiBody ? (tiBody.getAttribute('data-dbmsversion')  || '') : '';
+		var savedContext = tiBody ? (tiBody.getAttribute('data-savedcontext') || '') : '';
+		var planText     = _pgShowplanLastPlanText || $('#dbx-view-pgShowplan-planContent').text();
+		if (!sqlText) sqlText = '-- SQL statement not supplied; see PostgreSQL execution plan below';
+		_openLlmAdviceIfConfigured(body, {
+			sql: sqlText, plan: planText, dbVendor: 'PostgreSQL',
+			dbmsVersion: dbmsVersion, srv: srv, dbname: dbname, ts: ts,
+			workloadData: workloadData, savedContext: savedContext, target: body
+		});
+	}
+
+	function _pgShowplanLoadLlmPreview(body) {
+		body.setAttribute('data-loaded', 'true');
+		var tiBody  = document.getElementById('dbx-pgp-tableinfo-body');
+		var srv     = tiBody ? (tiBody.getAttribute('data-srv')     || '') : '';
+		var dbname  = tiBody ? (tiBody.getAttribute('data-dbname')  || '') : '';
+		var ts      = tiBody ? (tiBody.getAttribute('data-ts')      || '') : '';
+		var sqlText = tiBody ? (tiBody.getAttribute('data-sqltext') || '') : '';
+		var planText = _pgShowplanLastPlanText || $('#dbx-view-pgShowplan-planContent').text();
+		var saved = window.dbxLlmAdvice ? dbxLlmAdvice.parseSavedContext(tiBody && tiBody.getAttribute('data-savedcontext')) : {};
+		if (!sqlText) sqlText = '-- SQL statement not supplied; see PostgreSQL execution plan below';
+
+		function buildPreview(ddlContext) {
+			body.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Building prompt…</span>';
+			var wlRaw = tiBody ? (tiBody.getAttribute('data-workloaddata') || '') : '';
+			var wlProfile = saved.workloadProfile || ((wlRaw && window.dbxLlmAdvice && dbxLlmAdvice.buildWorkloadProfile)
+				? dbxLlmAdvice.buildWorkloadProfile(wlRaw) : '');
+			var dbmsVerRecorded = tiBody ? (tiBody.getAttribute('data-dbmsversion') || '') : '';
+			var dbmsVerPromise = (window.dbxLlmAdvice && dbxLlmAdvice.fetchDbmsVersion)
+				? dbxLlmAdvice.fetchDbmsVersion({ srv: srv, dbmsVersion: dbmsVerRecorded }) : Promise.resolve(dbmsVerRecorded);
+			var srvCtxPromise = (window.dbxLlmAdvice && dbxLlmAdvice.fetchServerContext)
+				? dbxLlmAdvice.fetchServerContext({ srv: srv, dbname: dbname, ts: ts, dbVendor: 'PostgreSQL', serverContext: saved.serverContext }) : Promise.resolve('');
+			var sqlPromise = (window.dbxLlmAdvice && dbxLlmAdvice.prepareSql)
+				? dbxLlmAdvice.prepareSql(sqlText, 'PostgreSQL') : Promise.resolve(sqlText);
+			Promise.all([dbmsVerPromise, srvCtxPromise, sqlPromise]).then(function (res) {
+				var dbmsVersion = res[0], serverContext = res[1], sentSql = res[2];
+				$.ajax({
+					url:         '/api/llm/optimize-sql',
+					method:      'POST',
+					contentType: 'application/json',
+					data:        JSON.stringify({ sql: sentSql, ddlContext: ddlContext || '', plan: planText, dbVendor: 'PostgreSQL', dbmsVersion: dbmsVersion, serverContext: serverContext, workloadProfile: wlProfile, preview: true }),
+					dataType:    'json',
+					success: function (r) {
+						if (r && r.promptSent) {
+							body.innerHTML = '<pre id="dbx-pgp-llmpreview-text" class="mb-0" style="white-space:pre-wrap;">' + escapeHtml(r.promptSent) + '</pre>';
+						} else {
+							body.innerHTML = '<em style="color:var(--sp-text-5);">Could not build a prompt preview.</em>';
+						}
+					},
+					error: function (xhr) { body.innerHTML = '<span class="text-danger">Failed to build prompt: HTTP ' + xhr.status + '</span>'; }
+				});
+			});
+		}
+
+		if (saved.ddlContext || !srv) {
+			buildPreview(saved.ddlContext || '');
+			return;
+		}
+		body.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Extracting tables…</span>';
+		_pgShowplanExtractTablesAsync(sqlText, function (tables) {
+			if (!tables.length) { buildPreview(''); return; }
+			body.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Looking up table DDL/index/stats…</span>';
+			$.ajax({
+				url:      '/api/cc/mgt/table-info',
+				data:     { srv: srv, dbVendor: 'PostgreSQL', format: 'text', dbname: dbname, tables: tables.join(','), ts: ts },
+				dataType: 'json',
+				success:  function (r) { buildPreview((r && r.text) || ''); },
+				error:    function ()  { buildPreview(''); }
+			});
+		});
+	}
+
+	window.pgShowplanRefreshLlmPreview = function () {
+		var body = document.getElementById('dbx-pgp-llmpreview-body');
+		if (body) _pgShowplanLoadLlmPreview(body);
+	};
+
+	window.pgShowplanCopyLlmPreview = function () {
+		var el = document.getElementById('dbx-pgp-llmpreview-text');
+		if (!el) { alert('Build the prompt first.'); return; }
+		_copyText(el.textContent);
+	};
+
+	function _pgShowplanPopulateFields($dlg, planText, sqlText, objectName, meta) {
+		meta = meta || {};
+		var rawDisp = _pgShowplanFormatRawForDisplay(planText);
+		var $rawCode = $('#dbx-view-pgShowplan-planContent', $dlg);
+		$rawCode.removeClass('language-json language-none').addClass(rawDisp.isJson ? 'language-json' : 'language-none');
+		$rawCode.text(rawDisp.text);
+		$('#dbx-view-pgShowplan-rawPlanInfo', $dlg).text(_formatRawPlanSummaryInfo(rawDisp.text, null, rawDisp.isJson ? 'JSON' : 'Text'));
+
+		var resolvedSql = pgShowplanGetSql(planText, true, sqlText, objectName);
+		_autoFormatSql(pgShowplanFormatSql);
+		_pgShowplanDisableZoom();
+		$('#dbx-view-pgShowplan-analysis', $dlg).hide();
+
+		var $ts = $('#dbx-view-pgShowplan-timestamps', $dlg);
+		var tsParts = [];
+		if (meta.srv)    tsParts.push('Server: ' + meta.srv);
+		if (meta.dbname) tsParts.push('DB: ' + meta.dbname);
+		if (meta.ts)     tsParts.push('Sample: ' + meta.ts);
+		$ts.text(tsParts.join('  \u2502  '));
+
+		var tiSect = document.getElementById('dbx-pgp-sect-tableinfo');
+		var tiBody = document.getElementById('dbx-pgp-tableinfo-body');
+		if (tiSect && tiBody) {
+			var tiSrv = meta.srv || '';
+			var tiDb  = meta.dbname || '';
+			var tiTs  = meta.ts || '';
+			tiBody.setAttribute('data-srv',          tiSrv);
+			tiBody.setAttribute('data-dbname',       tiDb);
+			tiBody.setAttribute('data-ts',           tiTs);
+			tiBody.setAttribute('data-sqltext',      resolvedSql || '');
+			tiBody.setAttribute('data-workloaddata', meta.workloadData || '');
+			tiBody.setAttribute('data-dbmsversion',  meta.dbmsVersion  || '');
+			tiBody.setAttribute('data-savedcontext', meta.savedContext || '');
+			tiBody.setAttribute('data-loaded',       'false');
+			tiBody.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">&#9203; Loading table information…</span>';
+			tiSect.style.display = tiSrv ? '' : 'none';
+			tiSect.removeAttribute('open');
+		}
+
+		var llmSect = document.getElementById('dbx-pgp-sect-llm');
+		var llmBody = document.getElementById('dbx-pgp-llm-body');
+		if (llmSect && llmBody) {
+			llmBody.setAttribute('data-loaded', 'false');
+			llmBody.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">Expand to ask an LLM for optimization advice.</span>';
+			llmSect.removeAttribute('open');
+		}
+
+		var llmPreviewSect = document.getElementById('dbx-pgp-sect-llmpreview');
+		var llmPreviewBody = document.getElementById('dbx-pgp-llmpreview-body');
+		if (llmPreviewSect && llmPreviewBody) {
+			llmPreviewBody.setAttribute('data-loaded', 'false');
+			llmPreviewBody.innerHTML = '<span style="color:var(--sp-text-5);font-size:0.85em;">Expand to build the prompt.</span>';
+			llmPreviewSect.removeAttribute('open');
+		}
+
+		_pgShowplanLastPlanText = planText || '';
+		_pgShowplanLastSqlText  = resolvedSql || '';
+	}
+
+	/**
+	 * Open the PostgreSQL execution plan dialog programmatically (used by /showplan/postgres paste form,
+	 * URL fragment #plan=..., and POST hand-off from Top SQL Explorer / DSR / LLM Advice).
+	 *
+	 * @param {string} planText     — EXPLAIN (FORMAT JSON) or plain-text EXPLAIN plan
+	 * @param {string} [sqlText]    — optional SQL statement
+	 * @param {string} [objectName] — optional label/Query Identifier shown in the header
+	 * @param {Object} [meta]       — optional { srv, dbname, ts, workloadData, dbmsVersion, savedContext }
+	 */
+	window.showPostgresShowplanDialog = function (planText, sqlText, objectName, meta) {
+		var $dlg = $('#dbx-view-pgShowplan-dialog');
+		if (!$dlg.length) {
+			_injectHtml();
+			_initHandlers();
+			setTimeout(function () { window.showPostgresShowplanDialog(planText, sqlText, objectName, meta); }, 50);
+			return;
+		}
+		if (!planText) return;
+
+		_pgShowplanPopulateFields($dlg, planText, sqlText, objectName, meta);
+
+		function _drawNow() {
+			if (typeof Prism !== 'undefined') Prism.highlightAll();
+			_pgShowplanDrawPlan(_pgShowplanLastPlanText, _pgShowplanLastSqlText);
+		}
+
+		DbxShowplanTheme.apply($dlg);
+		if ($dlg.hasClass('show')) {
+			_drawNow();
+		} else {
+			$dlg.one('shown.bs.modal', _drawNow);
+			$dlg.modal('show');
+		}
 	};
 
 	// -------------------------------------------------------------------------
@@ -1314,7 +2117,10 @@
 	// plan, since plans[] is sorted that way) whenever a genuinely new plan is loaded; preserved
 	// across Redraw/orientation-toggle/etc. re-renders of the SAME plan, which all re-parse from
 	// _aseShowplanLastPlanText and would otherwise silently snap back to plan 0.
-	var _aseShowplanSelectedPlanIndex = 0;
+	var _aseShowplanSelectedPlanIndex   = 0;
+	var _aseShowplanPreferredPlanId     = '';
+	var _aseShowplanLastPlanAnalysis    = null;
+	var _aseShowplanLastPlanAnalysisSrc = '';
 	// Left-to-right, compact-layout, SVG-line-connectors are now the defaults (all three started as
 	// opt-in experiments, all three were confirmed as improvements over the originals - see
 	// dbxShowplanAse.js's render()/reorderCompactByVa()/tuckLeavesNearParent() comments for the
@@ -1456,11 +2262,67 @@
 
 	// Label for one <option> in the "Cached plan" selector - rank is 1-based position in the
 	// (worst-total-time-first) parsed.plans[] array, not the plan's original document order.
-	function _aseFmtPlanOptionLabel(plan, index, total) {
+	function _aseFmtPlanOptionLabel(plan, index, total, shapeLetter) {
 		var execCount = (plan.execCount !== undefined) ? plan.execCount.toLocaleString() : '?';
-		return 'Plan ' + (index + 1) + ' of ' + total + ' — exec ' + execCount + '× @ '
+		var shapeTag = shapeLetter ? ('[' + shapeLetter + '] ') : '';
+		return 'Plan ' + (index + 1) + ' of ' + total + ' ' + shapeTag + '\u2014 exec ' + execCount + '\u00d7 @ '
 			+ _aseFmtUs(plan.avgTimeUs) + ' avg (total ' + _aseFmtDurationUs(plan.totalTimeUs) + ') [planId ' + (plan.planId || '?') + ']';
 	}
+
+	function _aseEnsurePlanAnalysis(planText) {
+		if (!planText || typeof window.DbxPlanCompare === 'undefined' || typeof window.DbxPlanCompare.parseAseMultiPlanXml !== 'function') {
+			return null;
+		}
+		if (_aseShowplanLastPlanAnalysis && _aseShowplanLastPlanAnalysisSrc === planText) {
+			return _aseShowplanLastPlanAnalysis;
+		}
+		try {
+			var multi = window.DbxPlanCompare.parseAseMultiPlanXml(planText);
+			if (!multi || multi.length < 2) {
+				_aseShowplanLastPlanAnalysis = null;
+				_aseShowplanLastPlanAnalysisSrc = planText;
+				return null;
+			}
+			_aseShowplanLastPlanAnalysis = window.DbxPlanCompare.analyzePlans('ase', multi);
+			_aseShowplanLastPlanAnalysisSrc = planText;
+			return _aseShowplanLastPlanAnalysis;
+		} catch (ex) {
+			_aseShowplanLastPlanAnalysis = null;
+			return null;
+		}
+	}
+
+	window.aseShowplanComparePlans = function () {
+		if (typeof window.DbxPlanCompare === 'undefined' || typeof window.DbxPlanCompare.openModal !== 'function') return;
+		var analysis = _aseEnsurePlanAnalysis(_aseShowplanLastPlanText);
+		if (!analysis || analysis.validCount < 2) return;
+
+		var tiBody  = document.getElementById('dbx-asp-tableinfo-body');
+		var srv     = tiBody ? (tiBody.getAttribute('data-srv')          || '') : '';
+		var dbname  = tiBody ? (tiBody.getAttribute('data-dbname')       || '') : '';
+		var sqlText = tiBody ? (tiBody.getAttribute('data-sqltext')      || '') : '';
+		var wlRaw   = tiBody ? (tiBody.getAttribute('data-workloaddata') || '') : '';
+		var dbmsVer = tiBody ? (tiBody.getAttribute('data-dbmsversion')  || '') : '';
+		var saved   = (window.dbxLlmAdvice && typeof dbxLlmAdvice.parseSavedContext === 'function')
+			? dbxLlmAdvice.parseSavedContext(tiBody && tiBody.getAttribute('data-savedcontext'))
+			: {};
+
+		window.DbxPlanCompare.openModal({
+			vendor:          'ase',
+			analysis:        analysis,
+			title:           'Compare ASE Cached Execution Plans',
+			subtitle:        [srv, dbname].filter(Boolean).join(' / '),
+			sqlText:         sqlText,
+			srv:             srv,
+			dbname:          dbname,
+			dbVendor:        'Adaptive Server Enterprise',
+			dbmsVersion:     dbmsVer || undefined,
+			workloadData:    wlRaw || undefined,
+			ddlContext:      saved.ddlContext || undefined,
+			workloadProfile: saved.workloadProfile || undefined,
+			origin:          'ASE Showplan Viewer'
+		});
+	};
 
 	// Switches which cached plan variant (see dbxShowplanAse.js's parseXml() `plans` array) is
 	// shown, then fully re-renders from the last-loaded plan text/XML - simplest way to reuse
@@ -1505,6 +2367,20 @@
 				parsed = AseShowplan.parseXml(planText);
 			} else {
 				parsed = AseShowplan.parseText(planText);
+				// Auto-recover if a caller passed isXml=false for an XML plan that carried a non-XML
+				// preamble (e.g. "select show_cached_plan_in_xml(...)\n-----\n<?xml ...>").
+				if (!parsed && AseShowplan.extractXml && AseShowplan.extractXml(planText)) {
+					var xmlRetry = AseShowplan.parseXml(planText);
+					if (xmlRetry) {
+						parsed = xmlRetry;
+						isXml  = true;
+						_aseShowplanLastIsXml = true;
+						$('#dbx-view-aseShowplan-plan-summary').html('&#128202; Graphical Plan (Cached Plan XML)');
+						var $retryPlanEl = $('#dbx-view-aseShowplan-planContent');
+						$retryPlanEl.text(_formatAseXmlForDisplay(planText));
+						$retryPlanEl.attr('class', 'language-xml line-numbers dbx-view-sqltext-content');
+					}
+				}
 			}
 		} catch (ex) {
 			parsed = null;
@@ -1513,6 +2389,7 @@
 		// Stashed for renderAseAnalysisSection()'s Runtime block, which is called back from inside
 		// AseShowplan.render() below and so cannot be handed the parse result directly.
 		_aseShowplanLastParsed = parsed;
+		_aseUpdateRawPlanInfo($('#dbx-view-aseShowplan-planContent').text() || planText, isXml, parsed);
 
 		// parseXml()/parseText() return null (rather than throwing) when the input just isn't
 		// recognized - see AseShowplan.getLastParseError() for why in that case.
@@ -1534,20 +2411,77 @@
 
 				var planSelectRow = document.getElementById('dbx-view-aseShowplan-planSelectRow');
 				var planSelectEl  = document.getElementById('dbx-view-aseShowplan-planSelect');
+				var verdictEl     = document.getElementById('dbx-view-aseShowplan-planCompareVerdict');
+				var compareBtnEl  = document.getElementById('dbx-view-aseShowplan-compareBtn');
 				if (parsed.plans && parsed.plans.length > 1) {
+					if (_aseShowplanPreferredPlanId) {
+						for (var pi = 0; pi < parsed.plans.length; pi++) {
+							if (parsed.plans[pi] && String(parsed.plans[pi].planId || '') === String(_aseShowplanPreferredPlanId)) {
+								_aseShowplanSelectedPlanIndex = pi;
+								break;
+							}
+						}
+						_aseShowplanPreferredPlanId = '';
+					}
 					if (_aseShowplanSelectedPlanIndex >= parsed.plans.length) _aseShowplanSelectedPlanIndex = 0;
+
+					var aseAnalysis = isXml ? _aseEnsurePlanAnalysis(planText) : null;
+					var shapeByPlanId = {};
+					if (aseAnalysis && aseAnalysis.plans) {
+						aseAnalysis.plans.forEach(function (ap) {
+							if (ap && ap.id) shapeByPlanId[String(ap.id)] = ap.shapeLetter || '';
+						});
+					}
+
 					if (planSelectEl) {
 						planSelectEl.innerHTML = parsed.plans.map(function (p, i) {
-							return '<option value="' + i + '">' + escapeHtml(_aseFmtPlanOptionLabel(p, i, parsed.plans.length)) + '</option>';
+							var sLetter = (p && p.planId && shapeByPlanId[String(p.planId)])
+								? shapeByPlanId[String(p.planId)]
+								: ((aseAnalysis && aseAnalysis.plans && aseAnalysis.plans[i]) ? (aseAnalysis.plans[i].shapeLetter || '') : '');
+							var lbl = _aseFmtPlanOptionLabel(p, i, parsed.plans.length, sLetter);
+							if (aseAnalysis && aseAnalysis.plans && aseAnalysis.plans[i]) {
+								aseAnalysis.plans[i].label = lbl;
+							}
+							return '<option value="' + i + '">' + escapeHtml(lbl) + '</option>';
 						}).join('');
 						planSelectEl.value = String(_aseShowplanSelectedPlanIndex);
 					}
-					if (planSelectRow) planSelectRow.style.display = '';
+
+					if (aseAnalysis && aseAnalysis.validCount >= 2) {
+						if (verdictEl) {
+							var isDarkTheme = (window._colorSchema === 'dark') || (document.documentElement.getAttribute('data-theme') === 'dark');
+							verdictEl.textContent = aseAnalysis.verdictLabel;
+							verdictEl.title       = aseAnalysis.verdictTip || aseAnalysis.verdictLabel;
+							if (aseAnalysis.verdictLevel === 'warn') {
+								verdictEl.style.background  = isDarkTheme ? '#3b2f0e' : '#fff3cd';
+								verdictEl.style.borderColor = isDarkTheme ? '#9e7314' : '#e0b13b';
+								verdictEl.style.color       = isDarkTheme ? '#f8d477' : '#664d03';
+							} else if (aseAnalysis.verdictLevel === 'info') {
+								verdictEl.style.background  = isDarkTheme ? '#122a47' : '#e7f3ff';
+								verdictEl.style.borderColor = isDarkTheme ? '#316dca' : '#6ea8fe';
+								verdictEl.style.color       = isDarkTheme ? '#9ecbff' : '#084298';
+							} else {
+								verdictEl.style.background  = isDarkTheme ? '#123322' : '#e8f7ee';
+								verdictEl.style.borderColor = isDarkTheme ? '#2ea043' : '#4caf50';
+								verdictEl.style.color       = isDarkTheme ? '#7ee787' : '#0f5132';
+							}
+							verdictEl.style.display = '';
+						}
+						if (compareBtnEl) compareBtnEl.style.display = '';
+					} else {
+						if (verdictEl)    verdictEl.style.display = 'none';
+						if (compareBtnEl) compareBtnEl.style.display = 'none';
+					}
+
+					if (planSelectRow) planSelectRow.style.display = 'flex';
 					parsed.statements = parsed.plans[_aseShowplanSelectedPlanIndex].statements;
-				} else if (planSelectRow) {
-					planSelectRow.style.display = 'none';
+				} else {
+					if (planSelectRow) planSelectRow.style.display = 'none';
+					if (verdictEl)     verdictEl.style.display     = 'none';
+					if (compareBtnEl)  compareBtnEl.style.display  = 'none';
 				}
 
+				var aseSumEl = document.getElementById('dbx-view-aseShowplan-summaryBar');
 				AseShowplan.render(graphEl, parsed, {
 					horizontal: _aseShowplanHorizontal,
 					connectorStyle: 'lines', // SVG-drawn arrow connectors - was opt-in, now always on
@@ -1556,6 +2490,7 @@
 					dbname: tiDbname,
 					sqlText: tiSqlText, // used only for the Reformatting warning's index suggestion
 					tableSizeWarnMb: _aseShowplanTableSizeWarnMb,
+					summaryTarget: aseSumEl,
 					// Only hand the renderer a pane target when the pane is actually shown - it
 					// renders its empty state into whatever it is given, and doing that into a hidden
 					// pane is wasted work on every redraw.
@@ -1575,6 +2510,8 @@
 
 		// Parse (or render) failed - hide the graphical section, point at the raw text instead.
 		if (parseError) console.error('ASE Showplan graphical render failed:', parseError);
+		var aseSumClear = document.getElementById('dbx-view-aseShowplan-summaryBar');
+		if (aseSumClear) { aseSumClear.innerHTML = ''; aseSumClear.style.display = 'none'; }
 		$(graphEl).empty();
 		graphEl.style.display = 'none';
 		if (fallbackEl) {
@@ -1767,16 +2704,24 @@
 			return;
 		}
 		if (!planText) return;
+		if (isXml === undefined || isXml === null) {
+			isXml = (typeof AseShowplan !== 'undefined' && AseShowplan.extractXml)
+				? Boolean(AseShowplan.extractXml(planText))
+				: /(?:<\?xml\b|<query(?:\s|>))/i.test(planText);
+		}
 
 		$('#dbx-view-aseShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-aseShowplan-plan-summary', $dlg).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
 
+		var displayedPlanText = isXml ? _formatAseXmlForDisplay(planText) : _aseStripHtmlWrapper(planText);
 		var $planEl = $('#dbx-view-aseShowplan-planContent', $dlg);
-		$planEl.text(isXml ? formatXml(planText) : _aseStripHtmlWrapper(planText));
+		$planEl.text(displayedPlanText);
 		$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
+		_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
 		$('#dbx-view-aseShowplan-sqlContent', $dlg).text(_aseStripHtmlWrapper(sqlText) || '');
 		_autoFormatSql(aseShowplanFormatSql);
 		_aseShowplanSelectedPlanIndex = 0; // new plan loaded - default back to the worst-total-time one
+		_aseShowplanPreferredPlanId   = (meta && meta.selectedPlanId) ? String(meta.selectedPlanId) : '';
 		// NOT rendered here if the dialog isn't already open - see the matching, more detailed
 		// comment on the show.bs.modal handler above: measuring box positions/sizes against a still-
 		// hidden container produces overlapping boxes and invisible (zero-length) connector lines.
@@ -1984,10 +2929,12 @@
 					_autoFormatSql(oraShowplanFormatSql);
 				}
 
+				var oraSumEl = document.getElementById('dbx-view-oraShowplan-summaryBar');
 				renderer.render(graphEl, parsed, {
 					horizontal: _oraShowplanHorizontal,
 					connectorStyle: 'lines',
 					layout: 'compact',
+					summaryTarget: oraSumEl,
 					propsTarget: (_oraShowplanShowProps ? document.getElementById('dbx-view-oraShowplan-propsBody') : null),
 					onFindingsChanged: renderOraAnalysisSection
 				});
@@ -2003,6 +2950,8 @@
 
 		// Nothing to draw: say why, and show the text
 		_oraShowplanLastParsed = null;
+		var oraSumClear = document.getElementById('dbx-view-oraShowplan-summaryBar');
+		if (oraSumClear) { oraSumClear.innerHTML = ''; oraSumClear.style.display = 'none'; }
 		$(graphEl).empty();
 		graphEl.style.display = 'none';
 		renderOraAnalysisSection(null);
@@ -2246,6 +3195,7 @@
 		_oraShowplanSetVendor(meta && meta.dbVendor);
 		$('#dbx-view-oraShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-oraShowplan-planContent', $dlg).text(planText);
+		$('#dbx-view-oraShowplan-rawPlanInfo', $dlg).text(_formatRawPlanSummaryInfo(planText));
 		$('#dbx-view-oraShowplan-sqlContent',  $dlg).text(sqlText || '');
 		_oraShowplanSqlText      = sqlText || '';
 		_oraShowplanSrv          = (meta && meta.srv)          ? meta.srv          : '';
@@ -2414,12 +3364,14 @@ function _initGlobalEscClose() {
 		if (e.defaultPrevented) return;
 
 		// -- 1. Showplan operator detail panels ----------------------------------------------
+		var pg  = window.PostgresShowplan;
 		var ss  = window.SqlServerShowplan;
 		var ase = window.AseShowplan;
 		var ora = window.OracleShowplan;
 		var my  = window.MySqlShowplan;
 		var db2 = window.Db2Showplan;
-		if (panelsOpenOn(ss) || panelsOpenOn(ase) || panelsOpenOn(ora) || panelsOpenOn(my) || panelsOpenOn(db2)) {
+		if (panelsOpenOn(pg) || panelsOpenOn(ss) || panelsOpenOn(ase) || panelsOpenOn(ora) || panelsOpenOn(my) || panelsOpenOn(db2)) {
+			if (panelsOpenOn(pg))  { try { pg.closePanels();  } catch (ex) {} }
 			if (panelsOpenOn(ss))  { try { ss.closePanels();  } catch (ex) {} }
 			if (panelsOpenOn(ase)) { try { ase.closePanels(); } catch (ex) {} }
 			if (panelsOpenOn(ora)) { try { ora.closePanels(); } catch (ex) {} }
@@ -2530,7 +3482,7 @@ function _initGlobalEscClose() {
 		if (_tableInfoTipInited) return;
 		_tableInfoTipInited = true;
 
-		var SEL = '#dbx-ssp-tableinfo-body [data-tooltip], #dbx-asp-tableinfo-body [data-tooltip], #dbx-osp-tableinfo-body [data-tooltip]';
+		var SEL = '#dbx-pgp-tableinfo-body [data-tooltip], #dbx-ssp-tableinfo-body [data-tooltip], #dbx-asp-tableinfo-body [data-tooltip], #dbx-osp-tableinfo-body [data-tooltip]';
 		var tip = null;
 
 		function hide() { if (tip) tip.style.display = 'none'; }
@@ -2578,30 +3530,169 @@ function _initGlobalEscClose() {
 		_initGlobalEscClose();
 
 
+		if (!_pgShowplanInited) {
+			_pgShowplanInited = true;
+			_showplanInitPropsSplitter('pg');
+			_showplanInitDragScroll(document.getElementById('dbx-view-pgShowplan-content'),
+				function () { return _pgShowplanZoom !== undefined; });
+			_pgShowplanSyncToolbar();
+
+			var pgTiSect = document.getElementById('dbx-pgp-sect-tableinfo');
+			if (pgTiSect) {
+				pgTiSect.addEventListener('toggle', function () {
+					if (!this.open) return;
+					var body = document.getElementById('dbx-pgp-tableinfo-body');
+					if (!body || body.getAttribute('data-loaded') === 'true') return;
+					_pgShowplanLoadTableInfo(body);
+				});
+			}
+
+			var pgLlmSect = document.getElementById('dbx-pgp-sect-llm');
+			if (pgLlmSect) {
+				pgLlmSect.addEventListener('toggle', function () {
+					if (!this.open) return;
+					var body = document.getElementById('dbx-pgp-llm-body');
+					if (!body || body.getAttribute('data-loaded') === 'true') return;
+					_pgShowplanLoadLlmAdvice(body);
+				});
+			}
+
+			var pgLlmPrevSect = document.getElementById('dbx-pgp-sect-llmpreview');
+			if (pgLlmPrevSect) {
+				pgLlmPrevSect.addEventListener('toggle', function () {
+					if (!this.open) return;
+					var body = document.getElementById('dbx-pgp-llmpreview-body');
+					if (!body || body.getAttribute('data-loaded') === 'true') return;
+					_pgShowplanLoadLlmPreview(body);
+				});
+			}
+
+			if (typeof dbxLlmAdvice !== 'undefined') {
+				dbxLlmAdvice.isEnabled().then(function (enabled) {
+					var llmSect        = document.getElementById('dbx-pgp-sect-llm');
+					var llmPreviewSect = document.getElementById('dbx-pgp-sect-llmpreview');
+					var llmPreviewNote = document.getElementById('dbx-pgp-llmpreview-note');
+					if (llmSect)        llmSect.style.display        = '';
+					if (llmPreviewSect) llmPreviewSect.style.display = '';
+					if (llmPreviewNote) {
+						llmPreviewNote.textContent = enabled
+							? 'Build the exact prompt that would be sent to the LLM without actually sending it - handy to see what context gets included, or to paste into your own LLM chat instead of using the Advice above.'
+							: "This DbxCentral instance doesn't have LLM Optimization Advice turned on, so nothing gets sent anywhere - but here's the exact prompt it would send. Copy it into any LLM chat (claude.ai, chatgpt.com, ...) yourself for a quick manual shortcut into the same advice.";
+					}
+				});
+			}
+		}
+
 		// Postgres: set fields before modal becomes visible
 		$('#dbx-view-pgShowplan-dialog').on('show.bs.modal', function (e) {
-			var data = $(e.relatedTarget).data();
-			$('#dbx-view-pgShowplan-objectName',  this).text(data.objectname);
-			$('#dbx-view-pgShowplan-planContent', this).text(data.tooltip);
-			pgShowplanGetSql(data.tooltip, true);
-			_autoFormatSql(pgShowplanFormatSql);
+			if (window.PostgresShowplan && window.PostgresShowplan.clearTableInfoCache) {
+				window.PostgresShowplan.clearTableInfoCache();
+			}
+			_updateLlmSummaryInfo('dbx-pgp-sect-llm');
+			if (!e.relatedTarget) return; // programmatic showPostgresShowplanDialog() already populated fields
+			// Read raw DOM attributes, NOT $(el).data(): jQuery's .data() auto-JSON-parses
+			// PostgreSQL JSON plans into JS Objects/Arrays and truncates 64-bit query_id values.
+			var trg = e.relatedTarget;
+			var planText = trg.getAttribute('data-plan') || trg.getAttribute('data-tooltip') || '';
+			_pgShowplanPopulateFields($(this), planText, trg.getAttribute('data-sqltext') || '', trg.getAttribute('data-objectname') || '', {
+				srv:    trg.getAttribute('data-srv')    || '',
+				dbname: trg.getAttribute('data-dbname') || '',
+				ts:     trg.getAttribute('data-ts')     || ''
+			});
 		});
 
-		// Postgres: mount PEV2 Vue component after modal is visible
+		// Postgres: setup draggable/resizable window & draw plan once modal is visible
 		$('#dbx-view-pgShowplan-dialog').on('shown.bs.modal', function (e) {
-			var data = $(e.relatedTarget).data();
-			var container = document.getElementById('dbx-view-pgShowplan-content');
-			container.innerHTML = "<pev2 style='min-height: 55vh;' :plan-source='plan' :plan-query='query' />";
-			var app = Vue.createApp({ data: function () { return { plan: data.tooltip, query: '' }; } });
-			app.component('pev2', pev2.Plan);
-			pev2app = app;
-			app.mount('#dbx-view-pgShowplan-content');
-			Prism.highlightAll();
+			var $modal = $(this);
+			var $dlg   = $modal.find('.modal-dialog');
+			var $cont  = $modal.find('.modal-content');
+
+			if (_pgShowplanRendererIsTemp) {
+				_pgShowplanRendererIsTemp = false;
+				try {
+					var _pgR3 = localStorage.getItem('dbxtune_pgShowplan_renderer');
+					_pgShowplanRenderer = (_pgR3 === 'dbx' || _pgR3 === 'pev2') ? _pgR3 : 'dbx';
+				} catch (ex) { _pgShowplanRenderer = 'dbx'; }
+			}
+
+			$modal.find('.modal-body').scrollTop(0).scrollLeft(0);
+
+			var _scrPfx = screen.width + 'x' + screen.height + '_';
+			var savedL = null, savedT = null;
+			try {
+				savedL = localStorage.getItem(_scrPfx + 'pgShowplan-dlg-left');
+				savedT = localStorage.getItem(_scrPfx + 'pgShowplan-dlg-top');
+			} catch (ex) {}
+			var w = Math.round(window.innerWidth  * 0.90);
+			var h = Math.round(window.innerHeight * 0.88);
+			$cont.css({ width: w + 'px', height: h + 'px', position: 'absolute', top: '0', left: '0' });
+
+			$dlg.removeClass('modal-dialog-centered');
+			$dlg.css({ margin: '0', 'max-width': 'none', position: 'absolute' });
+			$modal.css({ overflow: 'hidden' });
+
+			var l = savedL ? parseInt(savedL, 10) : Math.round((window.innerWidth  - w) / 2);
+			var t = savedT ? parseInt(savedT, 10) : Math.round((window.innerHeight - h) / 2);
+			l = Math.max(0, Math.min(l, window.innerWidth  - 120));
+			t = Math.max(0, Math.min(t, window.innerHeight -  60));
+			$dlg.css({ left: l + 'px', top: t + 'px' });
+
+			if ($.fn.draggable && !$dlg.hasClass('ui-draggable')) {
+				$dlg.draggable({
+					handle: '.modal-header',
+					stop: function (ev, ui) {
+						try {
+							localStorage.setItem(_scrPfx + 'pgShowplan-dlg-left', Math.round(ui.position.left));
+							localStorage.setItem(_scrPfx + 'pgShowplan-dlg-top',  Math.round(ui.position.top));
+						} catch (ex) {}
+					}
+				});
+			}
+
+			if ($.fn.resizable && !$cont.hasClass('ui-resizable')) {
+				$cont.resizable({
+					handles:   'all',
+					minWidth:  500,
+					minHeight: 300,
+					stop: function () {
+						var contLeft = parseFloat($cont.css('left')) || 0;
+						var contTop  = parseFloat($cont.css('top'))  || 0;
+						if (contLeft || contTop) {
+							$dlg.css({ left: (parseFloat($dlg.css('left')) + contLeft) + 'px', top: (parseFloat($dlg.css('top')) + contTop) + 'px' });
+							$cont.css({ left: '0', top: '0' });
+						}
+						try {
+							localStorage.setItem(_scrPfx + 'pgShowplan-dlg-left', Math.round(parseFloat($dlg.css('left'))));
+							localStorage.setItem(_scrPfx + 'pgShowplan-dlg-top',  Math.round(parseFloat($dlg.css('top'))));
+						} catch (ex) {}
+					}
+				});
+			}
+
+			$dlg.removeData('expanded');
+			pgShowplanToggleExpand();
+
+			if (!e.relatedTarget) return;
+			if (typeof Prism !== 'undefined') Prism.highlightAll();
+			_pgShowplanDrawPlan(_pgShowplanLastPlanText, _pgShowplanLastSqlText);
 		});
 
-		// Postgres: unmount PEV2 when modal closes
+		// Postgres: cleanup PEV2, Panzoom, floating panels & caches on close
 		$('#dbx-view-pgShowplan-dialog').on('hidden.bs.modal', function () {
-			if (pev2app) { pev2app.unmount(); pev2app = undefined; }
+			_pgShowplanUnmountPev2();
+			_pgShowplanDisableZoom();
+			if (window.PostgresShowplan && window.PostgresShowplan.closePanels) {
+				try { window.PostgresShowplan.closePanels(); } catch (ex) {}
+			}
+			if (window.PostgresShowplan && window.PostgresShowplan.clearTableInfoCache) {
+				window.PostgresShowplan.clearTableInfoCache();
+			}
+			var zt = document.getElementById('dbx-view-pgShowplan-zoomTarget');
+			if (zt) zt.innerHTML = '';
+			var bodyEl = document.getElementById('dbx-view-pgShowplan-analysis-body');
+			if (bodyEl) bodyEl.innerHTML = '';
+			var analysisEl = document.getElementById('dbx-view-pgShowplan-analysis');
+			if (analysisEl) analysisEl.style.display = 'none';
 		});
 
 		// SQL Server: destroy all objects on close to free memory
@@ -2627,6 +3718,8 @@ function _initGlobalEscClose() {
 				try { _sspWaitChart.destroy(); } catch(e) {}
 				_sspWaitChart = null;
 			}
+			var ssSumEl = document.getElementById('dbx-view-ssShowplan-summaryBar');
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			var planEl = document.getElementById('dbx-view-ssShowplan-content');
 			if (planEl) planEl.innerHTML = '';
 			var bodyEl = document.getElementById('dbx-view-ssShowplan-analysis-body');
@@ -2650,7 +3743,9 @@ function _initGlobalEscClose() {
 			$('#dbx-view-ssShowplan-objectName', this).text(data.objectname);
 			_ssShowplanSetPlaceholder('Loading plan...');
 			$('#dbx-view-ssShowplan-analysis',   this).hide();
-			$('#dbx-view-ssShowplan-xmlContent', this).text(formatXml(data.tooltip));
+			var formattedSsXml = formatXml(data.tooltip);
+			$('#dbx-view-ssShowplan-xmlContent', this).text(formattedSsXml);
+			$('#dbx-view-ssShowplan-rawPlanInfo', this).text(_formatRawPlanSummaryInfo(formattedSsXml));
 			$('#dbx-view-ssShowplan-sqlContent', this).text(ssShowplanGetSql(data.sqltext));
 			_autoFormatSql(ssShowplanFormatSql);
 			ssShowplanSetPlanType(data.tooltip);
@@ -2836,6 +3931,8 @@ function _initGlobalEscClose() {
 		$('#dbx-view-aseShowplan-dialog').on('hidden.bs.modal', function () {
 			var planEl = document.getElementById('dbx-view-aseShowplan-planContent');
 			if (planEl) planEl.textContent = '';
+			var aseSumEl = document.getElementById('dbx-view-aseShowplan-summaryBar');
+			if (aseSumEl) { aseSumEl.innerHTML = ''; aseSumEl.style.display = 'none'; }
 			var graphEl = document.getElementById('dbx-view-aseShowplan-graphContent');
 			if (graphEl) $(graphEl).empty();
 		});
@@ -2853,9 +3950,11 @@ function _initGlobalEscClose() {
 			$('#dbx-view-aseShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-aseShowplan-plan-summary', this).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
 
+			var displayedPlanText = isXml ? _formatAseXmlForDisplay(data.plan) : _aseStripHtmlWrapper(data.plan);
 			var $planEl = $('#dbx-view-aseShowplan-planContent', this);
-			$planEl.text(isXml ? formatXml(data.plan) : _aseStripHtmlWrapper(data.plan));
+			$planEl.text(displayedPlanText);
 			$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
+			_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
 			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(data.sqltext) || '');
 			_autoFormatSql(aseShowplanFormatSql);
 			// NOT rendered here - show.bs.modal fires before the modal is actually visible (still
@@ -2870,6 +3969,7 @@ function _initGlobalEscClose() {
 			_aseShowplanLastPlanText = data.plan;
 			_aseShowplanLastIsXml    = isXml;
 			_aseShowplanSelectedPlanIndex = 0; // new plan loaded - default back to the worst-total-time one
+			_aseShowplanPreferredPlanId   = '';
 
 			var tiSect = document.getElementById('dbx-asp-sect-tableinfo');
 			var tiBody = document.getElementById('dbx-asp-tableinfo-body');
@@ -3009,6 +4109,7 @@ function _initGlobalEscClose() {
 		// Oracle: clear the content on close, so the previous plan is never seen for a moment at the next open
 		$('#dbx-view-oraShowplan-dialog').on('hidden.bs.modal', function () {
 			$('#dbx-view-oraShowplan-planContent').text('');
+			$('#dbx-view-oraShowplan-summaryBar').empty().hide();
 			$('#dbx-view-oraShowplan-graphContent').empty();
 			if (window.OracleShowplan) OracleShowplan.closePanels();
 			if (window.MySqlShowplan)  MySqlShowplan.closePanels();
@@ -3026,6 +4127,7 @@ function _initGlobalEscClose() {
 			_oraShowplanSetVendor(data.dbvendor);
 			$('#dbx-view-oraShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-oraShowplan-planContent', this).text(plan);
+			$('#dbx-view-oraShowplan-rawPlanInfo', this).text(_formatRawPlanSummaryInfo(plan));
 			$('#dbx-view-oraShowplan-sqlContent', this).text(data.sqltext || '');
 			_oraShowplanSqlText      = data.sqltext || '';
 			_oraShowplanSrv          = data.srv || '';
@@ -3532,7 +4634,9 @@ function _initGlobalEscClose() {
 
 		_ssShowplanSetPlaceholder('Loading plan...');
 		$('#dbx-view-ssShowplan-analysis',   $dlg).hide();
-		$('#dbx-view-ssShowplan-xmlContent', $dlg).text(formatXml(xmlText));
+		var formattedSsXml = formatXml(xmlText);
+		$('#dbx-view-ssShowplan-xmlContent', $dlg).text(formattedSsXml);
+		$('#dbx-view-ssShowplan-rawPlanInfo', $dlg).text(_formatRawPlanSummaryInfo(formattedSsXml));
 		$('#dbx-view-ssShowplan-sqlContent', $dlg).text(ssShowplanGetSql(sqlText || ''));
 		_autoFormatSql(ssShowplanFormatSql);
 		ssShowplanSetPlanType(xmlText);
@@ -4174,7 +5278,9 @@ function _initGlobalEscClose() {
 		// and "80" under the native renderer, purely from toggling which one draws the diagram.
 		var parsed = (typeof window.SqlServerShowplan !== 'undefined') ? window.SqlServerShowplan.parseXml(xmlText) : null;
 
+		var ssSumEl = document.getElementById('dbx-view-ssShowplan-summaryBar');
 		if (_ssShowplanRenderer === 'qp') {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			// render() below is what normally computes findings (it calls collectTreeFindings() and
 			// loadTableInfoAsync() itself) - since QP.showPlan() never calls render(), collectFindings()
 			// stands in for it here so this branch is not silently missing the findings render() would
@@ -4193,12 +5299,14 @@ function _initGlobalEscClose() {
 		}
 
 		if (typeof window.SqlServerShowplan === 'undefined') {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			el.innerHTML = '<span class="text-danger">dbxShowplanSqlServer.js is not loaded on this page - '
 				+ 'switch to html-query-plan with the toolbar button.</span>';
 			return;
 		}
 
 		if (!parsed) {
+			if (ssSumEl) { ssSumEl.innerHTML = ''; ssSumEl.style.display = 'none'; }
 			// Falls back with an explanation rather than an empty diagram - a plan carrying statements
 			// but no <QueryPlan> (a USE/DECLARE/control-flow-only batch) is a legitimate input, not a bug.
 			var why = window.SqlServerShowplan.getLastParseError() || 'unrecognized plan format';
@@ -4223,6 +5331,7 @@ function _initGlobalEscClose() {
 			dbname:          tiDbname,
 			ts:              tiTs,
 			tableSizeWarnMb: _ssShowplanTableSizeWarnMb,
+			summaryTarget:   ssSumEl,
 			propsTarget:     (_ssShowplanShowProps
 			                  ? (document.getElementById('dbx-view-ssShowplan-propsBody')
 			                     || document.getElementById('dbx-view-ssShowplan-propsPane')) : null),

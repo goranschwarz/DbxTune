@@ -26,12 +26,15 @@ import com.dbxtune.Version;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class AlarmEventPgSystemError
 extends AlarmEvent 
 {
 	private static final long serialVersionUID = 1L;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long an alarm for a Postgres System Error (SQLSTATE class 58, from the error log, a one time event) is kept active (not canceled) after it was raised.")
 	public static final String  PROPKEY_alarm_timeToLiveInSeconds = "AlarmEventPgSystemError.timeToLive.seconds";
 	public static final int     DEFAULT_alarm_timeToLiveInSeconds = 1800; // 30 minutes
 

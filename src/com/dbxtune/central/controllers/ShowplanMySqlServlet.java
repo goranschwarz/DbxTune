@@ -135,7 +135,8 @@ extends HttpServlet
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplanMySql.js") +
 				HtmlUtils.createJsScriptTag("/scripts/panzoom/4.6.2/panzoom.min.js") +
 
-				// The LLM Optimization Advice / LLM Prompt Preview sections of the dialog
+				// Table Information styles + LLM Optimization Advice / LLM Prompt Preview sections of the dialog
+				HtmlUtils.createCssLinkTag("/scripts/dbxtune/css/dbxTableInfo.css") +
 				"    <script src='/scripts/marked/18.0.14/marked.min.js'></script> \n" +
 				"    <script src='/scripts/dompurify/3.4.16/purify.min.js'></script> \n" +
 				"    <script src='/scripts/dbxtune/js/dbxLlmAdvice.js'></script> \n" +
@@ -146,31 +147,48 @@ extends HttpServlet
 				HtmlUtils.createJsScriptTag("/scripts/sql-formatter/15.9.0/sql-formatter.min.js") +
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxSqlFormat.js") +
 
-				// The dialog itself: showOracleShowplanDialog(), with dbVendor 'MySQL'
+				// The dialog itself: showOracleShowplanDialog(), with dbVendor 'MySQL' + shared examples & state manager
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplan.js") +
+				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplanExamples.js") +
 				"</head> \n" +
 				" \n" +
 				"<body> \n" +
 				HtmlStatic.getHtmlNavbar(PageSection.Tools, "<li class='nav-item'><a class='nav-link' href='/showplan/'>All Showplan Viewers</a></li>", true) +
 
-				"    <div class='container-fluid px-4 py-3' style='max-width: 1100px;'> \n" +
+				"    <div class='container-fluid px-4 py-3' style='max-width: 960px;'> \n" +
 				"      <h2>MySQL Execution Plan Viewer</h2> \n" +
-				"      <p class='text-muted'>Paste the JSON that <code>EXPLAIN FORMAT=JSON</code> prints and press <b>Show Plan</b>. The plan is drawn in your browser: it is only sent to the server if you open one of the LLM sections of the dialog.</p> \n" +
+				"      <p class='text-muted'>Paste the JSON that <code>EXPLAIN FORMAT=JSON</code> prints and press <b>Show Plan</b>. The plan is drawn in your browser: it is only sent to the server if you open Table Information or one of the LLM sections of the dialog.</p> \n" +
 				"      <div class='card shadow-sm'> \n" +
 				"        <div class='card-body'> \n" +
-				"          <div class='mb-2'> \n" +
-				"            <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('my-showplan-file-input').click();\">&#128194; Load from File</button> \n" +
-				"            <input type='file' id='my-showplan-file-input' accept='.json,.txt,.log,.out' style='display:none' onchange='myShowplanPasteLoadFile(event)'> \n" +
-				"            <span style='font-size:0.8em;color:#888;margin-left:6px;'>or drag &amp; drop a file onto the text area below</span> \n" +
-				"          </div> \n" +
-				"          <textarea class='form-control mb-3' id='plan' rows='22' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the output of EXPLAIN FORMAT=JSON here...' ondragover='myShowplanPasteDragOver(event)' ondragleave='myShowplanPasteDragLeave(event)' ondrop='myShowplanPasteDrop(event)'></textarea> \n" +
-				"          <details class='mb-3'> \n" +
-				"            <summary style='cursor:pointer;font-size:0.85em;color:#555;'>SQL Text (optional)</summary> \n" +
-				"            <p class='text-muted' style='font-size:0.8em;margin-top:6px;'>The JSON of format 1 does not hold the statement (format 2 has it, as MySQL rewrote it).</p> \n" +
-				"            <textarea class='form-control' id='sql' rows='6' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the SQL statement here (optional)...'></textarea> \n" +
-				"          </details> \n" +
-				"          <button type='button' class='btn btn-primary' onclick='myShowplanPasteShow()'>Show Plan</button> \n" +
-				"          <span id='my-showplan-paste-msg' style='margin-left:10px;font-size:0.85em;color:#b45309;'></span> \n" +
+				"          <form id='showplan-form' action='/showplan/mysql' method='post'> \n" +
+				"            <div class='row g-2'> \n" +
+				"              <div class='col-md-4 mb-2'> \n" +
+				"                <label for='srv' class='mb-1 text-muted' style='font-size:0.85em;'>At Server Name (optional)</label> \n" +
+				"                <input type='text' class='form-control form-control-sm' id='srv' name='srv' list='my-showplan-srv-datalist' placeholder='e.g. PROD_MYSQL_01' autocomplete='off'> \n" +
+				"                <datalist id='my-showplan-srv-datalist'></datalist> \n" +
+				"              </div> \n" +
+				"              <div class='col-md-4 mb-2'> \n" +
+				"                <label for='dbname' class='mb-1 text-muted' style='font-size:0.85em;'>Schema / Database (optional)</label> \n" +
+				"                <input type='text' class='form-control form-control-sm' id='dbname' name='dbname' placeholder='e.g. mydb'> \n" +
+				"              </div> \n" +
+				"            </div> \n" +
+				"            <p class='text-muted' style='font-size:0.8em;margin-top:-4px;'>Fill these in (with an actively-monitored DbxTune server) to also get live Table Information and DDL-enriched LLM advice &mdash; leave blank to just view the diagram.</p> \n" +
+				"            <div class='mb-2 d-flex flex-wrap align-items-center gap-1'> \n" +
+				"              <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('my-showplan-file-input').click();\">&#128194; Load from File</button> \n" +
+				"              <input type='file' id='my-showplan-file-input' accept='.json,.txt,.log,.out' style='display:none'> \n" +
+				"              <span id='my-showplan-examples-mount'></span> \n" +
+				"              <span class='text-muted' style='font-size:0.8em;margin-left:6px;'>or drag &amp; drop a file onto the text area below</span> \n" +
+				"            </div> \n" +
+				"            <textarea class='form-control mb-3' id='plan' name='plan' rows='20' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the output of EXPLAIN FORMAT=JSON here...'></textarea> \n" +
+				"            <details id='my-showplan-sqltext-details' class='mb-3'> \n" +
+				"              <summary id='my-showplan-sqltext-summary' class='text-muted' style='cursor:pointer;font-size:0.85em;'>SQL Text (optional)</summary> \n" +
+				"              <p class='text-muted' style='font-size:0.8em;margin-top:6px;'>The JSON of format 1 does not hold the statement (format 2 has it, as MySQL rewrote it).</p> \n" +
+				"              <textarea class='form-control' id='sql' name='sql' rows='6' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the SQL statement here (optional)...'></textarea> \n" +
+				"            </details> \n" +
+				"            <button type='submit' class='btn btn-primary'>Show Plan</button> \n" +
+				"            <button type='button' id='my-showplan-clear-btn' class='btn btn-outline-secondary ms-2' title='Clear all input fields and saved draft'>Clear</button> \n" +
+				"            <span id='my-showplan-paste-msg' class='ms-2' style='font-size:0.85em;color:#b45309;'></span> \n" +
+				"          </form> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
 
@@ -179,63 +197,47 @@ extends HttpServlet
 				"        <div class='card-body' style='font-size:0.85em;'> \n" +
 				"          <h6>How to get the plan</h6> \n" +
 				"          <p class='mb-1'>The plan the optimizer <b>would</b> use, without running the statement (it needs the privileges to run the statement):</p> \n" +
-				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>EXPLAIN FORMAT=JSON &lt;statement&gt;;</pre> \n" +
+				"          <pre class='mb-2' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>EXPLAIN FORMAT=JSON &lt;statement&gt;;</pre> \n" +
 				"          <p class='mb-1'>The plan of a statement that <b>is running</b> in another connection (the Id is in <code>SHOW PROCESSLIST</code>, and in the Active Statements of MySqlTune). It needs the same privileges as the connection that runs it:</p> \n" +
-				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>EXPLAIN FORMAT=JSON FOR CONNECTION &lt;id&gt;;</pre> \n" +
+				"          <pre class='mb-2' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>EXPLAIN FORMAT=JSON FOR CONNECTION &lt;id&gt;;</pre> \n" +
 				"          <p class='mb-1'>From MySQL 8.3: the tree of iterators (format 2), and with <code>ANALYZE</code> what the statement really did (rows, loops, time). <b>EXPLAIN ANALYZE runs the statement</b>:</p> \n" +
-				"          <pre class='mb-0' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>SET explain_json_format_version = 2;\nEXPLAIN ANALYZE FORMAT=JSON &lt;statement&gt;;</pre> \n" +
+				"          <pre class='mb-0' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>SET explain_json_format_version = 2;\nEXPLAIN ANALYZE FORMAT=JSON &lt;statement&gt;;</pre> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
 				"    </div> \n" +
 				" \n" +
 				"    <script> \n" +
-				// 'meta' is only given for the plan that was POSTED to this page: a plan that is pasted afterwards came from nowhere we know
-				"        function myShowplanPasteShow(meta) { \n" +
-				"            var plan = document.getElementById('plan').value; \n" +
-				"            var msg  = document.getElementById('my-showplan-paste-msg'); \n" +
-				"            msg.textContent = plan.trim() ? '' : 'Paste a plan first.'; \n" +
-				"            if (plan.trim()) showOracleShowplanDialog(plan, document.getElementById('sql').value, '', Object.assign({ dbVendor: 'MySQL' }, meta || {})); \n" +
-				"        } \n" +
-				"        function myShowplanPasteReadFile(file) { \n" +
-				"            if (!file) return; \n" +
-				"            var reader = new FileReader(); \n" +
-				"            reader.onload = function(e) { document.getElementById('plan').value = e.target.result; }; \n" +
-				"            reader.readAsText(file); \n" +
-				"        } \n" +
-				"        function myShowplanPasteLoadFile(event) { \n" +
-				"            myShowplanPasteReadFile(event.target.files[0]); \n" +
-				"            event.target.value = ''; \n" + // so that choosing the same file again fires onchange again
-				"        } \n" +
-				"        function myShowplanPasteDragOver(event) { \n" +
-				"            event.preventDefault(); \n" +
-				"            event.currentTarget.style.borderColor = '#4a90d9'; \n" +
-				"        } \n" +
-				"        function myShowplanPasteDragLeave(event) { \n" +
-				"            event.currentTarget.style.borderColor = ''; \n" +
-				"        } \n" +
-				"        function myShowplanPasteDrop(event) { \n" +
-				"            event.preventDefault(); \n" +
-				"            event.currentTarget.style.borderColor = ''; \n" +
-				"            myShowplanPasteReadFile(event.dataTransfer.files && event.dataTransfer.files[0]); \n" +
-				"        } \n" +
+				"        (function () { \n" +
+				"            var initialPost = " + (StringUtil.hasValue(plan)
+					? "{\n"
+						+ "                plan:         '" + StringEscapeUtils.escapeEcmaScript(plan) + "',\n"
+						+ "                sql:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql         , "")) + "',\n"
+						+ "                srv:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , "")) + "',\n"
+						+ "                dbname:       '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , "")) + "',\n"
+						+ "                dbmsVersion:  '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion , "")) + "',\n"
+						+ "                workloadData: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, "")) + "',\n"
+						+ "                savedContext: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, "")) + "'\n"
+						+ "            }"
+					: "null") + "; \n" +
+				"            DbxShowplanExamples.initPageState({ \n" +
+				"                vendor:         'mysql', \n" +
+				"                detailsId:      'my-showplan-sqltext-details', \n" +
+				"                summaryId:      'my-showplan-sqltext-summary', \n" +
+				"                msgId:          'my-showplan-paste-msg', \n" +
+				"                fileInputId:    'my-showplan-file-input', \n" +
+				"                exampleMountId: 'my-showplan-examples-mount', \n" +
+				"                srvDatalistId:  'my-showplan-srv-datalist', \n" +
+				"                clearBtnId:     'my-showplan-clear-btn', \n" +
+				"                hasEmbeddedSql: function (planText) { \n" +
+				"                    return /\"query\"\\s*:\\s*\"[^\"]*\\S[^\"]*\"/i.test(planText || ''); \n" +
+				"                }, \n" +
+				"                openDialog:     function (planText, sqlText, meta) { \n" +
+				"                    showOracleShowplanDialog(planText, sqlText, '', Object.assign({ dbVendor: 'MySQL' }, meta || {})); \n" +
+				"                }, \n" +
+				"                initialPost:    initialPost \n" +
+				"            }); \n" +
+				"        })(); \n" +
 				"    </script> \n";
-
-		// A plan was posted: put it in the form too (closing the dialog must not leave an empty page) and open the dialog on it
-		if (StringUtil.hasValue(plan))
-		{
-			str += "" +
-				"    <script> \n" +
-				"        document.getElementById('plan').value = '" + StringEscapeUtils.escapeEcmaScript(plan) + "'; \n" +
-				"        document.getElementById('sql').value  = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql, "")) + "'; \n" +
-				"        myShowplanPasteShow({ \n" +
-				"            srv:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , "")) + "', \n" +
-				"            dbname:       '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , "")) + "', \n" +
-				"            dbmsVersion:  '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion , "")) + "', \n" +
-				"            workloadData: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, "")) + "', \n" +
-				"            savedContext: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, "")) + "' \n" +
-				"        }); \n" +
-				"    </script> \n";
-		}
 
 		str += "" +
 				HtmlStatic.getJavaScriptAtEnd(true) +

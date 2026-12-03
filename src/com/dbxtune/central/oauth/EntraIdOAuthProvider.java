@@ -20,6 +20,8 @@
  ******************************************************************************/
 package com.dbxtune.central.oauth;
 
+import com.dbxtune.utils.propdoc.PropDoc;
+
 /**
  * OAuth2/OIDC provider for <b>Microsoft Entra ID</b> (formerly Azure AD).
  *
@@ -43,9 +45,16 @@ package com.dbxtune.central.oauth;
 public class EntraIdOAuthProvider
 extends AbstractOAuthProvider
 {
+	@PropDoc(tools = "central", desc = "Show 'Log in with Microsoft' (Entra ID / Azure AD) on the login page.")
 	public static final String PROPKEY_ENABLED       = "DbxCentral.login.entra.enabled";
+
+	@PropDoc(tools = "central", desc = "Log in with Microsoft: the Application (client) ID of the app registration in Entra ID.")
 	public static final String PROPKEY_CLIENT_ID     = "DbxCentral.login.entra.clientId";
+
+	@PropDoc(tools = "central", sensitive = true, desc = "Log in with Microsoft: the client secret value of the app registration.")
 	public static final String PROPKEY_CLIENT_SECRET = "DbxCentral.login.entra.clientSecret";
+
+	@PropDoc(tools = "central", desc = "Log in with Microsoft: the Directory (tenant) ID, or `common` for any Microsoft account.")
 	public static final String PROPKEY_TENANT_ID     = "DbxCentral.login.entra.tenantId";
 
 	@Override public String getProviderId()   { return "entra"; }

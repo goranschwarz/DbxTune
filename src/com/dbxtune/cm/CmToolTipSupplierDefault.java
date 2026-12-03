@@ -40,6 +40,8 @@ import com.dbxtune.gui.focusabletip.ToolTipHyperlinkResolver;
 import com.dbxtune.gui.swing.GTable;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.dbxtune.xmenu.AzureDataStudio;
 import com.dbxtune.xmenu.SqlSentryPlanExplorer;
 
@@ -48,12 +50,15 @@ implements GTable.ITableTooltip, ToolTipHyperlinkResolver
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: the tooltip on a table cell of this Counter Model is focusable (you can move the mouse into it, scroll and click links). Toggled from the tooltip or the table right click menu.")
 	public static final String  PROPKEY_TABLE_TOOLTIP_FOCUSABLE = "<CMNAME>.table.tooltip.focusable";
 	public static final boolean DEFAULT_TABLE_TOOLTIP_FOCUSABLE = false;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: the tooltip on a table cell of this Counter Model shows the primary key columns of the row.")
 	public static final String  PROPKEY_TABLE_TOOLTIP_SHOW_PK = "<CMNAME>.table.tooltip.show.pk";
 	public static final boolean DEFAULT_TABLE_TOOLTIP_SHOW_PK = true;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: the tooltip on a table cell of this Counter Model shows all columns of the row.")
 	public static final String  PROPKEY_TABLE_TOOLTIP_SHOW_ALL = "<CMNAME>.table.tooltip.show.all";
 	public static final boolean DEFAULT_TABLE_TOOLTIP_SHOW_ALL = false;
 

@@ -48,7 +48,7 @@ extends MonitorMeminfoLinux
 	@Override
 	public String getCommand()
 	{
-		return "Cloud API: database/memory/quota, total_usage, components, swap_utilization";
+		return "Cloud API: database/memory/quota, usage, total_usage, components, database/swap/bytes_used, database/data_cache/*";
 	}
 
 	@Override
@@ -80,7 +80,6 @@ extends MonitorMeminfoLinux
 			long memFreeKb      = snap.getMemoryFreeBytes()  / 1024L;
 			long memAvailableKb = memFreeKb + memCachedKb;
 			long swapUsedKb     = snap.getSwapUsedBytes()    / 1024L;
-			long swapFreeKb     = snap.getSwapFreeBytes()    / 1024L;
 
 			addMemRow(table, md, "MemTotal",     memTotalKb);
 			addMemRow(table, md, "MemFree",      memFreeKb);
@@ -88,8 +87,18 @@ extends MonitorMeminfoLinux
 			addMemRow(table, md, "Cached",       memCachedKb);
 			addMemRow(table, md, "Buffers",      0L);
 			addMemRow(table, md, "Active",       memActiveKb);
-			addMemRow(table, md, "SwapTotal",    swapUsedKb + swapFreeKb);
-			addMemRow(table, md, "SwapFree",     swapFreeKb);
+			// No SwapTotal/SwapFree: Cloud SQL does not expose the swap size, only the used swap (SwapTotal=SwapUsed + SwapFree=0 looked like a full swap)
+			addMemRow(table, md, "SwapUsed",     swapUsedKb);
+
+			if (snap.getDataCacheQuotaBytes() > 0 || snap.getDataCacheBytesUsed() > 0)
+			{
+				long dcTotalKb = snap.getDataCacheQuotaBytes() / 1024L;
+				long dcUsedKb  = snap.getDataCacheBytesUsed()  / 1024L;
+				long dcFreeKb  = Math.max(0L, dcTotalKb - dcUsedKb);
+				addMemRow(table, md, "DataCacheTotal", dcTotalKb);
+				addMemRow(table, md, "DataCacheUsed",  dcUsedKb);
+				addMemRow(table, md, "DataCacheFree",  dcFreeKb);
+			}
 
 			return table;
 		}

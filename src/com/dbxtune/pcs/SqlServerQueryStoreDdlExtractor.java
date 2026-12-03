@@ -42,6 +42,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -51,12 +53,15 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "SqlServerTune: start the job that reads the top SQL statements from the Query Store and sends their tables to the DDL Storage (when, see `SqlServerQueryStoreDdlExtractor.cron`).")
 	public static final String  PROPKEY_start = "SqlServerQueryStoreDdlExtractor.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "SQL Server Query Store DDL Extractor (no-GUI collector): cron schedule for the job that reads the top SQL statements from the Query Store of each database, and sends their tables to the DDL Storage.")
 	public static final String PROPKEY_cron = "SqlServerQueryStoreDdlExtractor.cron";
 	public static final String DEFAULT_cron = "35 23 * * *"; // at 23:35 every day
 
+	@PropDoc(level = Level.ADVANCED, desc = "SQL Server Query Store DDL Extractor: how many of the top SQL statements (per sort column: executions, duration, CPU, I/O, ...) in each database are examined for table names.")
 	public static final String PROPKEY_topCount = "SqlServerQueryStoreDdlExtractor.top.count";
 	public static final int    DEFAULT_topCount = 40;
 

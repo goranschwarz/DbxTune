@@ -64,6 +64,8 @@ import com.dbxtune.utils.HtmlTableProducer.ColumnCopyRow;
 import com.dbxtune.utils.HtmlTableProducer.ColumnStatic;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class AseTopSlowNormalizedSql extends AseAbstract
 {
@@ -79,6 +81,7 @@ public class AseTopSlowNormalizedSql extends AseAbstract
 	 * <p>
 	 * Note: this also bounds how much XML Plan text we embed in the report (a plan can be ~128KB).
 	 */
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report, top slow normalized SQL: max number of View Execution Plan links shown per normalized statement.")
 	public static final String PROPKEY_showplan_maxLinks = "AseTopSlowNormalizedSql.showplan.maxLinks";
 	public static final int    DEFAULT_showplan_maxLinks = 10;
 

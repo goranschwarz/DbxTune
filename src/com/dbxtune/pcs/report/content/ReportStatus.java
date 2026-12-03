@@ -32,7 +32,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 
 /**
- * "Report Status": the Issue Level of the report (NTR / FYI / ISSUE), and which sections it comes from (with links to them)
+ * "Report Status": the Issue Level of the report (NTR / FYI / WARNING / ERROR), and which sections it comes from (with links to them)
  */
 public class ReportStatus
 extends ReportEntryAbstract
@@ -58,8 +58,9 @@ extends ReportEntryAbstract
 	{
 		String color = "#198754"; // green
 		String text  = "NTR";
-		if (level == IssueLevel.FYI)   { color = "#0d6efd"; text = "FYI";   } // blue
-		if (level == IssueLevel.ISSUE) { color = "#dc3545"; text = "ISSUE"; } // red
+		if (level == IssueLevel.FYI)     { color = "#0d6efd"; text = "FYI";     } // blue
+		if (level == IssueLevel.WARNING) { color = "#e8710a"; text = "WARNING"; } // orange
+		if (level == IssueLevel.ERROR)   { color = "#dc3545"; text = "ERROR";   } // red
 
 		return "<span style='background-color: " + color + "; color: white; padding: 1px 6px; border-radius: 4px; font-size: 85%; font-weight: bold;'>" + text + "</span>";
 	}
@@ -68,23 +69,31 @@ extends ReportEntryAbstract
 	public void writeMessageText(Writer w, MessageType messageType)
 	throws IOException
 	{
-		// Entries with something to report: ISSUE first, then FYI (in report order)
-		List<IReportEntry> issueEntries = new ArrayList<>();
-		List<IReportEntry> fyiEntries   = new ArrayList<>();
+		// Entries with something to report: ERROR first, then WARNING, then FYI (in report order)
+		List<IReportEntry> errorEntries   = new ArrayList<>();
+		List<IReportEntry> warningEntries = new ArrayList<>();
+		List<IReportEntry> fyiEntries     = new ArrayList<>();
 		for (IReportEntry entry : getReportingInstance().getReportEntries())
 		{
 			IssueLevel level = DailySummaryReportDefault.getIssueLevel(entry);
-			if (level == IssueLevel.ISSUE) issueEntries.add(entry);
-			if (level == IssueLevel.FYI)   fyiEntries  .add(entry);
+			if (level == IssueLevel.ERROR)   errorEntries  .add(entry);
+			if (level == IssueLevel.WARNING) warningEntries.add(entry);
+			if (level == IssueLevel.FYI)     fyiEntries    .add(entry);
 		}
-		List<IReportEntry> entries = new ArrayList<>(issueEntries);
+		List<IReportEntry> entries = new ArrayList<>();
+		entries.addAll(errorEntries);
+		entries.addAll(warningEntries);
 		entries.addAll(fyiEntries);
 
-		IssueLevel reportLevel = !issueEntries.isEmpty() ? IssueLevel.ISSUE : !fyiEntries.isEmpty() ? IssueLevel.FYI : IssueLevel.NONE;
+		IssueLevel reportLevel = !errorEntries  .isEmpty() ? IssueLevel.ERROR
+		                       : !warningEntries.isEmpty() ? IssueLevel.WARNING
+		                       : !fyiEntries    .isEmpty() ? IssueLevel.FYI
+		                       :                             IssueLevel.NONE;
 
 		String text = "Nothing To Report";
-		if (reportLevel == IssueLevel.FYI)   text = "For Your Information: nothing urgent, have a look when you have time";
-		if (reportLevel == IssueLevel.ISSUE) text = "Something to act on";
+		if (reportLevel == IssueLevel.FYI)     text = "For Your Information: nothing urgent, have a look when you have time";
+		if (reportLevel == IssueLevel.WARNING) text = "Warning: something to look into";
+		if (reportLevel == IssueLevel.ERROR)   text = "Something to act on";
 
 		// The mail (SHORT message) shows the level in its banner at the top
 		if (MessageType.SHORT_MESSAGE.equals(messageType))

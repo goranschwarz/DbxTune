@@ -94,10 +94,12 @@ import com.dbxtune.utils.JavaVersion;
 import com.dbxtune.utils.JsonUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.SqlSentryPlanExplorer;
 import com.j256.simplemagic.ContentInfo;
 import com.j256.simplemagic.ContentInfoUtil;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of ResultSetJXTable.")
 public class ResultSetJXTable
 extends JXTable
 implements ToolTipHyperlinkResolver

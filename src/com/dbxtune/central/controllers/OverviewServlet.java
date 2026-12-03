@@ -25,10 +25,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
 import java.lang.invoke.MethodHandles;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,7 @@ import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -49,9 +52,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.servlet.ServletException;
-import javax.servlet.ServletOutputStream;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -73,6 +76,7 @@ import com.dbxtune.central.controllers.ud.action.UserDefinedActionManager;
 import com.dbxtune.central.controllers.ud.chart.IUserDefinedChart;
 import com.dbxtune.central.controllers.ud.chart.UserDefinedChartManager;
 import com.dbxtune.central.pcs.CentralPersistReader;
+import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.central.pcs.objects.DbxCentralServerLayout;
 import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.pcs.report.DailySummaryReportFactory;
@@ -82,6 +86,8 @@ import com.dbxtune.utils.FileUtils;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class OverviewServlet extends HttpServlet
 {
@@ -95,14 +101,17 @@ public class OverviewServlet extends HttpServlet
 	private static final String REPORTS_DIR = DbxTuneCentral.getAppReportsDir();
 	private static final String DATA_DIR    = DbxTuneCentral.getAppDataDir();
 
+	@PropDoc(level = Level.ADVANCED, desc = "Log file endings that get an 'Open ALL ... files in tail mode' shortcut on the Overview page's log files section: a comma separated list such as `*.console`.")
 	public static final String PROPKEY_LogfilesShortcuts = "logfiles.shortcuts";
 	public static final String DEFAULT_LogfilesShortcuts = "*.console";
 
 	/** Hostname or IP that H2 clients use to reach this machine, for JDBC URLs in the Overview page. Not set: the hostname reported by the collector. */
+	@PropDoc(tools = "central", desc = "Host name or IP that H2 clients use to reach this machine, in the JDBC URLs on the Overview page (the H2 port, default 9092, must be reachable). Use it when the machine's own name can't be reached, for example a cloud VM's internal name. Empty = the host name the collector reports.")
 	public static final String PROPKEY_h2Hostname = "DbxCentral.h2.hostname";
 	public static final String DEFAULT_h2Hostname = null;
 
 //	public static final String  PROPKEY_enableDownloadRecordings = "OverviewServlet.enable.download.recordings";
+	@PropDoc(desc = "Allow downloading recording database files from the Overview page.")
 	public static final String  PROPKEY_enableDownloadRecordings = "download.recordings.enabled";
 	public static final boolean DEFAULT_enableDownloadRecordings = true;
 	
@@ -406,7 +415,7 @@ public class OverviewServlet extends HttpServlet
 		try
 		{
 			FileInputStream in = new FileInputStream(f);
-			BufferedReader br = new BufferedReader(new InputStreamReader(in));
+			BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 
 			String strLine = null, tmp;
 			while ((tmp = br.readLine()) != null)
@@ -485,43 +494,63 @@ public class OverviewServlet extends HttpServlet
 		return sorted;
 	}
 
+	/** Number of (not disabled) servers in a SERVER_LIST layout group, sub groups included */
+	private static int countLayoutServers(List<DbxCentralServerLayout> entries)
+	{
+		int count = 0;
+		if (entries == null)
+			return count;
+		for (DbxCentralServerLayout e : entries)
+		{
+			if (e.isServerEntry() && e.getSrvSession() != null && ! e.getSrvSession().hasStatus(DbxCentralSessions.ST_DISABLED))
+				count++;
+			else if (e.isGroupEntry())
+				count += countLayoutServers(e.getEntries());
+		}
+		return count;
+	}
+
 	/**
-	 * Print "Collector Refresh Time" *BUTTONS* <br>
+	 * Print "Collector Refresh Time" *BUTTONS*, laid out like the Landing page (index.html: readServerLayoutEntry):
+	 * a group is a foldable &lt;details&gt; with a bold title and a server count, a label only breaks the line after a row of buttons. <br>
 	 * Note: This is called recursively...
 	 *
 	 * @param out
 	 * @param root
+	 * @param needNewLine [0] is true when buttons were printed since the last line break (same as global_layoutNeedNewLine in index.html)
 	 * @throws IOException
 	 */
-	private void printServerLayout_CmRefreshButtons(ServletOutputStream out, List<DbxCentralServerLayout> root)
+	private void printServerLayout_CmRefreshButtons(PrintWriter out, List<DbxCentralServerLayout> root, boolean[] needNewLine)
 	throws IOException
 	{
 		for (DbxCentralServerLayout layoutEntry : root)
 		{
 			if (layoutEntry.isGroupEntry())
 			{
-				String labelText = layoutEntry.getText();
+				// <details> is a block: no line break needed before it
+				needNewLine[0] = false;
 
-				out.println("<br>");
-				out.println(labelText);
+				int srvCount = countLayoutServers(layoutEntry.getEntries());
+				out.println("<details class='dbx-srv-group' open>");
+				out.println("  <summary><b class='dbx-grp-title'>" + layoutEntry.getText() + "</b>"
+					+ "&ensp;<span class='badge text-bg-secondary fw-normal'>" + srvCount + " server" + (srvCount != 1 ? "s" : "") + "</span></summary>");
 
-				if ( ! labelText.trim().toUpperCase().endsWith("<BR>")) // NOTE: This do NOT seems to work (I don't know why an extra <br> is added in some cases)
-					out.println("<br>");
+				printServerLayout_CmRefreshButtons(out, layoutEntry.getEntries(), needNewLine);
 
-				printServerLayout_CmRefreshButtons(out, layoutEntry.getEntries());
+				out.println("</details>");
+				needNewLine[0] = false;
 			}
 			else if (layoutEntry.isLabelEntry())
 			{
-				String labelText = layoutEntry.getText();
-
-				out.println("<br>");
-				if (StringUtil.hasValue(labelText))
+				if (needNewLine[0])
 				{
-					out.println(labelText);
-
-					if ( ! labelText.trim().toUpperCase().endsWith("<BR>")) // NOTE: This do NOT seems to work (I don't know why an extra <br> is added in some cases)
-						out.println("<br>");
+					out.println("<br>");
+					needNewLine[0] = false;
 				}
+
+				// An empty label only breaks the line (done above)
+				if (StringUtil.hasValue(layoutEntry.getText()))
+					out.println(layoutEntry.getText() + "<br>");
 			}
 			else if (layoutEntry.isServerEntry())
 			{
@@ -532,6 +561,12 @@ public class OverviewServlet extends HttpServlet
 					_logger.warn("In printServerLayout_CmRefreshButtons(), the layoutEntry.getSrvSession() returned NULL. " + info + ". Skipping this entry and continuing.");
 					continue;
 				}
+
+				// Same as the Landing page: disabled servers are not shown
+				if (srvEntry.hasStatus(DbxCentralSessions.ST_DISABLED))
+					continue;
+
+				needNewLine[0] = true;
 
 				String srvName   = srvEntry.getServerName();
 				String dbxType   = "dbx-button-" + srvEntry.getProductString().toLowerCase(); // dbx-button-asetune
@@ -549,19 +584,96 @@ public class OverviewServlet extends HttpServlet
 		}
 	}
 	
+	/** 'Bearer xxx' / 'Basic xxx' inside a value, for example dbxtune.management.info={"authorization":"Bearer xxx"} (the key does not say it is a secret) */
+	private static final Pattern AUTH_HEADER_VALUE = Pattern.compile("(?i)\\b(Bearer|Basic)(\\s+)[^\\s\"',}]+");
+
+	/** Begin a page section (a card). Its header folds it (dbxOverview.js). */
+	private static void printSectionBegin(PrintWriter out, String divId, String sectionName)
+	{
+		out.println("<div class='card mb-3 dbx-sec' id='" + divId + "'> ");
+		out.println("<h5 class='card-header' id='heading_" + divId + "'> ");
+		out.println("  <b>" + sectionName + "</b> ");
+		out.println("  <span class='badge dbx-sec-count' hidden></span> ");
+		out.println("  <i class='fa fa-chevron-down chev'></i> ");
+		out.println("</h5> ");
+		out.println("<div class='card-body'> ");
+	}
+
+	/**
+	 * End a page section. A headerText (for example '819 reports') is shown in the section header, and navCount in the section menu.
+	 * Counts are only known when the content is written, so dbxOverview.js moves them into the header and the menu.
+	 */
+	private static void printSectionEnd(PrintWriter out, String headerText, String navCount, String badgeClass)
+	{
+		if (headerText != null)
+			out.println("<span class='dbx-sec-count-src' hidden data-text='" + headerText + "' data-count='" + navCount + "' data-class='" + badgeClass + "'></span>");
+		out.println("</div> "); // end: card-body
+		out.println("</div> "); // end: card
+	}
+
+	/** The toolbar above a list of per-server blocks: Expand all / Collapse all / filter */
+	private static void printBlockToolbar(PrintWriter out, String listId, String filterPlaceholder)
+	{
+		out.println("<div class='dbx-section-toolbar' data-list='" + listId + "'>");
+		out.println("  <button type='button' class='btn btn-sm btn-outline-secondary' data-act='expand'><i class='fa fa-angles-down'></i> Expand all</button>");
+		out.println("  <button type='button' class='btn btn-sm btn-outline-secondary' data-act='collapse'><i class='fa fa-angles-up'></i> Collapse all</button>");
+		out.println("  <input type='text' class='form-control form-control-sm' placeholder='" + filterPlaceholder + "' data-act='filter'>");
+		out.println("</div>");
+	}
+
+	/** 12.3 KB / 4.5 MB / 1.2 GB */
+	private static String humanSize(long bytes)
+	{
+		if (bytes < 1024L * 1024)        return String.format("%.1f KB", bytes / 1024.0);
+		if (bytes < 1024L * 1024 * 1024) return String.format("%.1f MB", bytes / 1024.0 / 1024.0);
+		return String.format("%.1f GB", bytes / 1024.0 / 1024.0 / 1024.0);
+	}
+
+	/** 'HH:mm' for today, otherwise 'yyyy-MM-dd HH:mm' */
+	private static String shortTs(long timeMs)
+	{
+		String day = new SimpleDateFormat("yyyy-MM-dd").format(new Date(timeMs));
+		if (day.equals(new SimpleDateFormat("yyyy-MM-dd").format(new Date())))
+			return new SimpleDateFormat("HH:mm").format(new Date(timeMs));
+		return new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(timeMs));
+	}
+
+	/** Server names in the order of the landing page (serverOrder); 'first' (if not null) always first, unknown names last (by name) */
+	private static List<String> sortByServerOrder(Collection<String> names, List<String> serverOrder, String first)
+	{
+		List<String> sorted = new ArrayList<>(names);
+		sorted.sort(Comparator.comparingInt((String n) ->
+		{
+			if (first != null && first.equals(n))
+				return -1;
+			int i = serverOrder.indexOf(n);
+			return i < 0 ? Integer.MAX_VALUE : i;
+		}).thenComparing(String.CASE_INSENSITIVE_ORDER));
+		return sorted;
+	}
+
+	/** Bootstrap colour for a Daily Summary Report status: NTR, FYI, WARN, ERROR */
+	private static String dsrStatusColor(String status)
+	{
+		if ("NTR" .equals(status)) return "success";
+		if ("FYI" .equals(status)) return "info";
+		if ("WARN".equals(status)) return "warning";
+		return "danger";
+	}
+
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp) 
 	throws ServletException, IOException
 	{
-		ServletOutputStream out = resp.getOutputStream();
+		// Check for known input parameters
+		if (Helper.hasUnKnownParameters(req, resp, "refresh", "op", "srv"))
+			return;
+
 		resp.setContentType("text/html");
 		resp.setCharacterEncoding("UTF-8");
 //		resp.setContentType("application/json");
 //		resp.setCharacterEncoding("UTF-8");
-		
-		// Check for known input parameters
-		if (Helper.hasUnKnownParameters(req, resp, "refresh", "op", "srv"))
-			return;
+		PrintWriter out = resp.getWriter();
 
 		
 		String refreshStr   = Helper.getParameter(req, "refresh", "0");
@@ -578,6 +690,7 @@ public class OverviewServlet extends HttpServlet
 		String hostname = InetAddress.getLocalHost().getHostName();
 		String h2Hostname = Configuration.getCombinedConfiguration().getProperty(PROPKEY_h2Hostname, DEFAULT_h2Hostname);
 
+		out.println("<!DOCTYPE html>"); // standards mode (Bootstrap 5 needs it; without it the window does not scroll to #links)
 		out.println("<html>");
 		out.println("<head>");
 
@@ -589,10 +702,6 @@ public class OverviewServlet extends HttpServlet
 		out.println(HtmlStatic.getOverviewHead());
 		
 		out.println("<style type='text/css'>");
-		out.println("  table {border-collapse: collapse;}");
-		out.println("  th {border: 1px solid black; text-align: left; padding: 2px; white-space: nowrap; background-color:gray; color:white;}");
-		out.println("  td {border: 1px solid black; text-align: left; padding: 2px; white-space: nowrap; }");
-		out.println("  tr:nth-child(even) {background-color: #f2f2f2;}");
 //		out.println("  .topright { position: absolute; top: 8px; right: 16px; font-size: 14px; }"); // topright did not work with bootstrap (and navigation bar) 
 
 		out.println("    /* The below data-tooltip is used to show Actual exected SQL Text, as a tooltip where a normalized text is in a table cell */ ");
@@ -631,113 +740,82 @@ public class OverviewServlet extends HttpServlet
 		out.println("</style>");
 
 		out.println("<link href='/scripts/prism/prism-1.30.0.css' rel='stylesheet' />");
+		out.println("<link href='/scripts/dbxtune/css/dbxSideToc.css' rel='stylesheet' />");
+		out.println("<link href='/scripts/dbxtune/css/dbxOverview.css' rel='stylesheet' />");
+		out.println("<script src='/scripts/dbxtune/js/dbxSideToc.js'></script>");
 
 		out.println("</head>");
-		
-		out.println("<body onload='updateLastUpdatedClock()'>");
+
+		out.println("<body>");
 		out.println("<script src='/scripts/prism/prism-1.30.0.js'></script> ");
 
 		out.println(HtmlStatic.getOverviewNavbar());
 
-		out.println("<div class='container-fluid'>");
+		out.println("<div class='container-fluid py-3'>");
+		out.println("<div class='dbx-side-layout'>"); // the menu can be hidden and resized (dbxSideToc.js/css)
+
+		//----------------------------------------------------
+		// Section menu (left, sticky). The counts are set by dbxOverview.js (from each section)
+		//----------------------------------------------------
+		String[][] menuSections = {
+			{ "ud-content"        , "User Defined Content"   },
+			{ "ud-actions"        , "User Defined Actions"   },
+			{ "cm-refresh-time"   , "Collector Refresh Time" },
+			{ "active"            , "Active Recordings"      },
+			{ "alarms"            , "Active Alarms"          },
+			{ "logfiles"          , "LOG Directory"          },
+			{ "conffiles"         , "CONF Directory"         },
+			{ "reportfiles"       , "REPORTS"                },
+			{ "central"           , "Dbx CENTRAL database"   },
+			{ "offline"           , "Offline databases"      },
+			{ "active_filecontent", "Collector meta-data"    },
+		};
+		String osMetricsLinks = ""
+			+ "<a href='graph.html?subscribe=false&startTime=4h&sessionName=DbxCentral' target='_blank'>DbxCentral (OS) Metrics</a> "
+			+ "(<a href='graph.html?subscribe=false&startTime=4h&sessionName=DbxcLocalMetrics&graphList=all' target='_blank'>all graphs</a>), last 4 hours";
+		String autoRefreshLink = (refresh > 0)
+			? "<a class='nav-link' href='/overview'><span><i class='fa fa-rotate fa-fw'></i> Auto-refresh " + refresh + "s is <b>on</b></span><span class='small'>turn off</span></a>"
+			: "<a class='nav-link' href='/overview?refresh=60'><span><i class='fa fa-rotate fa-fw'></i> Auto-refresh every 60s</span></a>";
+
+		out.println("<button type='button' class='dbx-side-open' title='Show the section menu'>&#9776;</button>");
+		out.println("<nav class='dbx-side dbx-ov-side nav flex-column' id='dbx-ov-side' aria-label='Page sections'>");
+		out.println("  <div class='dbx-side-head'><h6>Sections</h6><button type='button' class='dbx-side-hide' title='Hide the section menu'>&laquo;</button></div>");
+		for (String[] ms : menuSections)
+			out.println("  <a class='nav-link' href='#" + ms[0] + "'>" + ms[1] + " <span class='badge' hidden></span></a>");
+		out.println("  <h6>Page</h6>");
+		out.println("  <a class='nav-link' href='#' id='dbx-ov-expand-all'><span><i class='fa fa-angles-down fa-fw'></i> Expand all sections</span></a>");
+		out.println("  <a class='nav-link' href='#' id='dbx-ov-collapse-all'><span><i class='fa fa-angles-up fa-fw'></i> Collapse all sections</span></a>");
+		out.println("  " + autoRefreshLink);
+		out.println("  <a class='nav-link' href='graph.html?subscribe=false&startTime=4h&sessionName=DbxCentral' target='_blank'><span><i class='fa fa-chart-line fa-fw'></i> DbxCentral OS metrics</span></a>");
+		out.println("  <a class='nav-link' href='graph.html?subscribe=false&startTime=4h&sessionName=DbxcLocalMetrics&graphList=all' target='_blank'><span><i class='fa fa-chart-line fa-fw'></i> DbxCentral OS metrics, all graphs</span></a>");
+		out.println("</nav>");
+		out.println("<div class='dbx-side-grip' title='Drag to change the width (double click: default width)'></div>");
+		out.println("<script>dbxSideToc.init(document.currentScript.parentNode, 'dbxOverview');</script>"); // here: saved width/hidden state before it is drawn
+
+		out.println("<main class='dbx-side-main'>");
 
 		String ver = "Version: " + Version.getVersionStr() + ", Build: " + Version.getBuildStr();
-		
-		out.println("<h1>DbxTune - Central - " + username + "@" + hostname + "</h1>");
 
-		out.println("<div class='topright'>" + ver + "</div>");
+		out.println("<div class='dbx-ov-head mb-2'>");
+		out.println("  <h1>DbxTune Central - " + username + "@" + hostname + "</h1>");
+		out.println("  <span class='text-body-secondary small'>Page loaded <b id='last-update-ts'>0 seconds ago</b></span>");
+		out.println("  <span class='text-body-secondary small ms-auto'>" + ver + "</span>"); // right end of the line
+		out.println("</div>");
 
-		out.println("<p>");
-//		out.println("Page loaded: " + (new Timestamp(System.currentTimeMillis())) + ", " );
-		out.println("Page loaded: <span id='last-update-ts'>" + (new Timestamp(System.currentTimeMillis())) + "</span>, ");
-		out.println("for 'auto-refresh' every 60 second click <a href='/overview?refresh=60'>here</a><br>" );
+		// Small screens have no section menu: a line with the links instead
+		out.println("<p class='d-lg-none small'>");
+		for (String[] ms : menuSections)
+			out.println("  <a href='#" + ms[0] + "'>" + ms[1] + "</a> &middot; ");
+		out.println("  " + osMetricsLinks + " &middot; " + (refresh > 0 ? "<a href='/overview'>turn off auto-refresh</a>" : "<a href='/overview?refresh=60'>auto-refresh every 60s</a>"));
 		out.println("</p>");
 
-		out.println("<p>");
-		out.println("<a href='graph.html?subscribe=false&startTime=4h&sessionName=DbxCentral'                     target='_blank'>Show Local DbxCentral (OS) Metrics <b>pre selected</b>, for last 4 hours, in new tab.</a><br>");
-		out.println("<a href='graph.html?subscribe=false&startTime=4h&sessionName=DbxcLocalMetrics&graphList=all' target='_blank'>Show Local DbxCentral (OS) Metrics <b>all graphs</b>, for last 4 hours, in new tab.</a><br>");
-		out.println("</p>");
-
-		out.println("<p>Sections");
-		out.println("<ul>");
-		out.println("  <li><a href='#ud-content'        >User Defined Content                          </a> </li>");
-		out.println("  <li><a href='#ud-actions'        >User Defined Actions                          </a> </li>");
-		out.println("  <li><a href='#cm-refresh-time'   >Collector Refresh Time                        </a> </li>");
-		out.println("  <li><a href='#active'            >Active Recordings                             </a> </li>");
-		out.println("  <li><a href='#alarms'            >Active Alarms                                 </a> </li>");
-		out.println("  <li><a href='#logfiles'          >All file(s) in the LOG Directory              </a> </li>");
-		out.println("  <li><a href='#conffiles'         >All file(s) in the CONF Directory             </a> </li>");
-		out.println("  <li><a href='#reportfiles'       >All file(s) in the REPORTS Directory          </a> </li>");
-		out.println("  <li><a href='#central'           >Dbx CENTRAL databases                         </a> </li>");
-		out.println("  <li><a href='#offline'           >Available OFFLINE databases                   </a> </li>");
-		out.println("  <li><a href='#active_filecontent'>Active Recordings, full meta-data file content</a> </li>");
-		out.println("</ul>");
-		out.println("</p>");
-		out.println();
-
-		// Add: <Collapse> or <Expand> ALL Section
-		out.println("<a href='javascript:void(0);' onclick=\"collapseSection('ALL');\">Collapse</a> ");
-		out.println(" or ");
-		out.println("<a href='javascript:void(0);' onclick=\"expandSection('ALL');\">Expand</a> ");
-		out.println(" ALL sections <br>");
-		out.println("<br>");
-		out.println();
-
-		out.println();
-		out.println("<script type='text/javascript'>  ");
-		out.println("    function collapseSection(name) 			");
-		out.println("    { 											");
-		out.println("       console.log('collapseSection(): name=|' + name + '|.'); ");
-		out.println("       if (name === 'ALL') 					");
-		out.println("       { 										");
-		out.println("           $('.collapse').collapse('hide');	");
-//		out.println("           $('#collapse_toc').collapse('show');	"); // But keep the TOC open
-		out.println("       } 										");
-		out.println("       else 									");
-		out.println("       { 										");
-		out.println("           $('#collapse_' + name).collapse('hide');	");
-		out.println("           $('#heading_' + name)[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });	"); // Scroll to this HEADING otherwise it may be "confusing"
-//		out.println("           document.getElementById('heading_' + name).scrollIntoView();	"); // Scroll to this HEADING otherwise it may be "confusing"
-		out.println("       } 										");
-		out.println("       return false; 							");
-		out.println("    } 											");
-		out.println();
-		out.println("    function expandSection(name) 				");
-		out.println("    { 											");
-		out.println("       console.log('expandSection(): name=|' + name + '|.'); ");
-		out.println("       if (name === 'ALL') 					");
-		out.println("       { 										");
-		out.println("           $('.collapse').collapse('show');	");
-		out.println("       } 										");
-		out.println("       else 									");
-		out.println("       { 										");
-		out.println("           $('#collapse_' + name).collapse('show');	");
-		out.println("       } 										");
-		out.println("       return false; 							");
-		out.println("    } 											");
-		out.println("</script> ");
-		out.println();
-		
 		out.println("<script>");
-		out.println();
-		out.println("function updateLastUpdatedClock() {                   ");
-		out.println("    var ageInSec = Math.floor((new Date() - lastUpdateTime) / 1000);");
-		out.println("    document.getElementById('last-update-ts').innerHTML = ageInSec + ' seconds ago'; ");
-//		out.println("    console.log('updateLastUpdatedClock(): ' + document.getElementById('last-update-ts'));");
-//		out.println("    console.log('updateLastUpdatedClock(): ' + ageInSec + ' seconds ago');");
-		out.println("    setTimeout(updateLastUpdatedClock, 1000); ");
-		out.println("}                                                     ");
-		out.println("var lastUpdateTime = new Date();");
-		out.println();		
 		out.println("function toggle_visibility(id) { ");
 		out.println("    var e = document.getElementById(id); ");
-		out.println("	 if (e.style.display == 'block') ");
-		out.println("	     e.style.display = 'none'; ");
-		out.println("	 else ");
-		out.println("	     e.style.display = 'block'; ");
-		out.println("	 } ");
-		out.println();
+		out.println("    e.style.display = (e.style.display == 'block') ? 'none' : 'block'; ");
+		out.println("} ");
 		out.println("</script>");
+		out.println("");
 		out.println("");
 		
 /*
@@ -849,18 +927,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "User Defined Charts and Reports";
 			String divId       = "ud-content";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -906,15 +974,15 @@ public class OverviewServlet extends HttpServlet
 				out.println("</details>");
 //				out.println("<br><hr>");
 //				out.println("<h3>Active Recordings</h3>");
-				out.println("<table>");
+				out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 				out.println("<thead>");
 				out.println("  <tr>");
-				out.println("    <th>Name</th>");
-				out.println("    <th>Server</th>");
-				out.println("    <th>Chart Type</th>");
-				out.println("    <th>Description</th>");
-				out.println("    <th>URL</th>");
-				out.println("    <th>File Name</th>");
+				out.println("    <th title='Name of the chart'>Name</th>");
+				out.println("    <th title='Name of the server we are collecting data from'>Server</th>");
+				out.println("    <th title='Type of chart (timeline-gantt, line, bar)'>Chart Type</th>");
+				out.println("    <th title='Description, provided by your organization'>Description</th>");
+				out.println("    <th title='Click here to view the chart'>URL</th>");
+				out.println("    <th title='Source file for the chart'>File Name</th>");
 				out.println("  </tr>");
 				out.println("</thead>");
 				out.println("<tbody>");
@@ -931,7 +999,7 @@ public class OverviewServlet extends HttpServlet
 					Path filenamePath = Paths.get(filename);
 					filename = "<a href='/conf?name=" + filenamePath.getFileName() + "'>" + filename + "</a>";
 
-					String td = chart.isValid() ? "<td>" : "<td style='color:red'>";
+					String td = chart.isValid() ? "<td>" : "<td class='text-danger-emphasis'>";
 
 					out.println("  <tr>");
 					out.println("    " + td + "<a href='" + url + "'>" + name + "</a></td>");
@@ -953,7 +1021,7 @@ public class OverviewServlet extends HttpServlet
 				}
 
 				out.println("</tbody>");
-				out.println("</table>");
+				out.println("</table></div>");
 
 			
 				out.println("Below is a template how to create a User Defined Chart ");
@@ -975,12 +1043,7 @@ public class OverviewServlet extends HttpServlet
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-			
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, userDefinedCharts.isEmpty() ? null : userDefinedCharts.size() + "", userDefinedCharts.size() + "", "text-bg-secondary");
 		}
 
 
@@ -992,18 +1055,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "User Defined Actions";
 			String divId       = "ud-actions";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -1052,17 +1105,17 @@ public class OverviewServlet extends HttpServlet
 
 //				out.println("<br><hr>");
 //				out.println("<h3>Active Recordings</h3>");
-				out.println("<table>");
+				out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 				out.println("<thead>");
 				out.println("  <tr>");
-				out.println("    <th>Name</th>");
-				out.println("    <th>Server</th>");
-				out.println("    <th>Action Type</th>");
-				out.println("    <th>Description</th>");
+				out.println("    <th title='Name of the action'>Name</th>");
+				out.println("    <th title='Name of the server we are executing the action at'>Server</th>");
+				out.println("    <th title='Type of action. Hover the value to see the command'>Action Type</th>");
+				out.println("    <th title='Description, provided by your organization'>Description</th>");
 //				out.println("    <th>URL</th>");
-				out.println("    <th>Authorization</th>");
-				out.println("    <th>Log File Name</th>");
-				out.println("    <th>File Name</th>");
+				out.println("    <th title='What user or role is needed to execute this action'>Authorization</th>");
+				out.println("    <th title='Log file for the action'>Log File Name</th>");
+				out.println("    <th title='Source file for the action'>File Name</th>");
 				out.println("  </tr>");
 				out.println("</thead>");
 				out.println("<tbody>");
@@ -1102,7 +1155,7 @@ public class OverviewServlet extends HttpServlet
 					}
 					
 //					String td = udAction.isValid() ? "<td>" : "<td style='color:red'>";
-					String style = udAction.isValid() ? "" : "style='color:red'";
+					String style = udAction.isValid() ? "" : "class='text-danger-emphasis'";
 					String typeTt = "";
 					String cmd = udAction.getCommand();
 //					actionType = "<div data-bs-toggle='modal' data-bs-target='#FIXME' data-objectname='" + name + "' data-tooltip=\"" + StringEscapeUtils.escapeHtml4(sql) + "\">&#x1F4AC; " + actionType + "</div>";
@@ -1121,7 +1174,7 @@ public class OverviewServlet extends HttpServlet
 				}
 
 				out.println("</tbody>");
-				out.println("</table>");
+				out.println("</table></div>");
 
 			
 				out.println("Below is a template how to create a User Defined Action ");
@@ -1143,12 +1196,7 @@ public class OverviewServlet extends HttpServlet
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, userDefinedActions.isEmpty() ? null : userDefinedActions.size() + "", userDefinedActions.size() + "", "text-bg-secondary");
 		}
 
 
@@ -1160,18 +1208,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "Collector Refresh Time";
 			String divId       = "cm-refresh-time";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -1218,7 +1256,7 @@ public class OverviewServlet extends HttpServlet
 			// And the "individual servers"
 			if (orderedServerLayout != null)
 			{
-				printServerLayout_CmRefreshButtons(out, orderedServerLayout);
+				printServerLayout_CmRefreshButtons(out, orderedServerLayout, new boolean[] {false});
 			}
 			else
 			{
@@ -1246,12 +1284,7 @@ public class OverviewServlet extends HttpServlet
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, null, null, null);
 		}
 
 
@@ -1263,18 +1296,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "Active Recordings";
 			String divId       = "active";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -1297,19 +1320,19 @@ public class OverviewServlet extends HttpServlet
 			out.println("</details>");
 //			out.println("<br><hr>");
 //			out.println("<h3>Active Recordings</h3>");
-			out.println("<table>");
+			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>AppName</th>");
-			out.println("    <th>Server</th>");
-			out.println("    <th>Description</th>");
-			out.println("    <th>RefreshRate</th>");
-			out.println("    <th>Age</th>");
-			out.println("    <th>IsLocal</th>");
-			out.println("    <th>URL</th>");
-			out.println("    <th>DbxTune Log File (full)</th>");
-			out.println("    <th>DbxTune Log File (discard)</th>");
-			out.println("    <th>DbxTune Log File (free-text discard)</th>");
+			out.println("    <th title='Type of DbxTune Collector'>AppName</th>");
+			out.println("    <th title='Name of the server we are collecting data from'>Server</th>");
+			out.println("    <th title='Description, from the conf/SERVER_LIST file'>Description</th>");
+			out.println("    <th title='How often (seconds) this collector fetches data'>RefreshRate</th>");
+			out.println("    <th title='Seconds since the last sample for this server (red: older than 5 sample intervals)'>Age</th>");
+			out.println("    <th title='Yes if the collector runs on the Dbx Central host (then its log files can be viewed)'>IsLocal</th>");
+			out.println("    <th title='Click to view the detailed recording in the native DbxTune application (it must be started on your PC)'>URL</th>");
+			out.println("    <th title='View the DbxTune log file'>DbxTune Log File (full)</th>");
+			out.println("    <th title='View the DbxTune log file without the lines with: Persisting Counters using'>DbxTune Log File (discard)</th>");
+			out.println("    <th title='View the DbxTune log file without the lines that match the text you type (regexp), hit Enter'>DbxTune Log File (free-text discard)</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
@@ -1377,7 +1400,7 @@ public class OverviewServlet extends HttpServlet
 				
 				String tdAttr = "";
 				if (session.getLastSampleAgeInSec() > (session.getCollectorSampleInterval() * 5) )
-					tdAttr = "style='background-color:red;'";
+					tdAttr = "class='table-danger'";
 					
 				out.println("  <tr>");
 				out.println("    <td>" + appName + "</td>");
@@ -1421,16 +1444,22 @@ public class OverviewServlet extends HttpServlet
 //				
 //			}
 			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</table></div>");
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			// Section header: number of servers, and how many have not sent a sample for 5 sample intervals
+			int activeCount = 0;
+			int lateCount   = 0;
+			for (DbxCentralSessions s : centralSessionList)
+			{
+				if (s.hasStatus(DbxCentralSessions.ST_DISABLED))
+					continue;
+				activeCount++;
+				if (s.getLastSampleAgeInSec() > (s.getCollectorSampleInterval() * 5))
+					lateCount++;
+			}
+			printSectionEnd(out, activeCount + " servers" + (lateCount > 0 ? ", " + lateCount + " late" : ""), activeCount + "", lateCount > 0 ? "text-bg-danger" : "text-bg-success");
 		}
 
 
@@ -1442,18 +1471,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "Active Alarms";
 			String divId       = "alarms";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -1473,20 +1492,21 @@ public class OverviewServlet extends HttpServlet
 			out.println("</details>");
 //			out.println("<br><hr>");
 //			out.println("<h3>Active Alarms</h3>");
-			out.println("<table>");
+			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>Server</th>");
-			out.println("    <th>Log File (history)</th>");
-			out.println("    <th>Last Updated</th>");
-			out.println("    <th>Age(M:S)</th>");
-			out.println("    <th>Alarms</th>");
-			out.println("    <th>LLL Age(H:M)</th>");
-			out.println("    <th>Last Log Line</th>");
+			out.println("    <th title='Server that is monitored (red: active alarms, green: no active alarms)'>Server</th>");
+			out.println("    <th title='file = the Alarm Log file as text, table = as a table you can sort and filter, pcs = alarm history from the Dbx Central database'>Log File (history)</th>");
+			out.println("    <th title='When the Active Alarm file was last updated'>Last Updated</th>");
+			out.println("    <th title='Minutes:Seconds since the Active Alarm file was updated. Also shows that the collector is running and doing checks (red: too old)'>Age(M:S)</th>");
+			out.println("    <th title='Content of the Active Alarm file. NO ACTIVE ALARMS = a good state'>Alarms</th>");
+			out.println("    <th title='Last Log Line Age in Hours:Minutes: the age of the last line in the Alarm Log'>LLL Age(H:M)</th>");
+			out.println("    <th title='Content of the last line in the Alarm Log'>Last Log Line</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
 
+			int alarmSrvCount = 0; // servers with active alarms, for the section header
 			for (DbxCentralSessions session : centralSessionList)
 			{
 				if (session.hasStatus(DbxCentralSessions.ST_DISABLED))
@@ -1554,12 +1574,15 @@ public class OverviewServlet extends HttpServlet
 							alarmFileUpdateAgeSec = (System.currentTimeMillis() - f_alarmFileActive.lastModified()) / 1000;
 						
 						if ( alarmFileUpdateAgeSec > (refreshRate * refreshRateAlarmMultiplyer) )
-							luTdAttr = "style='background-color:rgb(255,0,0);'";
+							luTdAttr = "class='table-danger'";
 						
 						if ( ! "NO ACTIVE ALARMS.".equals(fileContent) )
-							srvTdAttr = "style='background-color:rgb(255, 128, 128);'"; // SOME ALARMS == light red
+						{
+							srvTdAttr = "class='table-danger'"; // SOME ALARMS == red
+							alarmSrvCount++;
+						}
 						else
-							srvTdAttr = "style='background-color:rgb(204, 255, 204);'"; // OK == light green
+							srvTdAttr = "class='table-success'"; // OK == green
 					}
 					else
 					{
@@ -1580,7 +1603,7 @@ public class OverviewServlet extends HttpServlet
 							alarmFileUpdateAgeSec = (System.currentTimeMillis() - f_alarmFileActive.lastModified()) / 1000;
 
 						if ( alarmFileUpdateAgeSec > (refreshRate * refreshRateAlarmMultiplyer) )
-							luTdAttr = "style='background-color:rgb(255,0,0);'";
+							luTdAttr = "class='table-danger'";
 					}
 
 					System.clearProperty("SERVERNAME");
@@ -1646,7 +1669,7 @@ public class OverviewServlet extends HttpServlet
 //				}
 //				long alarmFileUpdateAgeSec = (System.currentTimeMillis() - f.lastModified()) / 1000;
 //				if ( alarmFileUpdateAgeSec > (refreshRate * refreshRateAlarmMultiplyer) )
-//					luTdAttr = "style='background-color:rgb(255,0,0);'";
+//					luTdAttr = "class='table-danger'";
 //				
 //				out.println("  <tr> ");
 //				out.println("    <td>"              + srvName        + "</td>");
@@ -1659,143 +1682,123 @@ public class OverviewServlet extends HttpServlet
 //				out.println("  </tr>");
 //			}
 			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</table></div>");
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, alarmSrvCount == 0 ? "no active alarms" : alarmSrvCount + " servers with alarms", alarmSrvCount + "", alarmSrvCount == 0 ? "text-bg-success" : "text-bg-danger");
 		}
 
 
 
 		//----------------------------------------------------
-		// ALL files in LOG directory
+		// Server order for the per-server blocks below: as the landing page (SERVER_LIST), then the other servers known by Dbx Central
+		//----------------------------------------------------
+		List<String> serverOrder = new ArrayList<>();
+		if (orderedSessionList != null)
+		{
+			for (DbxCentralSessions s : orderedSessionList)
+				if (s != null && ! serverOrder.contains(s.getServerName()))
+					serverOrder.add(s.getServerName());
+		}
+		for (DbxCentralSessions s : centralSessionList)
+			if ( ! serverOrder.contains(s.getServerName()) )
+				serverOrder.add(s.getServerName());
+
+
+		//----------------------------------------------------
+		// ALL files in LOG directory: one block per server (its .console, .log + rotated, ALARM.ACTIVE and ALARM.LOG files)
 		//----------------------------------------------------
 		if (true)
 		{
 			String sectionName = "All file(s) in the LOG Directory";
 			String divId       = "logfiles";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			String GROUP_CENTRAL = "DbxCentral";
+			String GROUP_WEB     = "Web request logs";
+			String GROUP_OTHER   = "Not monitored any more";
+
+			// Group the files: per server, DbxCentral's own files, web request logs, and files of servers Dbx Central does not know (any more)
+			Map<String, List<File>> groups = new HashMap<>();
+			int fileCount = 0;
+			for (String file : getFilesInLogDir())
+			{
+				File f = new File(file);
+				if (f.isDirectory())
+					continue;
+				fileCount++;
+
+				String name = f.getName();
+				String group;
+				if (name.startsWith("ALARM.ACTIVE.") || name.startsWith("ALARM.LOG."))
+				{
+					String rest = name.substring(name.indexOf('.', "ALARM.".length()) + 1); // 'srv.txt', 'srv.log', 'srv.log.1'
+					int dot = rest.indexOf('.');
+					group = dot > 0 ? rest.substring(0, dot) : rest;
+				}
+				else if (name.startsWith("DBX_CENTRAL"))
+					group = GROUP_CENTRAL;
+				else if (name.startsWith("DbxCentral.web.request"))
+					group = GROUP_WEB;
+				else
+				{
+					int dot = name.indexOf('.');
+					group = dot > 0 ? name.substring(0, dot) : name;
+				}
+
+				if ("DbxCentral".equals(group))
+					group = GROUP_CENTRAL;
+				if ( ! GROUP_CENTRAL.equals(group) && ! GROUP_WEB.equals(group) && ! centralSessionMap.containsKey(group) )
+					group = GROUP_OTHER;
+
+				groups.computeIfAbsent(group, k -> new ArrayList<>()).add(f);
+			}
+			List<String> groupOrder = sortByServerOrder(groups.keySet(), serverOrder, GROUP_CENTRAL);
+			for (String last : new String[] {GROUP_WEB, GROUP_OTHER})
+				if (groupOrder.remove(last))
+					groupOrder.add(last);
+
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
 			//-------------------------------
-			out.println("<p>List all the files in the <i>log</i> directory <code>" + (new File(LOG_DIR)) + "</code>, click the <i>Url</i> to view the content in the file.<br>");
-			out.println("Note: If you want to filter out something from the content, Type it in the column <b>Discard Text</b> and hit <i>enter</i><br>");
-			out.println("Column <b>View Options</b>");
-			out.println("<ul>");
-			out.println("  <li><code>plain        </code> - View all records in the file.</li>");
-			out.println("  <li><code>discard      </code> - All records except <code>'Persisting Counters using|Sent subscription data for server'</code>.</li>");
-			out.println("  <li><code>tail         </code> - Display last 500 records, and <i>follow</i> output as the file grows.</li>");
-			out.println("  <li><code>tail+discard </code> - The 'tail' and 'discard' option combined.</li>");
-			out.println("</ul>");
-			out.println("</p>");
+			out.println("<p class='mb-1'>Files in the <i>log</i> directory <code>" + (new File(LOG_DIR)) + "</code>, one block per server: its <code>.console</code>, <code>.log</code> (+ rotated), <code>ALARM.ACTIVE</code> and <code>ALARM.LOG</code> files.</p>");
+			out.println("<p class='mb-1 small text-body-secondary'>"
+				+ "<b>plain</b> = all records &middot; "
+				+ "<b>discard</b> = all except <code>'Persisting Counters using|Sent subscription data for server'</code> &middot; "
+				+ "<b>tail</b> = the last 500 records, and <i>follow</i> the file as it grows &middot; "
+				+ "<b>tail+discard</b> = both. "
+				+ "To filter out other text: type it in <b>Discard Text</b> and hit <i>Enter</i>.</p>");
 
+			// Shortcuts: open ALL files ending with '.console' (property logfiles.shortcuts) in tail mode, a new tab for each file
 			List<String> shortcutLogfilesList = StringUtil.commaStrToList( Configuration.getCombinedConfiguration().getProperty(PROPKEY_LogfilesShortcuts, DEFAULT_LogfilesShortcuts) );
 			if ( ! shortcutLogfilesList.isEmpty() )
 			{
-//				List<String> allFilesInLogDir = getFilesInLogDir();
-
+				out.println("<p class='mb-2 small'>");
 				for (String shortcutEntry : shortcutLogfilesList)
 				{
 					// Strip of char '*' if name starts with "*."
 					if (shortcutEntry.startsWith("*."))
 						shortcutEntry = shortcutEntry.substring(1);
 
-					// Unique JS function name per shortcut — prevents last-definition-wins when multiple shortcuts are configured
+					// Unique JS function name per shortcut - prevents last-definition-wins when multiple shortcuts are configured
 					String openFuncName = "openTailFiles_" + shortcutEntry.replaceAll("[^A-Za-z0-9]", "_");
 
-//					out.println("<b>Shortcuts for files ending with '" + shortcutEntry + "'</b>");
-					out.println("<b>Shortcuts for files ending with '" + shortcutEntry + "'</b>. Or click <a href='javascript:" + openFuncName + "()'>here</a> to open ALL below '" + shortcutEntry + "' files in tail mode. (a new tab for each file)");
-
 					List<String> listOfFiles = new ArrayList<>();
-
-					out.println("<table>");
-					out.println("<table>");
-					out.println("<thead>");
-					out.println("  <tr>");
-					out.println("    <th>File</th>");
-					out.println("    <th>View Options</th>");
-					out.println("    <th>Size GB</th>");
-					out.println("    <th>Size MB</th>");
-					out.println("    <th>Size KB</th>");
-					out.println("    <th>Last Modified</th>");
-					out.println("    <th>Discard Text</th>");
-					out.println("  </tr>");
-					out.println("</thead>");
-					out.println("<tbody>");
-
 					for (String file : getFilesInLogDir())
 					{
 						File f = new File(file);
-						if (f.isDirectory())
-							continue;
-
-						if ( ! f.getName().endsWith(shortcutEntry) )
-							continue;
-						
-						listOfFiles.add(f.getName());
-						
-						String sizeInGB = String.format("%.1f GB", f.length() / 1024.0 / 1024.0 / 1024.0);
-						String sizeInMB = String.format("%.1f MB", f.length() / 1024.0 / 1024.0);
-						String sizeInKB = String.format("%.1f KB", f.length() / 1024.0);
-						
-						String urlDiscardStr = "&discard=Persisting Counters using|Sent subscription data for server";
-						out.println("  <tr>");
-						out.println("    <td><a href='/log?name=" + f.getName() + "'>" + f.getName() + "</a></td>");
-						out.println("    <td>");
-						out.println("      <a href='/log?name=" + f.getName() + "'>plain</a>");
-						out.println("      | <a href='/log?name=" + f.getName()+urlDiscardStr + "'>discard</a>");
-						out.println("      | <a href='/log?name=" + f.getName() + "&tail=5000'>tail</a>");
-						out.println("      | <a href='/log?name=" + f.getName()+urlDiscardStr + "&tail=5000'>tail+discard</a>");
-						out.println("    </td>");
-						out.println("    <td>" + sizeInGB     + "</td>");
-						out.println("    <td>" + sizeInMB     + "</td>");
-						out.println("    <td>" + sizeInKB     + "</td>");
-						out.println("    <td>" + (new Timestamp(f.lastModified())) + "</td>");
-						out.println("    <td><input type='text' placeholder='filter-out some text (regexp can be used), hit <enter> to search' class='search' size='80' style='border:none' onkeydown='openLogFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
-						out.println("  </tr>");
-
+						if ( ! f.isDirectory() && f.getName().endsWith(shortcutEntry) )
+							listOfFiles.add(f.getName());
 					}
-					out.println("</tbody>");
-					out.println("</table>");
-					out.println("<br>");
-
 					// Sort by server layout order; DBX_CENTRAL always first
-					List<String> serverNames = new ArrayList<>();
-					if (orderedSessionList != null)
-					{
-						for (DbxCentralSessions s : orderedSessionList)
-						{
-							serverNames.add(s.getServerName());
-						}
-					}
-					listOfFiles = sortFilesByServerOrder(listOfFiles, serverNames, shortcutEntry, "DBX_CENTRAL");
+					listOfFiles = sortFilesByServerOrder(listOfFiles, serverOrder, shortcutEntry, "DBX_CENTRAL");
+
+					out.println("<a href='javascript:" + openFuncName + "()'><i class='fa fa-up-right-from-square'></i> Open ALL " + listOfFiles.size() + " '" + shortcutEntry + "' files</a> in tail mode (a new tab for each file). ");
 
 					// Build function that will open all files in tail mode
-					out.println("");
 					out.println("<script type='text/javascript'>");
-//					out.println("    function openTailOnAllConsoleFiles() ");
-//					out.println("    { ");
-//					for (String fname : listOfFiles)
-//						out.println("        window.open('/log?name=" + fname + "&tail=5000'); ");
-//					out.println("    } ");
 					out.println("    function " + openFuncName + "() ");
 					out.println("    { ");
 					out.println("        var _files = [");
@@ -1804,7 +1807,7 @@ public class OverviewServlet extends HttpServlet
 					out.println("        ];");
 					out.println("        console.log('" + openFuncName + ": opening ' + _files.length + ' file(s):', _files);");
 					out.println("        if (_files.length === 0) return;");
-					out.println("        // Open first file synchronously — detects popup block immediately");
+					out.println("        // Open first file synchronously - detects popup block immediately");
 					out.println("        var w = window.open('/log?name=' + _files[0] + '&tail=5000');");
 					out.println("        if (!w) {");
 					out.println("            alert('Pop-up blocked by browser.\\n\\nPlease allow pop-ups for this site and try again.\\n(Look for the pop-up blocked icon in the browser address bar)');");
@@ -1815,104 +1818,89 @@ public class OverviewServlet extends HttpServlet
 					out.println("            setTimeout(function() { window.open('/log?name=' + _files[i] + '&tail=5000'); }, i * 2000);");
 					out.println("    } ");
 					out.println("</script>");
-					out.println("");
 				}
+				out.println("</p>");
 			}
 
-			
-//			out.println("<table>");
-//			out.println("<thead>");
-//			out.println("  <tr>");
-//			out.println("    <th>File</th>");
-//			out.println("    <th>Size GB</th>");
-//			out.println("    <th>Size MB</th>");
-//			out.println("    <th>Size KB</th>");
-//			out.println("    <th>Tail-f (last 500)</th>");
-//			out.println("    <th>Tail-f (last 500 + discard)</th>");
-//			out.println("    <th>Show (discard some)</th>");
-//			out.println("    <th>Discard Text</th>");
-//			out.println("  </tr>");
-//			out.println("</thead>");
-//			out.println("<tbody>");
-//			for (String file : getFilesInLogDir())
-//			{
-//				File f = new File(file);
-//				if (f.isDirectory())
-//					continue;
-	//
-//				String sizeInGB = String.format("%.1f GB", f.length() / 1024.0 / 1024.0 / 1024.0);
-//				String sizeInMB = String.format("%.1f MB", f.length() / 1024.0 / 1024.0);
-//				String sizeInKB = String.format("%.1f KB", f.length() / 1024.0);
-//				
-//				String urlDiscardStr = "&discard=Persisting Counters using|Sent subscription data for server";
-//				out.println("  <tr>");
-//				out.println("    <td><a href='/log?name="+f.getName()+"'>"+f.getName()+"</a></td>");
-//				out.println("    <td>" + sizeInGB     + "</td>");
-//				out.println("    <td>" + sizeInMB     + "</td>");
-//				out.println("    <td>" + sizeInKB     + "</td>");
-//				out.println("    <td><a href='/log?name="+f.getName()+"&tail=5000'><code>"+f.getName()+"</code></a></td>");
-//				out.println("    <td><a href='/log?name="+f.getName()+urlDiscardStr+"&tail=5000'><code>"+f.getName()+"</code></a></td>");
-//				out.println("    <td><a href='/log?name="+f.getName()+urlDiscardStr+"'><code>"+f.getName()+"</code></a></td>");
-//				out.println("    <td><input type='text' placeholder='filter-out some text (regexp can be used), hit <enter> to search' class='search' size='80' style='border:none' onkeydown='openLogFileWithDiscard(this, \""+f.getName()+"\")'/></td>");
-//				out.println("  </tr>");
-	//
-//			}
-//			out.println("</tbody>");
-//			out.println("</table>");
+			printBlockToolbar(out, "logfiles-list", "Filter servers...");
+			out.println("<div id='logfiles-list' class='dbx-srv-list dbx-grid-log'>");
 
-			out.println("<b>All files in the log directory</b>");
-			
-			out.println("<table>");
-			out.println("<thead>");
-			out.println("  <tr>");
-			out.println("    <th>File</th>");
-			out.println("    <th>View Options</th>");
-			out.println("    <th>Size GB</th>");
-			out.println("    <th>Size MB</th>");
-			out.println("    <th>Size KB</th>");
-			out.println("    <th>Last Modified</th>");
-			out.println("    <th>Discard Text</th>");
-			out.println("  </tr>");
-			out.println("</thead>");
-			out.println("<tbody>");
-			for (String file : getFilesInLogDir())
+			String urlDiscardStr = "&discard=Persisting Counters using|Sent subscription data for server";
+			for (String group : groupOrder)
 			{
-				File f = new File(file);
-				if (f.isDirectory())
-					continue;
+				List<File> files = groups.get(group);
+				// .console, .log, rotated logs, ALARM.ACTIVE, ALARM.LOG
+				files.sort(Comparator.comparingInt((File lf) ->
+				{
+					String n = lf.getName();
+					if (n.endsWith(".console"))                         return 0;
+					if (n.startsWith("ALARM.ACTIVE."))                  return 3;
+					if (n.startsWith("ALARM.LOG."))                     return 4;
+					if (n.endsWith(".log") && n.indexOf(".log.") < 0)   return 1;
+					return 2;
+				}).thenComparing(File::getName));
 
-				String sizeInGB = String.format("%.1f GB", f.length() / 1024.0 / 1024.0 / 1024.0);
-				String sizeInMB = String.format("%.1f MB", f.length() / 1024.0 / 1024.0);
-				String sizeInKB = String.format("%.1f KB", f.length() / 1024.0);
-				
-				String urlDiscardStr = "&discard=Persisting Counters using|Sent subscription data for server";
-				out.println("  <tr>");
-				out.println("    <td><a href='/log?name=" + f.getName() + "'>" + f.getName() + "</a></td>");
-				out.println("    <td>");
-				out.println("      <a href='/log?name=" + f.getName() + "'>plain</a>");
-				out.println("      | <a href='/log?name=" + f.getName()+urlDiscardStr + "'>discard</a>");
-				out.println("      | <a href='/log?name=" + f.getName() + "&tail=5000'>tail</a>");
-				out.println("      | <a href='/log?name=" + f.getName()+urlDiscardStr + "&tail=5000'>tail+discard</a>");
-				out.println("    </td>");
-				out.println("    <td>" + sizeInGB     + "</td>");
-				out.println("    <td>" + sizeInMB     + "</td>");
-				out.println("    <td>" + sizeInKB     + "</td>");
-				out.println("    <td>" + (new Timestamp(f.lastModified())) + "</td>");
-				out.println("    <td><input type='text' placeholder='filter-out some text (regexp can be used), hit <enter> to search' class='search' size='80' style='border:none' onkeydown='openLogFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
-				out.println("  </tr>");
+				long totalBytes = 0;
+				long lastMod    = 0;
+				File console    = null;
+				for (File lf : files)
+				{
+					totalBytes += lf.length();
+					lastMod     = Math.max(lastMod, lf.lastModified());
+					if (console == null && lf.getName().endsWith(".console"))
+						console = lf;
+				}
 
+				boolean isOther = GROUP_OTHER.equals(group);
+				String lastWritten = (console != null)
+					? "console last written <b>" + shortTs(console.lastModified()) + "</b>"
+					: "last written <b>" + shortTs(lastMod) + "</b>";
+				String right = "";
+				if (isOther)
+					right = "<span class='badge text-bg-warning' title='Files of servers that Dbx Central does not know (any more): removed or renamed servers'><i class='fa fa-broom'></i> clean-up candidates</span>";
+				else if (console != null)
+					right = "<a href='/log?name=" + console.getName() + "&tail=5000' onclick='event.stopPropagation()'><i class='fa fa-terminal'></i> tail console</a>";
+
+				out.println("<details class='dbx-srv' id='log-srv-" + group.replaceAll("[^A-Za-z0-9_-]", "_") + "' data-srv='" + group.toLowerCase() + "'>");
+				out.println("<summary><i class='fa fa-chevron-right chev'></i>"
+					+ "<span class='srv-name'>" + group + "</span>"
+					+ "<span class='meta'><b>" + files.size() + "</b> files</span>"
+					+ "<span class='meta'>" + humanSize(totalBytes) + "</span>"
+					+ "<span class='meta'>" + lastWritten + "</span>"
+					+ "<span class='right'>" + right + "</span>"
+					+ "</summary>");
+				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
+				out.println("<thead><tr>"
+                    + "<th title='Click to view the file'>File</th>"
+                    + "<th title='plain = all records, discard = all except: Persisting Counters using|Sent subscription data for server, tail = the last 500 records and follow the file as it grows, tail+discard = both'>View</th>"
+                    + "<th class='text-end' title='File size'>Size</th>"
+                    + "<th title='When the file was last written'>Last Modified</th>"
+                    + "<th title='View the file without the lines that match this text (regexp), hit Enter'>Discard Text</th>"
+                    + "</tr></thead>");
+				out.println("<tbody>");
+				for (File f : files)
+				{
+					String fn = f.getName();
+					out.println("  <tr>");
+					out.println("    <td><a href='/log?name=" + fn + "'>" + fn + "</a></td>");
+					out.println("    <td class='small'>"
+						+   "<a href='/log?name=" + fn + "'>plain</a>"
+						+ " | <a href='/log?name=" + fn + urlDiscardStr + "'>discard</a>"
+						+ " | <a href='/log?name=" + fn + "&tail=5000'>tail</a>"
+						+ " | <a href='/log?name=" + fn + urlDiscardStr + "&tail=5000'>tail+discard</a></td>");
+					out.println("    <td class='text-end'>" + humanSize(f.length()) + "</td>");
+					out.println("    <td>" + (new Timestamp(f.lastModified())).toString().substring(0, 19) + "</td>");
+					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), hit Enter' onkeydown='openLogFileWithDiscard(this, \"" + fn + "\")'/></td>");
+					out.println("  </tr>");
+				}
+				out.println("</tbody></table></div>");
+				out.println("</details>");
 			}
-			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</div>"); // end: logfiles-list
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, fileCount + " files", fileCount + "", "text-bg-secondary");
 
 			out.println("<script>");
 			out.println("function openLogFileWithDiscard(element, filename) {  ");
@@ -1926,63 +1914,118 @@ public class OverviewServlet extends HttpServlet
 
 
 		//----------------------------------------------------
-		// ALL files in CONF directory
+		// ALL files in CONF directory: grouped by kind
 		//----------------------------------------------------
 		if (true)
 		{
 			String sectionName = "All file(s) in the CONF Directory";
 			String divId       = "conffiles";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			String GROUP_CENTRAL   = "DbxCentral";
+			String GROUP_TEMPLATES = "Collector templates";
+			String GROUP_CONF      = "Other .conf files";
+			String GROUP_ACTIONS   = "User Defined Actions";
+			String GROUP_CONTENT   = "User Defined Content";
+			String GROUP_OLD       = "Old copies / not used";
 
-			//-------------------------------
-			// BEGIN - CONTENT
-			//-------------------------------
-			out.println("<p>List all the files in the <i>conf</i> directory <code>" + (new File(CONF_DIR)) + "</code>, click the <i>Url</i> to view the content in the file.<br>");
-			out.println("Note: If you want to filter out something from the content, Type it in the column <b>Discard Text</b> and hit <i>enter</i></p>");
-			out.println("</p>");
+			Map<String, String> groupDesc = new LinkedHashMap<>();
+			groupDesc.put(GROUP_CENTRAL  , "DBX_CENTRAL.conf, SERVER_LIST, alarm mutes, ...");
+			groupDesc.put(GROUP_TEMPLATES, "*.GENERIC.conf");
+			groupDesc.put(GROUP_CONF     , "*.conf");
+			groupDesc.put(GROUP_ACTIONS  , "*.ud.action.props");
+			groupDesc.put(GROUP_CONTENT  , "*.ud.content.props");
+			groupDesc.put(GROUP_OLD      , "dated copies, .deleteme, .bak, .old, _xxx, ...");
 
-			out.println("<table>");
-			out.println("<thead>");
-			out.println("  <tr>");
-			out.println("    <th>File</th>");
-			out.println("    <th>Discard Text</th>");
-			out.println("  </tr>");
-			out.println("</thead>");
-			out.println("<tbody>");
+			Map<String, List<File>> groups = new LinkedHashMap<>();
+			for (String g : groupDesc.keySet())
+				groups.put(g, new ArrayList<>());
+
+			int fileCount = 0;
 			for (File f : getFilesInConfDir())
 			{
 				if (f.isDirectory())
 					continue;
+				fileCount++;
 
-				out.println("  <tr>");
-				out.println("    <td><a href='/conf?name=" + f.getName() + "'>" + f.getName() + "</a></td>");
-//				out.println("    <td><a href='/log?name="+f.getName()+"'><code>"+f.getName()+"</code></a></td>");
-				out.println("    <td><input type='text' placeholder='filter-out some text (regexp can be used), hit <enter> to search' class='search' size='80' style='border:none' onkeydown='openConfFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
-				out.println("  </tr>");
+				String n  = f.getName();
+				String lc = n.toLowerCase();
+				String group;
+				if (n.matches(".*[._-][0-9]{4}-[0-9]{2}-[0-9]{2}$")
+						|| lc.endsWith(".deleteme") || lc.endsWith(".xxx") || lc.endsWith("_xxx") || lc.endsWith(".bak") || lc.endsWith(".old") || lc.endsWith(".orig")
+						|| (n.startsWith("SERVER_LIST") && ! n.equals("SERVER_LIST")))
+					group = GROUP_OLD;
+				else if (n.endsWith(".GENERIC.conf"))
+					group = GROUP_TEMPLATES;
+				else if (n.contains(".ud.action."))
+					group = GROUP_ACTIONS;
+				else if (n.contains(".ud.content."))
+					group = GROUP_CONTENT;
+				else if (n.endsWith(".conf") && ! n.equals("DBX_CENTRAL.conf"))
+					group = GROUP_CONF;
+				else
+					group = GROUP_CENTRAL;
 
+				groups.get(group).add(f);
 			}
-			out.println("</tbody>");
-			out.println("</table>");
+
+			printSectionBegin(out, divId, sectionName);
+
+			//-------------------------------
+			// BEGIN - CONTENT
+			//-------------------------------
+			out.println("<p class='mb-2'>Files in the <i>conf</i> directory <code>" + (new File(CONF_DIR)) + "</code>, grouped by kind. Click a file to view it. "
+				+ "To filter out some content: type it in <b>Discard Text</b> and hit <i>Enter</i>.</p>");
+
+			printBlockToolbar(out, "conffiles-list", "Filter groups...");
+			out.println("<div id='conffiles-list' class='dbx-srv-list dbx-grid-conf'>");
+			for (String group : groups.keySet())
+			{
+				List<File> files = groups.get(group);
+				if (files.isEmpty())
+					continue;
+
+				long totalBytes = 0;
+				long lastMod    = 0;
+				for (File f : files)
+				{
+					totalBytes += f.length();
+					lastMod     = Math.max(lastMod, f.lastModified());
+				}
+				String right = GROUP_OLD.equals(group) ? "<span class='badge text-bg-warning'><i class='fa fa-broom'></i> clean-up candidates</span>" : "";
+
+				out.println("<details class='dbx-srv' id='conf-" + group.replaceAll("[^A-Za-z0-9_-]", "_") + "' data-srv='" + group.toLowerCase() + "'>");
+				out.println("<summary><i class='fa fa-chevron-right chev'></i>"
+					+ "<span class='srv-name'>" + group + "</span>"
+					+ "<span class='meta'><b>" + files.size() + "</b> files</span>"
+					+ "<span class='meta'>" + humanSize(totalBytes) + "</span>"
+					+ "<span class='meta'>" + groupDesc.get(group) + " &middot; last changed <b>" + shortTs(lastMod) + "</b></span>"
+					+ "<span class='right'>" + right + "</span>"
+					+ "</summary>");
+				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
+				out.println("<thead><tr>"
+                    + "<th title='Click to view the file (secrets are masked, except for an admin)'>File</th>"
+                    + "<th class='text-end' title='File size'>Size</th>"
+                    + "<th title='When the file was last changed'>Last Modified</th>"
+                    + "<th title='View the file without the lines that match this text (regexp), hit Enter'>Discard Text</th>"
+                    + "</tr></thead>");
+				out.println("<tbody>");
+				for (File f : files)
+				{
+					out.println("  <tr>");
+					out.println("    <td><a href='/conf?name=" + f.getName() + "'>" + f.getName() + "</a></td>");
+					out.println("    <td class='text-end'>" + humanSize(f.length()) + "</td>");
+					out.println("    <td>" + (new Timestamp(f.lastModified())).toString().substring(0, 19) + "</td>");
+					out.println("    <td><input type='text' class='form-control form-control-sm dbx-discard' placeholder='discard text (regexp), hit Enter' onkeydown='openConfFileWithDiscard(this, \"" + f.getName() + "\")'/></td>");
+					out.println("  </tr>");
+				}
+				out.println("</tbody></table></div>");
+				out.println("</details>");
+			}
+			out.println("</div>"); // end: conffiles-list
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, fileCount + " files", fileCount + "", "text-bg-secondary");
 
 			out.println("<script>");
 			out.println("function openConfFileWithDiscard(element, filename) {  ");
@@ -1996,161 +2039,153 @@ public class OverviewServlet extends HttpServlet
 
 
 		//----------------------------------------------------
-		// ALL files in REPORTS directory
+		// ALL files in REPORTS directory: one block per server, newest report first
 		//----------------------------------------------------
-		String firstServerName = null;
 		if (true)
 		{
 			String sectionName = "All file(s) in the REPORTS Directory";
 			String divId       = "reportfiles";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
-
-			//-------------------------------
-			// BEGIN - CONTENT
-			//-------------------------------
-			out.println("<p>List all the files in the <i>reports</i> directory <code>" + (new File(REPORTS_DIR)) + "</code>, click the <i>Url</i> to view the content in the file.<br>");
-			out.println("</p>");
-			out.println("<p>File name is in the format: <i>srv</i>.<i>date(YYYY-MM-DD)</i>_<i>time(HHMM)</i>[.-NTR-|.-FYI-].html<br>");
-			out.println("Note: The file is created after midnight and reflects the <b>previous</b> day...<br>");
-			out.println("Note: The <code>-NTR-</code> mark = 'Nothing To Report', <code>-FYI-</code> = 'For Your Information' (only INFO/REPORT alarms, design findings...). No mark = there is something to act on.<br>");
-			out.println("</p>");
-
-			int removeAfterDays = Configuration.getCombinedConfiguration().getIntProperty(DailySummaryReportFactory.PROPKEY_removeReportsAfterDays, DailySummaryReportFactory.DEFAULT_removeReportsAfterDays);
-			out.println("<p>");
-			out.println("Report files will be removed after " + removeAfterDays + " days. Which can be changed with property <code>" + DailySummaryReportFactory.PROPKEY_removeReportsAfterDays + " = ##</code>");
-			out.println("</p>");
-
-			// Create a Link to "latest" report for each SERVER
-			out.println("<p>");
-			out.println("<b>Direct link to the latest report for server:</b>");
-			out.println("<ul>");
-			out.println("  <li> <a href='/report?op=viewLatest&name=DbxCentral'>DbxCentral</a> </li>");
-			for (DbxCentralSessions session : centralSessionList)
-			{
-				if (firstServerName == null)
-					firstServerName = session.getServerName();
-
-				if (firstServerName == null)
-					firstServerName = "-unknown-";
-
-				out.println("  <li> <a href='/report?op=viewLatest&name=" + session.getServerName() + "'>" + session.getServerName() + "</a> </li>");
-			}
-			out.println("</ul>");
-			out.println("</p>");
-
-			
-			String tableHead 
-				= "  <tr id='dsr-srv-SRVNAME'>"
-				+ "    <th>Server Name</th>"
-				+ "    <th>Report For Date</th>"
-				+ "    <th>DayOfWeek</th>"
-				+ "    <th>Status</th>"
-				+ "    <th>File</th>"
-				+ "    <th>Size MB</th>"
-				+ "    <th>Remove Report</th>"
-				+ "  </tr>";
-
-			if (firstServerName == null)
-				firstServerName = "-unknown-";
-
-			out.println("<table>");
-			out.println("<thead>");
-			out.println(tableHead.replace("SRVNAME", firstServerName));
-			out.println("</thead>");
-			out.println("<tbody>");
-
-			String prevSrvName = null;
-
+			// Group the report files per server: srv.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-|.-WARN-].html
+			Map<String, List<File>> groups = new HashMap<>();
+			int reportCount = 0;
 			for (String file : getFilesInReportsDir())
 			{
 				File f = new File(file);
 				if (f.isDirectory())
 					continue;
-				
-				String filename   = f.getName();
-				String srvName    = "";
-				String reportDate = "";
-				//String reportTime = "";
-				String reportDow  = "";
-				boolean ntr = filename.indexOf(".-NTR-") >= 0;
-				boolean fyi = filename.indexOf(".-FYI-") >= 0;
-				String reportSizeMb = NumberUtils.toMb( f.length(), 1) + "";
+				reportCount++;
 
+				String filename = f.getName();
 				int firstDot = filename.indexOf('.');
-				int lastDot  = filename.lastIndexOf('.');
-				if (firstDot >= 0 && lastDot >= 0)
+				String srvName = firstDot > 0 ? filename.substring(0, firstDot) : "-unknown-";
+				groups.computeIfAbsent(srvName, k -> new ArrayList<>()).add(f);
+			}
+			List<String> groupOrder = sortByServerOrder(groups.keySet(), serverOrder, "DbxCentral");
+
+			printSectionBegin(out, divId, sectionName);
+
+			//-------------------------------
+			// BEGIN - CONTENT
+			//-------------------------------
+			int removeAfterDays = Configuration.getCombinedConfiguration().getIntProperty(DailySummaryReportFactory.PROPKEY_removeReportsAfterDays, DailySummaryReportFactory.DEFAULT_removeReportsAfterDays);
+
+			out.println("<p class='mb-1'>Daily Summary Reports in the <i>reports</i> directory <code>" + (new File(REPORTS_DIR)) + "</code>, one block per server, the newest first. "
+				+ "A report file is created after midnight and reflects the <b>previous</b> day. "
+				+ "Reports are removed after " + removeAfterDays + " days (property <code>" + DailySummaryReportFactory.PROPKEY_removeReportsAfterDays + " = ##</code>).</p>");
+			out.println("<p class='mb-2 small text-body-secondary'>"
+				+ "File name: <i>srv</i>.<i>YYYY-MM-DD</i>_<i>HHMM</i>[.-NTR-|.-FYI-|.-WARN-].html &nbsp; "
+				+ "<span class='badge text-bg-success'>NTR</span> Nothing To Report &nbsp; "
+				+ "<span class='badge text-bg-info'>FYI</span> For Your Information (only INFO/REPORT alarms, design findings...) &nbsp; "
+				+ "<span class='badge text-bg-warning'>WARN</span> Warning (WARNING alarms, failed jobs...) &nbsp; "
+				+ "<span class='badge text-bg-danger'>ERROR</span> no mark in the name: there is something to act on</p>");
+
+			printBlockToolbar(out, "reportfiles-list", "Filter servers...");
+			out.println("<div id='reportfiles-list' class='dbx-srv-list dbx-grid-rep'>");
+			for (String srvName : groupOrder)
+			{
+				List<File> files = groups.get(srvName);
+				files.sort(Comparator.comparing(File::getName).reversed()); // newest first
+
+				StringBuilder rows = new StringBuilder();
+				Map<String, Integer> statusCount = new LinkedHashMap<>();
+				for (String st : new String[] {"ERROR", "WARN", "FYI", "NTR"})
+					statusCount.put(st, 0);
+				String latestStatus = null;
+				String latestDate   = "";
+				String firstDate    = "";
+				long   totalBytes   = 0;
+
+				for (File f : files)
 				{
-					srvName    = filename.substring(0, firstDot);
-					reportDate = filename.substring(firstDot+1, lastDot);
-					
-					int sep = reportDate.indexOf('_');
-					if (sep >= 0)
+					String filename   = f.getName();
+					String reportDate = "";
+					String reportDow  = "";
+					String status     = filename.indexOf(".-NTR-") >= 0 ? "NTR" : filename.indexOf(".-FYI-") >= 0 ? "FYI" : filename.indexOf(".-WARN-") >= 0 ? "WARN" : "ERROR";
+
+					int firstDot = filename.indexOf('.');
+					int lastDot  = filename.lastIndexOf('.');
+					if (firstDot >= 0 && lastDot > firstDot)
 					{
-						//reportTime = reportDate.substring(sep+1);  // NOTE: .-NTR- can still be in here... so for the moment it's not a *pure* time
-						reportDate = reportDate.substring(0, sep);
+						reportDate = filename.substring(firstDot+1, lastDot);
 
-						try 
+						int sep = reportDate.indexOf('_');
+						if (sep >= 0)
 						{
-							// Parse the YYYY-MM-DD into a date object
-							SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
-							Date parsedDate = sdf.parse(reportDate);
-
-							// subtract 1 day (sine it's the *actual* day that the report reflects)
-							Date minusOneDay = DateUtils.addDays(parsedDate, -1);
-							reportDate = sdf.format(minusOneDay);
-							
-							// get the DayOfWeek for this report
-							reportDow = getDayOfWeek(reportDate, "yyyy-MM-dd");
-						} 
-						catch (ParseException ex) 
-						{
-							_logger.info("Problems parsing Report Date '" + reportDate + "'.");
+							reportDate = reportDate.substring(0, sep);
+							try
+							{
+								// Parse the YYYY-MM-DD and subtract 1 day (it's the *actual* day that the report reflects)
+								SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+								reportDate = sdf.format(DateUtils.addDays(sdf.parse(reportDate), -1));
+								reportDow  = getDayOfWeek(reportDate, "yyyy-MM-dd");
+							}
+							catch (ParseException ex)
+							{
+								_logger.info("Problems parsing Report Date '" + reportDate + "'.");
+							}
 						}
 					}
+
+					statusCount.put(status, statusCount.get(status) + 1);
+					totalBytes += f.length();
+					if (latestStatus == null)
+					{
+						latestStatus = status;
+						latestDate   = reportDate;
+					}
+					firstDate = reportDate;
+
+					String jsName = filename.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;");
+					rows.append("  <tr>")
+						.append("<td>").append(reportDate).append("</td>")
+						.append("<td>").append(reportDow).append("</td>")
+						.append("<td><span class='badge text-bg-").append(dsrStatusColor(status)).append("'>").append(status).append("</span></td>")
+						.append("<td><a href='/report?op=view&name=").append(filename).append("'>").append(filename).append("</a></td>")
+						.append("<td class='text-end'>").append(NumberUtils.toMb(f.length(), 1)).append("</td>")
+						.append("<td class='text-center'><a class='text-danger' title='Remove this report' href='/report?op=remove&name=").append(filename).append("'")
+						.append(" onclick=\"return confirm('Remove report ").append(jsName).append(" ?')\"><i class='fa fa-trash-can'></i></a></td>")
+						.append("</tr>\n");
 				}
 
-				// Add empty row when it's a new server
-				if (prevSrvName != null && ! prevSrvName.equals(srvName))
+				StringBuilder counts = new StringBuilder();
+				for (Map.Entry<String, Integer> e : statusCount.entrySet())
 				{
-					out.println("  <tr>");
-					out.println("    <td nowrap colspan='7' style='background-color:rgb(209, 224, 224);'>&nbsp;</td>");
-					out.println("  </tr>");
-					out.println(tableHead.replace("SRVNAME", srvName)); // Also add new "headers" so we don't have to scroll that much
+					if (e.getValue() == 0)
+						continue;
+					String c = dsrStatusColor(e.getKey());
+					counts.append("<span class='badge rounded-pill bg-").append(c).append("-subtle text-").append(c).append("-emphasis border border-").append(c).append("-subtle'>")
+						  .append(e.getValue()).append(" ").append(e.getKey()).append("</span> ");
 				}
-				prevSrvName = srvName;
 
-				out.println("  <tr>");
-				out.println("    <td>" + srvName + "</td>");
-				out.println("    <td>" + reportDate + "</td>");
-				out.println("    <td>" + reportDow  + "</td>");
-				out.println("    <td>" + (ntr ? "<font color='green'>NTR</font>" : fyi ? "<font color='blue'>FYI</font>" : "")  + "</td>");
-				out.println("    <td><a href='/report?op=view&name="   + filename + "'>"         + filename + "</a></td>");
-				out.println("    <td>" + reportSizeMb  + "</td>");
-				out.println("    <td><a href='/report?op=remove&name=" + filename + "'>Remove: " + filename + "</a></td>");
-				out.println("  </tr>");
+				out.println("<details class='dbx-srv' id='dsr-srv-" + srvName + "' data-srv='" + srvName.toLowerCase() + "'>");
+				out.println("<summary><i class='fa fa-chevron-right chev'></i>"
+					+ "<span class='srv-name'>" + srvName + "</span>"
+					+ "<span class='meta'><b>" + files.size() + "</b> reports, " + firstDate + " .. " + latestDate + "</span>"
+					+ "<span class='meta'>latest: <span class='badge text-bg-" + dsrStatusColor(latestStatus) + "'>" + latestStatus + "</span></span>"
+					+ "<span class='counts'>" + counts + "</span>"
+					+ "<span class='meta'>" + humanSize(totalBytes) + "</span>"
+					+ "<span class='right'><a href='/report?op=viewLatest&name=" + srvName + "' onclick='event.stopPropagation()'><i class='fa fa-file-lines'></i> Open latest</a></span>"
+					+ "</summary>");
+				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
+				out.println("<thead><tr>"
+                    + "<th title='The day the report is about (the file is created after midnight, the next day)'>Report For Date</th>"
+                    + "<th title='Day of week for the report date'>Day</th>"
+                    + "<th title='NTR = Nothing To Report, FYI = For Your Information, WARN = Warning, ERROR = something to act on'>Status</th>"
+                    + "<th title='Click to view the report'>File</th>"
+                    + "<th class='text-end' title='Report file size'>Size MB</th>"
+                    + "<th class='text-center' title='Remove the report file (asks first)'>Remove</th>"
+                    + "</tr></thead>");
+				out.println("<tbody>");
+				out.print(rows);
+				out.println("</tbody></table></div>");
+				out.println("</details>");
 			}
-			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</div>"); // end: reportfiles-list
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, reportCount + " reports, " + groups.size() + " servers", reportCount + "", "text-bg-secondary");
 
 			out.println("");
 		}
@@ -2163,18 +2198,8 @@ public class OverviewServlet extends HttpServlet
 		{
 			String sectionName = "Dbx Central database";
 			String divId       = "central";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
@@ -2198,15 +2223,15 @@ public class OverviewServlet extends HttpServlet
 			
 			H2StorageInfo h2StorageInfo = CentralH2Defrag.getH2StorageInfo();
 			
-			out.println("<table>");
+			out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 			out.println("<thead>");
 			out.println("  <tr>");
-			out.println("    <th>File</th>");
-			out.println("    <th>Size GB</th>");
-			out.println("    <th>Size MB</th>");
-			out.println("    <th>Saved Info</th>");
-			out.println("    <th>JDBC Url</th>");
-			out.println("    <th>WEB Url</th>");
+			out.println("    <th title='H2 database file used by Dbx Central'>File</th>");
+			out.println("    <th title='Current file size in GB'>Size GB</th>");
+			out.println("    <th title='Current file size in MB'>Size MB</th>");
+			out.println("    <th title='H2 storage information (from the nightly defrag)'>Saved Info</th>");
+			out.println("    <th title='JDBC URL to connect to this database'>JDBC Url</th>");
+			out.println("    <th title='Open the H2 web query tool for this database'>WEB Url</th>");
 			out.println("  </tr>");
 			out.println("</thead>");
 			out.println("<tbody>");
@@ -2246,7 +2271,7 @@ public class OverviewServlet extends HttpServlet
 				out.println("  </tr>");
 			}
 			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</table></div>");
 			
 			// Print detailes about how many MB we are consumimg per minute/hour
 			if (h2StorageInfo != null)
@@ -2342,17 +2367,17 @@ public class OverviewServlet extends HttpServlet
 						out.println("What <i>sessions</i> are stored in the Dbx Central database");
 						out.println("</p>");
 						
-						out.println("<table>");
+						out.println("<div class='dbx-table-wrap'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
 						out.println("<thead>");
 						out.println("  <tr>");
-						out.println("    <th>Server Name</th>");
-						out.println("    <th>On Host</th>");
-						out.println("    <th>Collector Type</th>");
-						out.println("    <th>First Sample</th>");
-						out.println("    <th>Last Sample</th>");
+						out.println("    <th title='Server that has data in the Dbx Central database'>Server Name</th>");
+						out.println("    <th title='Host the server runs on'>On Host</th>");
+						out.println("    <th title='Type of DbxTune Collector'>Collector Type</th>");
+						out.println("    <th title='First sample stored for this server'>First Sample</th>");
+						out.println("    <th title='Last sample stored for this server'>Last Sample</th>");
 //						out.println("    <th>Number Of Samples</th>");
-						out.println("    <th>Last Sample Age In Days</th>");
-						out.println("    <th>Num Of Days Sampled</th>");
+						out.println("    <th title='Days since the last sample (red: not today)'>Last Sample Age In Days</th>");
+						out.println("    <th title='Days between the first and the last sample'>Num Of Days Sampled</th>");
 						out.println("  </tr>");
 						out.println("</thead>");
 						out.println("<tbody>");
@@ -2363,7 +2388,7 @@ public class OverviewServlet extends HttpServlet
 							int lastSampleAgeInDays = rs.getInt("LastSampleAgeInDays");
 
 							if ( lastSampleAgeInDays > 0 )
-								luTdAttr = "style='background-color:rgb(255,0,0);'";
+								luTdAttr = "class='table-danger'";
 							
 							int c=1;
 							out.println("  <tr>");
@@ -2379,7 +2404,7 @@ public class OverviewServlet extends HttpServlet
 						}
 
 						out.println("</tbody>");
-						out.println("</table>");
+						out.println("</table></div>");
 					}
 				}
 				catch(SQLException ex)
@@ -2403,318 +2428,340 @@ public class OverviewServlet extends HttpServlet
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
-
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+			printSectionEnd(out, null, null, null);
 		}
 
 		
 		//----------------------------------------------------
-		// OFFLINE Databases
+		// OFFLINE Databases: one block per server, newest recording first
 		//----------------------------------------------------
 		String dsrCurrentJdbcUrl = "";
 		if (true)
 		{
 			String sectionName = "Available offline databases";
 			String divId       = "offline";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			// Group the recordings per server
+			Map<String, List<File>> groups = new HashMap<>();
+			int recordingCount = 0;
+			for (String file : getFilesH2Dbs(H2DbFileType.OFFLINE_AND_ACTIVE))
+			{
+				File f = new File(file);
+				String dbName  = f.getName().split("\\.")[0];
+				String srvName = dbName;
+				if (dbName.matches(".*_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"))
+					srvName = dbName.substring(0, dbName.length()-"_yyyy-MM-dd".length());
+				groups.computeIfAbsent(srvName, k -> new ArrayList<>()).add(f);
+				recordingCount++;
+			}
+			List<String> groupOrder = sortByServerOrder(groups.keySet(), serverOrder, null);
+
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
 			//-------------------------------
 			boolean isDownloadRecordingEnabled = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_enableDownloadRecordings, DEFAULT_enableDownloadRecordings);
 
-			out.println("<p>Historical database recordings.</p>");
+			out.println("<p class='mb-1'>Historical database recordings, one block per server, the newest first. "
+				+ "Click <b>DSR</b> to create a Daily Summary Report, the <b>Url</b> to open it in the desktop DbxTune. "
+				+ "Today's recording (probably the active one) is marked green.</p>");
 
 			if (isDownloadRecordingEnabled)
-				out.println("<p>To download a recording, simply click the 'File' column. To disable download set property: <code>" + PROPKEY_enableDownloadRecordings + " = false</code></p>");
+				out.println("<p class='mb-1 small'>To download a recording, click the <b>File</b>. To disable download set property: <code>" + PROPKEY_enableDownloadRecordings + " = false</code></p>");
 			else
-				out.println("<p>Download Recordings is <b>not</b> enabled. This can be enabled with property: <code>" + PROPKEY_enableDownloadRecordings + " = true</code></p>");
-			
-			out.println("<details>");
+				out.println("<p class='mb-1 small'>Download Recordings is <b>not</b> enabled. This can be enabled with property: <code>" + PROPKEY_enableDownloadRecordings + " = true</code></p>");
+
+			out.println("<details class='small mb-1'>");
 			out.println("<summary>Column description</summary>");
 			out.println("  <ul>");
 			out.println("    <li><b>File             </b> - Name of the database file</li>");
-			out.println("    <li><b>DayOfWeek        </b> - What day of the week is this recording for (just extract the YYYY-MM-DD and try to convert it into a day of week)</li>");
+			out.println("    <li><b>Day              </b> - What day of the week is this recording for (just extract the YYYY-MM-DD and try to convert it into a day of week)</li>");
 			out.println("    <li><b>Saved Max GB     </b> - Maximum size of the File before it was <i>compressed</i> using <code>shutdown defrag</code>, which is done with with <i>PCS H2 <b>rollover</b></i>. The value is updated by DataDirectoryCleaner.check(), when it's executed by the scheduler (default; at 23:54). This value is also the one used when calulating how much space we need for H2 databases in the next 24 hours. If the value is negative, no <i>max</i> value has yet been found/saved.</li>");
 			out.println("    <li><b>File Size GB     </b> - Current File size in GB</li>");
-			out.println("    <li><b>File Size MB     </b> - Current File size in MB</li>");
-			out.println("    <li><b>Shrink Size GB   </b> - Difference in SavedGB-CurrentGB, which is how much space is saved by doing 'shutdown defrag' when closing the db on 'rollover'.</li>");
-			out.println("    <li><b>URL              </b> - Click here to view the <b>detailed</b> recording. Note: You must have the Native DbxTune application started on your PC/Client machine.</li>");
+			out.println("    <li><b>Shrink GB        </b> - Difference in SavedGB-CurrentGB, which is how much space is saved by doing 'shutdown defrag' when closing the db on 'rollover'.</li>");
 			out.println("    <li><b>DSR              </b> - Click here to create a <b>Daily Summary Report</b> from this recording. Note: You can choose detailes like begin and end time for the Reporting Period.</li>");
+			out.println("    <li><b>Url              </b> - Click here to view the <b>detailed</b> recording. Note: You must have the Native DbxTune application started on your PC/Client machine. Default H2 Port: 9092</li>");
 			out.println("  </ul>");
 			out.println("</details>");
-			out.println("<p>Note: Offline databases with <b>todays</b> timestamp will be marked in <span style='background-color:rgb(204, 255, 204);'>light green</span>, which probably is the active recording.</p>");
 
 			File dataDir = new File(DbxTuneCentral.getAppDataDir());
 			File dataDirRes = null;
 			try { dataDirRes = dataDir.toPath().toRealPath().toFile(); } catch(IOException ex) { _logger.warn("Problems resolving File->Path->File");}
 
 			double freeGb   = dataDir.getUsableSpace() / 1024.0 / 1024.0 / 1024.0;
-//			double freeGb   = dataDir.getFreeSpace()   / 1024.0 / 1024.0 / 1024.0;
-//			double usableGb = dataDir.getUsableSpace() / 1024.0 / 1024.0 / 1024.0;
 			double totalGb  = dataDir.getTotalSpace()  / 1024.0 / 1024.0 / 1024.0;
 			double pctUsed  = 100.0 - (freeGb / totalGb * 100.0);
-			
+
 			long       sumH2RecordingsUsageMb = DataDirectoryCleaner.getH2RecodingFileSizeMb();
 			BigDecimal sumH2RecordingsUsageGb = new BigDecimal( sumH2RecordingsUsageMb /1024.0 ).setScale(1, RoundingMode.HALF_EVEN);
 
-			out.println("<p>");
-			out.println("File system usage at '" + dataDir + "', resolved to '" + dataDirRes + "'.<br>");
-//			out.println(String.format("Free = %.1f GB, Usable = %.1f GB, Total = %.1f GB <br>", freeGb, usableGb, totalGb));
-			out.println(String.format("Free = %.1f GB, Total = %.1f GB, Percent Used = %.1f %%<br>", freeGb, totalGb, pctUsed));
-			out.println("With H2 Database Recordings Size of " + sumH2RecordingsUsageMb + " MB (" + sumH2RecordingsUsageGb + " GB).");
+			out.println("<p class='mb-2 small text-body-secondary'>");
+			out.println("File system usage at <code>" + dataDir + "</code>, resolved to <code>" + dataDirRes + "</code>: ");
+			out.println(String.format("Free = %.1f GB, Total = %.1f GB, Percent Used = %.1f %%. ", freeGb, totalGb, pctUsed));
+			out.println("H2 Database Recordings: " + sumH2RecordingsUsageMb + " MB (" + sumH2RecordingsUsageGb + " GB).");
 			out.println("</p>");
 
 			// Get the same "saved file size info" as DataDirectoryCleaner
 			String fileName = dataDirRes.getAbsolutePath() + File.separatorChar + Configuration.getCombinedConfiguration().getProperty(DataDirectoryCleaner.PROPKEY_savedFileInfo_filename, DataDirectoryCleaner.DEFAULT_savedFileInfo_filename);
 			Configuration savedFileInfo = new Configuration(fileName);
 			_logger.info("Loaded file '" + savedFileInfo.getFilename() + "' to store File Size Information, with " + savedFileInfo.size() + " entries.");
-			
-//			for (Path root : FileSystems.getDefault().getRootDirectories()) 
-//			{
-//				out.print(root + ": ");
-//				try {
-//					FileStore store = Files.getFileStore(root);
-//					out.println("available = " + (store.getUsableSpace()/1024/1024) + " MB, total = " + (store.getTotalSpace()/1024/1024) + " MB <br>");
-//				} catch (IOException e) {
-//					out.println("error querying space: " + e.toString() + " <br>");
-//				}
-//			}
-			
-//			String firstServerName = "XXXXXXX";
 
-			String tableHead 
-					= "  <tr id='offline-srv-SRVNAME'>"
-					+ "    <th>File" + (isDownloadRecordingEnabled ? " (click to dowload)" : "") + "</th>"
-					+ "    <th>DayOfWeek</th>"
-					+ "    <th>Saved Max GB</th>"
-					+ "    <th>File Size GB</th>"
-					+ "    <th>File Size MB</th>"
-					+ "    <th>Shrink Size GB</th>"
-					+ "    <th>DSR (Daily Summary Report)</th>"
-					+ "    <th>Url (green row is active recording), default H2 Port: 9092</th>"
-					+ "  </tr>";
-			
-			out.println("<table>");
-			out.println("<thead>");
-			out.println(tableHead.replace("SRVNAME", firstServerName));
-			out.println("</thead>");
-			out.println("<tbody>");
-			
-			String prevSrvName = null;
-
-			for (String file : getFilesH2Dbs(H2DbFileType.OFFLINE_AND_ACTIVE))
+			printBlockToolbar(out, "offline-list", "Filter servers...");
+			out.println("<div id='offline-list' class='dbx-srv-list dbx-grid-off'>");
+			for (String srvName : groupOrder)
 			{
-				File f = new File(file);
+				List<File> files = groups.get(srvName);
+				files.sort(Comparator.comparing(File::getName).reversed()); // newest first
 
-				String dbName = f.getName().split("\\.")[0];
-				
-				String sa[] = dbName.split("_");
-				String dayOfWeek = getDayOfWeek(sa[ sa.length - 1 ], "yyyy-MM-dd");
-				
-				String sizeInGB = String.format("%.1f GB", f.length() / 1024.0 / 1024.0 / 1024.0);
-				String sizeInMB = String.format("%.1f MB", f.length() / 1024.0 / 1024.0);
-				
-				long savedSizeInGbLong = savedFileInfo.getLongProperty(f.getName(), -1);
-				String savedSizeInGB = String.format("%.1f GB", savedSizeInGbLong / 1024.0 / 1024.0 / 1024.0);
-				String diffSizeInGB  = String.format("%.1f GB", (savedSizeInGbLong - f.length()) / 1024.0 / 1024.0 / 1024.0);
-				if (savedSizeInGbLong < 0)
-				{
-					savedSizeInGB = "n/a"; // Not found in 'savedFileInfo'
-					diffSizeInGB  = "n/a"; // Not found in 'savedFileInfo'
-				}
-				if (f.length() == savedSizeInGbLong)
-					diffSizeInGB  = "none"; // not compressed at all... probably failed in compression or simply not savedFileInfo was ...
-
-				
-				String srvName = dbName;
-				if (dbName.matches(".*_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"))
-				{
-					srvName = dbName.substring(0, dbName.length()-"_yyyy-MM-dd".length());
-				}
-				// Add empty row when it's a new server
-				if (prevSrvName != null && ! prevSrvName.equals(srvName))
-				{
-					out.println("  <tr>");
-					out.println("    <td nowrap colspan='7' style='background-color:rgb(209, 224, 224);'>&nbsp;</td>");
-					out.println("  </tr>");
-					out.println(tableHead.replace("SRVNAME", srvName)); // Also add new "headers" so we don't have to scroll that much
-				}
-				prevSrvName = srvName;
-				
-				
 				String collectorHostname = hostname;
 				String dbxTuneName       = "AseTune";
 				DbxCentralSessions session = centralSessionMap.get(srvName);
 				if (session != null)
 				{
-					collectorHostname = session.getCollectorHostname(); 
+					collectorHostname = session.getCollectorHostname();
 					dbxTuneName       = session.getProductString();
 				}
 				// The file is on this machine, and is served by the H2 server in DbxCentral
 				if (StringUtil.hasValue(h2Hostname))
 					collectorHostname = h2Hostname;
 
-				String url        = "jdbc:h2:tcp://" + collectorHostname + "/" + dbName + ";IFEXISTS=TRUE;DB_CLOSE_ON_EXIT=FALSE";
-//				String dbxTuneUrl = dbxTuneGuiUrl + url;
-				String dbxTuneUrl  = dbxTuneGuiUrl.replace(":PORT/", ":" + DbxTune.getGuiWebPort(dbxTuneName) + "/") + url;
+				StringBuilder rows = new StringBuilder();
+				long    totalBytes   = 0;
+				String  firstDay     = "";
+				String  lastDay      = "";
+				String  latestDsrUrl = null;
+				boolean hasToday     = false;
 
-//				String downloadH2File = "<a href='/download-recording?name=" + f.getName() + "' download='" + f.getName() + "'>" + dbName + "</a>";
-				String downloadH2File = "<a href='/download-recording?name=" + f.getName() + "'>" + dbName + "</a>";
-
-				// If we are now allowed to download files, then just show the database / date name
-				if ( ! isDownloadRecordingEnabled )
-					downloadH2File = dbName; // 
-				
-				// The DSR is created by DbxCentral itself, so this is NOT the URL that the clients use (the file is on this machine, and is served by the H2 server in DbxCentral)
-				String dsrJdbcUrl = "jdbc:h2:tcp://localhost/" + dbName + ";IFEXISTS=TRUE";
-
-				String style = "";
-				if (isTodayH2DbTimestamp(f.getName()))
+				for (File f : files)
 				{
-					downloadH2File = dbName; // Just the name, since "current recording" can NOT be download.
-					style = "style='background-color:rgb(204, 255, 204);'"; // Very Light green
-					
-					// Point the URL to the ACTIVE recording (which is on non-default port)
-					if (session != null)
+					String dbName = f.getName().split("\\.")[0];
+
+					String sa[] = dbName.split("_");
+					String day       = sa[ sa.length - 1 ];
+					String dayOfWeek = getDayOfWeek(day, "yyyy-MM-dd");
+
+					String sizeInGB = String.format("%.1f", f.length() / 1024.0 / 1024.0 / 1024.0);
+
+					long savedSizeInGbLong = savedFileInfo.getLongProperty(f.getName(), -1);
+					String savedSizeInGB = String.format("%.1f", savedSizeInGbLong / 1024.0 / 1024.0 / 1024.0);
+					String diffSizeInGB  = String.format("%.1f", (savedSizeInGbLong - f.length()) / 1024.0 / 1024.0 / 1024.0);
+					if (savedSizeInGbLong < 0)
 					{
-						if (session.getCollectorCurrentUrl() != null)
-						{
-							url = session.getCollectorCurrentUrl();
-							dsrJdbcUrl = url;
-						}
-						if (session.getCollectorIsLocal())
-							url = replaceH2UrlHostname(url, h2Hostname);
-						dbxTuneUrl = dbxTuneGuiUrl.replace(":PORT/", ":" + DbxTune.getGuiWebPort(dbxTuneName) + "/") + url;
+						savedSizeInGB = "n/a"; // Not found in 'savedFileInfo'
+						diffSizeInGB  = "n/a"; // Not found in 'savedFileInfo'
 					}
-				}
-				
-//				String dsrUrl = "/api/dsr?op=xxx&dbname="+dbName+"&onHost="+collectorHostname;
-//				String dsrJdbcUrl = dbName;
-				String dsrUrl = "'javascript:void(0);' onclick='return dbxOpenDsrDialog(\"" + dsrJdbcUrl + "\");'";
-				String dsrTxt = dbName;
+					if (f.length() == savedSizeInGbLong)
+						diffSizeInGB  = "none"; // not compressed at all... probably failed in compression or simply not savedFileInfo was ...
 
-				// Save this for later
-				if (reqOperation.equalsIgnoreCase("dsr-current-srv") && reqSrvName.equalsIgnoreCase(srvName))
-				{
-					dsrCurrentJdbcUrl = dsrJdbcUrl;
+					String url        = "jdbc:h2:tcp://" + collectorHostname + "/" + dbName + ";IFEXISTS=TRUE;DB_CLOSE_ON_EXIT=FALSE";
+					String dbxTuneUrl = dbxTuneGuiUrl.replace(":PORT/", ":" + DbxTune.getGuiWebPort(dbxTuneName) + "/") + url;
+
+					String downloadH2File = "<a href='/download-recording?name=" + f.getName() + "'><i class='fa fa-download small'></i> " + dbName + "</a>";
+
+					// If we are now allowed to download files, then just show the database / date name
+					if ( ! isDownloadRecordingEnabled )
+						downloadH2File = dbName;
+
+					// The DSR is created by DbxCentral itself, so this is NOT the URL that the clients use (the file is on this machine, and is served by the H2 server in DbxCentral)
+					String dsrJdbcUrl = "jdbc:h2:tcp://localhost/" + dbName + ";IFEXISTS=TRUE";
+
+					String trClass = "";
+					if (isTodayH2DbTimestamp(f.getName()))
+					{
+						hasToday       = true;
+						downloadH2File = dbName + " <span class='badge text-bg-success'>recording</span>"; // Just the name, since "current recording" can NOT be download.
+						trClass        = " class='table-success'";
+
+						// Point the URL to the ACTIVE recording (which is on non-default port)
+						if (session != null)
+						{
+							if (session.getCollectorCurrentUrl() != null)
+							{
+								url = session.getCollectorCurrentUrl();
+								dsrJdbcUrl = url;
+							}
+							if (session.getCollectorIsLocal())
+								url = replaceH2UrlHostname(url, h2Hostname);
+							dbxTuneUrl = dbxTuneGuiUrl.replace(":PORT/", ":" + DbxTune.getGuiWebPort(dbxTuneName) + "/") + url;
+						}
+					}
+
+					// Save this for later (the newest recording, for: /overview?op=dsr-current-srv&srv=name)
+					if (reqOperation.equalsIgnoreCase("dsr-current-srv") && reqSrvName.equalsIgnoreCase(srvName) && dsrCurrentJdbcUrl.isEmpty())
+						dsrCurrentJdbcUrl = dsrJdbcUrl;
+
+					if (latestDsrUrl == null)
+					{
+						latestDsrUrl = dsrJdbcUrl;
+						lastDay      = day;
+					}
+					firstDay    = day;
+					totalBytes += f.length();
+
+					String dsrUrl = "'javascript:void(0);' onclick='return dbxOpenDsrDialog(\"" + dsrJdbcUrl + "\");'";
+
+					rows.append("  <tr").append(trClass).append(">")
+						.append("<td>").append(downloadH2File).append("</td>")
+						.append("<td>").append(dayOfWeek).append("</td>")
+						.append("<td class='text-end'>").append(savedSizeInGB).append("</td>")
+						.append("<td class='text-end'>").append(sizeInGB).append("</td>")
+						.append("<td class='text-end'>").append(diffSizeInGB).append("</td>")
+						.append("<td><a href=").append(dsrUrl).append("><i class='fa fa-chart-column'></i> DSR</a></td>")
+						.append("<td><div title='").append(linkToolTip).append("'><a href='").append(dbxTuneUrl).append("'><code>").append(url).append("</code></a></div></td>")
+						.append("</tr>\n");
 				}
 
-				out.println("  <tr>");
-				out.println("    <td " + style + ">" + downloadH2File + "</td>");
-				out.println("    <td " + style + ">" + dayOfWeek      + "</td>");
-				out.println("    <td " + style + ">" + savedSizeInGB  + "</td>");
-				out.println("    <td " + style + ">" + sizeInGB       + "</td>");
-				out.println("    <td " + style + ">" + sizeInMB       + "</td>");
-				out.println("    <td " + style + ">" + diffSizeInGB   + "</td>");
-				out.println("    <td " + style + "><a href=" + dsrUrl + "><code>" + dsrTxt + "</code></a></td>");
-				out.println("    <td " + style + "><div title='" + linkToolTip + "'><a href='" + dbxTuneUrl + "'><code>" + url + "</code></a></div></td>");
-				out.println("  </tr>");
+				String topSqlLink = "<a href='/top-sql.html?srv=" + srvName + "&hours=4' target='_blank' onclick='event.stopPropagation();'><i class='fa fa-fire'></i> Top SQL</a>";
+				String dsrLink = "<a href='javascript:void(0);' onclick='event.stopPropagation(); return dbxOpenDsrDialog(\"" + latestDsrUrl + "\");'><i class='fa fa-chart-column'></i> "
+					+ (hasToday ? "DSR on today's recording" : "DSR on the latest recording") + "</a>";
+
+				out.println("<details class='dbx-srv' id='offline-srv-" + srvName + "' data-srv='" + srvName.toLowerCase() + "'>");
+				out.println("<summary><i class='fa fa-chevron-right chev'></i>"
+					+ "<span class='srv-name'>" + srvName + "</span>"
+					+ "<span class='meta'><b>" + files.size() + "</b> recordings, " + firstDay + " .. " + lastDay + "</span>"
+					+ "<span class='meta'><b>" + String.format("%.1f", totalBytes / 1024.0 / 1024.0 / 1024.0) + "</b> GB</span>"
+					+ "<span>" + (hasToday ? "<span class='badge text-bg-success'><i class='fa fa-circle-dot'></i> recording today</span>" : "") + "</span>"
+					+ "<span class='right'>" + topSqlLink + " &nbsp;&middot;&nbsp; " + dsrLink + "</span>"
+					+ "</summary>");
+				out.println("<div class='body'><table class='table table-sm table-striped table-hover align-middle dbx-table'>");
+				out.println("<thead><tr>"
+                    + "<th title='Name of the database file" + (isDownloadRecordingEnabled ? ", click to download it" : "") + "'>File" + (isDownloadRecordingEnabled ? " (click to download)" : "") + "</th>"
+                    + "<th title='Day of week of the recording'>Day</th>"
+                    + "<th class='text-end' title='Max size of the file before it was compressed (shutdown defrag at the H2 rollover). Saved by DataDirectoryCleaner (default 23:54). n/a = not saved yet'>Saved Max GB</th>"
+                    + "<th class='text-end' title='Current file size in GB'>File Size GB</th>"
+                    + "<th class='text-end' title='Saved Max GB - File Size GB: space saved by the shutdown defrag'>Shrink GB</th>"
+                    + "<th title='Create a Daily Summary Report from this recording (you can choose begin and end time)'>DSR</th>"
+                    + "<th title='Click to view the detailed recording in the native DbxTune application (it must be started on your PC). Default H2 port: 9092'>Url (desktop DbxTune)</th>"
+                    + "</tr></thead>");
+				out.println("<tbody>");
+				out.print(rows);
+				out.println("</tbody></table></div>");
+				out.println("</details>");
 			}
-			out.println("</tbody>");
-			out.println("</table>");
+			out.println("</div>"); // end: offline-list
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
+			printSectionEnd(out, recordingCount + " recordings, " + groups.size() + " servers", recordingCount + "", "text-bg-secondary");
 
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
+		} // end: OFFLINE Databases
 
-		} // end: OFFLINE Databases 
 
-		
 		//----------------------------------------------------
-		// ACTIVE Recordings (file content)
+		// ACTIVE Recordings (file content): one block per collector, secrets masked (unless an admin)
 		//----------------------------------------------------
 		if (true)
 		{
 			String sectionName = "Active Recordings, full meta-data file content";
 			String divId       = "active_filecontent";
-			String show        = " show"; // VISIBLE=" show"; COLLAPSED=""
 
-			// Bootstrap "card" - BEGIN
-			out.println("<div class='card border-dark mb-3' id='" + divId + "'> ");
-			out.println("<h5 class='card-header' role='tab' id='heading_" + divId + "'> ");
-			out.println("  <a data-bs-toggle='collapse' href='#collapse_" + divId + "' aria-expanded='true' aria-controls='collapse_" + divId + "' class='d-block'> ");
-			out.println("    <i class='fa fa-chevron-down float-end'></i> ");
-			out.println("    <b>" + sectionName + "</b> ");
-			out.println("  </a> ");
-			out.println("</h5> ");
-			out.println("<div id='collapse_" + divId + "' class='collapse" + show + "' role='tabpanel' aria-labelledby='heading_" + divId + "'> ");
-			out.println("<div class='card-body'> ");
+			// Same rule as /conf (DbxTuneConfServlet): only a logged in admin sees the real secrets
+			boolean showSecretsToAdmin = Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneConfServlet.PROPKEY_showSecretsToAdmin, DbxTuneConfServlet.DEFAULT_showSecretsToAdmin);
+			boolean isAdmin            = req.isUserInRole(DbxCentralRealm.ROLE_ADMIN) || "admin".equals(req.getRemoteUser());
+			boolean showSecrets        = isAdmin && showSecretsToAdmin;
+
+			Map<String, String> infoFileBySrv = new HashMap<>();
+			for (String file : getInfoFilesDbxTune())
+				infoFileBySrv.put(new File(file).getName().split("\\.")[0], file);
+			List<String> srvOrder = sortByServerOrder(infoFileBySrv.keySet(), serverOrder, null);
+
+			printSectionBegin(out, divId, sectionName);
 
 			//-------------------------------
 			// BEGIN - CONTENT
 			//-------------------------------
-			out.println("<p>When a DbxTune collector starts it writes a <i>information</i> file with various content, this file is deleted when the collector stops. So this is also <i>proof</i> that the collector <i>lives</i></p>");
-			out.println("<p>This section just lists the content of those files.</p>");
-//			out.println("<br><hr>");
-//			out.println("<h3>Active Recordings, full file content</h3>");
-			for (String file : getInfoFilesDbxTune())
-			{
-				File f = new File(file);
-				String srvName = f.getName().split("\\.")[0];
+			out.println("<p class='mb-1'>When a DbxTune collector starts it writes an <i>information</i> file with various content, this file is deleted when the collector stops. So this is also <i>proof</i> that the collector <i>lives</i>. "
+				+ "This section lists the content of those files.</p>");
+			if (showSecrets)
+				out.println("<div class='alert alert-warning py-1 px-2 small d-inline-block'><b>Secrets are shown</b> because you are logged in as admin. Other users see tokens and passwords masked. "
+					+ "To mask them for admins too, set <code>" + DbxTuneConfServlet.PROPKEY_showSecretsToAdmin + " = false</code> in DBX_CENTRAL.conf.</div>");
+			else
+				out.println("<div class='alert alert-info py-1 px-2 small d-inline-block'><b>Secrets are masked.</b> Tokens and passwords are shown as <code>" + DbxTuneConfServlet.SECRET_MASK + "</code> (an admin can see them, the same as for <code>/conf</code>).</div>");
 
-				out.println("<h3>" + srvName + "</h3>");
+			printBlockToolbar(out, "active_filecontent-list", "Filter servers...");
+			out.println("<div id='active_filecontent-list' class='dbx-srv-list dbx-grid-meta'>");
+			for (String srvName : srvOrder)
+			{
+				String file = infoFileBySrv.get(srvName);
+				File   f    = new File(file);
+
+				Configuration conf = srvInfoMap.get(srvName);
+				if (conf == null)
+					conf = new Configuration(file);
+
+				String appName     = conf.getProperty("dbxtune.app.name"    , "-unknown-");
+				String startTime   = conf.getProperty("dbxtune.startTime"   , "");
+				String pid         = conf.getProperty("dbxtune.pid"         , "");
+				String refreshRate = conf.getProperty("dbxtune.refresh.rate", "");
+
+				String started = "";
+				if (startTime.length() >= 19)
+				{
+					started = "started <b>" + startTime.substring(0, 16) + "</b>";
+					try
+					{
+						long upMin = (System.currentTimeMillis() - new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").parse(startTime.substring(0, 19)).getTime()) / 1000 / 60;
+						started += " (up " + (upMin >= 1440 ? (upMin / 1440) + "d " : "") + ((upMin % 1440) / 60) + "h " + (upMin % 60) + "m)";
+					}
+					catch (ParseException ignore) {}
+				}
 
 				String fileContent = FileUtils.readFile(f, null);
-				
-				// remove some backslashes '\' for readability
+				StringBuilder content = new StringBuilder();
 				if (fileContent != null)
 				{
+					// remove some backslashes '\' for readability (and so the secret patterns below can see 'access_token=...')
 					fileContent = fileContent.replace("\\\\", "\\");
 					fileContent = fileContent.replace("\\:", ":");
 					fileContent = fileContent.replace("\\=", "=");
+
+					for (String line : fileContent.split("\\r?\\n", -1))
+					{
+						if ( ! showSecrets )
+						{
+							line = DbxTuneConfServlet.maskSecrets(line);
+							line = AUTH_HEADER_VALUE.matcher(line).replaceAll("$1$2" + DbxTuneConfServlet.SECRET_MASK);
+						}
+						content.append(StringEscapeUtils.escapeHtml4(line)).append("\n");
+					}
 				}
-				
-				out.println("Content of file: " + file);
-				out.println("<hr>");
-				out.println("<pre>");
-				out.println("<code class='language-properties line-numbers'>");
-				out.println(fileContent);
-				out.println("</code>");
-				out.println("</pre>");
-				out.println("<hr>");
+
+				out.println("<details class='dbx-srv' id='meta-srv-" + srvName + "' data-srv='" + srvName.toLowerCase() + "'>");
+				out.println("<summary><i class='fa fa-chevron-right chev'></i>"
+					+ "<span class='srv-name'>" + srvName + "</span>"
+					+ "<span><span class='badge text-bg-secondary'>" + appName + "</span></span>"
+					+ "<span class='meta'>" + started + "</span>"
+					+ "<span class='meta'>" + (StringUtil.hasValue(pid) ? "pid <b>" + pid + "</b>" : "") + "</span>"
+					+ "<span class='meta'>" + (StringUtil.hasValue(refreshRate) ? "refresh <b>" + refreshRate + "s</b>" : "") + "</span>"
+					+ "</summary>");
+				out.println("<div class='body'>");
+				out.println("<div class='small text-body-secondary mb-1'>Content of file: <code>" + file + "</code></div>");
+				out.println("<pre><code class='language-properties line-numbers'>" + content + "</code></pre>");
+				out.println("</div>");
+				out.println("</details>");
 			}
+			out.println("</div>"); // end: active_filecontent-list
 			//-------------------------------
 			// END - CONTENT
 			//-------------------------------
-			out.println("<br><a href='javascript:void(0);' onclick=\"collapseSection('" + divId + "');\">Collapse this section</a> <br>");
+			printSectionEnd(out, srvOrder.size() + " collectors", srvOrder.size() + "", "text-bg-secondary");
 
-			// Bootstrap "card" - END
-			out.println("</div> "); // end: card-body
-			out.println("</div> "); // end: collapse
-			out.println("</div> "); // end: card
-
-			out.println("<br><br>");
 		} // end: ACTIVE Recordings (file content)
 
-		
-		out.println("</div>");
+
+		out.println("</main>");
+		out.println("</div>"); // end: dbx-side-layout
+		out.println("</div>"); // end: container-fluid
 
 		// Write Daily Summary HTML & JavaScript
 		out.println(getHtmlForDailySummaryReportDialog());
 		
 		// Write some JavaScript code
 		out.println(HtmlStatic.getJavaScriptAtEnd(true));
+
+		// Section menu, folding, deep links, remembered open blocks
+		out.println("<script src='/scripts/dbxtune/js/dbxOverview.js'></script>");
 
 		// Actions for specific operations
 		if (reqOperation.equalsIgnoreCase("dsr-current-srv") && StringUtil.hasValue(reqSrvName))
@@ -2729,6 +2776,7 @@ public class OverviewServlet extends HttpServlet
 			out.println("    var element = document.getElementById('offline-srv-" + reqSrvName + "'); ");
 			out.println("    if (element === null) ");
 			out.println("        element = document.getElementById('offline'); ");
+			out.println("    if (element.tagName === 'DETAILS') element.open = true; ");
 			out.println("    element.scrollIntoView(); ");
 			out.println("");
 			out.println("    dbxOpenDsrDialog('" + dsrCurrentJdbcUrl + "');");

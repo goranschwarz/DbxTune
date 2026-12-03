@@ -30,6 +30,7 @@
 		</attributes>
 	</classpathentry>
 	<classpathentry kind="lib" path="lib/DDLGen.jar"/>
+	<classpathentry kind="lib" path="lib/dbxtune-propdoc.jar"/>
 	<classpathentry kind="lib" path="lib/balloontip-1.2.4.1.jar" sourcepath="3pp/balloontip-1.2.4.1-sources.jar"/>
 	<classpathentry kind="lib" path="lib/reflections-0.10.2.jar">
 		<attributes>
@@ -49,6 +50,7 @@
 	<classpathentry kind="lib" path="lib/commons-math3-3.6.1.jar" sourcepath="3pp/commons-math3-3.6.1-sources.jar"/>
 	<classpathentry kind="lib" path="lib/jdbc_drivers/mssql-jdbc-13.6.0.jre11.jar"/>
 	<classpathentry kind="lib" path="lib/freemarker-2.3.35.jar"/>
+	<classpathentry kind="lib" path="lib/jline-3.30.17.jar"/>
 	<classpathentry kind="con" path="org.eclipse.jdt.junit.JUNIT_CONTAINER/4"/>
 	<classpathentry kind="lib" path="lib/cron4j-2.2.5.jar" sourcepath="3pp/cron4j-2.2.5-sources.jar"/>
 	<classpathentry kind="lib" path="lib/jchart2d-3.3.2.jar" sourcepath="3pp/jchart2d-3.3.2-sources.jar"/>
@@ -142,6 +144,11 @@
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-impl.jar"/>
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-jxc.jar"/>
 	<classpathentry kind="lib" path="lib/jaxb-ri/jaxb-xjc.jar"/>
+	<classpathentry kind="src" path=".apt_generated">
+		<attributes>
+			<attribute name="optional" value="true"/>
+		</attributes>
+	</classpathentry>
 	<classpathentry kind="output" path="classes"/>
 	<referencedentry kind="lib" path="lib/rsyntaxtextarea.jar" sourcepath="3pp/NEW/apache-mail/new/rsyntaxtextarea-3.5.1-sources.jar"/>
 </classpath>

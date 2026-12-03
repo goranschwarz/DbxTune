@@ -42,6 +42,8 @@ import com.dbxtune.central.controllers.AlarmActiveController;
 import com.dbxtune.mgt.NoGuiManagementServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -69,12 +71,15 @@ public class DbxCentralServerGroup
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long the collector reuses its DbxCentral server group (used by the alarm writers' `serverGroup` filters, Teams routes and `${serverGroup}`) before asking DbxCentral again.")
 	public static final String PROPKEY_refreshSec = "DbxCentralServerGroup.refreshSec";
 	public static final int    DEFAULT_refreshSec = 300;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "When DbxCentral did not answer the server group lookup, wait this long before the next try (the last known group is kept).")
 	public static final String PROPKEY_retrySec   = "DbxCentralServerGroup.retrySec";
 	public static final int    DEFAULT_retrySec   = 60;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Connect/request timeout when asking DbxCentral for this collector's server group.")
 	public static final String PROPKEY_timeoutSec = "DbxCentralServerGroup.timeoutSec";
 	public static final int    DEFAULT_timeoutSec = 5;
 

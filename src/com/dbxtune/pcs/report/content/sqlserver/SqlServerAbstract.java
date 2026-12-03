@@ -58,6 +58,7 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.HtmlTableProducer;
 import com.dbxtune.utils.MathUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public abstract class SqlServerAbstract
 extends ReportEntryAbstract
@@ -1252,6 +1253,7 @@ extends ReportEntryAbstract
 	 * @return HTML, or "" if there is nothing to tell. No JavaScript: this also goes into the Daily Summary Report mail.
 	 */
 	/** Index Analysis, Unused Indexes: SQL Server must have been running at least this many days, else the usage numbers say too little */
+	@PropDoc(unit = "days", desc = "Daily Summary Report, index analysis: indexes are only reported as unused when the usage counters cover at least this many days (server running time, counter or index age), else they say too little.")
 	public static final String PROPKEY_indexAnalysis_unused_minDays = IndexAnalysisHtml.PROPKEY_unused_minDays;
 	public static final int    DEFAULT_indexAnalysis_unused_minDays = IndexAnalysisHtml.DEFAULT_unused_minDays;
 

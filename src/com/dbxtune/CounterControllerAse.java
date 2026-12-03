@@ -140,6 +140,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.sybase.jdbcx.SybMessageHandler;
 
 public class CounterControllerAse extends CounterControllerAbstract
@@ -147,9 +148,11 @@ public class CounterControllerAse extends CounterControllerAbstract
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(desc = "Before the recording database rolls over: copy the backup history (`master.dbo.sysdumphist`) from ASE into the recording, for the Daily Summary Report. Needs `sp_configure 'enable dump history'`.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureBackupHistory = "AseTune.onPcsDatabaseRollover.captureBackupHistory";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureBackupHistory = true;
 
+	@PropDoc(unit = "days", desc = "How many days of backup history are copied at rollover. -1 = all.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureBackupHistory_daysToCopy = "AseTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy";
 	public static final int     DEFAULT_onPcsDatabaseRollover_captureBackupHistory_daysToCopy = 14; // -1=ALL, 1=OneDay, 2=TwoDays...
 

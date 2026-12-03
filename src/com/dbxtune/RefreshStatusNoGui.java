@@ -36,6 +36,8 @@ import com.dbxtune.pcs.PersistWriterToHttpJson;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
@@ -58,9 +60,11 @@ implements IRefreshStatus
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "No-GUI: push what the collector is refreshing to DbxCentral when a sample takes long, so the graph page can show it.")
 	public static final String  PROPKEY_pushEnabled      = "RefreshStatusNoGui.push.enabled";
 	public static final boolean DEFAULT_pushEnabled      = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Push the refresh status to DbxCentral only when the current sample has been running longer than this.")
 	public static final String  PROPKEY_pushThresholdSec = "RefreshStatusNoGui.push.thresholdSec";
 	public static final int     DEFAULT_pushThresholdSec = 5;
 

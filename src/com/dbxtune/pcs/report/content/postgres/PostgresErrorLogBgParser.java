@@ -36,6 +36,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.sql.conn.DbxConnection;
@@ -101,6 +102,7 @@ public class PostgresErrorLogBgParser
 	//-------------------------------------------------------------------------
 	private static final Pattern DURATION_PATTERN                = Pattern.compile("^duration:\\s+([0-9.]+)\\s*ms(?:\\s+(statement|execute[^:]*|bind[^:]*|parse[^:]*|plan):\\s*(.*))?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final Pattern AUTO_EXPLAIN_QUERY_TEXT_PATTERN = Pattern.compile("Query\\s+Text:\\s*(.+?)(?:\\r?\\n|$)", Pattern.CASE_INSENSITIVE);
+	private static final Pattern AUTO_EXPLAIN_XML_QUERY_PATTERN  = Pattern.compile("<Query-Text>(.*?)</Query-Text>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
 	//-------------------------------------------------------------------------
 	// Accumulator state
@@ -534,11 +536,7 @@ public class PostgresErrorLogBgParser
 		{
 			if (hasPlan)
 			{
-				Matcher qm = AUTO_EXPLAIN_QUERY_TEXT_PATTERN.matcher(body);
-				if (qm.find())
-					sqlText = qm.group(1).trim();
-				else
-					sqlText = body.trim();
+				sqlText = extractAutoExplainQueryText(body);
 			}
 			else
 			{
@@ -564,6 +562,147 @@ public class PostgresErrorLogBgParser
 			g.exampleQuery = StringUtils.left(sqlText.trim(), 1000);
 
 		return true;
+	}
+
+	/**
+	 * Extract the SQL statement text from an {@code auto_explain} plan body across
+	 * all PostgreSQL {@code auto_explain.log_format} outputs: JSON, XML, YAML, and TEXT.
+	 */
+	static String extractAutoExplainQueryText(String body)
+	{
+		if (body == null)
+			return "";
+
+		String trimmed = body.trim();
+
+		// 1. JSON format: { "Query Text": "SELECT ...", "Plan": { ... } }
+		if (trimmed.startsWith("{"))
+		{
+			String jsonSql = extractJsonQueryText(trimmed);
+			if (StringUtil.hasValue(jsonSql))
+				return jsonSql.trim();
+		}
+
+		// 2. XML format: <explain ...><Query-Text>SELECT ...</Query-Text>...
+		if (trimmed.startsWith("<"))
+		{
+			Matcher xm = AUTO_EXPLAIN_XML_QUERY_PATTERN.matcher(trimmed);
+			if (xm.find())
+			{
+				String xmlSql = StringEscapeUtils.unescapeXml(xm.group(1)).trim();
+				if (StringUtil.hasValue(xmlSql))
+					return xmlSql;
+			}
+		}
+
+		// 3. TEXT / YAML format: Query Text: SELECT ... (YAML may double-quote the value)
+		Matcher qm = AUTO_EXPLAIN_QUERY_TEXT_PATTERN.matcher(trimmed);
+		if (qm.find())
+		{
+			String qt = qm.group(1).trim();
+			if (qt.length() >= 2 && qt.startsWith("\"") && qt.endsWith("\""))
+			{
+				qt = unescapeJsonString(qt.substring(1, qt.length() - 1)).trim();
+			}
+			if (StringUtil.hasValue(qt))
+				return qt;
+		}
+
+		return trimmed;
+	}
+
+	/** Scan {@code "Query Text": "..."} from an auto_explain JSON plan body, unescaping JSON escapes. */
+	private static String extractJsonQueryText(String json)
+	{
+		int keyPos = json.indexOf("\"Query Text\"");
+		if (keyPos < 0)
+			return null;
+
+		int colonPos = json.indexOf(':', keyPos + "\"Query Text\"".length());
+		if (colonPos < 0)
+			return null;
+
+		int p = colonPos + 1;
+		while (p < json.length() && Character.isWhitespace(json.charAt(p)))
+			p++;
+		if (p >= json.length() || json.charAt(p) != '"')
+			return null;
+
+		p++; // skip opening quote
+		StringBuilder raw = new StringBuilder();
+		boolean escaped = false;
+		while (p < json.length())
+		{
+			char ch = json.charAt(p++);
+			if (escaped)
+			{
+				raw.append('\\').append(ch);
+				escaped = false;
+			}
+			else if (ch == '\\')
+			{
+				escaped = true;
+			}
+			else if (ch == '"')
+			{
+				return unescapeJsonString(raw.toString());
+			}
+			else
+			{
+				raw.append(ch);
+			}
+		}
+		return null;
+	}
+
+	private static String unescapeJsonString(String s)
+	{
+		StringBuilder sb = new StringBuilder(s.length());
+		for (int i = 0; i < s.length(); i++)
+		{
+			char ch = s.charAt(i);
+			if (ch == '\\' && i + 1 < s.length())
+			{
+				char next = s.charAt(++i);
+				switch (next)
+				{
+					case '"':  sb.append('"');  break;
+					case '\\': sb.append('\\'); break;
+					case '/':  sb.append('/');  break;
+					case 'b':  sb.append('\b'); break;
+					case 'f':  sb.append('\f'); break;
+					case 'n':  sb.append('\n'); break;
+					case 'r':  sb.append('\r'); break;
+					case 't':  sb.append('\t'); break;
+					case 'u':
+						if (i + 4 < s.length())
+						{
+							try
+							{
+								sb.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+								i += 4;
+							}
+							catch (NumberFormatException ex)
+							{
+								sb.append("\\u");
+							}
+						}
+						else
+						{
+							sb.append("\\u");
+						}
+						break;
+					default:
+						sb.append('\\').append(next);
+						break;
+				}
+			}
+			else
+			{
+				sb.append(ch);
+			}
+		}
+		return sb.toString();
 	}
 
 	//=========================================================================

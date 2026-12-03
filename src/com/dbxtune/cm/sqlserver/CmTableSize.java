@@ -24,6 +24,7 @@ package com.dbxtune.cm.sqlserver;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -262,6 +263,14 @@ extends CountersModel
 		pkCols.add("object_id");
 		
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"database_id", "DBName",
+			"object_id",   "TableName");
 	}
 
 	private List<SortOptions> _localSortOptions = null;

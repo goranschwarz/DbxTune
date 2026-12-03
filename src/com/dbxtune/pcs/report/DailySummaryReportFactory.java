@@ -39,6 +39,8 @@ import com.dbxtune.pcs.report.senders.IReportSender;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DailySummaryReportFactory
 {
@@ -53,9 +55,11 @@ public class DailySummaryReportFactory
 	public static final String  PROPKEY_filter_skip_servername = "DailySummaryReport.filter.skip.serverName";
 	public static final String  DEFAULT_filter_skip_servername = "";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report: the class that creates the report (one per tool, the default is right for the tool).")
 	public static final String  PROPKEY_reportClassname = "DailySummaryReport.report.classname";
 	public static final String  DEFAULT_reportClassname = "com.dbxtune.pcs.report.DailySummaryReport" + Version.getAppName();
 
+	@PropDoc(desc = "Daily Summary Report: how the report is sent. `com.dbxtune.pcs.report.senders.ReportSenderToMail` = by mail (its settings are `ReportSenderToMail.*`).")
 	public static final String  PROPKEY_senderClassname = "DailySummaryReport.sender.classname";
 	public static final String  DEFAULT_senderClassname = "com.dbxtune.pcs.report.senders.ReportSenderToMail";
 
@@ -74,9 +78,11 @@ public class DailySummaryReportFactory
 	public static final int     DEFAULT_maxTableCellSizeKb = 128;
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "File with a custom HTML `<head>` section (CSS etc) used instead of the built-in one in the report; `${DBMS_SERVER_NAME}` in it is replaced with the server name. Empty = built-in head.")
 	public static final String  PROPKEY_reportHtml_headFile = "DailySummaryReport.report.html.headFile";
 	public static final String  DEFAULT_reportHtml_headFile = null;
 
+	@PropDoc(desc = "Enable or disable one report section: `<ENTRY-NAME>` is the section's class name, for example `DailySummaryReport.report.entry.enabled.AseTopCmStmntCacheDetails=false`.")
 	public static final String  PROPKEY_isReportEntryEnabled = "DailySummaryReport.report.entry.enabled.<ENTRY-NAME>"; // at runtime in each isEnabled() replace '<ENTRY-NAME>' with your class name
 	public static final boolean DEFAULT_isReportEntryEnabled = true;
 	

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>DbxTune - Top SQL Explorer</title>
+
+	<!-- Light/dark theme: FIRST, so the page is never drawn in the wrong theme -->
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxTheme.js"></script>
+
+	<!-- jQuery & jQuery Sparklines -->
+	<script type="text/javascript" src="/scripts/jquery/jquery-3.7.1.min.js"></script>
+	<script type="text/javascript" src="/scripts/jquery-sparklines/2.1.2/jquery.sparkline.min.js"></script>
+
+	<!-- Bootstrap 5 -->
+	<link   rel="stylesheet"      href="/scripts/bootstrap/5.3.8/css/bootstrap.min.css" />
+	<script type="text/javascript" src="/scripts/bootstrap/5.3.8/js/bootstrap.bundle.js"></script>
+	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxNavbar.css">
+
+	<!-- Font Awesome -->
+	<link   rel="stylesheet"      href="/scripts/font-awesome/7.3.1/css/all.min.css" />
+	<link   rel="stylesheet"      href="/scripts/font-awesome/7.3.1/css/v4-shims.min.css" />
+
+	<!-- Prism & SQL Formatter -->
+	<link   rel="stylesheet"      href="/scripts/prism/prism-1.30.0.css" />
+	<script type="text/javascript" src="/scripts/prism/prism-1.30.0.js"></script>
+	<script type="text/javascript" src="/scripts/sql-formatter/15.9.0/sql-formatter.min.js"></script>
+	<script type="text/javascript" src="/scripts/node-sql-parser/5.4.0/transactsql.umd.js"></script>
+
+	<!-- Marked & DOMPurify (for LLM Advice markdown rendering) -->
+	<script type="text/javascript" src="/scripts/marked/18.0.14/marked.min.js"></script>
+	<script type="text/javascript" src="/scripts/dompurify/3.4.16/purify.min.js"></script>
+
+	<!-- DbxCentral Shared + Top SQL Explorer -->
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxSqlFormat.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxSqlTableNames.js"></script>
+	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxTableInfo.css">
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdvice.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxPlanCompare.js"></script>
+	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxTopSql.css">
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxTopSql.js"></script>
+</head>
+
+<body class="tsq-page-body">
+	<nav class="navbar navbar-expand-md navbar-dark sticky-top bg-dark mb-0 px-3">
+	<a class="navbar-brand" href="/">DbxCentral</a>
+	<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation">
+		<span class="navbar-toggler-icon"></span>
+	</button>
+	<div class="collapse navbar-collapse" id="navbarCollapse">
+		<ul class="navbar-nav me-auto">
+			<li class="nav-item">
+				<a class="nav-link" href="/overview">Servers</a>
+			</li>
+			<li class="nav-item">
+				<a class="nav-link" href="/admin/admin.html">Admin</a>
+			</li>
+			<li class="nav-item dropdown">
+				<a class="nav-link dropdown-toggle active" href="#" id="dbx-tools-menu" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tools</a>
+				<div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
+					<a class="dropdown-item active" href="/top-sql.html">&#128293; Top SQL Explorer</a>
+					<div class="dbx-dropdown-submenu">
+						<a class="dropdown-item" href="#">&#128202; Showplan</a>
+						<div class="dropdown-menu">
+							<a class="dropdown-item" href="/showplan/sqlserver">SQL Server</a>
+							<a class="dropdown-item" href="/showplan/ase">SAP ASE (Sybase)</a>
+							<a class="dropdown-item" href="/showplan/postgres">Postgres</a>
+							<a class="dropdown-item" href="/showplan/oracle">Oracle</a>
+							<a class="dropdown-item" href="/showplan/mysql">MySQL</a>
+							<a class="dropdown-item" href="/showplan/db2">Db2</a>
+						</div>
+					</div>
+					<div class="dbx-dropdown-submenu">
+						<a class="dropdown-item" href="#">&#128274; Deadlock</a>
+						<div class="dropdown-menu">
+							<a class="dropdown-item" href="/deadlock/sqlserver">SQL Server</a>
+							<a class="dropdown-item" href="/deadlock/postgres">Postgres</a>
+						</div>
+					</div>
+					<a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
+					<div class="dropdown-divider"></div>
+					<a class="dropdown-item" href="/desktop_app.html">Desktop App</a>
+				</div>
+			</li>
+		</ul>
+		<ul class="navbar-nav">
+			<div id="dbx-nb-isLoggedIn-div" style="display: none;">
+				<li class="nav-item dropdown">
+					<a class="nav-link dropdown-toggle" href="#" id="navbarDropdownMenuLink" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+						<i class="fa fa-user"></i> <span id="dbx-nb-isLoggedInUser-div"></span>
+					</a>
+					<div class="dropdown-menu dropdown-menu-end" aria-labelledby="navbarDropdownMenuLink">
+						<a class="dropdown-item" href="#" onclick="dbxOpenSettings(); return false;"> <i class="fa fa-cog"></i> Settings</a>
+						<a class="dropdown-item" href="/logout"> <i class="fa fa-sign-out"></i> Logout</a>
+					</div>
+				</li>
+			</div>
+			<div id="dbx-nb-isLoggedOut-div">
+				<a class="nav-link" href="/index.html?login=open" target="_blank" rel="noopener"> <i class="fa fa-sign-in"></i> <span title="Log in as a specific user.">Login</span></a>
+			</div>
+		</ul>
+	</div>
+	</nav>
+
+	<main id="tsq-app"></main>
+
+	<script>
+		document.addEventListener('DOMContentLoaded', function () {
+			if (typeof isLoggedIn === 'function') isLoggedIn();
+			DbxTopSql.initPage('#tsq-app');
+		});
+	</script>
+</body>
+</html>

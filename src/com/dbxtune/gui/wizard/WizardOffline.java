@@ -241,6 +241,17 @@ public class WizardOffline
 				for (CmSettingsHelper cmsh : localSettings)
 					settings.put(cmsh.getPropName(), Configuration.USE_DEFAULT_PREFIX + cmsh.getDefaultValue());
 			}
+
+			// Page 9: CM alarms (defaults): written commented out in the "Alarms" part of the CM, so a user can see and change them
+			List<CmSettingsHelper> alarmSettings = cm.getLocalAlarmSettings();
+			if (alarmSettings != null)
+			{
+				for (CmSettingsHelper cmsh : alarmSettings)
+				{
+					if (StringUtil.hasValue(cmsh.getPropName()) && cmsh.getDefaultValue() != null)
+						settings.put(cmsh.getPropName(), Configuration.USE_DEFAULT_PREFIX + cmsh.getDefaultValue());
+				}
+			}
 		}
 
 		// Page 6: Capture SQL (only for AseTune and SqlServerTune)
@@ -458,7 +469,7 @@ public class WizardOffline
 		fixProp(settings, "conn.",    "sshPort",      false, false);
 		fixProp(settings, "conn.",    "sshUsername",  false, false);
 		fixProp(settings, "conn.",    "sshPassword",  false, true);
-		fixProp(settings, "conn.",    "sskKeyFile",   false, false);
+		fixProp(settings, "conn.",    "sshKeyFile",   false, false);
 
 		fixProp(settings, "offline.", "sampleTime",           true,  false);
 		fixProp(settings, "offline.", "startRecordingAtTime", false, false);
@@ -752,12 +763,12 @@ public class WizardOffline
 			writeln(bw, "##---------------------------------------------------------");
 			writeln(bw, "##---- BEGIN: OS Monitoring -- Connection Information");
 			writeln(bw, "##---------------------------------------------------------");
-			writeln(bw, "## Specified with cmd line parameters: -u|--sshUser <user> -p|--sshPasswd <passwd> -s|--sshServer <srvname[:port]> -k|sshKeyFile <keyfile>");
+			writeln(bw, "## Specified with cmd line parameters: -u|--sshUser <user> -p|--sshPasswd <passwd> -s|--sshServer <srvname[:port]> -k|--sshKeyFile <keyfile>");
 			if (cc.containsKey("conn.sshHostname")) { writeKey(bw, cc, "conn.sshHostname"); } else { writeln(bw, "#conn.sshHostname = xxx"); }
 			if (cc.containsKey("conn.sshPort"    )) { writeKey(bw, cc, "conn.sshPort");     } else { writeln(bw, "#conn.sshPort     = xxx"); }
 			if (cc.containsKey("conn.sshUsername")) { writeKey(bw, cc, "conn.sshUsername"); } else { writeln(bw, "#conn.sshUsername = xxx"); }
 			if (cc.containsKey("conn.sshPassword")) { writeKey(bw, cc, "conn.sshPassword"); } else { writeln(bw, "#conn.sshPassword = xxx"); }
-			if (cc.containsKey("conn.sskKeyFile" )) { writeKey(bw, cc, "conn.sskKeyFile");  } else { writeln(bw, "#conn.sskKeyFile  = xxx"); }
+			if (cc.containsKey("conn.sshKeyFile" )) { writeKey(bw, cc, "conn.sshKeyFile");  } else { writeln(bw, "#conn.sshKeyFile  = xxx"); }
 			writeln(bw, "## NOTE: If no 'conn.sshPassword' is specified, the password will be fetched from ${HOME}/.passwd.enc");
 			writeln(bw, "##       which can be maintained using: dbxPassword.sh or dbxPassword.bat");
 			writeln(bw, "##---------------------------------------------------------");
@@ -940,7 +951,8 @@ public class WizardOffline
 			writeln(bw, "##---- BEGIN: DSR - Daily Summary Report");
 			writeln(bw, "##---------------------------------------------------------");
 			List<String> dsrKeys    = cc.getKeys("DailySummaryReport");
-			List<String> dsrWriters = StringUtil.parseCommaStrToList(cc.getProperty("DailySummaryReport.sender.classname", ""), true);
+			// Only the senders chosen in the wizard (not the property dictionary's default sender)
+			List<String> dsrWriters = StringUtil.parseCommaStrToList(cc.containsKey("DailySummaryReport.sender.classname") ? cc.getProperty("DailySummaryReport.sender.classname") : "", true);
 
 			// Write all keys 'DailySummaryReport.*'
 			for (String key : dsrKeys)

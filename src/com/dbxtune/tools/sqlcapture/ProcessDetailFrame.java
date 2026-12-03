@@ -98,12 +98,14 @@ import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of ProcessDetailFrame.")
 public class ProcessDetailFrame 
 	extends JFrame 
 	implements IGuiController, Memory.MemoryListener

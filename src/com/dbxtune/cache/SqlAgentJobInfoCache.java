@@ -40,6 +40,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class SqlAgentJobInfoCache
 {
@@ -50,6 +52,7 @@ public class SqlAgentJobInfoCache
 	private static SqlAgentJobInfoCache _instance = null;
 
 	
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "How often the cache of SQL Agent jobs and job steps (names) is refreshed.")
 	public static final String PROPKEY_refreshInterwallInMinutes = "SqlAgentJobInfoCache.refresh.interval.minutes";
 	public static final long   DEFAULT_refreshInterwallInMinutes = 60 * 4; // 4 hours
 

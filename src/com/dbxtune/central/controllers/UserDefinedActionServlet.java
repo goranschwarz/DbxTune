@@ -88,6 +88,13 @@ extends HttpServlet
 			}
 		}
 
+		// No roles, only users: the user list alone decides
+		if (authorizedRoles.isEmpty() && !authorizedUsers.isEmpty())
+		{
+			isAuthorized = authorizedUsers.contains(userName);
+			_logger.info("UserDefinedAction '" + udAction.getName() + "' and the user '" + userName + "' was " + (isAuthorized ? "" : "NOT ") + "found in '" + UserDefinedActionAbstract.PROPKEY_authorizedUsers + "' " + authorizedUsers + ".");
+		}
+
 		// If we HAS the correct ROLE, then possibly check for specific users.
 		if (hasDesiredRole && !authorizedUsers.isEmpty())
 		{

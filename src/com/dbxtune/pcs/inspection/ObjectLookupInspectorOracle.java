@@ -90,7 +90,8 @@ extends ObjectLookupInspectorAbstract
 	 */
 	private static final Set<String> ORACLE_OWNERS = new LinkedHashSet<>(Arrays.asList(
 			"SYS", "SYSTEM", "XDB", "MDSYS", "CTXSYS", "ORDSYS", "ORDDATA", "ORDPLUGINS", "OLAPSYS", "WMSYS", "LBACSYS", "DVSYS", "DVF",
-			"GSMADMIN_INTERNAL", "APPQOSSYS", "OJVMSYS", "AUDSYS", "DBSNMP", "DBSFWUSER", "OUTLN", "EXFSYS", "SI_INFORMTN_SCHEMA", "FLOWS_FILES", "GGSYS", "SYSMAN", "VECSYS"));
+			"GSMADMIN_INTERNAL", "APPQOSSYS", "OJVMSYS", "AUDSYS", "DBSNMP", "DBSFWUSER", "OUTLN", "EXFSYS", "SI_INFORMTN_SCHEMA", "FLOWS_FILES", "GGSYS", "SYSMAN", "VECSYS",
+			"RDSADMIN", "C##CLOUD$SERVICE"));
 
 	@Override
 	public boolean allowInspection(ObjectLookupQueueEntry entry)

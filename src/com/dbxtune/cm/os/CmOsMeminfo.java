@@ -430,15 +430,18 @@ extends CounterModelHostMonitor
 		// get value for "used" and put it in "usedDiff"
 		for (int r=0; r<thisOsSampleTable.getRowCount(); r++)
 		{
+			String thisPk = (String) thisOsSampleTable.getValueAt(r, pos_memoryType);
+			String description = getFieldDescription(thisPk);
+
 			if (prevOsSampleTable == null)
 			{
 				// Set to 0, instead of null on "first sample"
-				thisOsSampleTable.setValueAt(Long.valueOf(0),       r, pos_usedDiff);
+				thisOsSampleTable.setValueAt(Long.valueOf(0),   r, pos_usedDiff);
 				thisOsSampleTable.setValueAt(new BigDecimal(0), r, pos_usedRate);
+				thisOsSampleTable.setValueAt(description,       r, pos_description);
 			}
 			else
 			{
-				String thisPk = (String) thisOsSampleTable.getValueAt(r, pos_memoryType);
 				try
 				{
 					// Lookup the previous row by THIS row's PK (not by row position: the previous sample may have fewer/other rows, or be empty)
@@ -448,12 +451,12 @@ extends CounterModelHostMonitor
 						// Not in previous sample: same as "first sample"
 						thisOsSampleTable.setValueAt(Long.valueOf(0),   r, pos_usedDiff);
 						thisOsSampleTable.setValueAt(new BigDecimal(0), r, pos_usedRate);
+						thisOsSampleTable.setValueAt(description,       r, pos_description);
 						continue;
 					}
 
 					Long   thisUsed = (Long)   thisOsSampleTable.getValueAt(r, pos_used);
 					Long   prevUsed = (Long)   prevRow.getValue(pos_used+1); // The model starts at pos 1
-					String description = getFieldDescription(thisPk);
 					
 //					OsTableRow ostr = prevOsSampleTable.getRowByPk(pk);
 //					System.out.println("ostr.pk='"+ostr.getPk()+"', val="+ostr.getValue(pos_used+1)); // The model starts at pos 1
@@ -547,6 +550,12 @@ extends CounterModelHostMonitor
 		if ("HugePages_Surp"   .equalsIgnoreCase(memoryType)) return "The number of hugepages in the pool above the value in vm.nr_hugepages. The maximum number of surplus hugepages is controlled by vm.nr_overcommit_hugepages.";
 		if ("DirectMap4k"      .equalsIgnoreCase(memoryType)) return "The amount of memory being mapped to standard 4k pages";
 		if ("DirectMap2M"      .equalsIgnoreCase(memoryType)) return "The amount of memory being mapped to hugepages (usually 2MB in size)";
+
+		// Cloud SQL specific fields
+		if ("SwapUsed"         .equalsIgnoreCase(memoryType)) return "Swap space currently used on the Cloud SQL instance (database/swap/bytes_used)";
+		if ("DataCacheTotal"   .equalsIgnoreCase(memoryType)) return "Cloud SQL Enterprise Plus local NVMe Data Cache quota (database/data_cache/quota)";
+		if ("DataCacheUsed"    .equalsIgnoreCase(memoryType)) return "Cloud SQL Enterprise Plus local NVMe Data Cache currently used (database/data_cache/bytes_used)";
+		if ("DataCacheFree"    .equalsIgnoreCase(memoryType)) return "Cloud SQL Enterprise Plus local NVMe Data Cache remaining space";
 
 		return "";
 	}

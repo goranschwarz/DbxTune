@@ -31,6 +31,7 @@ import com.dbxtune.pcs.report.content.IReportChart;
 import com.dbxtune.pcs.report.content.os.OsIoStatSlowIo;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class SqlServerSlowCmDeviceIo 
 extends SqlServerAbstract
@@ -101,9 +102,11 @@ extends SqlServerAbstract
 	}
 
 
+	@PropDoc(desc = "Daily Summary Report, slow database file IO: only list samples where the file did more than this many IOs per second (`TotalIOs` in `CmDeviceIo_rate`).")
 	public static final String PROPKEY_ABOVE_TOTAL_IOS    = OsIoStatSlowIo.class.getSimpleName() + ".above.TotalIOs";
 	public static final int    DEFAULT_ABOVE_TOTAL_IOS    = 2;
 
+	@PropDoc(unit = "ms", desc = "Daily Summary Report, slow database file IO: only list samples where the file's average service time (`AvgServ_ms` in `CmDeviceIo_rate`) is above this.")
 	public static final String PROPKEY_ABOVE_SERVICE_TIME = OsIoStatSlowIo.class.getSimpleName() + ".above.AvgServ_ms";
 	public static final int    DEFAULT_ABOVE_SERVICE_TIME = 50;
 

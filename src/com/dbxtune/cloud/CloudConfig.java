@@ -20,35 +20,53 @@
  ******************************************************************************/
 package com.dbxtune.cloud;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * Configuration holder for Cloud Host Monitoring and Cloud ErrorLog (GCP Cloud SQL, AWS RDS, Azure Database).
  */
 public class CloudConfig
 {
+	@PropDoc(restartRequired = true, desc = "Cloud provider for cloud host monitoring and the cloud error log: `GCP` (Google Cloud SQL), `AWS` (Amazon RDS / Aurora) or `AZURE` (Azure Database).")
 	public static final String PROPKEY_provider             = "conn.hostmon.cloud.provider";
 	public static final String DEFAULT_provider             = "GCP";
 
+	@PropDoc(restartRequired = true, desc = "Cloud project id of the monitored database instance (GCP). Blank = taken from the credentials file, an IAM user name (`sa@project.iam`) or the environment.")
 	public static final String PROPKEY_project              = "conn.hostmon.cloud.project";
 	public static final String DEFAULT_project              = "";
 
+	@PropDoc(restartRequired = true, desc = "Cloud region of the monitored database instance, for example `europe-north1`. Optional.")
 	public static final String PROPKEY_region               = "conn.hostmon.cloud.region";
 	public static final String DEFAULT_region               = "";
 
+	@PropDoc(restartRequired = true, desc = "Cloud instance id of the monitored database instance, or a shorthand like `project:region:instance` or `project:instance`.")
 	public static final String PROPKEY_instance             = "conn.hostmon.cloud.instance";
 	public static final String DEFAULT_instance             = "";
 
+	@PropDoc(restartRequired = true, desc = "GCP credentials JSON file (service account, gcloud ADC, ...) used for Cloud Monitoring and Cloud Logging. Blank = Application Default Credentials.")
 	public static final String PROPKEY_credentialsFile      = "conn.hostmon.cloud.credentialsFile";
 	public static final String DEFAULT_credentialsFile      = "";
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "How long a cloud host monitoring snapshot (metrics fetched from the cloud provider) is reused before it is fetched again.")
 	public static final String PROPKEY_cacheTtlSec          = "conn.hostmon.cloud.cacheTtlSec";
 	public static final int    DEFAULT_cacheTtlSec          = 30;
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Extra Cloud Logging filter expression, added with `AND (...)` to the filter that reads the Postgres error log of the instance.")
 	public static final String PROPKEY_logFilter            = "conn.hostmon.cloud.logFilter";
 	public static final String DEFAULT_logFilter            = "";
 
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Cloud Logging resource names to read the error log from (comma separated), for example a central log view `projects/<p>/locations/<region>/buckets/<b>/views/<v>`. `{project}`, `{region}` and `{instance}` are replaced. Blank = auto-detect.")
+	public static final String PROPKEY_logResourceNames     = "conn.hostmon.cloud.logResourceNames";
+	public static final String DEFAULT_logResourceNames     = "";
+
+	@PropDoc(level = Level.ADVANCED, unit = "rows", restartRequired = true, desc = "Max number of cloud error log entries read per sample.")
 	public static final String PROPKEY_maxLogRowsPerSample  = "conn.hostmon.cloud.maxLogRowsPerSample";
 	public static final int    DEFAULT_maxLogRowsPerSample  = 500;
 
@@ -59,6 +77,7 @@ public class CloudConfig
 	private String        _credentialsFile     = "";
 	private int           _cacheTtlSec         = DEFAULT_cacheTtlSec;
 	private String        _logFilter           = "";
+	private String        _logResourceNames    = "";
 	private int           _maxLogRowsPerSample = DEFAULT_maxLogRowsPerSample;
 
 	public CloudConfig()
@@ -93,6 +112,7 @@ public class CloudConfig
 		cfg.setCredentialsFile(conf.getProperty   (PROPKEY_credentialsFile,     DEFAULT_credentialsFile));
 		cfg.setCacheTtlSec    (conf.getIntProperty(PROPKEY_cacheTtlSec,         DEFAULT_cacheTtlSec));
 		cfg.setLogFilter      (conf.getProperty   (PROPKEY_logFilter,           DEFAULT_logFilter));
+		cfg.setLogResourceNames(conf.getProperty  (PROPKEY_logResourceNames,    DEFAULT_logResourceNames));
 		cfg.setMaxLogRowsPerSample(conf.getIntProperty(PROPKEY_maxLogRowsPerSample, DEFAULT_maxLogRowsPerSample));
 
 		if (StringUtil.hasValue(shorthandInstance))
@@ -116,10 +136,11 @@ public class CloudConfig
 		if (conf == null)
 			conf = Configuration.getCombinedConfiguration();
 
+		// Set in the configuration (hasProperty: the property dictionary's default, provider=GCP, does not count)
 		boolean hasExplicitCloudProps = conf != null && (
-				StringUtil.hasValue(conf.getProperty(PROPKEY_provider, "")) ||
-				StringUtil.hasValue(conf.getProperty(PROPKEY_project,  "")) ||
-				StringUtil.hasValue(conf.getProperty(PROPKEY_instance, ""))
+				(conf.hasProperty(PROPKEY_provider) && StringUtil.hasValue(conf.getProperty(PROPKEY_provider, ""))) ||
+				(conf.hasProperty(PROPKEY_project ) && StringUtil.hasValue(conf.getProperty(PROPKEY_project,  ""))) ||
+				(conf.hasProperty(PROPKEY_instance) && StringUtil.hasValue(conf.getProperty(PROPKEY_instance, "")))
 		);
 
 		CloudConfig shorthandCfg = fromShorthand(sshHostname, sshUsername, sshKeyFile);
@@ -370,6 +391,35 @@ public class CloudConfig
 	public String        getLogFilter()                        { return _logFilter; }
 	public void          setLogFilter(String filter)           { _logFilter = filter != null ? filter.trim() : ""; }
 
+	public String        getLogResourceNames()                 { return _logResourceNames; }
+	public void          setLogResourceNames(String names)     { _logResourceNames = names != null ? names.trim() : ""; }
+
+	/**
+	 * Returns explicitly configured Cloud Logging <code>resourceNames</code> (e.g. a centralized Log View path
+	 * <code>projects/log-proj/locations/region/buckets/bucket/views/view</code>), expanding optional
+	 * <code>{project}</code>, <code>{region}</code>, and <code>{instance}</code> placeholders.
+	 * Returns an empty list when not set (meaning auto-detect from <code>projects/&lt;projectId&gt;</code> and Log Router sinks).
+	 */
+	public List<String> getResolvedLogResourceNames()
+	{
+		if (StringUtil.isNullOrBlank(_logResourceNames))
+			return Collections.emptyList();
+
+		List<String> list = new ArrayList<>();
+		for (String part : _logResourceNames.split("[,;]"))
+		{
+			String s = part.trim();
+			if (s.isEmpty())
+				continue;
+
+			s = s.replace("${project}",  _projectId) .replace("{project}",  _projectId);
+			s = s.replace("${region}",   _region)    .replace("{region}",   _region);
+			s = s.replace("${instance}", _instanceId).replace("{instance}", _instanceId);
+			list.add(s);
+		}
+		return list;
+	}
+
 	public int           getMaxLogRowsPerSample()              { return _maxLogRowsPerSample; }
 	public void          setMaxLogRowsPerSample(int maxRows)   { _maxLogRowsPerSample = maxRows > 0 ? maxRows : DEFAULT_maxLogRowsPerSample; }
 
@@ -418,6 +468,7 @@ public class CloudConfig
 			+ ", region=" + _region
 			+ ", instance=" + _instanceId
 			+ ", credentialsFile=" + (StringUtil.hasValue(_credentialsFile) ? _credentialsFile : "<ADC>")
+			+ (StringUtil.hasValue(_logResourceNames) ? ", logResourceNames=" + _logResourceNames : "")
 			+ ", cacheTtlSec=" + _cacheTtlSec
 			+ "]";
 	}

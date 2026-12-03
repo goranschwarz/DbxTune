@@ -48,6 +48,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.controllers.DbxTimelineRows;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -77,10 +78,12 @@ public class LlmAdviceLog
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	/** Save each request as an HTML file. */
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: save each question and answer as an HTML file (the link under each answer, to share it).")
 	public static final String  PROPKEY_save        = "DbxCentral.llm.log.save";
 	public static final boolean DEFAULT_save        = true;
 
 	/** Remove saved files older than this many days. 0 or less = never remove. */
+	@PropDoc(tools = "central", unit = "days", desc = "LLM Optimization Advice: remove saved questions/answers older than this. 0 or less = never remove.")
 	public static final String  PROPKEY_keepDays    = "DbxCentral.llm.log.keep.days";
 	public static final int     DEFAULT_keepDays    = 90;
 

@@ -101,6 +101,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class CounterControllerPostgres 
@@ -247,9 +249,18 @@ extends CounterControllerAbstract
 		// The roles are read recursively (so roles granted through other roles are counted), the server files are tested by doing it.
 		DbmsVersionInfoPostgres versionInfo = (conn.getDbmsVersionInfo() instanceof DbmsVersionInfoPostgres) ? (DbmsVersionInfoPostgres) conn.getDbmsVersionInfo() : new DbmsVersionInfoPostgres(srvVersion);
 
+		boolean isCloudHostMon = getHostMonConnection() instanceof HostMonitorConnectionCloud;
 		boolean hasMonitor     = versionInfo.hasMonitorRole();
-		boolean hasWalDir      = srvVersion < Ver.ver(10) ? versionInfo.isSuperuser() : PostgresCmUtils.canExecute(conn, "select 1 from pg_ls_waldir() limit 1");
-		boolean hasServerFiles = srvVersion < Ver.ver(10) ? versionInfo.isSuperuser() : PostgresCmUtils.canExecute(conn, "select pg_read_file('PG_VERSION', 0, 1), pg_current_logfile()");
+		boolean hasWalDir      = srvVersion < Ver.ver(10) ? versionInfo.isSuperuser()
+				: PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_ls_waldir()")
+				  && PostgresCmUtils.canExecute(conn, "select 1 from pg_ls_waldir() limit 1");
+		// Check catalog EXECUTE privilege first (and skip completely when Cloud Host Monitor reads logs via Cloud Logging API)
+		// so PostgreSQL does not log "ERROR: permission denied for function pg_read_file" in the server error log.
+		boolean hasServerFiles = isCloudHostMon ? false
+				: (srvVersion < Ver.ver(10) ? versionInfo.isSuperuser()
+				: PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_read_file(text, bigint, bigint)")
+				  && PostgresCmUtils.hasFunctionPrivilege(conn, "pg_catalog.pg_current_logfile()")
+				  && PostgresCmUtils.canExecute(conn, "select pg_read_file('PG_VERSION', 0, 1), pg_current_logfile()"));
 
 		String has = "superuser=" + versionInfo.isSuperuser() + ", pg_monitor (or pg_read_all_stats + pg_read_all_settings)=" + hasMonitor + ", pg_ls_waldir()=" + hasWalDir
 				+ ", read the error log (pg_read_server_files)=" + hasServerFiles + ". Roles: " + versionInfo.getRoles();
@@ -262,7 +273,7 @@ extends CounterControllerAbstract
 			_logger.warn("The Postgres login is missing privileges: other sessions' SQL text, wait events and some views are not visible, CM's that can't read their views will be DISABLED. The login has: " + has
 					+ " Fix: GRANT pg_monitor TO <user>; See DbmsSetup/postgres.txt");
 
-		if ( ! hasServerFiles && getHostMonConnection() instanceof HostMonitorConnectionCloud)
+		if ( ! hasServerFiles && isCloudHostMon )
 			_logger.info("The Postgres login can't read the server's error log, but that is not needed: the Counter Model 'CmErrorLog' (if enabled) reads it through the Cloud Logging API.");
 		else if ( ! hasServerFiles )
 			_logger.info("The Postgres login can't read the server's error log, so the Counter Model 'CmErrorLog' (if enabled) is DISABLED. Optional fix: GRANT pg_read_server_files TO <user>; (and log_destination 'csvlog' or 'jsonlog')");
@@ -345,6 +356,7 @@ extends CounterControllerAbstract
 	private long                    _ipToHostLastLookup    = 0;        // Time stamp when we did last getHostName()
 	private long                    _ipToHostLastLookupTtl = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_ipToHostCache_ttl, DEFAULT_ipToHostCache_ttl);
 
+	@PropDoc(level = Level.ADVANCED, unit = "ms", restartRequired = true, desc = "How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.")
 	public static final String PROPKEY_ipToHostCache_ttl = "CounterControllerPostgres.ipToHostCache.ttl.ms";
 	public static final long   DEFAULT_ipToHostCache_ttl = 600 * 1000; // 10 minutes
 	
@@ -468,6 +480,7 @@ extends CounterControllerAbstract
 //		return false;
 //	}
 
+	@PropDoc(level = Level.ADVANCED, desc = "Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.")
 	public static final String  PROPKEY_postgres_setDbmsOption_prefix   = Version.getAppName() + ".onMonConnect.set.dbms.option."; // DEFAULT -> DEFAULT; val -> 'val'; noop == DO-NOT-SET
 
 	@Override

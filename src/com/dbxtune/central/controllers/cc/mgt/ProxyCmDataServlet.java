@@ -182,13 +182,41 @@ extends ProxyHelper
 			return;
 		}
 
-		// Table doesn't exist or no data in window — tell JS to fall back to abs
+		// Table doesn't exist or no data in window — tell JS to fall back to abs (or return diagnostic metadata for abs)
 		if (result == null)
 		{
 			if (!"abs".equalsIgnoreCase(typeParam))
+			{
 				sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "table-not-found", "No " + typeParam + " counters for CM: " + cmName);
+			}
 			else
-				sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "no-data-in-window", "No local metrics data near requested time for CM: " + cmName);
+			{
+				Map<String, Object> noData = new LinkedHashMap<>();
+				noData.put("error",         "no-data-in-window");
+				noData.put("message",       "No local metrics data near requested time for CM: " + cmName);
+				noData.put("cmName",        cmName);
+				noData.put("type",          typeParam);
+				noData.put("requestedTime", timeParam);
+				if (CounterController.hasInstance())
+				{
+					CountersModel cmMeta = CounterController.getInstance().getCmByName(cmName);
+					if (cmMeta != null)
+					{
+						if (cmMeta.getDisplayName() != null) noData.put("displayName",      cmMeta.getDisplayName());
+						if (cmMeta.getDescription() != null) noData.put("description",      cmMeta.getDescription());
+						noData.put("isActive",         cmMeta.isActive());
+						noData.put("isPersistEnabled", cmMeta.isPersistCountersEnabled());
+						noData.put("isPaused",         cmMeta.isDataPollingPaused());
+						String pd = cmMeta.getProblemDesc();
+						if (pd != null && !pd.trim().isEmpty())
+							noData.put("problemDesc", pd);
+					}
+				}
+				resp.setStatus(HttpServletResponse.SC_OK);
+				resp.setContentType(APPLICATION_JSON);
+				resp.setCharacterEncoding("UTF-8");
+				new ObjectMapper().writeValue(resp.getOutputStream(), noData);
+			}
 			return;
 		}
 
@@ -196,6 +224,7 @@ extends ProxyHelper
 		List<String>  diffColumns            = new ArrayList<>();
 		List<String>  pctColumns             = new ArrayList<>();
 		List<String>  pkColumns              = new ArrayList<>();
+		List<String>  stickyColumns          = new ArrayList<>();
 		Map<String, String> pkRewrite        = new LinkedHashMap<>();
 		List<String>  tooltips               = new ArrayList<>(result.columns.size());
 		String        description            = null;
@@ -252,10 +281,23 @@ extends ProxyHelper
 				for (String col : result.columns)
 					if (pkSet.contains(col)) pkColumns.add(col);
 
+				// --- Explicit sticky columns (e.g. CmErrorLog timestamp column across DBMS vendors) ---
+				List<String> cmSticky = cmMeta.getStickyColumns();
+				if (cmSticky != null && !cmSticky.isEmpty())
+				{
+					Set<String> stickySetLc = new HashSet<>();
+					for (String sc : cmSticky)
+						if (sc != null) stickySetLc.add(sc.toLowerCase());
+					for (String col : result.columns)
+						if (col != null && stickySetLc.contains(col.toLowerCase()))
+							stickyColumns.add(col);
+				}
+
 				// --- PK rewrite: raw PK column -> friendlier column already present in the
-				// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip.
+				// row (e.g. DBID -> DBName), so the UI can show readable names in the tooltip
+				// and sticky DisplayPK columns.
 				Map<String, String> rewriteCols = null;
-				try { rewriteCols = cmMeta.getPkRewriteColumns(); } catch (Exception ignored) {}
+				try { rewriteCols = cmMeta.resolvePkRewriteColumns(result.columns); } catch (Exception ignored) {}
 				if (rewriteCols != null)
 				{
 					Set<String> colSet = new HashSet<>(result.columns);
@@ -313,6 +355,7 @@ extends ProxyHelper
 		response.put("pctColumns",   pctColumns);
 		response.put("pkColumns",    pkColumns);
 		response.put("pkRewrite",    pkRewrite);
+		if (!stickyColumns.isEmpty()) response.put("stickyColumns", stickyColumns);
 		response.put("isNumeric",    result.isNumeric);
 		response.put("tooltips",     tooltips);
 		if (description            != null) response.put("description",            description);

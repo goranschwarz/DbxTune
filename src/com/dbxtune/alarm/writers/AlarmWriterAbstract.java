@@ -37,6 +37,8 @@ import com.dbxtune.cm.CmSettingsHelper.UrlInputValidator;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class AlarmWriterAbstract
 implements IAlarmWriter
@@ -186,29 +188,37 @@ implements IAlarmWriter
 	// The keys use the same '<AlarmWriterName>' placeholder as the filters above, so they resolve to
 	// eg 'AlarmWriterToTeams.activeAlarms.summary.enabled' / 'AlarmWriterToMail.activeAlarms.summary.enabled'.
 	//----------------------------------------------------------------
+	@PropDoc(desc = "Append a summary of all currently active alarms to the messages this alarm writer sends. Alarms of this collector come from the local AlarmHandler, alarms of the other servers are fetched from DbxCentral.")
 	public static final String  PROPKEY_summaryEnabled        = "<AlarmWriterName>.activeAlarms.summary.enabled";
 //	public static final boolean DEFAULT_summaryEnabled        = false;
 	public static final boolean DEFAULT_summaryEnabled        = true;
 
+	@PropDoc(desc = "Base URL to DbxCentral, used to fetch the active alarms of the other servers for the summary, for example `http://dbxcentral:8080`. Blank = the collector's DbxCentral URL is used; if there is none, the summary only holds alarms from this collector.")
 	public static final String  PROPKEY_summaryUrl            = "<AlarmWriterName>.activeAlarms.summary.url";
 	public static final String  DEFAULT_summaryUrl            = null;
 
+	@PropDoc(desc = "Which servers the active alarms summary includes: `same` = servers in the same DbxCentral group as this server (from DbxCentral's `SERVER_LIST`), `all` = every server DbxCentral knows, anything else = one or more group names, comma separated.")
 	public static final String  PROPKEY_summaryGroup          = "<AlarmWriterName>.activeAlarms.summary.group";
 	public static final String  DEFAULT_summaryGroup          = ActiveAlarmSummary.GROUP_SAME;
 
+	@PropDoc(desc = "Which message types carry the active alarms summary: a comma separated list of `RAISE`, `RE-RAISE`, `CANCEL`.")
 	public static final String  PROPKEY_summaryOnActions      = "<AlarmWriterName>.activeAlarms.summary.onActions";
 //	public static final String  DEFAULT_summaryOnActions      = ACTION_RAISE + "," + ACTION_RE_RAISE + "," + ACTION_CANCEL;
 	public static final String  DEFAULT_summaryOnActions      = ACTION_RAISE + "," + ACTION_CANCEL;
 
+	@PropDoc(level = Level.ADVANCED, unit = "rows", desc = "Max number of servers listed in the active alarms summary (each followed by one line per distinct alarm). More servers are collapsed into a single 'and N more server(s)' line.")
 	public static final String  PROPKEY_summaryMaxRows        = "<AlarmWriterName>.activeAlarms.summary.maxRows";
 	public static final int     DEFAULT_summaryMaxRows        = 25;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Leave out alarms that are muted in DbxCentral from the active alarms summary.")
 	public static final String  PROPKEY_summarySkipMuted      = "<AlarmWriterName>.activeAlarms.summary.skipMuted";
 	public static final boolean DEFAULT_summarySkipMuted      = true;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "How long the active alarms fetched from DbxCentral are reused, so an alarm storm makes one call to DbxCentral instead of one per alarm.")
 	public static final String  PROPKEY_summaryCacheSec       = "<AlarmWriterName>.activeAlarms.summary.cacheSec";
 	public static final int     DEFAULT_summaryCacheSec       = 60;
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Connect/request timeout when fetching the active alarms from DbxCentral. On failure the message is still sent, just without the other servers.")
 	public static final String  PROPKEY_summaryTimeoutSec     = "<AlarmWriterName>.activeAlarms.summary.timeoutSec";
 	public static final int     DEFAULT_summaryTimeoutSec     = 10;
 
@@ -444,44 +454,57 @@ implements IAlarmWriter
 	//----------------------------------------------------------------
 	// BEGIN: Filter handling
 	//----------------------------------------------------------------
+	@PropDoc(desc = "Alarm writer filter: only send alarms whose alarm class (for example `AlarmEventLongRunningStatement`) matches this regexp. Blank = not used. The skip rule is evaluated after this rule.")
 	public static final String  PROPKEY_filter_keep_alarmClass = "<AlarmWriterName>.filter.keep.alarmClass";
 	public static final String  DEFAULT_filter_keep_alarmClass = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms whose alarm class matches this regexp. Blank = not used. The keep rule is evaluated before this rule.")
 	public static final String  PROPKEY_filter_skip_alarmClass = "<AlarmWriterName>.filter.skip.alarmClass";
 	public static final String  DEFAULT_filter_skip_alarmClass = "";
 
+	@PropDoc(desc = "Alarm writer filter: only send alarms for servers whose name matches this regexp. Blank = not used. The skip rule is evaluated after this rule.")
 	public static final String  PROPKEY_filter_keep_servername = "<AlarmWriterName>.filter.keep.serverName";
 	public static final String  DEFAULT_filter_keep_servername = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms for servers whose name matches this regexp. Blank = not used. The keep rule is evaluated before this rule.")
 	public static final String  PROPKEY_filter_skip_servername = "<AlarmWriterName>.filter.skip.serverName";
 	public static final String  DEFAULT_filter_skip_servername = "";
 
+	@PropDoc(desc = "Alarm writer filter: only send alarms for servers in a DbxCentral server group matching this regexp. Blank = not used. If the group is not known (DbxCentral not reachable) the alarm is sent.")
 	public static final String  PROPKEY_filter_keep_serverGroup = "<AlarmWriterName>.filter.keep.serverGroup";
 	public static final String  DEFAULT_filter_keep_serverGroup = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms for servers in a DbxCentral server group matching this regexp. Blank = not used. If the group is not known (DbxCentral not reachable) the alarm is sent.")
 	public static final String  PROPKEY_filter_skip_serverGroup = "<AlarmWriterName>.filter.skip.serverGroup";
 	public static final String  DEFAULT_filter_skip_serverGroup = "";
 
+	@PropDoc(desc = "Alarm writer filter: only send alarms whose category matches this regexp, for example `CPU`, `DOWN`, `SPACE`, `SRV_CONFIG`, `LOCK`, `HADR`, `RPO`. Blank = not used.")
 	public static final String  PROPKEY_filter_keep_category   = "<AlarmWriterName>.filter.keep.category";
 	public static final String  DEFAULT_filter_keep_category   = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms whose category matches this regexp, for example `CPU`, `DOWN`, `SPACE`, `SRV_CONFIG`, `LOCK`, `HADR`, `RPO`. Blank = not used.")
 	public static final String  PROPKEY_filter_skip_category   = "<AlarmWriterName>.filter.skip.category";
 	public static final String  DEFAULT_filter_skip_category   = "";
 
+	@PropDoc(desc = "Alarm writer filter: only send alarms whose severity matches this regexp (`INFO`, `WARNING`, `ERROR`). Blank = not used.")
 	public static final String  PROPKEY_filter_keep_severity   = "<AlarmWriterName>.filter.keep.severity";
 	public static final String  DEFAULT_filter_keep_severity   = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms whose severity matches this regexp (`INFO`, `WARNING`, `ERROR`). Blank = not used.")
 	public static final String  PROPKEY_filter_skip_severity   = "<AlarmWriterName>.filter.skip.severity";
 	public static final String  DEFAULT_filter_skip_severity   = "";
 
+	@PropDoc(desc = "Alarm writer filter: only send alarms whose service state matches this regexp (`UP`, `AFFECTED`, `DOWN`). Blank = not used.")
 	public static final String  PROPKEY_filter_keep_state      = "<AlarmWriterName>.filter.keep.state";
 	public static final String  DEFAULT_filter_keep_state      = "";
 
+	@PropDoc(desc = "Alarm writer filter: discard alarms whose service state matches this regexp (`UP`, `AFFECTED`, `DOWN`). Blank = not used.")
 	public static final String  PROPKEY_filter_skip_state      = "<AlarmWriterName>.filter.skip.state";
 	public static final String  DEFAULT_filter_skip_state      = "";
 
+	@PropDoc(level = Level.ADVANCED, desc = "Alarm writer filter: send alarms that affect up time (`Severity=ERROR` and `ServiceState=AFFECTED`) even when one of the other filters would drop them.")
 	public static final String  PROPKEY_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = "<AlarmWriterName>.filter.alwaysSendAlarmOnErrorsThatAffectsUpTime";
-	public static final boolean DEFAULT_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = true;
+	public static final boolean DEFAULT_filter_alwaysSendAlarmOnErrorsThatAffectsUpTime = false;
 
 	@Override
 	public void printFilterConfig()
@@ -646,13 +669,11 @@ implements IAlarmWriter
 			}
 		}
 
-		// if we have passed all the filters... 
-		// if the alarm is an ERROR and service state is AFFECTED
-		// Then always send an Alarm
-		if ( doAlarm && AlarmEvent.Severity.ERROR.equals(ae.getSeverity()) && AlarmEvent.ServiceState.AFFECTED.equals(ae.getState()) )
+		// An ERROR that affects up time (Severity=ERROR, ServiceState=AFFECTED) is sent even if a filter above dropped it
+		if ( ! doAlarm && alwaysSendAlarmOnErrorsThatAffectsUpTime
+		     && AlarmEvent.Severity.ERROR.equals(ae.getSeverity()) && AlarmEvent.ServiceState.AFFECTED.equals(ae.getState()) )
 		{
-			if (alwaysSendAlarmOnErrorsThatAffectsUpTime)
-				doAlarm = true;
+			doAlarm = true;
 		}
 		
 		return doAlarm;

@@ -21,6 +21,8 @@
  ******************************************************************************/
 package com.dbxtune.alarm.events;
 
+import java.sql.Timestamp;
+
 import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 
@@ -48,5 +50,28 @@ extends AlarmEvent
 
 		// Set the raw data
 		setData("deadlockCount=" + deadlockCount + ",movingAvgDeadlockCount='" + movingAvgDeadlockCount + "'.");
+	}
+
+	public AlarmEventDeadlock(CountersModel cm, String extraInfo, int deadlockCount, String summaryText, Timestamp eventTime)
+	{
+		super(
+				Version.getAppName(), // serviceType
+				cm.getServerName(),   // serviceName
+				cm.getName(),         // serviceInfo
+				extraInfo,            // extraInfo
+				AlarmEvent.Category.LOCK,
+				AlarmEvent.Severity.INFO, 
+				AlarmEvent.ServiceState.UP, 
+				"Deadlock(s) detected in Server '" + cm.getServerName() + "', DeadlockCount=" + deadlockCount
+						+ (summaryText != null && !summaryText.isEmpty() ? ", " + summaryText : "")
+						+ (eventTime != null ? ", ts='" + eventTime + "'" : ""),
+				null
+				);
+
+		// Set: Time To Live if postpone is enabled
+		setTimeToLive(cm);
+
+		// Set the raw data
+		setData("deadlockCount=" + deadlockCount);
 	}
 }

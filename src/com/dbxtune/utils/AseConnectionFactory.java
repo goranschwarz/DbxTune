@@ -57,6 +57,8 @@ import com.dbxtune.gui.ConnectionProgressCallback;
 import com.dbxtune.gui.ConnectionProgressDialog;
 import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.ssh.SshTunnelInfo;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.sybase.util.ds.interfaces.Service;
 import com.sybase.util.ds.interfaces.SyInterfacesDriver;
 import com.sybase.util.ds.interfaces.SyInterfacesEntry;
@@ -65,6 +67,7 @@ public class AseConnectionFactory
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Login timeout (`DriverManager.setLoginTimeout`) when connecting with AseConnectionFactory.")
 	public static final String PROPKEY_LOGINTIMEOUT = "AseConnectionFactory.loginTimeout";
 	public static final int    DEFAULT_LOGINTIMEOUT = 10;
 	
@@ -127,7 +130,7 @@ public class AseConnectionFactory
 		
 		// Get SYBASE ENV and check if the interfaces file exist
 //		String envSybase = System.getProperty("SYBASE");
-		String envSybase = System.getenv("SYBASE");
+		String envSybase = System.getenv(DbxEnvironment.SYBASE);
 		String interfacesFile = null;
 		boolean interfacesFileExist = false;
 		if (envSybase != null)
@@ -222,7 +225,7 @@ public class AseConnectionFactory
 		if (setSybaseHome)
 		{
     		// Note: this might get printed several times
-    		if (System.getenv("SYBASE") == null)
+    		if (System.getenv(DbxEnvironment.SYBASE) == null)
     		{
     			_logger.info("SYBASE environment variable was not set, setting System Property 'sybase.home' to '" + tmpSybaseEnvLocation + "'.");
     			System.setProperty("sybase.home", tmpSybaseEnvLocation);

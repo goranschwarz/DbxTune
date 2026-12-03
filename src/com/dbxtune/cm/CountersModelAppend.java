@@ -32,6 +32,8 @@ import com.dbxtune.IGuiController;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class CountersModelAppend
@@ -61,6 +63,7 @@ public class CountersModelAppend
 		setDataSource(DATA_ABS, false);
 	}
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: for an 'append' Counter Model (for example an errorlog), show all records collected so far. false = only the records from the last refresh.")
 	public static final String  PROPKEY_showAllRecords = "<CMNAME>.showAllRecords";
 	public static final boolean DEFAULT_showAllRecords = true;
 	public boolean showAllRecords()

@@ -242,6 +242,13 @@ extends CountersModel
 	}
 
 	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"DBID", "DBName");
+	}
+
+	@Override
 	public Map<String, PcsColumnOptions> getPcsColumnOptions()
 	{
 		Map<String, PcsColumnOptions> map = super.getPcsColumnOptions();

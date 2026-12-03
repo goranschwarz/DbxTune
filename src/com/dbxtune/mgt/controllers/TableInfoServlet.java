@@ -150,8 +150,7 @@ extends HttpServlet
 	 * by the ASE and SQL Server Showplan graphical plans' per-operator tooltips, which need to compare
 	 * the table size against a threshold client-side rather than just display it).
 	 *
-	 * <p>format=json is implemented for ASE and SQL Server; Postgres still falls through to the
-	 * empty-map branch below - {@link PostgresAbstract} has no {@code getTableInfoFields()} yet.
+	 * <p>format=json is implemented for ASE, SQL Server and PostgreSQL ({@link PostgresAbstract#getTableInfoFields}).
 	 */
 	private Map<String, Object> actionTableInfo(DbxConnection conn, String dbVendor, String dbname, String tablesParam, String format, String sqlText)
 	{
@@ -201,10 +200,7 @@ extends HttpServlet
 			else if (DbUtils.isProductName(dbVendor, DbUtils.DB_PROD_NAME_POSTGRES))
 			{
 				if (asJson)
-				{
-					_logger.info("actionTableInfo(): format=json is only implemented for dbVendor='Sybase ASE' and 'Microsoft SQL Server', skipping for '{}'.", dbVendor);
-					result.put(resultKey, Collections.emptyMap());
-				}
+					result.put(resultKey, PostgresAbstract.getTableInfoFields(conn, dbname, tableList));
 				else
 					result.put(resultKey, asText
 							? PostgresAbstract.getTableInfoPlainText(conn, dbname, tableList)

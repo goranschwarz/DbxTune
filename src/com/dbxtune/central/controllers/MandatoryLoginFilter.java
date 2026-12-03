@@ -32,6 +32,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.central.mcp.McpController;
 import com.dbxtune.mgt.NoGuiManagementServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
@@ -147,6 +148,15 @@ public class MandatoryLoginFilter implements Filter
 			return;
 		}
 
+		// When an MCP Bearer apiToken is configured, delegate /mcp auth to McpController so it can
+		// validate the Bearer token and emit MCP v2 compliant 401 WWW-Authenticate challenges.
+		// When apiToken is blank, MandatoryLoginFilter continues to require a DbxCentral login session.
+		if ("/mcp".equals(path) && isMcpTokenAuthConfigured())
+		{
+			chain.doFilter(request, response);
+			return;
+		}
+
 		// A Collector authenticates with a shared Bearer token instead of a login session.
 		// This is what makes calls like: GET /api/alarm/active?groupOfSrv=<srv> work from a
 		// Collector when 'DbxTuneCentral.login.mandatory=true'
@@ -217,6 +227,13 @@ public class MandatoryLoginFilter implements Filter
 		return MessageDigest.isEqual(
 				presentedToken.getBytes(StandardCharsets.UTF_8), 
 				expectedToken .getBytes(StandardCharsets.UTF_8));
+	}
+
+	private boolean isMcpTokenAuthConfigured()
+	{
+		String mcpToken = Configuration.getCombinedConfiguration()
+				.getProperty(McpController.PROPKEY_apiToken, McpController.DEFAULT_apiToken);
+		return StringUtil.hasValue(mcpToken);
 	}
 
 	private boolean isWhitelisted(String path)

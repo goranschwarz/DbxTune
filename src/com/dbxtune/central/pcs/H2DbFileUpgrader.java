@@ -34,6 +34,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.central.pcs.H2CentralDbCopy3.CopyResult;
 import com.dbxtune.central.pcs.H2CentralDbCopy3.DbType;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.H2FileFormat;
 import com.dbxtune.utils.H2FileFormat.H2JarInfo;
 import com.dbxtune.utils.H2FileFormat.SpaceCheckResult;
@@ -335,7 +336,7 @@ public class H2DbFileUpgrader
 		if (currentH2Jar != null)
 			dirs.add(currentH2Jar.getAbsoluteFile().getParentFile());
 
-		String dbxtuneHome = System.getProperty("DBXTUNE_HOME", System.getenv("DBXTUNE_HOME"));
+		String dbxtuneHome = System.getProperty(DbxEnvironment.DBXTUNE_HOME, System.getenv(DbxEnvironment.DBXTUNE_HOME));
 		if (StringUtil.hasValue(dbxtuneHome))
 		{
 			File libDir = new File(dbxtuneHome, "lib").getAbsoluteFile();

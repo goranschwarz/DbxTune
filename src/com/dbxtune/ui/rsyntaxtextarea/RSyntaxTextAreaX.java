@@ -65,7 +65,9 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of RSyntaxTextAreaX.")
 public class RSyntaxTextAreaX
 extends RSyntaxTextArea
 {

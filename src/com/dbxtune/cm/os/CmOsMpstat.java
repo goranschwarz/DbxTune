@@ -521,6 +521,14 @@ extends CounterModelHostMonitor
 				}
 				else
 				{
+					int reservedCores_pos = this.findColumn("reservedCores"); // Cloud
+					if (reservedCores_pos != -1 && this.getRowCount() > 0)
+					{
+						Integer rc = this.getAbsValueAsInteger(0, reservedCores_pos);
+						if (rc != null && rc.intValue() > 0)
+							return rc.intValue();
+					}
+
 					int cpu_pos                          = this.findColumn("CPU"); // Linux, Solaris
 					if (cpu_pos < 0)             cpu_pos = this.findColumn("cpu"); // AIX
 
@@ -535,6 +543,14 @@ extends CounterModelHostMonitor
 							
 							coreCount++;
 						}
+					}
+
+					if (coreCount == 0 && isConnectedToVendor(OsVendor.Cloud)
+							&& getCounterController() != null && getCounterController().isHostMonConnected())
+					{
+						int connCores = getCounterController().getHostMonConnection().getOsCoreCount();
+						if (connCores > 0)
+							coreCount = connCores;
 					}
 				}
 			}

@@ -129,7 +129,7 @@ $(function()
 		"               onchange='histAlarmShowCancelDescChange();'>&nbsp;Show Cancel Description",
 		"      </label>",
 		"      <label style='margin:0 0 0 6px;font-size:0.85em;cursor:pointer;white-space:nowrap;'",
-		"             title='Show the alarms that are only recorded (alarmAction=REPORT, property &lt;AlarmEventClass&gt;.action): design findings like ChattySession and LiteralSql, which are not sent and are not active alarms.'>",
+		"             title='Show the alarms that are only recorded (alarmAction=REPORT or ACCEPTED, property &lt;AlarmEventClass&gt;.action): design findings like ChattySession and LiteralSql, which are not sent and are not active alarms.'>",
 //		"        <input type='checkbox' id='hist-alarm-show-report' checked",
 		"        <input type='checkbox' id='hist-alarm-show-report'",
 		"               onchange='histAlarmShowReportChange();'>&nbsp;Show REPORT alarms",

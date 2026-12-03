@@ -25,6 +25,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -147,6 +148,13 @@ extends CountersModel
 		pkCols.add("FILE_ID");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"FILE_ID", "FILE_NAME");
 	}
 
 	/** If we can't read the views: disable the CM, and tell what to do about it */

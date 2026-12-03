@@ -40,6 +40,7 @@ import com.dbxtune.pcs.report.content.ase.AseCmSqlStatementPerDb;
 import com.dbxtune.pcs.report.content.ase.AseConfiguration;
 import com.dbxtune.pcs.report.content.ase.AseCpuUsageOverview;
 import com.dbxtune.pcs.report.content.ase.AseDbSize;
+import com.dbxtune.pcs.report.content.ase.AseDeadlocks;
 import com.dbxtune.pcs.report.content.ase.AseErrorInfo;
 import com.dbxtune.pcs.report.content.ase.AseSlowCmDeviceIo;
 import com.dbxtune.pcs.report.content.ase.AseSpMonitorConfig;
@@ -83,6 +84,7 @@ extends DailySummaryReportDefault
 		addReportEntry( new AseCpuUsageOverview(this)       );
 		addReportEntry( new AseWaitStats(this)              );
 		addReportEntry( new OsCpuUsageOverview(this)        );
+		addReportEntry( new AseDeadlocks(this)              );
 		
 		// SQL: from mon SysStatements...
 		addReportEntry( new AseCmSqlStatementPerDb(this)    );

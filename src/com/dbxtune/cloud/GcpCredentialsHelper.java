@@ -46,6 +46,7 @@ import com.dbxtune.hostmon.HostMonitorConnection;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.auth.oauth2.AccessToken;
@@ -69,7 +70,10 @@ public class GcpCredentialsHelper
 	/** Scope covering Cloud Monitoring (read), Cloud Logging (read), and Cloud SQL Admin / IAM DB Auth. */
 	public static final List<String> DEFAULT_SCOPES = Collections.singletonList("https://www.googleapis.com/auth/cloud-platform");
 
+	@PropDoc(desc = "Log in to the monitored Postgres (GCP Cloud SQL) with IAM database authentication: when the password is empty (or `iam`/`gcp-iam`), a GCP OAuth2 access token is used as the password.")
 	public static final String PROPKEY_dbmsIamAuth         = "conn.dbms.cloud.iamAuth";
+
+	@PropDoc(desc = "GCP credentials JSON file used for IAM database authentication to the monitored Postgres. Blank = the cloud host monitor's credentials file (`conn.hostmon.cloud.credentialsFile`), else Application Default Credentials.")
 	public static final String PROPKEY_dbmsCredentialsFile = "conn.dbms.cloud.credentialsFile";
 
 	/** Shared cache of credential helpers keyed by normalized credentials file path ("" = Application Default Credentials). */
@@ -128,7 +132,7 @@ public class GcpCredentialsHelper
 		{
 			try
 			{
-				creds = GoogleCredentials.getApplicationDefault();
+				creds = GoogleCredentials.getApplicationDefault(GcpHttpClient.getGoogleTransportFactory());
 			}
 			catch (IOException ex)
 			{
@@ -160,15 +164,15 @@ public class GcpCredentialsHelper
 		switch (type)
 		{
 			case "service_account":
-				return ServiceAccountCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ServiceAccountCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "authorized_user":
-				return UserCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return UserCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "external_account":
-				return ExternalAccountCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ExternalAccountCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			case "impersonated_service_account":
-				return ImpersonatedCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return ImpersonatedCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 			default:
-				return GoogleCredentials.fromStream(new ByteArrayInputStream(bytes));
+				return GoogleCredentials.fromStream(new ByteArrayInputStream(bytes), GcpHttpClient.getGoogleTransportFactory());
 		}
 	}
 

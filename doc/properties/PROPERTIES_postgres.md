@@ -1,0 +1,228 @@
+# PostgresTune (PostgreSQL) - properties
+
+Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+
+`<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
+
+## Configuration properties (.conf / .properties files)
+
+### CmActiveStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `CmActiveStatements.alarm.system.if.HoldingAdvisoryLocksWhileWaitForClientInputInSec.gt`<br>**ADVANCED** | `1200` | If Client 'idle in transaction' and is Holding Advisory Locks at DBMS and 'stmnt_start_sec' is greater than ## seconds then send 'AlarmEventHoldingLocksWhileWaitForClientInput'.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.HoldingXLocksWhileWaitForClientInputInSec.gt`<br>**ADVANCED** | `600` | If Client 'idle in transaction' and is Holding Exclusive Locks at DBMS and 'stmnt_start_sec' is greater than ## seconds then send 'AlarmEventHoldingLocksWhileWaitForClientInput'.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.ImBlockingOthersMaxTimeInSec.gt`<br>**ADVANCED** | `60` | If 'ImBlockingOthersMaxTimeInSec' is greater than ## then send 'AlarmEventBlockingLockAlarm'.<br>*since 2023-12-11* |
+| `CmActiveStatements.alarm.system.if.OpenXactInSec.gt`<br>**ADVANCED** | `3600` | If any SPID's has an Open Transaction for more than ## seconds, then send alarm 'AlarmEventLongRunningTransaction'.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.OpenXactInSec.skip.backendType`<br>**ADVANCED** | `^(walsender)` | If 'StatementExecInSec' is true; Discard 'backend_type' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.OpenXactInSec.skip.cmd`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'query' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.OpenXactInSec.skip.dbname`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'datname' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.OpenXactInSec.skip.login`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'usename' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.StatementExecInSec.gt`<br>**ADVANCED** | `10800` | If any SPID's has been executed a single SQL Statement for more than ## seconds, then send alarm 'AlarmEventLongRunningStatement'.<br>*since 2026-10-11* |
+| `CmActiveStatements.alarm.system.if.StatementExecInSec.skip.backendType`<br>**ADVANCED** | `^(walsender)` | If 'StatementExecInSec' is true; Discard 'backend_type' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.StatementExecInSec.skip.cmd`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'query' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.StatementExecInSec.skip.dbname`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'datname' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.if.StatementExecInSec.skip.login`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'usename' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.application_name`<br>**ADVANCED** |  | If any of the specified 'names/values' in the list is missing from the column 'application_name' then send alarm 'AlarmEventMissingMandatoryContent'.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.application_name.for.srv`<br>**ADVANCED** |  | Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.application_name.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename`<br>**ADVANCED** |  | If any of the specified 'names/values' in the list is missing from the column 'usename' then send alarm 'AlarmEventMissingMandatoryContent'.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename.for.srv`<br>**ADVANCED** |  | Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-11-14* |
+| `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
+| `CmActiveStatements.sample.pidLocks` | `true` | Do 'select &lt;i&gt;someCols&lt;/i&gt; from pg_locks where pid = ?' on every row in the table. This will help us to diagnose what the current SQL statement is locking.<br>*since 2026-10-22* |
+
+### CmErrorLog
+
+| Property | Default | Description |
+|---|---|---|
+| `CmErrorLog.alarm.system.on.AlterSystem`<br>**ADVANCED** | `true` | If we see 'ALTER SYSTEM SET ...' , send 'AlarmEventConfigChanges'.<br>*since 2026-11-14* |
+| `CmErrorLog.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | On Error Codes 40P01='deadlock_detected': send 'AlarmEventPgDeadlock'.<br>*since 2026-11-14* |
+| `CmErrorLog.alarm.system.on.InsufficientResources`<br>**ADVANCED** | `true` | On Error Codes 53000='insufficient_resources', 53100='disk_full', 53200='out_of_memory', 53300='too_many_connections', 53400='configuration_limit_exceeded': send 'AlarmEventPgInsufficientResources'.<br>*since 2026-11-14* |
+| `CmErrorLog.alarm.system.on.InternalErrors`<br>**ADVANCED** | `true` | On Error Codes XX000='internal_error', XX001='data_corrupted', XX002='index_corrupted': send 'AlarmEventPgInternalError'.<br>*since 2026-11-14* |
+| `CmErrorLog.alarm.system.on.SystemErrors`<br>**ADVANCED** | `true` | On Error Codes 58000='system_error', 58030='io_error', 58P01='undefined_file', 58P02='duplicate_file': send 'AlarmEventPgSystemError'.<br>*since 2026-11-14* |
+| `CmErrorLog.sample.json.over.csv`<br>**ADVANCED** | `false` | When Postgres writes both a CSV and a JSON log (`log_destination` has `csvlog` and `jsonlog`): read the JSON log. false = read the CSV log. Decided when the Counter Model is initialized.<br>*since 2024-03-15* |
+
+### CmErrorLogJson
+
+| Property | Default | Description |
+|---|---|---|
+| `CmErrorLogJson.alarm.system.on.AlterSystem`<br>**ADVANCED** | `true` | Alarm when an `ALTER SYSTEM SET ...` is seen in the log: send AlarmEventConfigChanges. `false` = no alarm.<br>*since 2024-01-26* |
+| `CmErrorLogJson.alarm.system.on.Deadlocks`<br>**ADVANCED** | `true` | Alarm on error code 40P01 'deadlock_detected': send AlarmEventPgDeadlock. `false` = no alarm.<br>*since 2024-01-26* |
+| `CmErrorLogJson.alarm.system.on.InsufficientResources`<br>**ADVANCED** | `true` | Alarm on error codes 53000 'insufficient_resources', 53100 'disk_full', 53200 'out_of_memory', 53300 'too_many_connections', 53400 'configuration_limit_exceeded': send AlarmEventPgInsufficientResources. `false` = no alarm.<br>*since 2024-01-26* |
+| `CmErrorLogJson.alarm.system.on.InternalErrors`<br>**ADVANCED** | `true` | Alarm on error codes XX000 'internal_error', XX001 'data_corrupted', XX002 'index_corrupted': send AlarmEventPgInternalError. `false` = no alarm.<br>*since 2024-01-26* |
+| `CmErrorLogJson.alarm.system.on.SystemErrors`<br>**ADVANCED** | `true` | Alarm on error codes 58000 'system_error', 58030 'io_error', 58P01 'undefined_file', 58P02 'duplicate_file': send AlarmEventPgSystemError. `false` = no alarm.<br>*since 2024-01-26* |
+
+### CmPgActivity
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgActivity.alarm.system.if.StatementExecInSec.gt`<br>**ADVANCED** | `10800` | If any SPID's has been executed a single SQL Statement for more than ## seconds, then send alarm 'AlarmEventLongRunningStatement'.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.if.StatementExecInSec.override`<br>**ADVANCED** | `false` | if 'PgActiveStatements' is enabled, then THAT Alarm will hold more information (Like locks etc)... so we don't need to fire this one... BUT if you still want it to be fired here, set this to TRUE.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.if.StatementExecInSec.skip.backendType`<br>**ADVANCED** | `^(walsender)` | If 'StatementExecInSec' is true; Discard 'backend_type' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.if.StatementExecInSec.skip.cmd`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'query' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.if.StatementExecInSec.skip.dbname`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'datname' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.if.StatementExecInSec.skip.login`<br>**ADVANCED** |  | If 'StatementExecInSec' is true; Discard 'usename' listed (regexp is used).<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.application_name`<br>**ADVANCED** |  | If any of the specified 'names/values' in the list is missing from the column 'application_name' then send alarm 'AlarmEventMissingMandatoryContent'.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.application_name.for.srv`<br>**ADVANCED** |  | Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.application_name.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.usename`<br>**ADVANCED** |  | If any of the specified 'names/values' in the list is missing from the column 'usename' then send alarm 'AlarmEventMissingMandatoryContent'.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.usename.for.srv`<br>**ADVANCED** |  | Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-11-14* |
+| `CmPgActivity.alarm.system.mandatory.contentList.forColName.usename.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
+| `CmPgActivity.sample.sslInfo` | `false` | Include SSL information about client connections.<br>*since 2026-11-15* |
+
+### CmPgArchiver
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgArchiver.alarm.system.if.archived_mb_last_hour.gt`<br>**ADVANCED** | `10240` | If 'archived_mb_last_hour' is greater than ## MB then send 'AlarmEventPgArchiveRate'.<br>*since 2026-11-14* |
+| `CmPgArchiver.alarm.system.if.failed_count.gt`<br>**ADVANCED** | `0` | If 'diff.failed_count' is greater than ## then send 'AlarmEventPgArchiveError'.<br>*since 2026-11-14* |
+| `CmPgArchiver.alarm.system.if.last_archived_in_seconds.gt`<br>**ADVANCED** | `2147483647` | If 'last_archived_in_seconds' is greater than ## then send 'AlarmEventPgArchiveError'.<br>*since 2026-11-14* |
+
+### CmPgBgWriter
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgBgWriter.alarm.system.if.CheckpointsRequested.minCount`<br>**ADVANCED** | `3` | ... and at least this many requested checkpoints in the last hour.<br>*since 2026-11-14* |
+| `CmPgBgWriter.alarm.system.if.CheckpointsRequested.pct.gt`<br>**ADVANCED** | `20.0` | If more than this percent of the checkpoints in the last hour were requested (the WAL reached max_wal_size), send 'AlarmEventPgCheckpointsRequested'.<br>*since 2026-11-14* |
+
+### CmPgBufferCacheDet
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgBufferCacheDet.sample.topRows` | `false` | Get only first # rows (select top # ...) true or false<br>*since 2026-11-15* |
+| `CmPgBufferCacheDet.sample.topRows.count` | `5000` | Get only first # rows (select top # ...), number of rows<br>*since 2026-11-15* |
+
+### CmPgDatabase
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgDatabase.alarm.system.if.checksum_failures_diff.gt`<br>**ADVANCED** | `0` | If 'checksum_failures_diff' is greater than this value, send 'AlarmEventPgChecksumFailure'.<br>*since 2026-11-14* |
+| `CmPgDatabase.alarm.system.if.Deadlocks.gt`<br>**ADVANCED** | `0` | If 'deadlocks' of a database in a sample is greater than this value, send 'AlarmEventDeadlock'.<br>*since 2026-11-14* |
+| `CmPgDatabase.alarm.system.if.free_connections.lt`<br>**ADVANCED** | `25` | If 'free_connections' is less than this value, send 'AlarmEventConfigResourceIsLow'.<br>*since 2026-11-14* |
+| `CmPgDatabase.alarm.system.if.IdleInTransaction.sessions.gte`<br>**ADVANCED** | `5.0` | If this many sessions (or more) in a database are 'idle in transaction' for more than 60 seconds right now (column idle_in_xact_sessions), send 'AlarmEventPgIdleInTransaction'.<br>*since 2026-11-14* |
+| `CmPgDatabase.alarm.system.if.TempUsage.mbPerMinute.gt`<br>**ADVANCED** | `1024.0` | If a database writes more MB of temporary files per minute than this value, send 'AlarmEventPgTempUsage'.<br>*since 2026-11-14* |
+| `CmPgDatabase.alarm.system.if.XidWraparound.gt`<br>**ADVANCED** | `1000000000` | If 'datfrozenxid_age' or 'datminmxid_age' of a database is greater than this value, send 'AlarmEventPgXidWraparound' (Postgres stops accepting writes at about 2.1 billion).<br>*since 2026-11-14* |
+| `CmPgDatabase.SlideTimeInSec` | `900` | Set number of seconds the 'slide window time' will keep 'tup_fetched' and 'tup_returned' for.<br>*since 2026-11-15* |
+
+### CmPgIndexes
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgIndexes.sample.systemTables` | `false` | Sample System Tables<br>*since 2018-07-05* |
+
+### CmPgIndexesIo
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgIndexesIo.sample.systemTables` | `false` | Sample System Tables<br>*since 2018-07-05* |
+
+### CmPgPidWait
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgPidWait.sample.clientRead` | `false` | Show wait event 'ClientRead', when the server is waiting for input from client.<br>*since 2026-11-15* |
+| `CmPgPidWait.sample.systemThreads` | `true` | Show System PID's that executes in Postgres.<br>Note: Filter out where 'datname' is NULL.<br>*since 2026-11-15* |
+
+### CmPgReplication
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgReplication.alarm.system.if.reply_time_seconds.gt`<br>**ADVANCED** | `1800` | If 'reply_time_seconds' is greater than this value, send 'AlarmEventPgReplicationAge'.<br>*since 2026-11-14* |
+| `CmPgReplication.alarm.system.if.total_lag_kb.gt`<br>**ADVANCED** | `102400` | If 'total_lag_kb' is greater than this value, send 'AlarmEventPgReplicationLag'.<br>*since 2026-11-14* |
+| `CmPgReplication.update.primary` | `true` | Update Active Instance<br>*since 2026-11-15* |
+| `CmPgReplication.update.primary.intervalInSec` | `300` | Update Active Instance, Every X second.<br>*since 2026-11-15* |
+
+### CmPgRepSlots
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgRepSlots.alarm.system.if.lag_kb.gt`<br>**ADVANCED** | `102400` | If 'lag_kb' is greater than this value, send 'AlarmEventPgReplicationLag'.<br>*since 2026-11-14* |
+| `CmPgRepSlots.alarm.system.if.SlotInactive.minutes.gt`<br>**ADVANCED** | `60` | If a slot has been inactive for more than this many minutes, send 'AlarmEventPgReplicationSlot' (17: from inactive_since, before 17: since this collector first saw it inactive).<br>*since 2026-11-14* |
+| `CmPgRepSlots.alarm.system.if.SlotWalStatus`<br>**ADVANCED** | `true` | If 'wal_status' of a slot is 'unreserved' or 'lost' (Postgres 13 and above), send 'AlarmEventPgReplicationSlot'.<br>*since 2026-11-14* |
+
+### CmPgSequencesIo
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgSequencesIo.sample.systemTables` | `false` | Sample System Tables<br>*since 2018-07-05* |
+
+### CmPgSrvWait
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgSrvWait.reset.profile.above.rows` | `10000` | When the pg_wait_sampling profile has more rows than this, reset it (it keeps every session that ever existed, and reading it costs more and more server CPU). Needs: GRANT EXECUTE ON FUNCTION pg_wait_sampling_reset_profile(). 0 = never reset.<br>*since 2026-11-15* |
+
+### CmPgStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgStatements.ddlStore.parse.send.tables`<br>**ADVANCED** | `true` | Parse the SQL text of the top statements (by total time) and send the tables they use to the DDL Storage, so their DDL is saved in the recording.<br>*since 2026-11-29* |
+| `CmPgStatements.ddlStore.parse.send.tables.top.total_time.rowcount`<br>**ADVANCED** | `10` rows | When `CmPgStatements.ddlStore.parse.send.tables` is true: how many of the top statements (sorted by total time in this sample) are parsed for table names.<br>*since 2022-03-05* |
+| `CmPgStatements.if.missing.pg_stat_statements.createExtension`<br>**ADVANCED** | `true` | If the view `pg_stat_statements` is missing: try `CREATE EXTENSION pg_stat_statements` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgStatements and CmPgStatementsSumDb.<br>*since 2021-04-01* |
+| `CmPgStatements.sample.total_time.gt` | `1000` | Sample 'total_time' above<br>*since 2026-11-15* |
+
+### CmPgStatementsSumDb
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgStatementsSumDb.exclude.dbxtune`<br>**ADVANCED** | `true` | Exclude the statements of the users that PostgresTune is connected as (not when it connects as `postgres`, or when there is only one user in the DBMS).<br>*since 2022-09-05* |
+
+### CmPgSubscription
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgSubscription.alarm.system.if.SubscriptionErrors.gt`<br>**ADVANCED** | `0` | If a subscription got more than this number of new apply + table/sequence synchronization errors since the previous sample, send 'AlarmEventPgSubscriptionError'.<br>*since 2026-11-14* |
+
+### CmPgTableBloat
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgTableBloat.alarm.system.if.TableBloat.pct.gt`<br>**ADVANCED** | `50.0` | If the estimated bloat ('bloat_pct') of a table is above this percent (and the table is bigger than 'TableBloat TableSizeMb'), send 'AlarmEventPgTableBloat'.<br>*since 2026-11-14* |
+| `CmPgTableBloat.alarm.system.if.TableBloat.tableSizeMb.gt`<br>**ADVANCED** | `1024.0` | Only tables bigger than this (MB, 'real_size_mb') are checked for 'TableBloat'.<br>*since 2026-11-14* |
+| `CmPgTableBloat.approx.maxScanMb`<br>**ADVANCED** | `1024` MB | Measured bloat: skip a table (in this sample) when `pgstattuple_approx()` would have to read more than this (the pages the visibility map does not mark all-visible).<br>*since 2026-11-14* |
+| `CmPgTableBloat.approx.minTableMb`<br>**ADVANCED** | `100` MB | Measured bloat (`pgstattuple_approx()`, extension pgstattuple): only measure tables of at least this size. Smaller tables use the estimate from pg_stats.<br>*since 2026-11-14* |
+
+### CmPgTables
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgTables.sample.systemTables` | `false` | Sample System Tables<br>*since 2018-07-05* |
+
+### CmPgTablesIo
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgTablesIo.sample.systemTables` | `false` | Sample System Tables<br>*since 2018-07-05* |
+
+### CmPgWaitSampling
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgWaitSampling.if.missing.pg_wait_sampling_profile.createExtension`<br>**ADVANCED** | `true` | If the view `pg_wait_sampling_profile` is missing: try `CREATE EXTENSION pg_wait_sampling` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgPidWait and CmPgSrvWait.<br>*since 2024-01-26* |
+
+### CmPgWal
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgWal.alarm.system.if.pg_waldir_total_size_mb.gt`<br>**ADVANCED** | `32768` | If 'pg_waldir_total_size_mb' is greater than or equal to this value (MB), send 'AlarmEventPgWalSizeHigh'. (The old name '...pg_waldir_total_size_mb.lt' is also read)<br>*since 2026-11-14* |
+| `CmPgWal.alarm.system.if.pg_waldir_total_size_mb.lt`<br>**ADVANCED** |  | Old (misnamed) key of `CmPgWal.alarm.system.if.pg_waldir_total_size_mb.gt`: only read when the new key is not set, so existing configurations keep working.<br>*unit: MB, since 2024-05-29* |
+
+### CmPgWalReceiver
+
+| Property | Default | Description |
+|---|---|---|
+| `CmPgWalReceiver.alarm.system.if.ReplayDelay.sec.gt`<br>**ADVANCED** | `300` | If the standby applies the WAL more than this number of seconds late ('replay_delay_sec'), send 'AlarmEventPgStandbyLag'. (Only when it is behind in two samples in a row: an idle primary is not a delay)<br>*since 2026-11-14* |
+
+### CmSummary
+
+| Property | Default | Description |
+|---|---|---|
+| `CmSummary.alarm.system.if.blocking_lock_count.gt`<br>**ADVANCED** | `0` | If 'BlockingLockCount' is greater than ## then send 'AlarmEventBlockingLockAlarm'.<br>*since 2026-10-11* |
+| `CmSummary.alarm.system.if.blocking_lock_count.minWaitTimeSec`<br>**ADVANCED** | `60.0` | If 'BlockingLockCount' is true; then we can filter on 'blocking_lock_wait_in_sec' (only if Postgres is version 14 or above)<br>*since 2026-10-11* |
+| `CmSummary.alarm.system.if.dbmsVersionString.changed`<br>**ADVANCED** | `true` | If 'version' string was changed, then send 'AlarmEventDbmsVersionString'.<br>*since 2024-10-08* |
+| `CmSummary.alarm.system.if.oldestOpenTranInSec.gt`<br>**ADVANCED** | `3600` | If 'oldestOpenTranInSec' is greater than ## then send 'AlarmEventLongRunningTransaction'.<br>*since 2018-07-05* |
+| `CmSummary.alarm.system.if.oldestStatementInSec.gt`<br>**ADVANCED** | `10800` | If 'oldestStatementInSec' is greater than ## then send 'AlarmEventLongRunningStatement'.<br>*since 2026-11-14* |
+| `CmSummary.alarm.system.if.RoleChange`<br>**ADVANCED** | `true` | If the server switched between primary and standby since the previous sample (pg_is_in_recovery() changed), send 'AlarmEventPgRoleChange'.<br>*since 2026-11-14* |
+| `CmSummary.getBlockingLockCount`<br>**ADVANCED** | `true` | Get the column blocking_lock_count (number of not granted locks in `pg_locks`) on every sample. Used by the blocking lock graph and alarm.<br>*since 2022-11-26* |
+

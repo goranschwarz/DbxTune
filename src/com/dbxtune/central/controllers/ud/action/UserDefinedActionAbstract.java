@@ -50,6 +50,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.controllers.HtmlStatic;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public abstract class UserDefinedActionAbstract
 implements IUserDefinedAction
@@ -61,7 +62,11 @@ implements IUserDefinedAction
 	public static final String  PROPKEY_command                = "command";
 	public static final String  PROPKEY_description            = "description";
 	public static final String  PROPKEY_refresh                = "refresh";
+
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): comma separated list of roles allowed to run the action (`admin` can always run it). One of `authorized.roles` or `authorized.users` is mandatory.")
 	public static final String  PROPKEY_authorizedRoles        = "authorized.roles";
+
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): comma separated list of user names; when set, a user with one of the `authorized.roles` must also be in this list to run the action.")
 	public static final String  PROPKEY_authorizedUsers        = "authorized.users";
 	public static final String  PROPKEY_logFilename            = "logFilename";
 
@@ -98,6 +103,7 @@ implements IUserDefinedAction
 	public static final String  PROPKEY_mail_from                   = "mail.from";
 	public static final String  DEFAULT_mail_from                   = "";
 
+	@PropDoc(desc = "In a user defined action file (`*.ud.action.props`): comma separated list of mail addresses that get a copy of the mail sent when the action has been executed.")
 	public static final String  PROPKEY_mail_cc                     = "mail.cc";
 	public static final String  DEFAULT_mail_cc                     = "";
                                                                

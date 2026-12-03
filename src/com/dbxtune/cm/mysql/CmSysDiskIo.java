@@ -43,6 +43,8 @@ import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -134,6 +136,7 @@ extends CountersModel
 	//------------------------------------------------------------
 	private static final String  PROP_PREFIX = CM_NAME;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Divide the latency columns of `sys.x$io_global_by_file_by_latency` by 1,000,000 instead of showing the raw picosecond values. false = raw values.")
 	public static final String  PROPKEY_sample_LatencyInMs = PROP_PREFIX + ".sample.latencyInMs";
 	public static final boolean DEFAULT_sample_LatencyInMs = true;
 

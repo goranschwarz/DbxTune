@@ -48,6 +48,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * "Possible N+1 / chatty statements" from <code>CmChattyStatements</code> (MySQL performance_schema.events_statements_summary_by_digest).
@@ -91,7 +93,8 @@ extends MySqlAbstract
 	public IssueLevel getIssueLevel()
 	{
 		// N+1 is a design finding (fix it in the application), not an incident: FYI
-		return _nPlusOneCount > 0 ? IssueLevel.FYI : IssueLevel.NONE;
+		// Property DailySummaryReport.NPlusOne.fyi=false: N+1 is still marked and listed, but not flagged
+		return _nPlusOneCount > 0 && Configuration.getCombinedConfiguration().getBooleanProperty(NPlusOneParent.PROPKEY_fyi, NPlusOneParent.DEFAULT_fyi) ? IssueLevel.FYI : IssueLevel.NONE;
 	}
 
 	@Override
@@ -107,6 +110,7 @@ extends MySqlAbstract
 	}
 
 	// MySQL's own SQL (and DbxTune's): CmChattyStatements.IS_SYSTEM_STMT = 'Y' (only tables in mysql, sys, performance_schema, information_schema). It can be "N+1", but it is nothing a DBA can change
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report, MySQL chatty statements: statements with `IS_SYSTEM_STMT = Y` (MySQL's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.")
 	public static final String  PROPKEY_skipSystemStmt = "MySqlChattyStatements.nplusone.skip.systemStmt";
 	public static final boolean DEFAULT_skipSystemStmt = true;
 
@@ -129,7 +133,9 @@ extends MySqlAbstract
 		sb.append(getSectionDescriptionHtml(_shortRstm, true));
 
 		if (_nPlusOneCount > 0)
-			sb.append("<b>Found " + _nPlusOneCount + " statement(s) that look like N+1</b> (column <code>NPlusOne</code> = YES). <br>\n");
+			sb.append("<b>Found " + _nPlusOneCount + " statement(s) that look like N+1</b> (column <code>NPlusOne</code> = YES)"
+					+ (Configuration.getCombinedConfiguration().getBooleanProperty(NPlusOneParent.PROPKEY_fyi, NPlusOneParent.DEFAULT_fyi) ? "" : ", not flagged as FYI (property <code>" + NPlusOneParent.PROPKEY_fyi + "=false</code>)")
+					+ ". <br>\n");
 		else
 			sb.append("No statement had a parent statement whose rows follow its executions (no N+1 pattern found). <br>\n");
 

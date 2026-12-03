@@ -467,6 +467,9 @@ window.MySqlShowplan = (function () {
 		+ '@keyframes my-plan-flash { 0%, 100% { box-shadow: 0 1px 2px var(--sp-shadow); } 20%, 60% { box-shadow: 0 0 0 5px rgba(74,144,217,0.85); } 40%, 80% { box-shadow: 0 1px 2px var(--sp-shadow); } }'
 		+ '.my-plan-box.my-plan-flash { animation: my-plan-flash 0.8s ease-in-out 5; }'
 		+ DbxShowplanGraph.propsCss('my-plan')
+		+ DbxShowplanGraph.heatBarCss('my-plan')
+		+ DbxShowplanGraph.hotspotBarCss('my-plan')
+		+ DbxShowplanGraph.operatorMarkersCss('my-plan')
 		+ '.my-plan-box.my-plan-selected { border-color: var(--sp-blue); border-width: 2px; box-shadow: 0 0 0 3px rgba(42,110,187,0.18); }'
 		+ '.my-plan-prop-raw { font-family: monospace; white-space: pre-wrap; word-break: break-word; font-size: 10px; color: var(--sp-text-2); line-height: 1.35; }'
 		// A note that a finding of the Plan Analysis puts on the box of its operation
@@ -794,13 +797,17 @@ window.MySqlShowplan = (function () {
 		var warn = isEstActWarn(m);
 		if (warn || (node._boxNotes || []).some(function (n) { return n.severity !== 'info'; })) $box.addClass('my-plan-warn');
 		if (p.dependent) $box.addClass('my-plan-dependent');
+		node._$box = $box;
 		$box[0].__myPlanNode = node;   // for drawConnectorLines(), which walks the DOM and not the model
 
 		// The number is what a "[Node N]" in the Plan Analysis section jumps to (oraShowplanJumpToNode() in dbxShowplan.js)
 		$box.attr('data-va', p.va);
 		$box.append($('<div class="my-plan-va" title="The number of the operation in this diagram"></div>').text(p.va));
 
-		$box.append($('<div class="my-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		var $iconRow = $('<div class="my-plan-icon-row"></div>')
+			.append($('<div class="my-plan-icon"></div>').attr('style', iconStyleFor(node)));
+		node._$iconRow = $iconRow;
+		$box.append($iconRow);
 		$box.append($('<div class="my-plan-label"></div>').toggleClass('my-plan-label-long', node.label.length > 24).text(node.label));
 		var subtitle = subtitleFor(node);
 		if (subtitle) $box.append($('<div class="my-plan-subtitle"></div>').attr('title', subtitle).text(subtitle));
@@ -839,6 +846,10 @@ window.MySqlShowplan = (function () {
 			$box.append($('<div class="my-plan-metric my-plan-note my-plan-note-' + n.severity + '"></div>')
 				.text((n.severity === 'info' ? 'ℹ ' : '⚠ ') + n.boxNote));
 		});
+
+		if (!node._planInfo && m.ownCostPct !== undefined) {
+			DbxShowplanGraph.appendHeatBar($box, 'my-plan', m.ownCostPct, 'Own cost: ' + fmtPct(m.ownCostPct));
+		}
 
 		// Hover = the panel as a tooltip. Click = pin it (click again to close), and show the operation in the Properties pane.
 		$box.on('mouseenter', function () {
@@ -1096,6 +1107,106 @@ window.MySqlShowplan = (function () {
 		return findings;
 	}
 
+	function collectMySqlHotspots(parsed) {
+		var slow = [], costly = [], tempSort = [], badEst = [], fullScans = [], rows = [];
+		function tagFor(n) {
+			var p = n.props || {};
+			return (n.label || n.op || 'Op') + (p.objName ? ' (' + p.objName + ')' : '');
+		}
+		function idLbl(n) {
+			return (n.props && n.props.va !== undefined) ? 'Node ' + n.props.va : '';
+		}
+		parsed.statements.forEach(function (stmt) {
+			var root = stmt.steps[0].root;
+			var totalSec = 0;
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				if (!n._planInfo && n.metrics && n.metrics.actTimeSec > totalSec) totalSec = n.metrics.actTimeSec;
+			});
+			DbxShowplanGraph.walkPlanNodes(root, function (n) {
+				if (n._planInfo) return;
+				var m = n.metrics || {}, p = n.props || {};
+				var tag = tagFor(n), id = idLbl(n);
+				if (m.actTimeSec !== undefined && m.actTimeSec > 0 && totalSec > 0) {
+					var childMax = 0;
+					(n.children || []).forEach(function (c) {
+						if (c.metrics && c.metrics.actTimeSec > childMax) childMax = c.metrics.actTimeSec;
+					});
+					var ownSec = Math.max(0, m.actTimeSec - childMax);
+					var pct = ownSec * 100 / totalSec;
+					if (pct >= 10) {
+						var tLvl = pct >= 50 ? 3 : pct >= 25 ? 2 : 1;
+						slow.push({ node: n, idLabel: id, score: pct, sec: ownSec, markerLevel: tLvl,
+							markerTip: 'Slow: ' + fmtSec(ownSec) + ' (' + fmtPct(pct) + ')',
+							text: tag + ' \u00B7 ' + fmtSec(ownSec) + ' (' + fmtPct(pct) + ')' });
+					}
+				}
+				if (m.ownCostPct !== undefined && m.ownCostPct >= 20) {
+					var cLvl = m.ownCostPct >= 60 ? 3 : m.ownCostPct >= 40 ? 2 : 1;
+					costly.push({ node: n, idLabel: id, score: m.ownCostPct, markerLevel: cLvl,
+						markerTip: 'High cost: ' + fmtPct(m.ownCostPct) + ' of total cost',
+						text: tag + ' \u00B7 ' + fmtPct(m.ownCostPct) });
+				}
+				var flags = p.flags || [];
+				if (flags.some(function (f) { return /filesort|temporary/i.test(f); })) {
+					var fDesc = flags.filter(function (f) { return /filesort|temporary/i.test(f); }).join(', ');
+					tempSort.push({ node: n, idLabel: id, score: (m.ownCostPct || 1) + (m.actRows || m.estRows || 0),
+						markerLevel: 3, markerTip: fDesc,
+						text: tag + ' \u00B7 ' + fDesc });
+				}
+				if (isEstActWarn(m)) {
+					var est = m.estRowsTotal !== undefined ? m.estRowsTotal : m.estRows;
+					var ratio = (est > 0 && m.actRows > 0) ? Math.max(m.actRows / est, est / m.actRows) : 1e9;
+					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
+					var ediff = fmtEstActDiff(m) || 'mismatch';
+					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
+						markerTip: 'Bad row estimate: ' + ediff,
+						text: tag + ' \u00B7 ' + ediff });
+				}
+				var warnNotes = (n._boxNotes || []).filter(function (bn) { return bn.severity !== 'info'; });
+				if (/^(ALL|table)$/i.test(p.accessType || '') || warnNotes.length) {
+					var noteMsg = warnNotes.length ? warnNotes[0].boxNote : 'Full table scan';
+					fullScans.push({ node: n, idLabel: id, score: (m.ownCostPct || 0) * 10 + (m.actRows || m.estRows || 1),
+						markerLevel: 2, markerTip: noteMsg,
+						text: tag + ' \u00B7 ' + noteMsg });
+				}
+				var rv = m.actRows !== undefined ? m.actRows : (m.estRows || 0);
+				if (rv >= (m.actRows !== undefined ? 1000 : 10000)) {
+					rows.push({ node: n, idLabel: id, score: rv, text: tag + ' \u00B7 ' + fmtNum(rv) + ' rows' });
+				}
+			});
+		});
+
+		function byScore(a, b) { return b.score - a.score; }
+		[slow, costly, tempSort, badEst, fullScans, rows].forEach(function (a) { a.sort(byScore); });
+
+		var pills = [];
+		if (slow.length) {
+			pills.push({ icon: '\u23F1', label: 'Slow', markerKind: 'clock', severity: slow[0].score >= 25 ? 'crit' : 'warn',
+				summary: tagFor(slow[0].node) + ' ' + fmtSec(slow[0].sec), items: slow });
+		}
+		if (tempSort.length) {
+			pills.push({ icon: '\uD83D\uDCBE', label: 'Temp / Filesort', markerKind: 'spill', severity: 'crit',
+				summary: tagFor(tempSort[0].node), items: tempSort });
+		}
+		if (costly.length) {
+			pills.push({ icon: '\uD83D\uDCB2', label: 'High Cost', markerKind: 'cost', severity: costly[0].score >= 40 ? 'crit' : 'warn',
+				summary: tagFor(costly[0].node) + ' ' + fmtPct(costly[0].score), items: costly });
+		}
+		if (badEst.length) {
+			pills.push({ icon: '\uD83D\uDC4E', label: 'Bad Estimate', markerKind: 'estimate', severity: badEst[0].score >= 100 ? 'crit' : 'warn',
+				summary: tagFor(badEst[0].node) + ' (' + (fmtEstActDiff(badEst[0].node.metrics) || 'off') + ')', items: badEst });
+		}
+		if (fullScans.length) {
+			pills.push({ icon: '\u26A0', label: 'Full Scan / Alert', markerKind: 'warn', severity: 'warn',
+				summary: tagFor(fullScans[0].node), items: fullScans });
+		}
+		if (rows.length) {
+			pills.push({ icon: '\u25A4', label: 'Most Rows', severity: 'info',
+				summary: tagFor(rows[0].node) + ' (' + fmtNum(rows[0].score) + ')', items: rows.slice(0, 3) });
+		}
+		return pills;
+	}
+
 	function render(container, parsed, opts) {
 		injectStyle();
 		var $container = $(container);
@@ -1129,6 +1240,10 @@ window.MySqlShowplan = (function () {
 		// A click on the empty part of the diagram closes the open panels
 		$wrap.on('click', function () { _panels.closeAll(); });
 		$container.append($wrap);
+
+		var myHotspots = collectMySqlHotspots(parsed);
+		DbxShowplanGraph.applyOperatorMarkers('my-plan', myHotspots);
+		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'my-plan', myHotspots, selectNode);
 
 		if (opts && opts.onFindingsChanged) opts.onFindingsChanged(findings);
 

@@ -67,6 +67,8 @@ import com.dbxtune.utils.HtmlUtils;
 import com.dbxtune.utils.SpaceFullPredictor;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class DailySummaryReportDefault
 extends DailySummaryReportAbstract
@@ -424,7 +426,7 @@ extends DailySummaryReportAbstract
 		}
 	}
 
-	/** " [FYI]" or " [ISSUE]" badge for the TOC and the section headers, "" for level NONE */
+	/** " [FYI]", " [WARNING]" or " [ERROR]" badge for the TOC and the section headers, "" for level NONE */
 	private static String getIssueLevelBadge(IReportEntry entry)
 	{
 		IssueLevel level = getIssueLevel(entry);
@@ -1319,7 +1321,7 @@ extends DailySummaryReportAbstract
 			writer.append("<nav class='dsr-toc' aria-label='Report sections'> \n");
 			// The head in the report level's color (as the mail banner): server name + day and date
 			IssueLevel tocLevel = getIssueLevel();
-			String     tocColor = tocLevel == IssueLevel.NONE ? "#198754" : tocLevel == IssueLevel.FYI ? "#0d6efd" : "#dc3545";
+			String     tocColor = reportLevelColor(tocLevel);
 			String     tocWhen  = getDayDateText();
 			if (isFullDayRecording())
 				tocWhen += getRecordingHoursText(" &middot; ");
@@ -1422,7 +1424,7 @@ extends DailySummaryReportAbstract
 		
 		// TOC HEADER
 		IssueLevel reportLevel      = getIssueLevel();
-		String     reportLevelColor = reportLevel == IssueLevel.NONE ? "#198754" : reportLevel == IssueLevel.FYI ? "#0d6efd" : "#dc3545";
+		String     reportLevelColor = reportLevelColor(reportLevel);
 		if (createTocSection())
 		{
 			if (useBootstrap())
@@ -1885,7 +1887,7 @@ extends DailySummaryReportAbstract
 
 		// The mail is built with tables and inline styles only: that is what Outlook (Word), Gmail and iPhone Mail all show the same way
 		IssueLevel level      = getIssueLevel();
-		String     levelColor = level == IssueLevel.NONE ? "#198754" : level == IssueLevel.FYI ? "#0d6efd" : "#dc3545";
+		String     levelColor = reportLevelColor(level);
 		String     levelName  = getIssueLevelName(level);
 		String     levelText  = getIssueLevelText(level);
 
@@ -2019,10 +2021,22 @@ extends DailySummaryReportAbstract
 				+ "</tr></table>\n";
 	}
 
-	/** A section's level color (left border of the section header): red ISSUE, blue FYI, gray when nothing to report */
+	/** The report's banner/TOC header color: green NTR, blue FYI, orange WARNING, red ERROR */
+	private static String reportLevelColor(IssueLevel level)
+	{
+		return level == IssueLevel.NONE    ? "#198754"
+		     : level == IssueLevel.FYI     ? "#0d6efd"
+		     : level == IssueLevel.WARNING ? "#e8710a"
+		     :                               "#dc3545";
+	}
+
+	/** A section's level color (left border of the section header): red ERROR, orange WARNING, blue FYI, gray when nothing to report */
 	private static String sectionLevelColor(IssueLevel level)
 	{
-		return level == IssueLevel.ISSUE ? "#dc3545" : level == IssueLevel.FYI ? "#0d6efd" : "#8a94a3";
+		return level == IssueLevel.ERROR   ? "#dc3545"
+		     : level == IssueLevel.WARNING ? "#e8710a"
+		     : level == IssueLevel.FYI     ? "#0d6efd"
+		     :                               "#8a94a3";
 	}
 
 	/** "Top SQL (order by: x, origin: CmXxx / dm_xxx)" -> { "Top SQL", "CmXxx / dm_xxx" }. No " (": { subject, "" } */
@@ -2064,14 +2078,17 @@ extends DailySummaryReportAbstract
 	//--------------------------------------------------------------------------------
 
 	/** Write the digest into the full report, and the "AI Analysis" button */
+	@PropDoc(desc = "Write an LLM digest (numbers and names, no SQL text) into the full report, and add the `LLM/AI Analysis` button that opens DbxCentral's AI review of the report. `false` = neither.")
 	public static final String  PROPKEY_llmDigestEnabled         = "DailySummaryReport.llm.digest.enabled";
 	public static final boolean DEFAULT_llmDigestEnabled         = true;
 
 	/** Max characters of the 'data' of one section (IReportEntry.getLlmDigest) */
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Max size of the data of one report section in the LLM digest.")
 	public static final String  PROPKEY_llmDigestSectionMaxChars = "DailySummaryReport.llm.digest.section.maxChars";
 	public static final int     DEFAULT_llmDigestSectionMaxChars = 4000;
 
 	/** Max characters of the whole digest: the sections that do not fit are only listed in 'dropped' */
+	@PropDoc(level = Level.ADVANCED, unit = "characters", desc = "Max size of the whole LLM digest: sections that do not fit (most important first) are only listed as dropped.")
 	public static final String  PROPKEY_llmDigestTotalMaxChars   = "DailySummaryReport.llm.digest.total.maxChars";
 	public static final int     DEFAULT_llmDigestTotalMaxChars   = 40000;
 
@@ -2123,7 +2140,7 @@ extends DailySummaryReportAbstract
 	/**
 	 * The digest of the whole report for an LLM, as {@code <script type='application/json' id='dsr-llm-digest'>}.
 	 * Per section: the level, the reason, the key facts (what every entry has) and {@link IReportEntry#getLlmDigest()}.
-	 * Numbers and names only, no SQL text. Sections with level ISSUE first, then FYI, then the rest, within the size limits.
+	 * Numbers and names only, no SQL text. Sections with level ERROR first, then WARNING, then FYI, then the rest, within the size limits.
 	 */
 	private String createLlmDigestScript()
 	{
@@ -2155,7 +2172,7 @@ extends DailySummaryReportAbstract
 			com.fasterxml.jackson.databind.node.ArrayNode disabled = om.createArrayNode();
 			com.fasterxml.jackson.databind.node.ArrayNode dropped  = om.createArrayNode();
 
-			// ISSUE first, then FYI, then the rest (a stable sort keeps the report order within a level)
+			// ERROR first, then WARNING, then FYI, then the rest (a stable sort keeps the report order within a level)
 			List<IReportEntry> entries = new ArrayList<>(getReportEntries());
 			entries.sort((a, b) -> getIssueLevel(b).compareTo(getIssueLevel(a)));
 
@@ -2295,18 +2312,22 @@ extends DailySummaryReportAbstract
 		return day + " " + new SimpleDateFormat("yyyy-MM-dd").format(beginTs);
 	}
 
-	/** The short name of the report level: NTR, FYI or ISSUE */
+	/** The short name of the report level: NTR, FYI, WARNING or ERROR */
 	private static String getIssueLevelName(IssueLevel level)
 	{
-		return level == IssueLevel.NONE ? "NTR" : level == IssueLevel.FYI ? "FYI" : "ISSUE";
+		return level == IssueLevel.NONE    ? "NTR"
+		     : level == IssueLevel.FYI     ? "FYI"
+		     : level == IssueLevel.WARNING ? "WARNING"
+		     :                               "ERROR";
 	}
 
 	/** What the report level means, one line (the mail banner and the report header) */
 	private static String getIssueLevelText(IssueLevel level)
 	{
-		return level == IssueLevel.NONE ? "Nothing to report."
-		     : level == IssueLevel.FYI  ? "Nothing urgent, have a look when you have time."
-		     :                            "Something to act on, see the Report Status below.";
+		return level == IssueLevel.NONE    ? "Nothing to report."
+		     : level == IssueLevel.FYI     ? "Nothing urgent, have a look when you have time."
+		     : level == IssueLevel.WARNING ? "Warning: something to look into, see the Report Status below."
+		     :                               "Something to act on, see the Report Status below.";
 	}
 
 	/** One section of the mail (the SHORT message) */

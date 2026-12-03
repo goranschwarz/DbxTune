@@ -34,14 +34,19 @@ import com.dbxtune.Version;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
+import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public abstract class XmlPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
 	public static final String  PROPKEY_lowOnMememory_removePct        = "XmlPlanCache.lowOnMememory.removePct";
 	public static final int     DEFAULT_lowOnMememory_removePct        = 20;
 	
+	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.")
 	public static final String  PROPKEY_lowOnMememory_removeAgeMinutes = "XmlPlanCache.lowOnMememory.removeAgeInMinutes";
 	public static final int     DEFAULT_lowOnMememory_removeAgeMinutes = 60;
 
@@ -218,7 +223,10 @@ public abstract class XmlPlanCache
 	 */
 	public void lowOnMemoryHandler()
 	{
-		// Get remove percent from configuration
+		if (_cache == null)
+			return;
+
+		// Get remove age from configuration
 		int removeAgeMinutes = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_lowOnMememory_removeAgeMinutes, DEFAULT_lowOnMememory_removeAgeMinutes);
 		
 		int countBeforeClean = _cache.size();
@@ -236,7 +244,7 @@ public abstract class XmlPlanCache
 			{
 				ContentValue val = it.next(); // Must be called before we can call remove()
 
-				long ageInMinutes = now - val._lastAccessed / 1000 / 60;  // remove: milliseconds(1000) and minutes(60)
+				long ageInMinutes = (now - val._lastAccessed) / 1000 / 60;  // remove: milliseconds(1000) and minutes(60)
 				if (ageInMinutes >= removeAgeMinutes)
 				{
 					it.remove();
@@ -289,6 +297,9 @@ public abstract class XmlPlanCache
 	 */
 	public boolean isPlanCached(String planName, int planId)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName))
+			return false;
+
 		_statLogicalRead++;
 		if ( (_statLogicalRead % _statReportModulus) == 0 )
 			printStatistics();
@@ -339,6 +350,9 @@ public abstract class XmlPlanCache
 //	}
 	public String getPlan(String planName, int planId)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName))
+			return null;
+
 		String key = composeKey(planName, planId);
 
 		_statLogicalRead++;
@@ -349,6 +363,7 @@ public abstract class XmlPlanCache
 		if (entry != null)
 		{
 			xmlText = entry.getText();
+			onCacheHit(planName, planId, xmlText);
 		}
 		else
 		{
@@ -357,7 +372,8 @@ public abstract class XmlPlanCache
 			// Is there any way we could have our own Connection here... OR wait for the Connection to finish/complete
 			
 			_statPhysicalRead++;
-			xmlText = getPlan(getConnection(), planName, planId);
+			DbxConnection conn = needsDbmsConnection() ? getConnection() : null;
+			xmlText = getPlan(conn, planName, planId);
 			if (xmlText != null)
 			{
 				entry = new ContentValue(xmlText);
@@ -426,6 +442,9 @@ public abstract class XmlPlanCache
 	 */
 	public String setPlan(String planName, int planId, String planContent)
 	{
+		if (_cache == null || StringUtil.isNullOrBlank(planName) || planContent == null)
+			return null;
+
 		_statLogicalWrite++;
 //		return _cache.put(composeKey(planName, planId), planContent);
 		ContentValue oldVal = _cache.put(composeKey(planName, planId), new ContentValue(planContent));
@@ -453,7 +472,27 @@ public abstract class XmlPlanCache
 	public void getPlanBulk(List<String> list)
 	{
 //		getPlanBulk(_connProvider.getConnection(), list);
-		getPlanBulk(getConnection(), list);
+		DbxConnection conn = needsDbmsConnection() ? getConnection() : null;
+		getPlanBulk(conn, list);
+	}
+
+	/**
+	 * Whether {@link #getPlan(DbxConnection, String, int)} and {@link #getPlanBulk(DbxConnection, List)}
+	 * need a dedicated JDBC connection to the monitored DBMS. Subclasses backed by PCS storage or Cloud APIs
+	 * (such as {@link XmlPlanCachePostgres}) override this to return {@code false} so a cache miss never opens
+	 * an unused DBMS connection.
+	 */
+	protected boolean needsDbmsConnection()
+	{
+		return true;
+	}
+
+	/**
+	 * Optional hook invoked on an L1 in-memory cache hit. Subclasses may use this for lightweight O(1)
+	 * housekeeping (for example re-persisting a cached plan into a fresh {@code MonDdlStorage} after midnight rollover).
+	 */
+	protected void onCacheHit(String planName, int planId, String xmlText)
+	{
 	}
 
 	/**

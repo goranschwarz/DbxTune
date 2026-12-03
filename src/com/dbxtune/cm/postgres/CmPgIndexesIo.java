@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
@@ -174,6 +175,14 @@ extends CountersModel
 		pkCols.add("indexrelid");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"relid",      "relname",
+			"indexrelid", "indexrelname");
 	}
 
 	/**

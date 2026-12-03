@@ -27,7 +27,10 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -43,9 +46,29 @@ extends CounterSampleCatalogIterator
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	private static final long serialVersionUID = 1L;
 
+	/** Admin databases of managed cloud services (GCP Cloud SQL, AWS RDS) */
+	public static final Set<String> MANAGED_SERVICE_ADMIN_DBS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+			"cloudsqladmin",
+			"rdsadmin",
+			"rdsadmin_ReportServer",
+			"rdsadmin_ReportServerTempDB"
+	)));
+
 //	public final static List<String> DEFAULT_SKIP_DB_LIST     = Arrays.asList( new String[]{"master", "model", "tempdb", "msdb", "SSISDB", "ReportServer", "ReportServerTempDB"} );
-	public final static List<String> DEFAULT_SKIP_DB_LIST     = Arrays.asList( new String[]{"master", "model",           "msdb", "SSISDB", "ReportServer", "ReportServerTempDB"} );
+	public final static List<String> DEFAULT_SKIP_DB_LIST     = Arrays.asList( new String[]{"master", "model",           "msdb", "SSISDB", "ReportServer", "ReportServerTempDB", "cloudsqladmin", "rdsadmin", "rdsadmin_ReportServer", "rdsadmin_ReportServerTempDB"} );
 	public final static List<String> DEFAULT_FALLBACK_DB_LIST = Arrays.asList( new String[]{"tempdb"} );
+
+	public static boolean isManagedServiceAdminDb(String dbname)
+	{
+		if (StringUtil.isNullOrBlank(dbname))
+			return false;
+		for (String adminDb : MANAGED_SERVICE_ADMIN_DBS)
+		{
+			if (adminDb.equalsIgnoreCase(dbname))
+				return true;
+		}
+		return false;
+	}
 
 	// This is used if no databases are in a "valid" state.
 	private List<String> _skipList     = null;

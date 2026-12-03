@@ -34,6 +34,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.mysql.CmActiveStatements;
 import com.dbxtune.cm.mysql.CmChattyStatements;
+import com.dbxtune.cm.mysql.CmDeadlocks;
 import com.dbxtune.cm.mysql.CmErrorLog;
 import com.dbxtune.cm.mysql.CmGlobalStatus;
 import com.dbxtune.cm.mysql.CmInnoDbMetrics;
@@ -118,6 +119,7 @@ extends CounterControllerAbstract
 		CmReplication       .create(counterController, guiController);
 		CmWaits             .create(counterController, guiController);
 		CmErrorLog          .create(counterController, guiController);
+		CmDeadlocks         .create(counterController, guiController);
 
 		// Object Access
 		CmActiveStatements  .create(counterController, guiController);

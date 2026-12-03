@@ -51,6 +51,7 @@ import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.AlarmEventLongRunningStatement;
 import com.dbxtune.alarm.events.AlarmEventLongRunningTransaction;
 import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -175,6 +176,29 @@ extends CountersModel
 	
 	private void addTrendGraphs()
 	{
+	}
+
+	@Override
+	public List<String> getConfigWarnings()
+	{
+		boolean isCloudLog       = false;
+		boolean cmErrorLogActive = true;
+		long    skippedCount     = 0;
+
+		if (getCounterController() != null)
+		{
+			CountersModel cm = getCounterController().getCmByName(CmErrorLog.CM_NAME);
+			if (cm instanceof CmErrorLog)
+			{
+				CmErrorLog errCm = (CmErrorLog) cm;
+				isCloudLog       = errCm.isUsingCloudLog();
+				cmErrorLogActive = errCm.isActive();
+				skippedCount     = errCm.getAutoExplainMissingQueryIdCount();
+			}
+		}
+
+		long srvVer = isRuntimeInitialized() ? getServerVersion() : 0;
+		return CmErrorLog.getAutoExplainConfigWarnings(true, srvVer, isCloudLog, cmErrorLogActive, skippedCount);
 	}
 
 	/** Used by the: Create 'Offline Session' Wizard */
@@ -337,6 +361,7 @@ extends CountersModel
 		String wait_event_type                    = "";
 		String wait_event                         = "";
 		String where__wait_event                  = "";
+		String where__includeBlocker              = "";
 		if (versionInfo.getLongVersion() >= Ver.ver(9, 6))
 		{
 			im_blocked_by_pids                 = "    ,CAST(array_to_string(pg_blocking_pids(pid), ', ') as varchar(512)) AS im_blocked_by_pids \n";
@@ -349,7 +374,13 @@ extends CountersModel
 			wait_event      = "    ,CAST(wait_event      as varchar(128)) AS wait_event \n";
 
 			// or: WalSenderMain. NOTE: wait_event is NULL for a statement that runs on CPU, and 'NULL not like ...' is NULL (= the row was removed): keep those rows
-			where__wait_event = "  AND (wait_event IS NULL OR wait_event not like '%Main') \n";
+			where__wait_event     = "           AND (wait_event IS NULL OR wait_event not like '%Main') \n";
+			// Also include root/intermediate blockers even if they are 'idle' (e.g. session-level advisory lock) or auxiliary/background processes (state IS NULL)
+			where__includeBlocker = "       OR pid IN (SELECT blk.pid \n"
+			                      + "                  FROM pg_stat_activity b, LATERAL unnest(pg_blocking_pids(b.pid)) AS blk(pid) \n"
+			                      + "                  WHERE b.wait_event_type = 'Lock' \n"
+			                      + "                    AND b.pid != pg_backend_pid() \n"
+			                      + "                 ) \n";
 		}
 
 		// ----- 10
@@ -455,10 +486,13 @@ extends CountersModel
 				+ "     END as \"xactTimeInMs\" \n"
 
 				+ "FROM pg_stat_activity \n"
-				+ "WHERE state != 'idle' \n"
-				+ "  AND pid   != pg_backend_pid() \n"
-				+ "  AND application_name != '" + Version.getAppName() + "' \n"
+				+ "WHERE (   (    state != 'idle' \n"
+				+ "           AND pid   != pg_backend_pid() \n"
+				+ "           AND (application_name IS NULL OR application_name != '" + Version.getAppName() + "') \n"
 				+ where__wait_event
+				+ "          ) \n"
+				+ where__includeBlocker
+				+ "      ) \n"
 				+ "";
 
 		// Note: This FILTER should be MOVED into the HTML page (so users can decide the filter criteria) 
@@ -729,18 +763,26 @@ extends CountersModel
 			int pos_query_id       = newSample.findColumn("query_id");
 			int pos_has_query_plan = newSample.findColumn("has_query_plan");
 			int pos_query_plan     = newSample.findColumn("query_plan");
+			int pos_sql_text       = newSample.findColumn("last_known_sql_statement");
 			
 			if (pos_query_id != -1 && pos_has_query_plan != -1 && pos_query_plan != -1)
 			{
+				XmlPlanCache planCache = XmlPlanCache.getInstance();
+				XmlPlanCachePostgres pgPlanCache = (planCache instanceof XmlPlanCachePostgres) ? (XmlPlanCachePostgres) planCache : null;
+
 				for (int rowId=0; rowId < newSample.getRowCount(); rowId++) 
 				{
-					// NOTE: in 16.2 (and probably prior report 'query_id' as NULL/0 when it's a JDBC Connection 
-					//       This MUST be a bug, but I only find this: https://postgrespro.com/list/thread-id/2649141
-					//       but no resolution is found...
+					// NOTE: 16.2 (and probably earlier) reports 'query_id' as NULL/0 for JDBC connections (the extended query protocol),
+					//       see: https://postgrespro.com/list/thread-id/2649141
+					//       Fixed in a later 16.x minor release: tested 2026-11-27, a JDBC session HAS a query_id in 16.16, 17.12 and 19.0
+					//       (with compute_query_id=auto and pg_stat_statements loaded). So on old releases, JDBC sessions get no plan here.
 					String query_id   = newSample.getValueAsString(rowId, pos_query_id);
 					if (StringUtil.hasValue(query_id))
 					{
-						String query_plan = XmlPlanCache.getInstance().getPlan(query_id);
+						if (pgPlanCache != null && pos_sql_text != -1)
+							pgPlanCache.registerQueryText(query_id, newSample.getValueAsString(rowId, pos_sql_text));
+
+						String query_plan = planCache.getPlan(query_id);
 //System.out.println("ActiveStatements::localCalculation(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", XmlPlanCache.size()=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().size()+"" : "-no-cache-") + ", queryId='" + query_id + "', query_plan=" + query_plan);
 
 						if (StringUtil.hasValue(query_plan))
@@ -754,7 +796,8 @@ extends CountersModel
 		} // end: setHasQueryPlan
 			
 		
-		boolean resolvImBlockedByPids = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_pidLocks, DEFAULT_sample_pidLocks);
+		// Always resolve im_blocking_other_pids in-memory from im_blocked_by_pids (even if sample.pidLocks is disabled)
+		boolean resolvImBlockedByPids = true;
 		if (resolvImBlockedByPids)
 		{
 			int pos_pid                    = newSample.findColumn("pid");
@@ -863,6 +906,48 @@ extends CountersModel
 					if (pos_im_blocking_others_max_time_in_sec != -1 && blocking_others_max_time_in_sec != null)
 					{
 						newSample.setValueAt(blocking_others_max_time_in_sec, rowId, pos_im_blocking_others_max_time_in_sec);
+					}
+				}
+
+				// Fallback for non-transactionid locks (e.g. advisory or relation locks):
+				// derive 'im_blocking_others_max_time_in_sec' from the blocked rows' 'im_blocked_max_wait_time_in_sec'
+				int pos_im_blocked_by_pids_2 = newSample.findColumn("im_blocked_by_pids");
+				if (pos_im_blocked_by_pids_2 != -1 && pos_im_blocked_max_wait_time_in_sec != -1 && pos_im_blocking_others_max_time_in_sec != -1)
+				{
+					for (int rowId = 0; rowId < newSample.getRowCount(); rowId++)
+					{
+						int pid = newSample.getValueAsInteger(rowId, pos_pid, -1);
+						if (pid == -1)
+							continue;
+
+						double curMax = newSample.getValueAsDouble(rowId, pos_im_blocking_others_max_time_in_sec, -1d);
+						double best   = curMax;
+
+						for (int r = 0; r < newSample.getRowCount(); r++)
+						{
+							String blkBy = newSample.getValueAsString(r, pos_im_blocked_by_pids_2);
+							if (StringUtil.isNullOrBlank(blkBy))
+								continue;
+
+							boolean blocksR = false;
+							for (String s : StringUtil.parseCommaStrToList(blkBy, true))
+							{
+								if (StringUtil.parseInt(s, -1) == pid)
+								{
+									blocksR = true;
+									break;
+								}
+							}
+							if ( ! blocksR )
+								continue;
+
+							double waiterSec = newSample.getValueAsDouble(r, pos_im_blocked_max_wait_time_in_sec, -1d);
+							if (waiterSec >= 0d && waiterSec > best)
+								best = waiterSec;
+						}
+
+						if (best >= 0d && best != curMax)
+							newSample.setValueAt(MathUtils.roundToBigDecimal(best, 1), rowId, pos_im_blocking_others_max_time_in_sec);
 					}
 				}
 			} // end: 

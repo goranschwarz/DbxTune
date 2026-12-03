@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -62,6 +63,21 @@ public class LlmClientFoundry
 extends LlmClientAbstract
 {
 	public static final String TYPE                   = "foundry";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Microsoft Foundry: the Foundry resource name (or set the full `url` instead).")
+	public static final String PROPKEY_PART_resource = "resource";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Microsoft Foundry: the tenant id of the service principal (without an apiKey). Not set: env AZURE_TENANT_ID.")
+	public static final String PROPKEY_PART_tenantId = "tenantId";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Microsoft Foundry: the client id of the service principal, or of a user assigned managed identity. Not set: env AZURE_CLIENT_ID.")
+	public static final String PROPKEY_PART_clientId = "clientId";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", sensitive = true, desc = "LLM Optimization Advice, Microsoft Foundry: the client secret of the service principal. Not set: env AZURE_CLIENT_SECRET.")
+	public static final String PROPKEY_PART_clientSecret = "clientSecret";
+
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice, Microsoft Foundry: the Entra ID login host, only for sovereign clouds. Not set: env AZURE_AUTHORITY_HOST, else the public cloud.")
+	public static final String PROPKEY_PART_authorityHost = "authorityHost";
 	public static final String DEFAULT_MODEL          = "claude-opus-5-5";
 	public static final String DEFAULT_AUTHORITY_HOST = "https://login.microsoftonline.com";
 	public static final String ENTRA_RESOURCE         = "https://ai.azure.com";
@@ -82,7 +98,7 @@ extends LlmClientAbstract
 	@Override
 	public boolean isEnabled()
 	{
-		return StringUtil.hasValue(cfg(key("resource"))) || StringUtil.hasValue(cfg(key("url")));
+		return StringUtil.hasValue(cfg(key(PROPKEY_PART_resource))) || StringUtil.hasValue(cfg(key(PROPKEY_PART_url)));
 	}
 
 	@Override
@@ -106,7 +122,7 @@ extends LlmClientAbstract
 
 			HttpRequest.Builder builder = HttpRequest.newBuilder()
 					.timeout(model.getTimeout())
-					.uri(URI.create(getUrl("https://" + cfg(key("resource")) + ".services.ai.azure.com/anthropic") + "/v1/messages"))
+					.uri(URI.create(getUrl("https://" + cfg(key(PROPKEY_PART_resource)) + ".services.ai.azure.com/anthropic") + "/v1/messages"))
 					.header("anthropic-version", LlmClientClaude.ANTHROPIC_VERSION)
 					.header("content-type", "application/json")
 					.POST(HttpRequest.BodyPublishers.ofString(new ObjectMapper().writeValueAsString(body), StandardCharsets.UTF_8));
@@ -153,10 +169,10 @@ extends LlmClientAbstract
 		if (_entraToken != null && System.currentTimeMillis() < _entraTokenExpiresAt - 5 * 60_000L)
 			return _entraToken;
 
-		String tenantId      = cfgOrEnv("tenantId",      "AZURE_TENANT_ID");
-		String clientId      = cfgOrEnv("clientId",      "AZURE_CLIENT_ID");
-		String clientSecret  = cfgOrEnv("clientSecret",  "AZURE_CLIENT_SECRET");
-		String authorityHost = cfgOrEnv("authorityHost", "AZURE_AUTHORITY_HOST");
+		String tenantId      = cfgOrEnv(PROPKEY_PART_tenantId,      "AZURE_TENANT_ID");
+		String clientId      = cfgOrEnv(PROPKEY_PART_clientId,      "AZURE_CLIENT_ID");
+		String clientSecret  = cfgOrEnv(PROPKEY_PART_clientSecret,  "AZURE_CLIENT_SECRET");
+		String authorityHost = cfgOrEnv(PROPKEY_PART_authorityHost, "AZURE_AUTHORITY_HOST");
 		String tokenFile     = System.getenv("AZURE_FEDERATED_TOKEN_FILE");
 		if (StringUtil.isNullOrBlank(authorityHost))
 			authorityHost = DEFAULT_AUTHORITY_HOST;

@@ -51,6 +51,7 @@
 			<li class="nav-item dropdown">
 				<a class="nav-link dropdown-toggle active" href="#" id="dbx-tools-menu" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tools</a>
 				<div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
+					<a class="dropdown-item" href="/top-sql.html">&#128293; Top SQL Explorer</a>
 					<div class="dbx-dropdown-submenu">
 						<a class="dropdown-item" href="#">&#128202; Showplan</a>
 						<div class="dropdown-menu">
@@ -66,6 +67,11 @@
 						<a class="dropdown-item" href="#">&#128274; Deadlock</a>
 						<div class="dropdown-menu">
 							<a class="dropdown-item" href="/deadlock/sqlserver">SQL Server</a>
+							<a class="dropdown-item" href="/deadlock/ase">SAP ASE (Sybase)</a>
+							<a class="dropdown-item" href="/deadlock/postgres">Postgres</a>
+							<a class="dropdown-item" href="/deadlock/oracle">Oracle</a>
+							<a class="dropdown-item" href="/deadlock/mysql">MySQL</a>
+							<a class="dropdown-item" href="/deadlock/db2">Db2</a>
 						</div>
 					</div>
 					<a class="dropdown-item active" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
@@ -90,7 +96,8 @@
 		<div class="card border-dark mb-3">
 			<h5 class="card-header">How to get LLM Advice</h5>
 			<div class="card-body">
-				<p class="mb-2">There is no "ask" box on this page: the advice is always asked <b>for one SQL statement</b>, from the place where you find it.
+				<p class="mb-2">There is no "ask" box on this page: the advice is asked <b>for one SQL statement</b>, from the place where you find it
+					(or for a <b>whole Daily Summary Report</b>, see 1. below).
 					Every place below shows a <span class="btn btn-sm btn-outline-primary py-0" style="pointer-events:none;">Get LLM Optimization Advice</span> button,
 					an <b>LLM Optimization Advice</b> section or an <b>LLM Advice</b> link, that opens the advice dialog.</p>
 
@@ -105,6 +112,11 @@
 								<li>The advice page opens in a new tab: pick a model, press <b>Get Advice</b></li>
 							</ol>
 							The report already holds the statement, its plan and the workload numbers (executions, CPU, reads): they are sent along.
+							<div class="mt-2">
+								<b>Advice for the whole report:</b> at the top of the report, click
+								<span class="btn btn-sm btn-outline-primary py-0" style="pointer-events:none;">LLM/AI Analysis</span>.
+								An AI reviews the whole report and gives a prioritized list of improvements. Only numbers are sent, no SQL text.
+							</div>
 						</div>
 					</div></div>
 

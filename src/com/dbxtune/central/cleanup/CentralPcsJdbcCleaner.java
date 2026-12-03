@@ -49,6 +49,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 import it.sauronsoftware.cron4j.Task;
 import it.sauronsoftware.cron4j.TaskExecutionContext;
@@ -58,33 +60,41 @@ extends Task
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "Start the job that removes old data from DbxCentral's database (older than `CentralPcsJdbcCleaner.keep.days`).")
 	public static final String  PROPKEY_start = "CentralPcsJdbcCleaner.start";
 	public static final boolean DEFAULT_start = true;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "When old data is removed from DbxCentral's database: a cron expression. Default 23:30 every Sunday.")
 	public static final String PROPKEY_cron = "CentralPcsJdbcCleaner.cron";
 //	public static final String DEFAULT_cron = "30 01 1 * *"; // 01:30 first day of the month
 	public static final String DEFAULT_cron = "30 23 * * 0"; // 23:30 Sunday
 //	public static final String DEFAULT_cron = "* * * * *";
 
+	@PropDoc(tools = "central", unit = "days", desc = "How many days of graph data DbxCentral keeps. Default 427 days (14 months, so last year's 'end of year' is still there).")
 	public static final String PROPKEY_keepDays = "CentralPcsJdbcCleaner.keep.days";
 	public static final int    DEFAULT_keepDays = 365 + 62; // keep for 14 months (so we can see any "end-of-year" work
 //	public static final int    DEFAULT_keepDays = 60;
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "days", desc = "How many days the Counter Model details (the rows behind the graphs) are kept.")
 	public static final String PROPKEY_cmHistory_keepDays = "CentralPcsJdbcCleaner.history.cm.keep.days";
 	public static final int    DEFAULT_cmHistory_keepDays = 30; // 30 days for CM Details, while graph is using PROPKEY_keepDays
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "days", desc = "How many days the per sample details (what each collector sent) are kept.")
 	public static final String PROPKEY_sessionsSampleDetails_keepDays = "CentralPcsJdbcCleaner.sessionsSampleDetails.cm.keep.days";
 	public static final int    DEFAULT_sessionsSampleDetails_keepDays = 30; // 30 days for CM Details, while graph is using PROPKEY_keepDays
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, unit = "days", desc = "How many days the Counter Model details of DbxCentral's own machine (local metrics) are kept.")
 	public static final String PROPKEY_localMetricsCm_keepDays = "CentralPcsJdbcCleaner.localMetrics.cm.keep.days";
 	public static final int    DEFAULT_localMetricsCm_keepDays = 30; // 30 days for CM Details, while graph is using PROPKEY_keepDays
 	
 //	public static final String  PROPKEY_printSpaceInfo = "CentralPcsJdbcCleaner.print.space.info";
 //	public static final boolean DEFAULT_printSpaceInfo = true;
 
+	@PropDoc(tools = "central", level = Level.ADVANCED, desc = "Log4j pattern for this job's own log file.")
 	public static final String  PROPKEY_LOG_FILE_PATTERN = "CentralPcsJdbcCleaner.log.file.pattern";
 	public static final String  DEFAULT_LOG_FILE_PATTERN    = "%d - %-5p - %m%n";
 	
+	@PropDoc(tools = "central", level = Level.ADVANCED, desc = "Only log what would be removed, remove nothing (for testing).")
 	public static final String  PROPKEY_dryRun = "CentralPcsJdbcCleaner.dryRun";
 	public static final boolean DEFAULT_dryRun = false;
 //	public static final boolean DEFAULT_dryRun = true; // For test purposes

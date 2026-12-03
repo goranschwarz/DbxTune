@@ -45,6 +45,7 @@ import com.dbxtune.gui.MainFrame;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -226,7 +227,7 @@ extends CountersModel
 
 		CountersModel cm = this;
 
-		boolean debugPrint = System.getProperty("sendAlarmRequest.debug", "false").equalsIgnoreCase("true");
+		boolean debugPrint = System.getProperty(DbxEnvironment.SEND_ALARM_REQUEST_DEBUG, "false").equalsIgnoreCase("true");
 		//debugPrint = true;
 
 		for (int r=0; r<cm.getAbsRowCount(); r++)

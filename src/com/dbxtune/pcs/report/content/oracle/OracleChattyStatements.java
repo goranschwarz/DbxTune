@@ -48,6 +48,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * "Possible N+1 / chatty statements" from <code>CmChattyStatements</code> (Oracle V$SQLSTATS).
@@ -91,7 +93,8 @@ extends OracleAbstract
 	public IssueLevel getIssueLevel()
 	{
 		// N+1 is a design finding (fix it in the application), not an incident: FYI
-		return _nPlusOneCount > 0 ? IssueLevel.FYI : IssueLevel.NONE;
+		// Property DailySummaryReport.NPlusOne.fyi=false: N+1 is still marked and listed, but not flagged
+		return _nPlusOneCount > 0 && Configuration.getCombinedConfiguration().getBooleanProperty(NPlusOneParent.PROPKEY_fyi, NPlusOneParent.DEFAULT_fyi) ? IssueLevel.FYI : IssueLevel.NONE;
 	}
 
 	@Override
@@ -107,6 +110,7 @@ extends OracleAbstract
 	}
 
 	// Oracle's own recursive SQL (dictionary lookups after a hard parse...) is parsed by SYS, and is often "N+1" (cdef$ -> ccol$), but nothing a DBA can change
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report, Oracle chatty statements: statements parsed by a schema matching this regexp (mostly Oracle's own recursive SQL) are listed but not taken as N+1. Empty = none skipped.")
 	public static final String PROPKEY_skipParsingSchema = "OracleChattyStatements.nplusone.skip.parsingSchema";
 	public static final String DEFAULT_skipParsingSchema = "SYS";
 
@@ -129,7 +133,9 @@ extends OracleAbstract
 		sb.append(getSectionDescriptionHtml(_shortRstm, true));
 
 		if (_nPlusOneCount > 0)
-			sb.append("<b>Found " + _nPlusOneCount + " statement(s) that look like N+1</b> (column <code>NPlusOne</code> = YES). <br>\n");
+			sb.append("<b>Found " + _nPlusOneCount + " statement(s) that look like N+1</b> (column <code>NPlusOne</code> = YES)"
+					+ (Configuration.getCombinedConfiguration().getBooleanProperty(NPlusOneParent.PROPKEY_fyi, NPlusOneParent.DEFAULT_fyi) ? "" : ", not flagged as FYI (property <code>" + NPlusOneParent.PROPKEY_fyi + "=false</code>)")
+					+ ". <br>\n");
 		else
 			sb.append("No statement had a parent statement whose rows follow its executions (no N+1 pattern found). <br>\n");
 

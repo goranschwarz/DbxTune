@@ -82,6 +82,7 @@ import com.dbxtune.sql.conn.DbxConnectionPoolMap;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.JsonUtils;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.OpenSslAesUtil;
@@ -90,6 +91,8 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.cm.CmHighlighterDescriptor;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -187,15 +190,18 @@ extends CountersModel
 	public static final String  PROPKEY_update_primaryIntervalInSec  = PROP_PREFIX + ".update.primary.intervalInSec";
 	public static final long    DEFAULT_update_primaryIntervalInSec  = 300;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: show the rows where column locality is 'REMOTE' in the AlwaysOn table. false = filter them out.")
 	public static final String  PROPKEY_show_RemoteRows              = PROP_PREFIX + ".show.remote.rows";
 	public static final boolean DEFAULT_show_RemoteRows              = true;
 
 	public static final String  PROPKEY_sample_liveRemoteData        = PROP_PREFIX + ".sample.live.remoteData";
 	public static final boolean DEFAULT_sample_liveRemoteData        = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Fetch live Performance Counters from the SECONDARY servers, so remote performance counters can be evaluated on the local side. Also needs `CmAlwaysOn.sample.live.remoteData`.")
 	public static final String  PROPKEY_sample_liveRemoteDataPerfCnt = PROP_PREFIX + ".sample.live.remoteData.perfCounters";
 	public static final boolean DEFAULT_sample_liveRemoteDataPerfCnt = true;
 
+	@PropDoc(level = Level.UI_STATE, desc = "GUI: show the rows where column locality is 'REMOTE-LIVE-DATA' (live data from the remote servers, to check for split-brain) in the AlwaysOn table. false = filter them out.")
 	public static final String  PROPKEY_show_liveRemoteData          = PROP_PREFIX + ".show.live.remoteData";
 	public static final boolean DEFAULT_show_liveRemoteData          = true;
 
@@ -619,7 +625,7 @@ extends CountersModel
 		list.add(new CmSettingsHelper("Update Primary DB Interval",            PROPKEY_update_primaryIntervalInSec , Long   .class, conf.getLongProperty   (PROPKEY_update_primaryIntervalInSec  , DEFAULT_update_primaryIntervalInSec  ), DEFAULT_update_primaryIntervalInSec , "Update Active DB, Every X second." ));
 
 		list.add(new CmSettingsHelper("Sample Live Remote Data",               PROPKEY_sample_liveRemoteData       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteData        , DEFAULT_sample_liveRemoteData        ), DEFAULT_sample_liveRemoteData       , "Fetch Live Data from SECONDARY Server, so we can check for 'SPLIT-BRAIN' (role PRIMARY in more than one instance) or similar issues." ));
-		list.add(new CmSettingsHelper("Sample Live Remote Data Perf Counters", PROPKEY_sample_liveRemoteData       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteDataPerfCnt , DEFAULT_sample_liveRemoteDataPerfCnt ), DEFAULT_sample_liveRemoteDataPerfCnt, "Fetch Live Data (PerfCounters) from SECONDARY Server, so we evaluate Remote Performance Counters on the local server side. NOTE: This also needs 'Sample Live Remote Data'." ));
+		list.add(new CmSettingsHelper("Sample Live Remote Data Perf Counters", PROPKEY_sample_liveRemoteDataPerfCnt, Boolean.class, conf.getBooleanProperty(PROPKEY_sample_liveRemoteDataPerfCnt , DEFAULT_sample_liveRemoteDataPerfCnt ), DEFAULT_sample_liveRemoteDataPerfCnt, "Fetch Live Data (PerfCounters) from SECONDARY Server, so we evaluate Remote Performance Counters on the local server side. NOTE: This also needs 'Sample Live Remote Data'." ));
 
 		return list;
 	}
@@ -872,7 +878,7 @@ extends CountersModel
 				if (_logger.isDebugEnabled())
 					_logger.info("No DBMS password was specified. But the password '" + passwd + "', for user '" + userName + "', DBMS Server '" + srvName + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
-				if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+				if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 					System.out.println("#### DEBUG ####: No DBMS password was specified. But the password '" + passwd + "', for user '" + userName + "', DBMS Server '" + srvName + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 				return passwd;

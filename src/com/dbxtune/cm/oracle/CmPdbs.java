@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
@@ -203,6 +204,13 @@ extends CountersModel
 		pkCols.add("CON_ID");
 
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, String> getPkRewriteColumns()
+	{
+		return buildPkRewriteColumns(getPk(),
+			"CON_ID", "NAME");
 	}
 
 	/** Only for a Container Database (12.1 and above), and the views must be readable. Otherwise: disable the CM, and say why */

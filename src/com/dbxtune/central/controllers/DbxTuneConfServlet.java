@@ -27,6 +27,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.lang.invoke.MethodHandles;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -46,6 +48,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class DbxTuneConfServlet extends HttpServlet
 {
@@ -55,6 +58,7 @@ public class DbxTuneConfServlet extends HttpServlet
 	private final String CONF_DIR  = DbxTuneCentral.getAppConfDir();
 
 	/** Show the real secret values to a logged in admin (everybody else always sees them masked) */
+	@PropDoc(tools = "central", desc = "The config file pages mask secrets (passwords, API keys, tokens, secrets in URLs). true = a logged in admin sees the real values; false = masked for admins too (the real values are then only in the files).")
 	public static final String  PROPKEY_showSecretsToAdmin = "DbxTuneCentral.conf.showSecretsToAdmin";
 	public static final boolean DEFAULT_showSecretsToAdmin = true;
 
@@ -78,6 +82,8 @@ public class DbxTuneConfServlet extends HttpServlet
 	PrintWriter out = null;
 	HttpServletResponse _resp = null;
 
+	/** Logged in as an admin */
+	private boolean _isAdmin = false;
 	/** The real secret values are shown (an admin, and PROPKEY_showSecretsToAdmin is true) */
 	private boolean _showSecrets = false;
 	/** Secrets may be shown to an admin (PROPKEY_showSecretsToAdmin) */
@@ -136,8 +142,8 @@ public class DbxTuneConfServlet extends HttpServlet
 
 
 		_showSecretsToAdmin = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_showSecretsToAdmin, DEFAULT_showSecretsToAdmin);
-		boolean isAdmin     = req.isUserInRole(DbxCentralRealm.ROLE_ADMIN) || "admin".equals(req.getRemoteUser());
-		_showSecrets        = isAdmin && _showSecretsToAdmin;
+		_isAdmin            = req.isUserInRole(DbxCentralRealm.ROLE_ADMIN) || "admin".equals(req.getRemoteUser());
+		_showSecrets        = _isAdmin && _showSecretsToAdmin;
 
 		if ("plain".equalsIgnoreCase(inputMethod))
 		{
@@ -172,7 +178,10 @@ public class DbxTuneConfServlet extends HttpServlet
 		out.println("<body>");
 		out.println(HtmlStatic.getUserDefinedContentNavbar());
 		out.println("<div class='container-fluid mt-3'>");
-		out.println("<h5>" + StringEscapeUtils.escapeHtml4(f.getAbsolutePath()) + "</h5>");
+		out.println("<div class='d-flex align-items-center justify-content-between mb-2'>");
+		out.println("<h5 class='mb-0'>" + StringEscapeUtils.escapeHtml4(f.getAbsolutePath()) + "</h5>");
+		printAdminConfUpdateButton(inputName);
+		out.println("</div>");
 
 		// Compile the regexp; if we got any
 		Pattern pattern = null;
@@ -268,7 +277,10 @@ public class DbxTuneConfServlet extends HttpServlet
 		out.println("<body>");
 		out.println(HtmlStatic.getUserDefinedContentNavbar());
 		out.println("<div class='container-fluid mt-3'>");
-		out.println("<h5>" + StringEscapeUtils.escapeHtml4(inputName) + "</h5>");
+		out.println("<div class='d-flex align-items-center justify-content-between mb-2'>");
+		out.println("<h5 class='mb-0'>" + StringEscapeUtils.escapeHtml4(inputName) + "</h5>");
+		printAdminConfUpdateButton(inputName);
+		out.println("</div>");
 		out.println();
 //		out.println("<input type='text' id='filterInput' width='800' onkeyup='filterFunction()' placeholder='Filter...' title='Filter'>");
 //		out.println("<br>");
@@ -373,7 +385,7 @@ public class DbxTuneConfServlet extends HttpServlet
 	{
 		List<String> lines = new ArrayList<>();
 		try ( FileInputStream in = new FileInputStream(f);
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 			String line;
 			while ((line = br.readLine()) != null)
@@ -394,6 +406,16 @@ public class DbxTuneConfServlet extends HttpServlet
 			throw new ServletException("Problems reading file '" + f + "'.", ex);
 		}
 		return lines;
+	}
+
+	/** For admins viewing a direct '*.conf' file in CONF_DIR: shortcut button to open Visual Diff / Upgrade in Admin */
+	private void printAdminConfUpdateButton(String inputName)
+	{
+		if (!_isAdmin || inputName == null || !inputName.toLowerCase().endsWith(".conf") || inputName.contains("/") || inputName.contains("\\"))
+			return;
+		String encoded = URLEncoder.encode(inputName, StandardCharsets.UTF_8);
+		out.println("<a class='btn btn-sm btn-outline-primary' href='/admin/admin.html?confFile=" + encoded + "#dbx-conf-files'>"
+				+ "<i class='fa fa-columns'></i> Diff / Upgrade in Admin</a>");
 	}
 
 	/** A note above the content when the file has secrets: they are masked (and where the real values are), or shown to an admin */

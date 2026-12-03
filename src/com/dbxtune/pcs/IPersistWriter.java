@@ -121,6 +121,16 @@ public interface IPersistWriter
 	/** check if this DDL is stored in the DDL storage, implementer should hold all stored DDL's in a cache */
 	public boolean isDdlDetailsStored(String dbname, String objectName);
 
+	/**
+	 * Read back the stored {@code extraInfoText} (for example an execution plan stored under
+	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) from DDL storage, or {@code null}
+	 * if not stored or not supported by this writer.
+	 */
+	public default String getDdlDetailsExtraInfoText(String dbname, String objectName)
+	{
+		return null;
+	}
+
 	/** Put the dbname, objectname in a structure/cache which isDdlDetailsStored() can check for */
 	public void markDdlDetailsAsStored(String dbname, String objectName);
 

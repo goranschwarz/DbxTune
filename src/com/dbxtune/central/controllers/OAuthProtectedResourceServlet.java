@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -21,31 +22,21 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.central.mcp.McpController;
+import com.dbxtune.utils.Configuration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * RFC 9728 — OAuth 2.0 Protected Resource Metadata.
- *
- * <pre>GET /.well-known/oauth-protected-resource</pre>
- *
- * <p>Tells MCP clients (e.g. {@code mcp-remote}) that this server accepts
- * Bearer tokens via the {@code Authorization} request header — no OAuth
- * authorization server or token exchange is required.
- *
- * <p>When {@code mcp-remote} sees {@code bearer_methods_supported: ["header"]}
- * with an empty {@code authorization_servers} list it skips the OAuth flow
- * and uses the static {@code Authorization: Bearer <token>} header supplied
- * via its {@code --header} flag.
- *
- * <p>Example Claude Desktop config (using mcp-remote):
- * <pre>{@code
- * "dbxcentral": {
- *   "command": "npx",
- *   "args": ["-y", "mcp-remote",
- *            "http://your-host:8080/mcp",
- *            "--header", "Authorization: Bearer your-token"]
- * }
- * }</pre>
+ * RFC 9728 - OAuth 2.0 Protected Resource Metadata for DbxCentral's MCP endpoint.
+ * <p>
+ * Mapped to both:
+ * <pre>
+ *   GET /.well-known/oauth-protected-resource/mcp   (path-scoped, probed first by MCP v2 clients)
+ *   GET /.well-known/oauth-protected-resource       (root fallback)
+ * </pre>
+ * <p>
+ * Only serves metadata when {@code DbxTuneCentral.mcp.enabled=true} and the caller
+ * satisfies {@code DbxTuneCentral.mcp.allowedHosts}.
  */
 public class OAuthProtectedResourceServlet
 extends HttpServlet
@@ -53,30 +44,51 @@ extends HttpServlet
 	private static final long serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	private boolean      _mcpEnabled;
+	private Set<String>  _allowedHosts;
+	private ObjectMapper _om = new ObjectMapper();
+
+	@Override
+	public void init()
+	throws ServletException
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		_mcpEnabled   = conf.getBooleanProperty(McpController.PROPKEY_enabled, McpController.DEFAULT_enabled);
+		_allowedHosts = McpController.parseHostList(conf.getProperty(McpController.PROPKEY_allowedHosts, McpController.DEFAULT_allowedHosts));
+	}
+
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp)
 	throws ServletException, IOException
 	{
-		// Build the resource URI — the MCP endpoint
-		String baseUrl  = buildBaseUrl(req);
+		if (!_mcpEnabled)
+		{
+			resp.sendError(HttpServletResponse.SC_NOT_FOUND, "MCP endpoint is disabled.");
+			return;
+		}
+		if (!McpController.isIpAllowed(req, _allowedHosts))
+		{
+			resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied.");
+			return;
+		}
+
+		// Build the resource URI - the MCP endpoint
+		String baseUrl  = McpController.buildBaseUrl(req);
 		String resource = baseUrl + "/mcp";
 
 		Map<String, Object> meta = new LinkedHashMap<>();
 		meta.put("resource",                 resource);
-		// RFC 9728 §3: omitting authorization_servers entirely (rather than [])
-		// signals "no OAuth server" — mcp-remote should use the --header Bearer token directly.
-		// We also provide the OAuth AS endpoints as a fallback for clients that still attempt discovery.
-		meta.put("authorization_servers",    new String[]{ resource.replace("/mcp", "") });
-		meta.put("bearer_methods_supported", new String[]{"header"});
+		meta.put("resource_name",            "DbxCentral MCP Server");
+		meta.put("authorization_servers",    new String[]{ baseUrl });
+		meta.put("bearer_methods_supported", new String[]{ "header" });
 
 		_logger.debug("OAuthProtectedResourceServlet: serving metadata for resource={}", resource);
 
 		resp.setContentType("application/json");
 		resp.setCharacterEncoding("UTF-8");
-		// Allow cross-origin fetches so browser-based MCP clients can read this
 		resp.setHeader("Access-Control-Allow-Origin", "*");
 
-		new ObjectMapper().writeValue(resp.getOutputStream(), meta);
+		_om.writeValue(resp.getOutputStream(), meta);
 	}
 
 	/** OPTIONS pre-flight for CORS */
@@ -84,48 +96,14 @@ extends HttpServlet
 	protected void doOptions(HttpServletRequest req, HttpServletResponse resp)
 	throws ServletException, IOException
 	{
+		if (!_mcpEnabled)
+		{
+			resp.sendError(HttpServletResponse.SC_NOT_FOUND, "MCP endpoint is disabled.");
+			return;
+		}
 		resp.setHeader("Access-Control-Allow-Origin",  "*");
 		resp.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
 		resp.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
 		resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
-	}
-
-	// ── Helpers ──────────────────────────────────────────────────────────────
-
-	private static String buildBaseUrl(HttpServletRequest req)
-	{
-		// When behind a reverse proxy (nginx, Apache, AWS ALB, etc.) the raw
-		// request sees the internal address.  Prefer the forwarded headers so
-		// the returned "resource" URI matches what the MCP client connected to.
-
-		// 1. Scheme
-		String scheme = req.getHeader("X-Forwarded-Proto");
-		if (scheme == null || scheme.isEmpty())
-			scheme = req.getScheme();
-		// X-Forwarded-Proto may be a comma-separated list; take the first value
-		int comma = scheme.indexOf(',');
-		if (comma > 0)
-			scheme = scheme.substring(0, comma).trim();
-
-		// 2. Host (may already include port, e.g. "example.com:8443")
-		String host = req.getHeader("X-Forwarded-Host");
-		if (host == null || host.isEmpty())
-		{
-			host = req.getServerName();
-			int     port = req.getServerPort();
-			boolean dflt = ("http".equals(scheme) && port == 80)
-			            || ("https".equals(scheme) && port == 443);
-			if (!dflt)
-				host = host + ":" + port;
-		}
-		else
-		{
-			// X-Forwarded-Host may also be comma-separated; take the first value
-			int c = host.indexOf(',');
-			if (c > 0)
-				host = host.substring(0, c).trim();
-		}
-
-		return scheme + "://" + host;
 	}
 }

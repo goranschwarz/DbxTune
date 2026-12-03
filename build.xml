@@ -78,17 +78,179 @@
 		<mkdir dir="${build}"/>
 
 		<!-- Compile the java code from ${src} into ${build} -->
+		<!-- Only our own annotation processor (@PropDoc -> META-INF/dbxtune/propdoc.jsonl), no search through lib/*.jar -->
 		<javac encoding="UTF-8" source="11" target="11" srcdir="${src}" destdir="${build}" debug="on" includeantruntime="false">
 			<classpath refid="project.class.path"/>
+			<compilerarg line="-processorpath lib/dbxtune-propdoc.jar -processor com.dbxtune.utils.propdoc.PropDocProcessor"/>
 		</javac>
 
 	</target>
 
 
 	<!-- - - - - - - - - - - - - - -->
+	<!--  target: propdoc-jar      -->
+	<!-- - - - - - - - - - - - - - -->
+	<!-- The @PropDoc annotation + its annotation processor (src-propdoc/) as lib/dbxtune-propdoc.jar.        -->
+	<!-- javac finds the processor in lib/ (META-INF/services) and writes META-INF/dbxtune/propdoc.jsonl.     -->
+	<!-- Only needed when src-propdoc/ changes; the jar is committed.                                          -->
+	<target name="propdoc-jar" depends="init" description="build lib/dbxtune-propdoc.jar (the @PropDoc annotation processor)" >
+		<delete dir="build-propdoc"/>
+		<mkdir dir="build-propdoc"/>
+		<javac encoding="UTF-8" release="11" srcdir="src-propdoc" destdir="build-propdoc" debug="on" includeantruntime="false">
+			<compilerarg value="-proc:none"/>
+		</javac>
+		<jar destfile="lib/dbxtune-propdoc.jar">
+			<fileset dir="build-propdoc"/>
+			<fileset dir="src-propdoc" includes="META-INF/**"/>
+		</jar>
+		<delete dir="build-propdoc"/>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - -->
+	<!--  target: propdoc-cm       -->
+	<!-- - - - - - - - - - - - - - -->
+	<!-- The descriptions that already exist in CmSettingsHelper lists (CM options, alarms, AlarmWriters, ...) -->
+	<!-- -> src/com/dbxtune/utils/propdoc/propdoc_cm.jsonl (committed, read by PropertyCatalog).               -->
+	<!-- One JVM per tool (CM names repeat between tools), then a merge. A tool that fails is skipped.         -->
+	<macrodef name="propdoc-tool">
+		<attribute name="main"/>
+		<attribute name="tool"/>
+		<sequential>
+			<java classname="com.dbxtune.@{main}" fork="true" failonerror="false" timeout="180000" output="build-propdoc-cm/@{tool}.log">
+				<classpath>
+					<pathelement location="${build}"/>
+					<pathelement location="${src}"/>
+					<pathelement location="lib/h2-2.5.252.jar"/>
+					<path refid="project.class.path"/>
+				</classpath>
+				<env key="HOME" value="${basedir}/build-propdoc-cm/home"/>
+				<sysproperty key="user.home"          value="${basedir}/build-propdoc-cm/home"/>
+				<sysproperty key="DBXTUNE_USER_HOME"  value="${basedir}/build-propdoc-cm/home/.dbxtune"/>
+				<sysproperty key="DBXTUNE_SAVE_DIR"   value="${basedir}/build-propdoc-cm/save"/>
+				<sysproperty key="java.awt.headless"  value="true"/>
+				<arg value="--propCatalogNoGui"/>
+				<arg value="${basedir}/build-propdoc-cm/@{tool}.jsonl"/>
+			</java>
+		</sequential>
+	</macrodef>
+
+	<target name="propdoc-cm" depends="compile" description="collect the CM/alarm/writer option descriptions for the property catalog" >
+		<delete dir="build-propdoc-cm"/>
+		<mkdir dir="build-propdoc-cm/home"/>
+		<mkdir dir="build-propdoc-cm/save"/>
+		<propdoc-tool main="AseTune"       tool="ase"/>
+		<propdoc-tool main="SqlServerTune" tool="sqlserver"/>
+		<propdoc-tool main="PostgresTune"  tool="postgres"/>
+		<propdoc-tool main="OracleTune"    tool="oracle"/>
+		<propdoc-tool main="MySqlTune"     tool="mysql"/>
+		<propdoc-tool main="Db2Tune"       tool="db2"/>
+		<propdoc-tool main="HanaTune"      tool="hana"/>
+		<propdoc-tool main="IqTune"        tool="iq"/>
+		<propdoc-tool main="RsTune"        tool="rs"/>
+		<propdoc-tool main="RaxTune"       tool="rax"/>
+		<java classname="com.dbxtune.utils.propdoc.PropCatalogHarvest" fork="true" failonerror="true">
+			<classpath>
+				<pathelement location="${build}"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<arg value="${src}/com/dbxtune/utils/propdoc/propdoc_cm.jsonl"/>
+			<arg value="build-propdoc-cm/ase.jsonl"/>
+			<arg value="build-propdoc-cm/sqlserver.jsonl"/>
+			<arg value="build-propdoc-cm/postgres.jsonl"/>
+			<arg value="build-propdoc-cm/oracle.jsonl"/>
+			<arg value="build-propdoc-cm/mysql.jsonl"/>
+			<arg value="build-propdoc-cm/db2.jsonl"/>
+			<arg value="build-propdoc-cm/hana.jsonl"/>
+			<arg value="build-propdoc-cm/iq.jsonl"/>
+			<arg value="build-propdoc-cm/rs.jsonl"/>
+			<arg value="build-propdoc-cm/rax.jsonl"/>
+		</java>
+		<delete dir="build-propdoc-cm"/>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - -->
+	<!--  target: propdoc-since    -->
+	<!-- - - - - - - - - - - - - - -->
+	<!-- The date each catalog key first showed up -> src/com/dbxtune/utils/propdoc/propdoc_since.properties   -->
+	<!-- (committed). Only keys without a date are looked up (one pass over 'git log -p'); not found = today. -->
+	<target name="propdoc-since" depends="compile" description="add the 'since' date of new property catalog keys (from the git history)" >
+		<java classname="com.dbxtune.utils.propdoc.PropDocSince" fork="true" failonerror="false" dir="${basedir}">
+			<classpath>
+				<pathelement location="${build}"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<arg value="${src}/com/dbxtune/utils/propdoc/propdoc_since.properties"/>
+			<arg value="${build}/META-INF/dbxtune/propdoc.jsonl"/>
+			<arg value="${src}/com/dbxtune/utils/propdoc/propdoc_cm.jsonl"/>
+		</java>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - -->
+	<!--  target: propdoc-coverage -->
+	<!-- - - - - - - - - - - - - - -->
+	<!-- Report: which keys in the GENERIC templates (and DBX_CENTRAL.conf) have no description. Never fails. -->
+	<!-- 'ant propdoc-coverage -Dpropdoc.verbose=-v' lists every key without a description.                   -->
+	<target name="propdoc-coverage" depends="compile" description="report the template keys and PROPKEY_ constants without a description in the property catalog" >
+		<property name="propdoc.verbose" value=""/>
+		<java classname="com.dbxtune.utils.propdoc.PropDocCoverage" fork="true" failonerror="false" dir="${basedir}" timeout="300000">
+			<classpath>
+				<pathelement location="${build}"/>
+				<pathelement location="${src}"/>
+				<pathelement location="lib/h2-2.5.252.jar"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<sysproperty key="java.awt.headless" value="true"/>
+			<arg value="resources/dbxcentral/scripts/conf"/>
+			<arg value="-classes"/>
+			<arg value="${build}"/>
+			<arg line="${propdoc.verbose}"/>
+		</java>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - -->
 	<!--  target: dist             -->
 	<!-- - - - - - - - - - - - - - -->
-	<target name="dist" depends="compile" description="generate the distribution" >
+	<!-- - - - - - - - - - - - - - - -->
+	<!--  target: propdoc-templates -->
+	<!-- - - - - - - - - - - - - - - -->
+	<!-- resources/dbxcentral/scripts/conf/DBX_CENTRAL.conf (committed): the layout is in DbxCentralConfTemplateWriter,     -->
+	<!-- the text above each key and its default come from the property dictionary. Prints DbxCentral keys not in the file. -->
+	<target name="propdoc-templates" depends="compile" description="write the DBX_CENTRAL.conf template from the property dictionary" >
+		<java classname="com.dbxtune.central.DbxCentralConfTemplateWriter" fork="true" failonerror="true" dir="${basedir}">
+			<classpath>
+				<pathelement location="${build}"/>
+				<pathelement location="${src}"/>
+				<pathelement location="lib/h2-2.5.252.jar"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<sysproperty key="java.awt.headless" value="true"/>
+			<arg value="resources/dbxcentral/scripts/conf/DBX_CENTRAL.conf"/>
+		</java>
+	</target>
+
+
+	<!-- - - - - - - - - - - - - - - -->
+	<!--  target: propdoc-docs     -->
+	<!-- - - - - - - - - - - - - - - -->
+	<!-- doc/dbxtune_properties.html + doc/properties/*.md (committed, copied into the dist): the property documentation, -->
+	<!-- written from the property dictionary (PUBLIC and ADVANCED properties).                                          -->
+	<target name="propdoc-docs" depends="compile" description="write the property documentation (HTML + Markdown) from the property dictionary" >
+		<java classname="com.dbxtune.utils.propdoc.PropDocDocs" fork="true" failonerror="true" dir="${basedir}">
+			<classpath>
+				<pathelement location="${build}"/>
+				<pathelement location="${src}"/>
+				<path refid="project.class.path"/>
+			</classpath>
+			<arg value="doc"/>
+		</java>
+	</target>
+
+
+	<target name="dist" depends="compile,propdoc-cm,propdoc-since,propdoc-templates,propdoc-docs,propdoc-coverage" description="generate the distribution" >
 		<!-- Create the distribution directory -->
 		<mkdir dir="${dist}/bin"/>
 		<mkdir dir="${dist}/conf"/>
@@ -109,6 +271,8 @@
 
 		<copy file="bin/sqlw.bat"                                       toFile="${dist}/bin/sqlw.bat"/>
 		<copy file="bin/sqlw.sh"                                        toFile="${dist}/bin/sqlw.sh"/>
+		<copy file="bin/sqlwc.bat"                                      toFile="${dist}/bin/sqlwc.bat"/>
+		<copy file="bin/sqlwc.sh"                                       toFile="${dist}/bin/sqlwc.sh"/>
 
 		<copy file="bin/tailw.bat"                                      toFile="${dist}/bin/tailw.bat"/>
 		<copy file="bin/tailw.sh"                                       toFile="${dist}/bin/tailw.sh"/>
@@ -137,6 +301,7 @@
 		<copy file="bin/dbxc_start_ALL.sh"                              toFile="${dist}/bin/dbxc_start_ALL.sh"/>
 		<copy file="bin/dbxc_stop_ALL.sh"                               toFile="${dist}/bin/dbxc_stop_ALL.sh"/>
 		<copy file="bin/dbxPassword.sh"                                 toFile="${dist}/bin/dbxPassword.sh"/>
+		<copy file="bin/dbxConfUpdate.sh"                               toFile="${dist}/bin/dbxConfUpdate.sh"/>
 
 <!--
 		<copy file="bin/dbxc_list_ALL.ps1"                               toFile="${dist}/bin/dbxc_list_ALL.ps1"/>
@@ -144,6 +309,7 @@
 		<copy file="bin/dbxc_stop_ALL.ps1"                               toFile="${dist}/bin/dbxc_stop_ALL.ps1"/>
 -->
 		<copy file="bin/dbxPassword.bat"                                 toFile="${dist}/bin/dbxPassword.bat"/>
+		<copy file="bin/dbxConfUpdate.bat"                               toFile="${dist}/bin/dbxConfUpdate.bat"/>
 
 		<copy file="bin/loadgen.sh"                                     toFile="${dist}/bin/loadgen.sh"/>
 		<copy file="bin/loadgen.bat"                                    toFile="${dist}/bin/loadgen.bat"/>
@@ -194,6 +360,11 @@
 		<!-- And some extra files -->
 		<!-- - - - - - - - - - - - - - -->
 		<copy file="${src}/com/dbxtune/history.html"                    toFile="${dist}/history.html"/>
+		<!-- Property documentation (generated by propdoc-docs) -->
+		<copy file="doc/dbxtune_properties.html"                        toFile="${dist}/doc/dbxtune_properties.html"/>
+		<copy todir="${dist}/doc/properties">
+			<fileset dir="doc/properties" includes="*.md"/>
+		</copy>
 		<copy todir="${dist}/lib">
 			<fileset dir="lib">
 				<include name="*.jar"/>

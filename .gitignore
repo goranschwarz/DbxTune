@@ -12,3 +12,7 @@
 
 ## Eclipse settings
 .settings
+
+## Eclipse annotation processing (generated source folders, empty for @PropDoc)
+/.apt_generated
+/.apt_generated_tests

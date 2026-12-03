@@ -92,6 +92,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -200,6 +202,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_monSqlText            = PROP_PREFIX + ".sample.monSqltext";
 	public static final boolean DEFAULT_sample_monSqlText            = true;
 
+	@PropDoc(desc = "For the SPID with the oldest open transaction in a database: also get a summary of the locks it holds (from syslocks).")
 	public static final String  PROPKEY_sample_locks                 = PROP_PREFIX + ".sample.locks";
 	public static final boolean DEFAULT_sample_locks                 = true;
 
@@ -207,6 +210,7 @@ extends CountersModel
 //	public static final boolean DEFAULT_spaceusageInMb               = false;
 	
 
+	@PropDoc(level = Level.ADVANCED, desc = "On a query timeout: first reset the query timeout to its default, and if it still times out, turn off `CmOpenDatabases.sample.spaceusage` (saved in the temp config) so the CM can still be sampled.")
 	public static final String  PROPKEY_disable_spaceusage_onTimeout = PROP_PREFIX + ".disable.spaceusage.onTimeoutException";
 	public static final boolean DEFAULT_disable_spaceusage_onTimeout = true;
 	

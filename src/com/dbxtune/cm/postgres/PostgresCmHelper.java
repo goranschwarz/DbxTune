@@ -40,6 +40,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.MathUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class PostgresCmHelper
 {
@@ -195,6 +197,7 @@ public class PostgresCmHelper
 
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "If the view `pg_stat_statements` is missing: try `CREATE EXTENSION pg_stat_statements` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgStatements and CmPgStatementsSumDb.")
 	public static final String  PROPKEY_pgStatements_createExtension     = "CmPgStatements.if.missing.pg_stat_statements.createExtension";
 	public static final boolean DEFAULT_pgStatements_createExtension     = true;
 
@@ -330,6 +333,7 @@ public class PostgresCmHelper
 
 
 
+	@PropDoc(level = Level.ADVANCED, desc = "If the view `pg_wait_sampling_profile` is missing: try `CREATE EXTENSION pg_wait_sampling` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgPidWait and CmPgSrvWait.")
 	public static final String  PROPKEY_pgWaitSampling_createExtension     = "CmPgWaitSampling.if.missing.pg_wait_sampling_profile.createExtension";
 	public static final boolean DEFAULT_pgWaitSampling_createExtension     = true; 
 

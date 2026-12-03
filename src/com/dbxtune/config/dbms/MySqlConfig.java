@@ -54,6 +54,8 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 /**
@@ -93,6 +95,7 @@ extends DbmsConfigAbstract
 	public static final String DESCRIPTION     = "Description";
 
 	/** Variables that the installation must set (paths and files): they are never NonDefault (a comma separated list of variable names) */
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of MySQL variables that the installation must set (paths and files): they are never marked NonDefault.")
 	public static final String PROPKEY_installationVariables = "MySqlConfig.nonDefault.always";
 	public static final String DEFAULT_installationVariables = ""
 		+ "basedir, "
@@ -113,6 +116,7 @@ extends DbmsConfigAbstract
 	 * Variables that clients and JDBC/ODBC drivers set for their OWN session: when one of them is 'set at runtime' (DYNAMIC), it's probably a SET SESSION, so it's not NonDefault.<br>
 	 * (MySQL's variables_info shows the last SET of a variable, also of the session value)
 	 */
+	@PropDoc(level = Level.ADVANCED, desc = "Comma separated list of MySQL variables that clients and drivers set for their own session: when one of them is set at runtime it is not marked NonDefault.")
 	public static final String PROPKEY_sessionVariables = "MySqlConfig.nonDefault.skipWhenSetAtRuntime";
 	public static final String DEFAULT_sessionVariables = ""
 		+ "autocommit, "

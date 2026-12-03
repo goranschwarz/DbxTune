@@ -50,6 +50,8 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class LocalMetricsCollectorThread
 extends CounterCollectorThreadAbstract
@@ -58,6 +60,7 @@ extends CounterCollectorThreadAbstract
 
 	public static final String THREAD_NAME = "DbxCentralLocalMetrics";
 	
+	@PropDoc(level = Level.ADVANCED, unit = "seconds", restartRequired = true, desc = "How often DbxCentral samples the metrics of its own machine (the local metrics collector, `DbxTuneCentral.start.localMetricsCollector`).")
 	public static final String PROPKEY_sampleTime = "localMetrics.sampleTime";
 	public static final int    DEFAULT_sampleTime = 60;
 

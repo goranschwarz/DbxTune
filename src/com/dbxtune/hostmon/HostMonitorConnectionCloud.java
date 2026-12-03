@@ -36,6 +36,7 @@ import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
 import com.dbxtune.cloud.CloudProvider;
+import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.config.dbms.HostMonOsInfoConfigText;
 import com.dbxtune.ssh.SshConnection.LinuxUtilType;
 import com.dbxtune.utils.StringUtil;
@@ -95,6 +96,15 @@ extends HostMonitorConnection
 	 * Test connectivity to both Cloud Monitoring and Cloud Logging APIs.
 	 */
 	public abstract String testCloudConnection() throws Exception;
+
+	/**
+	 * Optional Cloud provider execution-plan client (for example GCP Cloud SQL Query Insights via Cloud Trace).
+	 * Returns {@code null} when this cloud provider does not implement plan retrieval.
+	 */
+	public CloudQueryPlanProvider getQueryPlanProvider()
+	{
+		return null;
+	}
 
 	/**
 	 * Get the latest {@link CloudMetricsSnapshot}, refreshing from the Cloud API only if the cache TTL has expired.
@@ -284,6 +294,14 @@ extends HostMonitorConnection
 		sb.append("Database Version: ").append(dbVersion).append("\n");
 		if (diskBytes > 0)
 			sb.append("Storage Quota:    ").append(String.format("%.1f GB", diskBytes / (1024.0 * 1024.0 * 1024.0))).append("\n");
+		if (snap != null && snap.getDiskProvisionedIops() > 0)
+			sb.append("Provisioned IOPS: ").append(snap.getDiskProvisionedIops()).append("\n");
+		if (snap != null && !snap.getDiskProvisionedThroughputText().isEmpty())
+			sb.append("Provisioned MB/s: ").append(snap.getDiskProvisionedThroughputText()).append("\n");
+		if (snap != null && snap.getDataCacheQuotaBytes() > 0)
+			sb.append("Data Cache Quota: ").append(String.format("%.1f GB", snap.getDataCacheQuotaBytes() / (1024.0 * 1024.0 * 1024.0))).append("\n");
+		if (snap != null && snap.getAvailableForFailover() != null)
+			sb.append("HA Failover Rdy:  ").append(snap.getAvailableForFailover()).append("\n");
 		return sb.toString();
 	}
 }

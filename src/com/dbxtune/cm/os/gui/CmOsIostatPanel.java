@@ -86,6 +86,10 @@ extends CmOsGenericPanel
 				_excludeDevicesRegExp_txt.setVisible(false);
 				_iostatMapping_but       .setVisible(false);
 			}
+			else if (hmCm.isConnectedToVendor(OsVendor.Cloud))
+			{
+				_opt_N_chk               .setVisible(false);
+			}
 		}
 
 		// Call the super to do it's job...

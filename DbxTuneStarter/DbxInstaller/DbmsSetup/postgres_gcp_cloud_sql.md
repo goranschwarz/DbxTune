@@ -2,7 +2,7 @@
 
 This document describes what is required in **Google Cloud Platform (GCP)** and **Cloud SQL for PostgreSQL** so that **DbxTune (`PostgresTune`)** can collect:
 1. **PostgreSQL internal metrics** (via standard JDBC/SQL connection on port `5432`).
-2. **OS / Host metrics** (`CmOsMpstat`, `CmOsMeminfo`, `CmOsIostat`, `CmOsDiskSpace`, `CmOsNwInfo`, `CmOsUptime`) via the **Google Cloud Monitoring API**.
+2. **OS / Host metrics** (`CmOsMpstat`, `CmOsVmstat`, `CmOsMeminfo`, `CmOsIostat`, `CmOsDiskSpace`, `CmOsNwInfo`, `CmOsUptime`) via the **Google Cloud Monitoring API**.
 3. **PostgreSQL Server ErrorLog & `auto_explain` plans** (`CmErrorLog`) via the **Google Cloud Logging API**.
 
 ---
@@ -94,6 +94,46 @@ gcloud sql users create dbxtune-monitor@<ADMIN_OR_TARGET_PROJECT_ID>.iam \
   --type=CLOUD_IAM_SERVICE_ACCOUNT \
   --project=<TARGET_PROJECT_ID>
 ```
+
+#### Special Case: Centralized Logging Project (`_Default` Sink Disabled)
+
+Many enterprise / multi-team GCP organizations disable the local **`_Default`** Log Router sink in application projects and route all logs via a sink to a **centralized logging project & custom log bucket** (e.g., `projects/<CENTRAL_LOG_PROJECT>/locations/<REGION>/buckets/<CENTRAL_BUCKET>`).
+
+In that setup, `roles/logging.viewer` on `<TARGET_PROJECT_ID>` alone is **not enough** to read `postgres.log`, because the log entries physically reside in `<CENTRAL_LOG_PROJECT>`:
+1. **Keep `roles/logging.viewer` on `<TARGET_PROJECT_ID>`** so DbxTune can read `/v2/projects/<TARGET_PROJECT_ID>/sinks` and **auto-detect** the central log bucket (no `-s` or `.conf` changes needed!).
+2. **Grant `roles/logging.viewAccessor` on a Log View inside `<CENTRAL_BUCKET>`** using either Option A or Option B below:
+
+```bash
+# Option A (Recommended — Least Privilege, One-Time Per Central Bucket):
+# Create a dedicated Log View named 'cloudsql' that exposes ONLY Cloud SQL logs
+# (hides GKE / application logs), covering ALL projects routed into that central bucket:
+gcloud logging views create cloudsql \
+  --project=<CENTRAL_LOG_PROJECT> \
+  --location=<BUCKET_LOCATION> \
+  --bucket=<CENTRAL_BUCKET> \
+  --log-filter='resource.type="cloudsql_database"' \
+  --description="Read-only view of Cloud SQL logs for DbxTune monitoring"
+
+gcloud logging views add-iam-policy-binding cloudsql \
+  --project=<CENTRAL_LOG_PROJECT> \
+  --location=<BUCKET_LOCATION> \
+  --bucket=<CENTRAL_BUCKET> \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/logging.viewAccessor"
+
+# Option B (Alternative — Reuse an Existing Log View or '_AllLogs'):
+# If you grant access to 'views/<TARGET_PROJECT_ID>', 'views/cloudsql', 'views/dbxtune',
+# or 'views/_AllLogs', DbxTune auto-detects it automatically with zero config changes!
+gcloud logging views add-iam-policy-binding <VIEW_ID> \
+  --project=<CENTRAL_LOG_PROJECT> \
+  --location=<BUCKET_LOCATION> \
+  --bucket=<CENTRAL_BUCKET> \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/logging.viewAccessor"
+```
+
+> [!TIP]
+> **Zero CLI / `-s` changes required:** As long as the Log View is named `cloudsql`, `dbxtune`, `<TARGET_PROJECT_ID>`, `_AllLogs`, or `_Default` (or the Service Account also has `logging.views.list` on `<CENTRAL_BUCKET>`), DbxTune discovers the sink and Log View automatically! Only if the platform team uses a custom view name (or routes via an invisible Folder/Org sink) do you need to set `conn.hostmon.cloud.logResourceNames` in `.conf` (supports `{project}` placeholder).
 
 ---
 
@@ -230,7 +270,13 @@ On Cloud SQL, `ALTER SYSTEM` is not allowed; server parameters are configured vi
 | **ErrorLog Analytics** | `log_temp_files` | `0` | Logs queries that spill temporary files to disk. |
 | **ErrorLog Analytics** | `log_lock_waits` | `on` | Logs lock waits exceeding `deadlock_timeout` with blocking process details. |
 | **ErrorLog Analytics** | `log_min_duration_statement` | e.g. `1000` (1s) | Logs slow statements for top-slow-query aggregation in DSR. |
-| **Execution Plans** *(optional)* | `session_preload_libraries` | `auto_explain` | With `auto_explain.log_min_duration = 1000` and `auto_explain.log_analyze = on`, captures execution plans into DbxTune's Plan Cache! |
+| **Execution Plans** *(optional)* | `cloudsql.enable_auto_explain` | `on` | Loads `auto_explain` on Cloud SQL *(requires restart)*. Required master flag before any `auto_explain.*` flag takes effect. |
+| **Execution Plans** *(optional)* | `auto_explain.log_min_duration` | e.g. `1000` *(or `5000`)* | Logs execution plans for statements running longer than this (ms). Use `3000`–`5000` on busy prod to avoid flooding Cloud Logging. |
+| **Execution Plans** *(required with `auto_explain`)* | `auto_explain.log_verbose` | `on` | **Critical on Cloud SQL:** emits `Query Identifier` inside the logged plan (PG 14+ with `compute_query_id` active). Without it, Cloud Logging rows have no `query_id` and PostgresTune **cannot** store plans in `MonDdlStorage` or `CmActiveStatements.query_plan`. |
+| **Execution Plans** *(optional)* | `auto_explain.log_analyze` | `on` | Includes actual row counts and execution times in logged plans. *(Note: instruments every query; if CPU overhead appears on high-QPS prod, set `auto_explain.log_timing = off` or lower `auto_explain.sample_rate`.)* |
+| **Execution Plans** *(optional)* | `auto_explain.log_buffers` | `on` | Recommended when `log_analyze = on`: adds per-node shared buffer and temp spill stats to the visual plan viewer (PEV2) at minimal extra cost. |
+| **Execution Plans** *(optional)* | `auto_explain.log_settings` | `on` | Prints non-default planner settings (`work_mem`, `random_page_cost`, etc.) inside each logged plan (zero query execution overhead). |
+| **Execution Plans** *(optional)* | `auto_explain.log_format` | `json` *(or `text`)* | `json` gives the cleanest/richest visual plan parsing in PEV2; `text` is more compact in raw Cloud Logging. |
 
 ---
 
@@ -292,33 +338,106 @@ postgrestune.sh -n /path/to/conf -S 10.20.30.40:5432 -A pg-orders-01 -U dbxtune-
 ### Option 3: Explicit `.conf` Properties (Alternative to CLI switches)
 
 ```ini
-conn.dbmsUsername                  = dbxtune-monitor@my-prod-project.iam
-conn.sshUsername                   = gcp
+conn.dbmsUsername                   = dbxtune-monitor@my-prod-project.iam
+conn.sshUsername                    = gcp
 ## Optional if not auto-detected from -S / -A / IAM username / GCP VM metadata:
-#conn.hostmon.cloud.project         = my-prod-project
-#conn.hostmon.cloud.instance        = pg-orders-01
-#conn.hostmon.cloud.credentialsFile = /etc/dbxtune/gcp-dbxtune-sa.json
+#conn.hostmon.cloud.project          = my-prod-project
+#conn.hostmon.cloud.instance         = pg-orders-01
+#conn.hostmon.cloud.credentialsFile  = /etc/dbxtune/gcp-dbxtune-sa.json
+## Optional: ONLY needed when '_Default' sink is disabled via an Org/Folder sink or uses a custom Log View name:
+#conn.hostmon.cloud.logResourceNames = projects/my-log-project/locations/europe-north1/buckets/my-log-bucket/views/my-custom-view
 ```
 
 ---
 
 ## 4. Quick Verification Commands (Before Starting DbxTune)
 
-Your admin (or you) can verify that the VM has working credentials, network access, and IAM permissions directly from the shell on the collector VM:
+### Option A: Built-in `dbxtune.sh gcpconntest` *(Recommended)*
+
+DbxTune includes a standalone connectivity & diagnostics tool (`dbxtune.sh gcpconntest` / `dbxtune.bat gcpconntest`) that uses the **exact same switches and `.conf` properties** as the collector and verifies all three layers end-to-end:
+1. **JDBC Connection:** Tests GCP IAM OAuth2 token login (or SQL password), prints `log_min_messages` / `log_error_verbosity` / `log_min_duration_statement`, runs optional `test.sql` (supports multiple statements, multiple `ResultSet`s, and non-`ResultSet` commands), and emits a harmless `RAISE LOG` + `RAISE WARNING` test marker so `postgres.log` is guaranteed to have a fresh entry.
+2. **GCP Cloud Monitoring (Host Monitor):** Connects to `monitoring.googleapis.com` and prints region, instance tier, state, vCPUs, CPU%, memory quota, and storage quota.
+3. **GCP Cloud Logging (`CmErrorLog`):** Fetches and prints the latest `N` Postgres errorlog entries (`--logRecords N`, default `10`), waits briefly for the freshly emitted JDBC marker to be ingested, progressively expands the search window (`1h` → `24h` → `7d` → `30d`) if `0` entries are returned, auto-detects centralized Log Router buckets/views when `_Default` is disabled, and runs root-cause diagnostics (checking Log Router sinks/exclusions, `logName`s, `database_id` mismatches, and visible buckets) if still empty.
 
 ```bash
-# If on an On-Prem VM with a key file, activate or point to it first:
+# 1. Run with no arguments to print usage and a ready-to-copy example .props file:
+dbxtune.sh gcpconntest
+
+# 2. Test using the exact same CLI switches as in SERVER_LIST (on a GCP VM with attached SA):
+dbxtune.sh gcpconntest \
+  -S pg-orders-01.internal:5432 \
+  -U dbxtune-monitor@my-sa-project.iam \
+  -u gcp \
+  -s my-db-project:pg-orders-01 \
+  -A MY_SRV \
+  --logRecords 10
+
+# 2b. Optional: also dump all cloudsql.googleapis.com/* metric descriptors and live values on the instance:
+dbxtune.sh gcpconntest \
+  -u gcp \
+  -s my-db-project:pg-orders-01 \
+  --listMetrics
+
+# 2c. Optional: inspect Cloud SQL Query Insights config, per-query hashes, and Cloud Trace spans:
+dbxtune.sh gcpconntest \
+  -S pg-orders-01.internal:5432 \
+  -U dbxtune-monitor@my-sa-project.iam \
+  -u gcp \
+  -s my-db-project:pg-orders-01 \
+  --listTraces
+
+# 3. Test on an On-Premises VM (passing the Service Account JSON key file via -k):
+dbxtune.sh gcpconntest \
+  -S 10.20.30.40:5432 \
+  -U dbxtune-monitor@my-sa-project.iam \
+  -u gcp \
+  -s my-db-project:pg-orders-01 \
+  -k /etc/dbxtune/gcp-dbxtune-sa.json
+
+# 4. Or pass a properties / collector .conf file (CLI switches override file properties):
+dbxtune.sh gcpconntest /path/to/gcp-test.props
+```
+
+Optional test-only properties you can put in `gcp-test.props`:
+```ini
+# Run extra SQL checks (supports multiple statements, multiple ResultSets, and DO blocks):
+test.sql                 = select current_user, pg_has_role('pg_monitor', 'member') as has_pg_monitor, version();
+# Emit a harmless RAISE LOG/WARNING marker at JDBC connect to verify Cloud Logging ingestion (default: true):
+test.errorlog.emitMarker = true
+# Number of recent Postgres errorlog entries to fetch and print (default: 10):
+test.errorlog.records    = 10
+# Inspect Cloud SQL Query Insights settings, per-query hashes, and Cloud Trace v1 spans (default: false):
+#test.trace.listTraces   = true
+#test.trace.records      = 10
+```
+
+---
+
+### Option B: Raw `curl` Checks (Without DbxTune Installed)
+
+Your admin (or you) can also verify credentials, network access, and IAM permissions directly with `curl` on the collector VM:
+
+```bash
+# Obtain an OAuth2 Bearer token:
+# - On a GCP Compute Engine VM (attached Service Account, no gcloud needed):
+TOKEN=$(curl -s -H "Metadata-Flavor: Google" \
+  "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token" \
+  | sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+# - Or using gcloud / GOOGLE_APPLICATION_CREDENTIALS:
 # export GOOGLE_APPLICATION_CREDENTIALS=/etc/dbxtune/gcp-dbxtune-sa.json
+# TOKEN=$(gcloud auth application-default print-access-token)
 
 # 1. Verify Cloud Monitoring API access (should return timeSeries JSON, not 403):
-TOKEN=$(gcloud auth application-default print-access-token)
 curl -s -H "Authorization: Bearer ${TOKEN}" \
   "https://monitoring.googleapis.com/v3/projects/<PROJECT_ID>/timeSeries?filter=metric.type%3D%22cloudsql.googleapis.com%2Fdatabase%2Fcpu%2Futilization%22&interval.endTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)&interval.startTime=$(date -u -d '10 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" | head -n 25
 
 # 2. Verify Cloud Logging API access (should return log entries JSON, not 403):
-curl -s -X POST -H "Authorization: Bearer ${TOKEN}" \
+#    Note: If '_Default' sink is disabled and logs go to a central bucket view, replace
+#    "projects/<PROJECT_ID>" in resourceNames with:
+#    "projects/<CENTRAL_LOG_PROJECT>/locations/<REGION>/buckets/<CENTRAL_BUCKET>/views/cloudsql"
+curl -s -X POST "https://logging.googleapis.com/v2/entries:list" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
-  "https://logging.googleapis.com/v2/entries:list" \
   -d "{
     \"resourceNames\": [\"projects/<PROJECT_ID>\"],
     \"filter\": \"resource.type=\\\"cloudsql_database\\\" AND resource.labels.database_id=\\\"<PROJECT_ID>:<INSTANCE_ID>\\\" AND logName=\\\"projects/<PROJECT_ID>/logs/cloudsql.googleapis.com%2Fpostgres.log\\\"\",

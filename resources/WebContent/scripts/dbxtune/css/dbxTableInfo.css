@@ -11,12 +11,12 @@
  */
 
 /* ── outer wrapper table ── */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo {
   border-collapse: collapse;
   width: 100%;
   font-size: 0.8em;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > thead > tr > th {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > thead > tr > th {
   background: #4a6fa5;
   color: #fff;
   font-weight: 600;
@@ -24,7 +24,7 @@
   border: 1px solid #3a5f95;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > tbody > tr > td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > tbody > tr > td {
   border: 1px solid #c8c8c8;
   padding: 4px 6px;
   vertical-align: top;
@@ -32,48 +32,48 @@
 }
 
 /* ── key/value table inside "Table Info" cell ── */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info {
   border-collapse: collapse;
   width: 100%;
   font-size: 1em; /* already inside 0.8em context */
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td {
   border: 1px solid #d0d0d0;
   padding: 2px 6px;
   vertical-align: top;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td:first-child {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td:first-child {
   white-space: nowrap;
   min-width: 90px;
 }
 
 /* ── nested index table inside "Index Info" cell ── */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo {
   width: 100%;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > thead > tr > th {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > thead > tr > th {
   background: #5a7fa8;
   font-size: 0.9em;
   padding: 2px 5px;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr > td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr > td {
   border: 1px solid #d0d0d0;
   padding: 2px 5px;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr:nth-child(even) > td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr:nth-child(even) > td {
   background: #f4f7fb;
 }
 
 /* ── missing index table ── */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table {
   border-collapse: collapse;
   width: 100%;
   font-size: 0.8em;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > thead > tr > th {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > thead > tr > th {
   background: #a05a00;
   color: #fff;
   font-weight: 600;
@@ -81,18 +81,18 @@
   border: 1px solid #804800;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr > td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr > td {
   border: 1px solid #c8c8c8;
   padding: 4px 6px;
   vertical-align: top;
   white-space: nowrap;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr:nth-child(even) > td {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr:nth-child(even) > td {
   background: #fdf5ec;
 }
 
 /* ── tooltip-div trigger links (data-bs-toggle="modal" data-bs-target="#dbx-view-sqltext-dialog") ── */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"] {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"] {
   cursor: pointer;
   color: #1a56a0;
   text-decoration: underline;
@@ -101,7 +101,7 @@
   border-radius: 3px;
   padding: 0 2px;
 }
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"]:hover {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"]:hover {
   background: #e8f0fb;
   color: #0a3a7a;
 }
@@ -110,7 +110,7 @@
    A single <div> on <body>, positioned by _initTableInfoHoverTip() in dbxShowplan.js. It used to be
    a :hover::before on the cell, which was clipped by the panel's scroll box (overflow:auto). */
 /* graph.html (and some servlet pages) have a global [data-tooltip]:hover::before hint - keep it off here */
-:is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body) [data-tooltip]:hover::before {
+:is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body) [data-tooltip]:hover::before {
   content: none;
 }
 .dbx-tableinfo-tip {
@@ -136,21 +136,21 @@
 /* ── Dark theme (DbxShowplanTheme sets <html class="dbx-sp-dark">, see dbxShowplanGraph.js) ──
    Header rows keep their colours (white text on blue/brown reads fine on dark), only the light
    borders, zebra rows and links are changed. */
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > tbody > tr > td,
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td,
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr > td {
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo > tbody > tr > td,
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-sub-table-other-info td,
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr > td {
   border-color: #3a414b;
 }
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr:nth-child(even) > td {
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.qs-tableinfo table.qs-tableinfo > tbody > tr:nth-child(even) > td {
   background: #1f2a38;
 }
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr:nth-child(even) > td {
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) table.dsr-missing-index-table > tbody > tr:nth-child(even) > td {
   background: #2e2416;
 }
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"] {
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"] {
   color: #74b3ff;
 }
-html.dbx-sp-dark :is(#dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"]:hover {
+html.dbx-sp-dark :is(#dbx-pgp-tableinfo-body, #dbx-ssp-tableinfo-body, #dbx-asp-tableinfo-body, #ase-showplan-tableinfo-body) [data-bs-toggle="modal"][data-bs-target="#dbx-view-sqltext-dialog"]:hover {
   background: #1a2b40;
   color: #9ecbff;
 }

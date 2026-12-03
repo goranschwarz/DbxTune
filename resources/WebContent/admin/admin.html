@@ -31,7 +31,11 @@
 
   <!-- JS: DbxCentral -->
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxSideToc.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxServerAdmin.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxRemoveServer.js"></script>
 
   <!--
     =======================================================================
@@ -43,6 +47,7 @@
 
   <!-- CSS: DbxCentral -->
   <link rel="stylesheet" href="/scripts/dbxtune/css/dbxcentral.css">
+  <link rel="stylesheet" href="/scripts/dbxtune/css/dbxSideToc.css">
   <!-- CSS: DbxCentral navbar (Tools menu / submenu) -->
   <link rel="stylesheet" href="/scripts/dbxtune/css/dbxNavbar.css">
 
@@ -161,6 +166,7 @@
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="dbx-tools-menu" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tools</a>
           <div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
+            <a class="dropdown-item" href="/top-sql.html">&#128293; Top SQL Explorer</a>
             <div class="dbx-dropdown-submenu">
               <a class="dropdown-item" href="#">&#128202; Showplan</a>
               <div class="dropdown-menu">
@@ -176,6 +182,11 @@
               <a class="dropdown-item" href="#">&#128274; Deadlock</a>
               <div class="dropdown-menu">
                 <a class="dropdown-item" href="/deadlock/sqlserver">SQL Server</a>
+                <a class="dropdown-item" href="/deadlock/ase">SAP ASE (Sybase)</a>
+                <a class="dropdown-item" href="/deadlock/postgres">Postgres</a>
+                <a class="dropdown-item" href="/deadlock/oracle">Oracle</a>
+                <a class="dropdown-item" href="/deadlock/mysql">MySQL</a>
+                <a class="dropdown-item" href="/deadlock/db2">Db2</a>
               </div>
             </div>
             <a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
@@ -208,6 +219,19 @@
 
   <!-- Basic info + "QUICK ACCESS" buttons to server graphs... -->
   <main role="main" class="container-fluid">
+  <!-- Side menu on the left (wide screens), it can be hidden and resized (dbxSideToc.js/css), the links are created from the "cards" (see: "Table Of Contents" in the script) -->
+  <div class="dbx-side-layout pt-3">
+    <button type="button" class="dbx-side-open" title="Show the section menu">&#9776;</button>
+    <nav class="dbx-side nav flex-column" id="dbx-admin-side" aria-label="Page sections">
+      <div class="dbx-side-head"><h6>Sections</h6><button type="button" class="dbx-side-hide" title="Hide the section menu">&laquo;</button></div>
+      <div id="dbx-admin-side-links" class="nav flex-column"></div>
+      <h6>Page</h6>
+      <a class="nav-link" href="#" onclick='$(".jumbotron > .card").not("#dbx-toc").each(function() { dbxFoldCard($(this), false); }); return false;'><span><i class="fa fa-angles-down fa-fw"></i> Expand all sections</span></a>
+      <a class="nav-link" href="#" onclick='$(".jumbotron > .card").not("#dbx-toc").each(function() { dbxFoldCard($(this), true);  }); return false;'><span><i class="fa fa-angles-up fa-fw"></i> Collapse all sections</span></a>
+    </nav>
+    <div class="dbx-side-grip" title="Drag to change the width (double click: default width)"></div>
+    <script>dbxSideToc.init(document.currentScript.parentNode, 'dbxAdmin');</script>
+    <div class="dbx-side-main">
     <div class="jumbotron px-4 py-5 mb-4 bg-body-secondary rounded-2">
       <h1>DbxTune - Administration</h1>
 <!--
@@ -218,7 +242,8 @@
       <!-- Table Of Contents: the links are created from the "cards" below (see: "Table Of Contents" in the script) -->
       <!--                    a card's short name in the list is it's attribute: data-toc='short name', the long name is the card header -->
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-toc' class='card border-dark mb-3'>
+      <!-- Only on small screens: wide screens have the side menu on the left -->
+      <div id='dbx-toc' class='card border-dark mb-3 d-lg-none'>
         <h5 class='card-header'>
           Table Of Contents
           <!-- fold/unfold all the sections below (a click on a section header folds/unfolds that section) -->
@@ -240,27 +265,8 @@
         <h5 class='card-header'>DBMS Server Administration</h5>
         <div class='card-body'>
 
-          <b>Add</b> a new DBMS server... (not yet implemented)
-          <div id="dbx-add-server-div">
-            <a class="btn btn-sm btn-primary mb-2" data-bs-toggle="tooltip" data-bs-placement="right" title="Open a dialog where you can add 'Servers' to the configuration." href="/admin?op=addServer&name=DUMMY_ASE" role="button">Add...</a>
-          </div>
-
-          <b>Remove</b> Any off the below servers... (a confirm dialog will be displayed)
-          <div id="dbx-remove-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-          <b>Disable</b> Any off the below servers... (it will not show up in the server list)
-          <div id="dbx-disable-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-          <b>Enable</b> Any off the below servers... (below list has been disabled)
-          <div id="dbx-enable-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-          <div id="delete-result"></div>
+          <!-- The servers in conf/SERVER_LIST: Add/Edit, Start/Stop/Restart, ... (dbxServerAdmin.js, /admin/server-admin) -->
+          <div id="dbx-server-admin-root"></div>
 
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
@@ -495,6 +501,18 @@
       </div>  <!-- end: card -->
 
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- Config Files - Check / Visual Diff / Upgrade / Create -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-conf-files' class='card border-dark mb-3' data-toc='Config Files'>
+        <h5 class='card-header'>Config Files - Check, Visual Diff, Upgrade &amp; Create (<code>~/.dbxtune/dbxc/conf</code>)</h5>
+        <div class='card-body'>
+
+          <div id="dbx-conf-update-root"></div>  <!-- dbxConfUpdateAdmin.js -->
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <!-- LLM Optimization Advice - Saved Requests -->
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <div id='dbx-llm-log' class='card border-dark mb-3' data-toc='LLM Advice Log'>
@@ -506,7 +524,23 @@
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
 
-    </div>
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- SQL Query Tool + H2 Console (the buttons are hidden by the kill switches: DbxTuneCentral.admin.sqlQueryTool.enabled / DbxTuneCentral.admin.h2Console.enabled) -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-sql-tools' class='card border-dark mb-3' data-toc='SQL Query Tool'>
+        <h5 class='card-header'>SQL Query Tool</h5>
+        <div class='card-body'>
+          <p class='mb-2'>Run SQL on a monitored DBMS, even in the cloud: the SQL is sent to the server's Collector, which executes it on a new connection (with the Collector's login).</p>
+          <a id='dbx-sql-tools-sql' href='/admin/sql.html' class='btn btn-sm btn-primary' style='display: none;'><i class='fa fa-terminal'></i> SQL Query Tool</a>
+          <a id='dbx-sql-tools-h2'  href='/admin/h2console/' target='_blank' class='btn btn-sm btn-outline-secondary' style='display: none;'
+             title='Query DbxCentral&apos;s own H2 database, or any H2 recording database on this host'><i class='fa fa-database'></i> H2 Console</a>
+          <span id='dbx-sql-tools-off' class='text-body-secondary small' style='display: none;'></span>
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+    </div>  <!-- end: jumbotron -->
+    </div>  <!-- end: dbx-side-main -->
+  </div>  <!-- end: dbx-side-layout -->
   </main>
 
   <!-- Error message: browser support -->
@@ -515,7 +549,7 @@
 
 
   <!-- Modal: Confirm dialog -->
-  <div class="modal fade" id="dbx-confirm-delete-dialog" tabindex="-1" role="dialog" aria-labelledby="dbx-confirm-delete-dialog" aria-hidden="true">
+  <div class="modal fade" id="dbx-confirm-delete-dialog" data-bs-backdrop="static" tabindex="-1" role="dialog" aria-labelledby="dbx-confirm-delete-dialog" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
       <div class="modal-content">
         <div class="modal-header">
@@ -523,25 +557,8 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close">
           </button>
         </div>
-        <div class="modal-body">
-          When removing the server, the following will be done.
-          <ul>
-<!--        <li>NOTE: you need to <b>MANUALLY STOP</b> the DbxTune Collector.</li> -->
-            <li>Stopping the DbxTune collector (if possible).</li>
-            <li>Remove Server from DbxCentral Meta Data tables.</li>
-            <li>Remove Server Data from DbxCentral database (db schema '<b class="title"></b>').</li>
-            <li>Remove all DBMS recording(s), <i>H2 database files</i></li>
-            <li>Remove Server from <code>conf/SERVER_LIST</code></li>
-            <li>Remove Log files for the Server</li>
-            <li>Remove DSR (Daily Summary Report) files for the Server</li>
-            <li>Waiting for 'Stop Server' to complete (max WaitTime is 1 minute).</li>
-          </ul>
-          A report will show, what was possible to remove (if you press: Remove)
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-          <button type="button" class="btn btn-danger btn-ok">Remove Server</button>
-        </div>
+        <div class="modal-body"></div>    <!-- the steps: dbxRemoveServer.js -->
+        <div class="modal-footer"></div>
       </div>
     </div>
   </div>
@@ -853,6 +870,9 @@
     $('#dbx-toc-list').append( $('<li>').append( $('<div>').addClass('d-flex')
         .append(link)
         .append( $('<span>').addClass('text-muted').text(header) ) ) );
+
+    // ... and the same short name in the side menu (the card header as tooltip)
+    $('#dbx-admin-side-links').append( $('<a>').addClass('nav-link').attr('href', '#' + this.id).attr('title', header).text( $(this).attr('data-toc') || header ) );
   });
 
   // Foldable sections: a click on a card header folds/unfolds the card (a folded card only shows it's header, see the CSS: .dbx-folded)
@@ -872,8 +892,8 @@
     try { card.toggleClass('dbx-folded', localStorage.getItem('dbx-admin-folded-' + card.attr('id')) === '1'); } catch(e) {}
   });
 
-  // A link in the Table Of Contents unfolds the card it goes to
-  $('#dbx-toc-list').on('click', 'a', function() { dbxFoldCard( $(this.getAttribute('href')), false ); });
+  // A link in the Table Of Contents (or the side menu) unfolds the card it goes to
+  $('#dbx-toc-list, #dbx-admin-side-links').on('click', 'a', function() { dbxFoldCard( $(this.getAttribute('href')), false ); });
 
   // ... and so does a #card-id in the URL: when the page is opened, and when only the #card-id is changed
   function dbxUnfoldCardInUrl()
@@ -884,26 +904,6 @@
   }
   dbxUnfoldCardInUrl();
   $(window).on('hashchange', dbxUnfoldCardInUrl);
-
-  $('#dbx-confirm-delete-dialog').on('click', '.btn-ok', function(e) {
-      var modalDiv = $(e.delegateTarget);
-      var serverName = $(this).data('recordId');
-      console.log("#dbx-confirm-delete-dialog: serverName: "+serverName);
-      modalDiv.addClass('working');
-      removeServer(serverName, modalDiv);
-      // $.ajax({url: '/api/record/' + id, type: 'DELETE'})
-      // $.post('/api/record/' + id).then()
-      // setTimeout(function() {
-      //     modalDiv.modal('hide').removeClass('working');
-      // }, 1000)
-  });
-  $('#dbx-confirm-delete-dialog').on('show.bs.modal', function(e) {
-      var data = $(e.relatedTarget).data();
-      console.log("#dbx-confirm-delete-dialog: data.recordId: "+data.recordId);
-      $('.title', this).text(data.recordTitle);
-      $('.btn-ok', this).data('recordId', data.recordId);
-  });
-
 
   /**
    * ---------------------------------------------------------------------------
@@ -1434,115 +1434,6 @@
   }
 
 
-  // function removeServerConfirmDialog(serverName)
-  // {
-  //   $("#dbx-confirm-delete-dialog").modal("show");
-  // }
-
-  function setServerStatus(action, serverName)
-  {
-    console.log("setServerStatus: action='"+action+"', serverName='"+serverName+"'.");
-    // alert("setServerStatus: action='"+action+"', serverName='"+serverName+"'.");
-
-    $.ajax(
-    {
-      url: "/admin?op="+action+"Server&name="+serverName,
-      type: 'get',
-      async: false,   // to call it one by one (async: true = spawn away a bunch of them in the background)
-
-      success: function(data, status)
-      {
-        var jsonResp = JSON.parse(data);
-        var actions = jsonResp.actions;
-        console.log("actions: "+actions, actions);
-
-        var tab = "<table class='table table-hover'>";
-        tab += "<thead class='table-light'><tr>";
-        tab += "  <th scope='col'>Action</th>";
-        tab += "  <th scope='col'>Status</th>";
-        tab += "  <th scope='col'>Message</th>";
-        tab += "</tr></thead>";
-        tab += "<tbody>";
-        for (var key in actions) {
-          if (actions.hasOwnProperty(key)) {
-            tab += "<tr>";
-            tab += "  <td nowrap scope='row'>"+key+"</td>";
-            tab += "  <td nowrap>"+actions[key].status+"</td>";
-            tab += "  <td nowrap>"+actions[key].message+"</td>";
-            tab += "</tr>";
-          }
-        }
-        tab += "</tbody>";
-        tab += "</table>";
-
-        var refreshBut = '<a class="btn btn-sm btn-primary mb-2" href="/admin/admin.html" role="button">Refresh Page...</a>';
-        var deleteResultDiv = document.getElementById("delete-result");
-        deleteResultDiv.innerHTML = "<br><hr><p>Results when changing status for: <b>"+serverName+"</b></p>"+tab+"<br>"+refreshBut;
-      },
-      error: function(xhr, desc, err)
-      {
-        console.log(xhr);
-        console.log("Details: " + desc + "\nError: " + err);
-
-        alert("Error: action='"+action+"', serverName='"+serverName+"'. Details: " + desc + "\nError: " + err);
-      }
-    }); // end: ajax call
-
-  }
-
-  /**
-   * remove Server
-   */
-  function removeServer(serverName, modalDiv)
-  {
-    console.log("Removing Server: "+serverName);
-    $.ajax(
-    {
-      url: "/admin?op=removeServer&name="+serverName,
-      type: 'get',
-      //async: false,   // to call it one by one (async: true = spawn away a bunch of them in the background)
-
-      success: function(data, status)
-      {
-        modalDiv.modal('hide').removeClass('working');
-
-        var jsonResp = JSON.parse(data);
-        var actions = jsonResp.actions;
-        console.log("actions: "+actions, actions);
-
-        // var tab = jsonToTable(jsonResp.actions);
-        var tab = "<table class='table table-hover'>";
-        tab += "<thead class='table-light'><tr>";
-        tab += "  <th scope='col'>Action</th>";
-        tab += "  <th scope='col'>Status</th>";
-        tab += "  <th scope='col'>Message</th>";
-        tab += "</tr></thead>";
-        tab += "<tbody>";
-        for (var key in actions) {
-          if (actions.hasOwnProperty(key)) {
-            // console.log(key + " -> " + actions[key]);
-            tab += "<tr>";
-            tab += "  <td nowrap scope='row'>"+key+"</td>";
-            tab += "  <td nowrap>"+actions[key].status+"</td>";
-            tab += "  <td nowrap>"+actions[key].message+"</td>";
-            tab += "</tr>";
-          }
-        }
-        tab += "</tbody>";
-        tab += "</table>";
-
-        var refreshBut = '<a class="btn btn-sm btn-primary mb-2" href="/admin/admin.html" role="button">Refresh Page...</a>';
-        var deleteResultDiv = document.getElementById("delete-result");
-        deleteResultDiv.innerHTML = "<br><hr><p>Results when removing: <b>"+serverName+"</b></p>"+tab+"<br>"+refreshBut;
-      },
-      error: function(xhr, desc, err)
-      {
-        console.log(xhr);
-        console.log("Details: " + desc + "\nError: " + err);
-      }
-    }); // end: ajax call
-  }
-
   /**
    * clearActiveAlarms
    */
@@ -1757,9 +1648,13 @@
 		return newLine;
 	}
 
-  //-----------------------------------------------------------
-  // get SERVERS
-  //-----------------------------------------------------------
+	//-----------------------------------------------------------
+	// get SERVERS: the per-server buttons in the sections below (Counter Collector, Alarms, Log Levels, System Profiles)
+	// A function, run again after a server was removed (the dbxServerRemoved event)
+	//-----------------------------------------------------------
+	dbxLoadServerLists();
+	function dbxLoadServerLists()
+	{
 	$.ajax(
 	{
     url: "/api/sessions",
@@ -1774,16 +1669,14 @@
 			const dbxProducts = [...new Set(jsonResp.map(item => item.productString))];
 			//console.log("DbxProducts:", dbxProducts);
 
-			var htmlRemove  = "";
-			var htmlEnable  = "";
-			var htmlDisable = "";
 			var htmlRefreshCc = "";
 			var htmlRestartCc = "";
 			var htmlClearAlarm = "";
 			var htmlLogLevel    = "";
 			var htmlLogLevelChk = "";
 
-			// The Log Level lists already has "DbxCentral" (which is not in any layout group), so the first group starts on a new line
+			// A rerun starts from scratch. The Log Level lists already has "DbxCentral" (which is not in any layout group), so the first group starts on a new line
+			_srvLayoutLastGroup = {};
 			_srvLayoutLastGroup['logLevel']    = '';
 			_srvLayoutLastGroup['logLevelChk'] = '';
 
@@ -1816,12 +1709,6 @@
 				var btnClass="btn-danger";
 				var dbxButtonImage="dbx-button-image dbx-button-"+entry.productString.toLowerCase();
 
-				htmlRemove  += newLineOnNewLayoutGroup('remove', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-danger '+dbxButtonImage+'  mb-2 me-2" data-record-id="'+entry.serverName+'" data-record-title="'+entry.serverName+'" data-bs-toggle="modal" data-bs-target="#dbx-confirm-delete-dialog">'+entry.serverName+'</button></span>';
-				if ((parseInt(entry.status) & 1) === 1) // 1=DISABLED
-					htmlEnable  += newLineOnNewLayoutGroup('enable', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'setServerStatus("enable",  "'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-				else
-					htmlDisable += newLineOnNewLayoutGroup('disable', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'setServerStatus("disable", "'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-
 				htmlRefreshCc   += newLineOnNewLayoutGroup('refreshCc', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'refreshCc("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
 				htmlRestartCc   += newLineOnNewLayoutGroup('restartCc', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'restartCc("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
 
@@ -1831,21 +1718,24 @@
 				htmlLogLevel    += newLineOnNewLayoutGroup('logLevel', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'dbxLogLevelShow("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
 				htmlLogLevelChk += newLineOnNewLayoutGroup('logLevelChk', entry.serverName) + '<div class="form-check form-check-inline"><input class="form-check-input dbx-loglevel-srv-chk" type="checkbox" id="dbx-loglevel-srv-chk-'+i+'" value="'+entry.serverName+'"><label class="form-check-label" for="dbx-loglevel-srv-chk-'+i+'">'+entry.serverName+'</label></div>';
 			}
-			if (htmlRemove  === "") htmlRemove  = '<button type="button" class="btn btn-sm btn-primary mb-2 me-2">NO-SERVERS-HAS-YET-BEEN-ADDED</button>';
-			if (htmlDisable === "") htmlDisable = '<button type="button" class="btn btn-sm btn-primary mb-2 me-2">No Servers Found</button>';
-			if (htmlEnable  === "") htmlEnable  = '<button type="button" class="btn btn-sm btn-primary mb-2 me-2">No Servers Found</button>';
 
-			$('#dbx-remove-server-list').html(htmlRemove);
-			$('#dbx-disable-server-list').html(htmlDisable);
-			$('#dbx-enable-server-list').html(htmlEnable);
+
+			// A rerun: drop the tooltips of the old buttons, keep the checked servers in the "Set Log Level" dialog
+			var $lists = $('#dbx-cc-refresh-server-list, #dbx-cc-restart-server-list, #dbx-alarm-clear-server-list, #dbx-loglevel-server-list');
+			$lists.find('[data-bs-toggle="tooltip"]').each(function() { var t = bootstrap.Tooltip.getInstance(this); if (t) t.dispose(); });
+			var checkedSrv = $('.dbx-loglevel-srv-chk:checked').map(function() { return this.value; }).get();
 
 			$('#dbx-cc-refresh-server-list').html(htmlRefreshCc);
 			$('#dbx-cc-restart-server-list').html(htmlRestartCc);
 
 			$('#dbx-alarm-clear-server-list').html(htmlClearAlarm);
 
-			$('#dbx-loglevel-server-list').append(htmlLogLevel);
-			$('#dbx-loglevel-dlg-servers').append(htmlLogLevelChk);
+			// after the fixed "DbxCentral" entry (in a span of their own, so a rerun can replace them)
+			$('#dbx-loglevel-server-list  .dbx-srv-items').remove();
+			$('#dbx-loglevel-dlg-servers .dbx-srv-items').remove();
+			$('#dbx-loglevel-server-list').append('<span class="dbx-srv-items">' + htmlLogLevel + '</span>');
+			$('#dbx-loglevel-dlg-servers').append('<span class="dbx-srv-items">' + htmlLogLevelChk + '</span>');
+			$('.dbx-loglevel-srv-chk').each(function() { if (checkedSrv.indexOf(this.value) >= 0) this.checked = true; });
 
 			// Enable bootstrap tooltip...
 			$('[data-bs-toggle="tooltip"]').tooltip();
@@ -1872,6 +1762,7 @@
 			console.log("Details: " + desc + "\nError: " + err);
 		}
   }); // end: ajax call
+	}
 
 	//-----------------------------------------------------------
 	// get PROFILES
@@ -2603,6 +2494,24 @@
 	dbxLlmAdviceLog.init('dbx-llm-log-list', { admin: true });
 
 	//-----------------------------------------------------------
+	// Config Files - Check / Visual Diff / Upgrade / Create (/admin/conf-update, see ConfUpdateAdminServlet.java)
+	//-----------------------------------------------------------
+	dbxConfUpdateAdmin.init('dbx-conf-update-root');
+
+	//-----------------------------------------------------------
+	// DBMS Servers: the servers in SERVER_LIST, Add/Edit server, start/stop collectors (/admin/server-admin, see ServerAdminServlet.java)
+	//-----------------------------------------------------------
+	dbxServerAdmin.init('dbx-server-admin-root');
+
+	//-----------------------------------------------------------
+	// Remove server: a dialog with a tick per step (dbxRemoveServer.js, POST /admin/server-admin?op=removeStep)
+	//-----------------------------------------------------------
+	dbxRemoveServer.init('dbx-confirm-delete-dialog');
+
+	// A server was removed: build the per-server lists of the other sections again (no page reload)
+	$(document).on('dbxServerRemoved', function() { dbxLoadServerLists(); });
+
+	//-----------------------------------------------------------
 	// Log Levels (Log4j) - DbxCentral and Collectors (/admin/log-level, see LogLevelAdminServlet.java)
 	//-----------------------------------------------------------
 	var _dbxLogLevelSrv     = '';  // the server we show loggers for, '' = none
@@ -2837,6 +2746,21 @@
 			}
 		});
 	}
+
+	//-----------------------------------------------------------
+	// SQL Query Tool / H2 Console: show the buttons that are enabled (kill switches in DbxCentral's configuration)
+	//-----------------------------------------------------------
+	$.ajax({ url: '/api/cc/mgt/exec-sql', type: 'get', dataType: 'json', success: function(cfg)
+	{
+		if (cfg.sqlQueryTool) $('#dbx-sql-tools-sql').show();
+		if (cfg.h2Console)    $('#dbx-sql-tools-h2' ).show();
+
+		var off = [];
+		if (!cfg.sqlQueryTool) off.push('DbxTuneCentral.admin.sqlQueryTool.enabled=false');
+		if (!cfg.h2Console)    off.push('DbxTuneCentral.admin.h2Console.enabled=false');
+		if (off.length > 0)
+			$('#dbx-sql-tools-off').text('Disabled by the configuration: ' + off.join(', ')).show();
+	}});
 
 	//-----------------------------------------------------------
 	// Check for login and set props

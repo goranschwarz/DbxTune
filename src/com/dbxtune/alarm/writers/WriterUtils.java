@@ -58,6 +58,7 @@ import com.dbxtune.central.pcs.DbxTuneSample.AlarmEntry;
 import com.dbxtune.ui.autocomplete.completions.ShorthandCompletionX;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import freemarker.core.ParseException;
 import freemarker.core.TemplateClassResolver;
@@ -194,13 +195,19 @@ public class WriterUtils
 	}
 
 	/** A Counter Model with a few alarm settings: the example alarm's <code>${alarmOptions}</code> (the table telling how to change the alarm) */
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_1         = "DummyCm.alarm.system.on.Dummy1";
 	private static final boolean DEFAULT_alarm_dummy_1         = true;
 
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2         = "DummyCm.alarm.system.on.Dummy2";
 	private static final boolean DEFAULT_alarm_dummy_2         = true;
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2_KeepMsg = "DummyCm.alarm.system.on.Dummy2.keep.regex";
 	private static final String  DEFAULT_alarm_dummy_2_KeepMsg = "";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Example alarm setting of a dummy Counter Model, only shown in `${alarmOptions}` of the alarm template preview.")
 	private static final String  PROPKEY_alarm_dummy_2_SkipMsg = "DummyCm.alarm.system.on.Dummy2.skip.regex";
 	private static final String  DEFAULT_alarm_dummy_2_SkipMsg = "(xxx|yyy)";
 
@@ -608,6 +615,7 @@ public class WriterUtils
 			context.put("reRaiseExtendedDescription" , StringUtil.toStr( pcsAlarmEntry.getReRaiseExtendedDescription() ,trMap ));
 			context.put("reRaiseData"                , StringUtil.toStr( pcsAlarmEntry.getReRaiseData()                ,trMap ));
 			context.put("cancelDescription"          , StringUtil.toStr( pcsAlarmEntry.getCancelDescription()          ,trMap ));
+			context.put("extendedDescriptionAtCancel", false);
 			context.put("cancelTimeStr"              , StringUtil.toStr( pcsAlarmEntry.getCancelTime()                 ,trMap ));
 			context.put("crAgeInMs"                  , StringUtil.toStr( pcsAlarmEntry.getCreationAgeInMs()            ,trMap ));
 			context.put("isActive"                   , StringUtil.toStr( pcsAlarmEntry.isActive()                      ,trMap ));
@@ -829,7 +837,7 @@ public class WriterUtils
 		provider.addCompletion(new ShorthandCompletionX(provider, "reRaiseTimeShort"         , "${reRaiseTimeShort}"       ,  null, "<html><b>Teams card template only.</b> The latest re-raise time as a short time: just <code>HH:mm</code> when it happened today, otherwise <code>yyyy-MM-dd HH:mm</code>. Empty when not set.</html>"));
 		provider.addCompletion(new ShorthandCompletionX(provider, "cancelTimeShort"          , "${cancelTimeShort}"        ,  null, "<html><b>Teams card template only.</b> The cancel time as a short time: just <code>HH:mm</code> when it happened today, otherwise <code>yyyy-MM-dd HH:mm</code>. Empty when not set.</html>"));
 		provider.addCompletion(new ShorthandCompletionX(provider, "activeAlarmsSummaryCount" , "${activeAlarmsSummaryCount}" ,  null, "<html><b>Teams card template only.</b> How many active alarms the summary holds (0 when there are none, or the summary is off). Use with <code>hasActiveAlarmsSummary</code> to tell 'none' from 'off'.</html>"));
-		provider.addCompletion(new ShorthandCompletionX(provider, "activeAlarmsSummaryTeamsItems", "${activeAlarmsSummaryTeamsItems}" ,  null, "<html><b>Teams card template only.</b> The Active Alarms Summary as body elements WITHOUT a leading comma, to be the <code>items</code> of a Container - eg one that is collapsed behind an <code>Action.ToggleVisibility</code>.</html>"));
+		provider.addCompletion(new ShorthandCompletionX(provider, "activeAlarmsSummaryTeamsItems", "${activeAlarmsSummaryTeamsItems}" ,  null, "<html><b>Teams card template only.</b> The Active Alarms Summary as body elements WITHOUT a leading comma, to be the <code>body</code> of an <code>Action.ShowCard</code> or the <code>items</code> of a Container.</html>"));
 
 		provider.addCompletion(new ShorthandCompletionX(provider, "StringUtil"                 , "${StringUtil.format('%-20s', type)}"     ,  null, "<html>Access DbxTune StringUtil, which for example has format(...) see: <a href='https://docs.oracle.com/javase/7/docs/api/java/util/Formatter.html'>https://docs.oracle.com/javase/7/docs/api/java/util/Formatter.html</a></html>"));
 		provider.addCompletion(new ShorthandCompletionX(provider, "Version"                    , "${Version.getAppName()}"                  ,  null, "<html>Access DbxTune Version, which has: getAppName(), getBuildStr() </html>"));

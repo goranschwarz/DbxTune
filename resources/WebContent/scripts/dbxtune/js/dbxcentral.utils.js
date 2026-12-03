@@ -150,7 +150,8 @@ function isLoggedIn(callback)
 				if (elUser) elUser.textContent   = "";
 			}
 			
-			callback(isLoggedIn, asUserName, isAdmin);
+			if (typeof callback === 'function')
+				callback(isLoggedIn, asUserName, isAdmin);
 		},
 		error: function(xhr, desc, err) 
 		{

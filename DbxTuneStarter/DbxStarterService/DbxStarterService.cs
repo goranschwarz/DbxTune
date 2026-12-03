@@ -653,7 +653,8 @@ namespace DbxStarterService
                     {
                         result["noGui"] = tokens.Dequeue();
                     }
-                    else if (token == "--logName" && tokens.Count > 0)
+                    // --logfile / --savedir are DbxTune's long names (--logName / --saveDir kept as they were)
+                    else if ((token == "--logfile" || token == "--logName") && tokens.Count > 0)
                     {
                         result["logName"] = tokens.Dequeue();
                     }
@@ -661,7 +662,7 @@ namespace DbxStarterService
                     {
                         result["dbmsUsername"] = tokens.Dequeue();
                     }
-                    else if (token == "--saveDir" && tokens.Count > 0)
+                    else if ((token == "--savedir" || token == "--saveDir") && tokens.Count > 0)
                     {
                         result["saveDir"] = tokens.Dequeue();
                     }

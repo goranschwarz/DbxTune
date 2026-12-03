@@ -86,6 +86,7 @@ extends AlarmWriterAbstract
 		{
 			case LOG:    _logger.warn("AlarmHandler: -----RAISE-----: (action=LOG: only logged, not sent and not in the alarm history) " + alarmEvent.getMessage()); break;
 			case REPORT: _logger.info("AlarmHandler: -----RAISE-----: (action=REPORT: only in the alarm history and the Daily Summary Report, not sent) " + alarmEvent.getMessage()); break;
+			case ACCEPTED: _logger.info("AlarmHandler: -----RAISE-----: (action=ACCEPTED: only in the alarm history and the Daily Summary Report (not flagged), not sent) " + alarmEvent.getMessage()); break;
 			default:     _logger.info("AlarmHandler: -----RAISE-----: " + alarmEvent.getMessage());
 		}
 	}
@@ -111,6 +112,7 @@ extends AlarmWriterAbstract
 		{
 			case LOG:    _logger.warn("AlarmHandler: -----CANCEL-----: (action=LOG: only logged, not sent and not in the alarm history) " + alarmEvent.getMessage()); break;
 			case REPORT: _logger.info("AlarmHandler: -----CANCEL-----: (action=REPORT: only in the alarm history and the Daily Summary Report, not sent) " + alarmEvent.getMessage()); break;
+			case ACCEPTED: _logger.info("AlarmHandler: -----CANCEL-----: (action=ACCEPTED: only in the alarm history and the Daily Summary Report (not flagged), not sent) " + alarmEvent.getMessage()); break;
 			default:     _logger.info("AlarmHandler: -----CANCEL-----: " + alarmEvent.getMessage());
 		}
 	}

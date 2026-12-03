@@ -91,6 +91,9 @@ extends Throwable
 		/** Only record it: alarm history (DbxCentral, Daily Summary Report) and the errorlog, no mail/Teams/... */
 		REPORT,
 
+		/** As REPORT (only recorded, not sent), but the Daily Summary Report lists it without flagging it (no FYI): a known finding you have accepted */
+		ACCEPTED,
+
 		/** Only a WARNING line in the errorlog */
 		LOG
 	};
@@ -940,7 +943,7 @@ extends Throwable
 		addAlarmOptionTableRow(sb, "timeRangeCron"     , propValAlarmTimeRange, propDefAlarmTimeRange      , propKeyAlarmTimeRange , "At what time the alarm can fire.");
 		addAlarmOptionTableRow(sb, "Severity"          , _severity        + "", _originSeverity        + "", propKeySeverity       , "Change the Severity {INFO|WARNING|ERROR} of this alarm.  INFO msg can be filtetered out by the writer");
 		addAlarmOptionTableRow(sb, "RaiseDelay"        , _raiseDelayInSec + "", _originRaiseDelayInSec + "", propKeyRaiseDelayInSec, "Change the Raise Delay of this alarm. Can be used to delay the Raise for a while");
-		addAlarmOptionTableRow(sb, "Action"            , getAction()      + "", getDefaultAction() + "", getClass().getSimpleName() + ".action", "What to do with this alarm {ALARM|REPORT|LOG}. ALARM=send to all alarm writers (mail, Teams...), REPORT=only record it (alarm history, DbxCentral, Daily Summary Report), LOG=only a WARNING in the errorlog");
+		addAlarmOptionTableRow(sb, "Action"            , getAction()      + "", getDefaultAction() + "", getClass().getSimpleName() + ".action", "What to do with this alarm {ALARM|REPORT|ACCEPTED|LOG}. ALARM=send to all alarm writers (mail, Teams...), REPORT=only record it (alarm history, DbxCentral, Daily Summary Report), ACCEPTED=as REPORT, but the Daily Summary Report does not flag it (a known finding you live with), LOG=only a WARNING in the errorlog");
 
 		// Add a "separator"
 		sb.append("<tr> <td nowrap colspan='5'>").append("<b>&emsp;&emsp;&emsp;&lt;&lt;&lt; Below: Alarm Specific Settings &gt;&gt;&gt;</b>").append("</td> </tr> \n");

@@ -26,6 +26,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.List;
 
@@ -167,7 +168,7 @@ public class AlarmLogServlet extends HttpServlet
 		// Open file and itterate
 		File f = new File(LOG_DIR + "/" + inputName);
 		try ( FileInputStream in = new FileInputStream(f); 
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 			// start array
 			gen.writeStartArray();
@@ -308,7 +309,7 @@ public class AlarmLogServlet extends HttpServlet
 
 		File f = new File(LOG_DIR + "/" + inputName);
 		try ( FileInputStream in = new FileInputStream(f); 
-		      BufferedReader  br = new BufferedReader(new InputStreamReader(in)); )
+		      BufferedReader  br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)); )
 		{
 //			_resp.setContentLengthLong(f.length() * 2);
 			
@@ -434,7 +435,7 @@ public class AlarmLogServlet extends HttpServlet
 		try
 		{
 			FileInputStream in = new FileInputStream(f);
-			BufferedReader br = new BufferedReader(new InputStreamReader(in));
+			BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 
 			String line;
 			while ((line = br.readLine()) != null)

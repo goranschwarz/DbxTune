@@ -957,6 +957,12 @@ extends DbmsConfigAbstract
 					"ALTER SYSTEM SET log_temp_files = '10MB'; SELECT pg_reload_conf(); (only the temp files of 10 MB or more)" + managed);
 
 		//-------------------------------------------------------
+		// auto_explain: execution plans captured from server log by CmErrorLog -> MonDdlStorage & CmActiveStatements
+		// Only checked when auto_explain is loaded AND active (auto_explain.log_min_duration >= 0).
+		//-------------------------------------------------------
+		checkAutoExplainConfig(srvRestart, keyPrefix, srvVersion, hasPgss, managed);
+
+		//-------------------------------------------------------
 		// Safety
 		//-------------------------------------------------------
 		// A replication slot keeps all WAL its consumer has not read: without a limit a lost consumer fills the disk (13+)
@@ -1108,6 +1114,72 @@ extends DbmsConfigAbstract
 	private void addIssue(Timestamp srvRestart, String key, String cfgName, Severity severity, String description, String fix)
 	{
 		DbmsConfigManager.getInstance().addConfigIssue(new DbmsConfigIssue(srvRestart, key, cfgName, severity, description, fix));
+	}
+
+	private void checkAutoExplainConfig(Timestamp srvRestart, String keyPrefix, long srvVersion, boolean hasPgss, String managed)
+	{
+		String minDurStr = value("auto_explain.log_min_duration");
+		if (minDurStr == null)
+			return;
+
+		long minDurMs = StringUtil.parseLong(minDurStr, -1);
+		if (minDurMs < 0)
+			return; // auto_explain is loaded, but disabled (-1)
+
+		boolean pg14Plus = (srvVersion == 0 || srvVersion >= Ver.ver(14));
+		boolean pg12Plus = (srvVersion == 0 || srvVersion >= Ver.ver(12));
+
+		if (pg14Plus && "off".equalsIgnoreCase(value("auto_explain.log_verbose")))
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_verbose.off", "auto_explain.log_verbose", Severity.WARNING,
+					"auto_explain is active (auto_explain.log_min_duration = " + minDurMs + " ms), but auto_explain.log_verbose is off: "
+					+ "PostgreSQL omits 'Query Identifier' from the logged execution plan. "
+					+ "On Cloud SQL / stderr logs (which have no separate query_id column), PostgresTune cannot link plans to statements, "
+					+ "so nothing is stored in MonDdlStorage or CmActiveStatements (column query_plan).",
+					"ALTER SYSTEM SET auto_explain.log_verbose = on; SELECT pg_reload_conf();" + managed);
+
+		String computeQueryId = value("compute_query_id");
+		if (pg14Plus && ("off".equalsIgnoreCase(computeQueryId) || (!hasPgss && "auto".equalsIgnoreCase(computeQueryId))))
+		{
+			// Avoid duplicating the existing 'compute_query_id.off' warning when pg_stat_statements is loaded and compute_query_id=off
+			if ( ! (hasPgss && "off".equalsIgnoreCase(computeQueryId)) )
+				addIssue(srvRestart, keyPrefix + "auto_explain.compute_query_id.off", "compute_query_id", Severity.WARNING,
+						"auto_explain is active (auto_explain.log_min_duration = " + minDurMs + " ms), but compute_query_id is '" + computeQueryId + "'"
+						+ (!hasPgss && "auto".equalsIgnoreCase(computeQueryId) ? " and pg_stat_statements is not loaded" : "")
+						+ ": statements get no query_id, so PostgresTune cannot store auto_explain plans in MonDdlStorage or match them in CmActiveStatements.",
+						"ALTER SYSTEM SET compute_query_id = on; SELECT pg_reload_conf(); (or load pg_stat_statements with compute_query_id = auto)" + managed);
+		}
+
+		double sampleRate = StringUtil.parseDouble(value("auto_explain.sample_rate"), 1.0);
+		if (minDurMs == 0 && sampleRate >= 0.5)
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_min_duration.zero", "auto_explain.log_min_duration", Severity.WARNING,
+					"auto_explain.log_min_duration is 0 ms (with auto_explain.sample_rate = " + sampleRate + "): "
+					+ "PostgreSQL logs an execution plan for every statement, which can flood the server log / Cloud Logging and degrade performance.",
+					"ALTER SYSTEM SET auto_explain.log_min_duration = '1s'; SELECT pg_reload_conf(); (1000-5000 ms is typical in production, or lower auto_explain.sample_rate)" + managed);
+
+		String logLevel = value("auto_explain.log_level");
+		if (StringUtil.hasValue(logLevel) && !"log".equalsIgnoreCase(logLevel))
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_level.not_log", "auto_explain.log_level", Severity.WARNING,
+					"auto_explain.log_level is '" + logLevel + "' instead of 'log': logged execution plans may be filtered out by log_min_messages "
+					+ "or missed by CmErrorLog and the Daily Summary Report Error Log analytics (which expect LOG entries).",
+					"ALTER SYSTEM SET auto_explain.log_level = 'log'; SELECT pg_reload_conf();" + managed);
+
+		if ("on".equalsIgnoreCase(value("auto_explain.log_analyze")) && "off".equalsIgnoreCase(value("auto_explain.log_buffers")))
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_buffers.off", "auto_explain.log_buffers", Severity.INFO,
+					"auto_explain.log_analyze is on, but auto_explain.log_buffers is off: per-node shared buffer hit/read/dirtied/written and temp spill "
+					+ "statistics are omitted from logged execution plans. Enabling it adds minimal extra overhead once log_analyze is already on and greatly helps plan analysis.",
+					"ALTER SYSTEM SET auto_explain.log_buffers = on; SELECT pg_reload_conf();" + managed);
+
+		if (pg12Plus && "off".equalsIgnoreCase(value("auto_explain.log_settings")))
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_settings.off", "auto_explain.log_settings", Severity.INFO,
+					"auto_explain.log_settings is off: non-default planner settings (such as work_mem and random_page_cost) are not printed with the execution plan. "
+					+ "Enabling it adds no query execution overhead (it is only formatted when a slow plan is logged).",
+					"ALTER SYSTEM SET auto_explain.log_settings = on; SELECT pg_reload_conf();" + managed);
+
+		if ("text".equalsIgnoreCase(value("auto_explain.log_format")))
+			addIssue(srvRestart, keyPrefix + "auto_explain.log_format.text", "auto_explain.log_format", Severity.INFO,
+					"auto_explain.log_format is 'text': works with PostgresTune, but 'json' produces cleaner, richer parsing in the visual Execution Plan Viewer (PEV2) "
+					+ "and more reliable extraction of Query Text, Query Identifier, buffers and settings (at the cost of larger raw log entries).",
+					"ALTER SYSTEM SET auto_explain.log_format = 'json'; SELECT pg_reload_conf();" + managed);
 	}
 
 

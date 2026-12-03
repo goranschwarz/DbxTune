@@ -58,6 +58,8 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -161,6 +163,7 @@ extends CountersModel
 	public static final boolean DEFAULT_sample_metricsCountGtZero    = true;
 
 
+	@PropDoc(level = Level.ADVANCED, unit = "rows", desc = "When XML plans are sampled: if more than this many statements are missing in the XML plan cache, all plans are fetched in one bulk call instead of one call per statement.")
 	public static final String  PROPKEY_xmlPlan_bulkThreshold        = PROP_PREFIX + ".xmlPlan.bulkThreshold";
 	public static final int     DEFAULT_xmlPlan_bulkThreshold        = 200;
 

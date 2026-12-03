@@ -46,15 +46,19 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class AseConnection 
 extends TdsConnection
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Extra table information (the table tooltip in the SQL code completion): run `sp_spaceused` to get the table and index sizes.")
 	public static final String  PROPKEY_getTableExtraInfo_useSpSpaceused = "AseConnection.getTableExtraInfo.useSpSpaceused";
 	public static final boolean DEFAULT_getTableExtraInfo_useSpSpaceused = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Extra table information (the table tooltip in the SQL code completion): run `sp_helpindex` to get the index descriptions.")
 	public static final String  PROPKEY_getTableExtraInfo_getIndexTypeInfo = "AseConnection.getTableExtraInfo.getIndexTypeInfo";
 	public static final boolean DEFAULT_getTableExtraInfo_getIndexTypeInfo = true;
 

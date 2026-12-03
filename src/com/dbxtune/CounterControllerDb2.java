@@ -38,6 +38,7 @@ import com.dbxtune.cm.db2.CmActiveStatements;
 import com.dbxtune.cm.db2.CmBackups;
 import com.dbxtune.cm.db2.CmChattyStatements;
 import com.dbxtune.cm.db2.CmConnectionSummary;
+import com.dbxtune.cm.db2.CmDeadlocks;
 import com.dbxtune.cm.db2.CmErrorLog;
 import com.dbxtune.cm.db2.CmHadr;
 import com.dbxtune.cm.db2.CmMemory;
@@ -158,6 +159,7 @@ extends CounterControllerAbstract
 		CmBackups           .create(counterController, guiController);
 		CmUtilities         .create(counterController, guiController);
 		CmErrorLog          .create(counterController, guiController);
+		CmDeadlocks         .create(counterController, guiController);
 
 		// Object Access
 		CmActiveStatements  .create(counterController, guiController);

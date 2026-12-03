@@ -112,7 +112,9 @@ import com.dbxtune.tools.sqlw.ResultSetJXTable;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of GTable.")
 public class GTable 
 extends JXTable
 {

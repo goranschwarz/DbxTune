@@ -54,6 +54,7 @@ import com.dbxtune.cm.CmSettingsHelper.UrlInputValidator;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HttpUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -413,7 +414,7 @@ extends AlarmWriterAbstract
 		extra.put("hasDbxCentralUrl"          , StringUtil.hasValue(alarmEvent.getDbxCentralUrl()));
 
 		// The summary as body elements: with a leading comma (to follow another body element), and without one
-		// (to be the 'items' of a Container, eg one that is collapsed behind a toggle)
+		// (to be the 'body' of an Action.ShowCard or the 'items' of a Container)
 		List<String> summaryElements = showSummary ? createSummaryElements(summary, full) : Collections.emptyList();
 		extra.put("activeAlarmsSummaryTeams"     , summaryElements.isEmpty() ? "" : "," + String.join(",", summaryElements));
 		extra.put("activeAlarmsSummaryTeamsItems", String.join(",", summaryElements));
@@ -428,7 +429,7 @@ extends AlarmWriterAbstract
 	/**
 	 * The Active Alarms Summary as Adaptive Card body elements, one JSON object per element. The template gets them
 	 * as <code>${activeAlarmsSummaryTeams}</code> (with a leading comma, to follow another body element) and
-	 * <code>${activeAlarmsSummaryTeamsItems}</code> (without, to be the items of a Container).
+	 * <code>${activeAlarmsSummaryTeamsItems}</code> (without, to be the body of an Action.ShowCard or items of a Container).
 	 * <pre>
 	 * Active Alarms - Sybase Servers (4)
 	 * GORAN_UB3_DS
@@ -716,7 +717,7 @@ extends AlarmWriterAbstract
 				+ "<code>hasCardDescription</code>, <code>hasExtendedDescription</code>, <code>hasExtraInfo</code>, <code>hasDbxCentralUrl</code>, <code>hasCancelDescription</code> (booleans for <code>&lt;#if&gt;</code>), "
 				+ "<code>extendedDescriptionLength</code> (the length of the extended description BEFORE escaping; when it is 1024 characters or more the built-in card shows a short 'left out' line instead), "
 				+ "<code>${activeAlarmsSummaryTeams}</code> (the Active Alarms Summary as ready made body elements, WITH a leading comma), "
-				+ "<code>${activeAlarmsSummaryTeamsItems}</code> (the same WITHOUT the leading comma, for the items of a Container), "
+				+ "<code>${activeAlarmsSummaryTeamsItems}</code> (the same WITHOUT the leading comma, for the body of an Action.ShowCard or the items of a Container), "
 				+ "<code>hasActiveAlarmsSummary</code> and <code>activeAlarmsSummaryCount</code>, and "
 				+ "<code>activeAlarmsSummaryServers</code> (the same summary as objects: <code>srvName</code>, <code>alarms</code>, <code>severities</code> (one per alarm line), <code>more</code>).<br>"
 				+ "<br>"
@@ -943,12 +944,15 @@ extends AlarmWriterAbstract
 	/** Max number of 'route.N.regex'/'route.N.url' rule slots available */
 	public static final int     MAX_ROUTES               = 9;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): if the alarm's server name matches this regexp, the message is sent to `AlarmWriterToTeams.route.<N>.url` instead of the default URL. If `groupRegex` is also set both must match; rules are checked in order, first match wins.")
 	public static final String  PROPKEY_routeRegex      = "AlarmWriterToTeams.route.<N>.regex";
 	public static final String  DEFAULT_routeRegex      = null;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): if the server's DbxCentral server group (from DbxCentral's `SERVER_LIST`) matches this regexp, the message is sent to `AlarmWriterToTeams.route.<N>.url`. A server without a known group never matches.")
 	public static final String  PROPKEY_routeGroupRegex = "AlarmWriterToTeams.route.<N>.groupRegex";
 	public static final String  DEFAULT_routeGroupRegex = null;
 
+	@PropDoc(desc = "Route rule `<N>` (1-9): the Teams channel webhook URL used when the rule matches.")
 	public static final String  PROPKEY_routeUrl        = "AlarmWriterToTeams.route.<N>.url";
 	public static final String  DEFAULT_routeUrl        = null;
 
@@ -984,10 +988,12 @@ extends AlarmWriterAbstract
 	 *       "server <dot> alarm", then the title template - so RAISE / RE-RAISE / CANCEL and ERROR / WARNING / INFO
 	 *       can be told apart at a glance, in light and dark theme, and in the notification preview.</li>
 	 *   <li>The description, and one line of timing that depends on the action.</li>
-	 *   <li>The details (facts + extended description) and the Active Alarms summary are collapsed behind
-	 *       toggle buttons, so the card stays short. A resolved alarm (CANCEL) gets no details.</li>
+	 *   <li>The details (facts + extended description) and the Active Alarms summary are placed in root
+	 *       <code>Action.ShowCard</code> actions (instead of <code>Action.ToggleVisibility</code> inside an
+	 *       <code>ActionSet</code>, which fails to expand on Teams iOS), so the card stays short and works on
+	 *       both desktop and mobile. A resolved alarm (CANCEL) gets no details.</li>
 	 * </ul>
-	 * Every optional body element starts with a comma, so it can be left out without breaking the JSON.
+	 * Every optional body/action element starts with a comma, so it can be left out without breaking the JSON.
 	 * <code>\\u00b7</code> in the text is the JSON escape for a middle dot.
 	 */
 	public static String createDefaultCardTemplate()
@@ -1028,66 +1034,66 @@ extends AlarmWriterAbstract
 			+ "<#else>\n"
 			+ "         ,{ \"type\": \"TextBlock\", \"text\": \"Raised ${crTimeShort}\", \"isSubtle\": true, \"size\": \"Small\", \"wrap\": true, \"spacing\": \"Small\" }\n"
 			+ "</#if>\n"
-			+ "\n"
-			+ "<#if type != 'CANCEL'>\n"
-			+ "         ,{\n"
-			+ "            \"type\": \"Container\", \"id\": \"details\", \"isVisible\": false, \"separator\": true, \"spacing\": \"Medium\",\n"
-			+ "            \"items\": [\n"
-			+ "              {\n"
-			+ "                \"type\": \"FactSet\",\n"
-			+ "                \"facts\": [\n"
-			+ "                  { \"title\": \"Type\",         \"value\": \"${type}\" },\n"
-			+ "                  { \"title\": \"Server\",       \"value\": \"${serviceName}\" },\n"
-			+ "                  { \"title\": \"Alarm\",        \"value\": \"${alarmClassAbriviated}\" },\n"
-			+ "                  { \"title\": \"Collector\",    \"value\": \"${serviceInfo}\" },\n"
-			+ "                  { \"title\": \"Category\",     \"value\": \"${category}\" },\n"
-			+ "                  { \"title\": \"Severity\",     \"value\": \"${severity}\" },\n"
-			+ "                  { \"title\": \"State\",        \"value\": \"${state}\" }\n"
-			+ "<#if hasExtraInfo>\n"
-			+ "                 ,{ \"title\": \"Info\",         \"value\": \"${extraInfo}\" }\n"
-			+ "</#if>\n"
-			+ "                 ,{ \"title\": \"Raise Time\",   \"value\": \"${crTimeStr}\" }\n"
-			+ "<#if type == 'RE-RAISE'>\n"
-			+ "                 ,{ \"title\": \"ReRaise Time\", \"value\": \"${reRaiseTimeStr}\" }\n"
-			+ "</#if>\n"
-			+ "                 ,{ \"title\": \"Active Cnt\",   \"value\": \"${activeAlarmCount}\" }\n"
-			+ "                ]\n"
-			+ "              }\n"
-			+ "<#if hasExtendedDescription && extendedDescriptionLength < 1024>\n"
-			+ "             ,{ \"type\": \"TextBlock\", \"text\": \"${extendedDescription}\", \"wrap\": true, \"isSubtle\": true, \"fontType\": \"Monospace\", \"spacing\": \"Small\" }\n"
-			+ "<#elseif hasExtendedDescription>\n"
-			+ "             ,{ \"type\": \"TextBlock\", \"text\": \"Extended description left out (${extendedDescriptionLength} characters)<#if hasDbxCentralUrl> - see DbxCentral</#if>\", \"wrap\": true, \"isSubtle\": true, \"size\": \"Small\", \"spacing\": \"Small\" }\n"
-			+ "</#if>\n"
-			+ "            ]\n"
-			+ "          }\n"
-			+ "</#if>\n"
-			+ "\n"
-			+ "<#if (activeAlarmsSummaryCount > 0)>\n"
-			+ "         ,{ \"type\": \"Container\", \"id\": \"activeAlarms\", \"isVisible\": false, \"separator\": true, \"spacing\": \"Medium\", \"items\": [ ${activeAlarmsSummaryTeamsItems} ] }\n"
-			+ "<#elseif hasActiveAlarmsSummary>\n"
+			+ "<#if hasActiveAlarmsSummary && (activeAlarmsSummaryCount == 0)>\n"
 			+ "         ,{ \"type\": \"TextBlock\", \"text\": \"No other active alarms\", \"isSubtle\": true, \"size\": \"Small\", \"wrap\": true, \"spacing\": \"Medium\" }\n"
 			+ "</#if>\n"
-			+ "\n"
+			+ "        ]\n"
 			+ "<#if type != 'CANCEL' || (activeAlarmsSummaryCount > 0) || hasDbxCentralUrl>\n"
-			+ "         ,{\n"
-			+ "            \"type\": \"ActionSet\", \"spacing\": \"Medium\",\n"
-			+ "            \"actions\": [\n"
+			+ "       ,\"actions\": [\n"
 			+ "<#assign sep = ''>\n"
 			+ "<#if type != 'CANCEL'>\n"
-			+ "              ${sep}{ \"type\": \"Action.ToggleVisibility\", \"title\": \"Details\", \"targetElements\": [ \"details\" ] }\n"
+			+ "          ${sep}{\n"
+			+ "            \"type\": \"Action.ShowCard\",\n"
+			+ "            \"title\": \"Details\",\n"
+			+ "            \"card\": {\n"
+			+ "              \"type\": \"AdaptiveCard\",\n"
+			+ "              \"body\": [\n"
+			+ "                {\n"
+			+ "                  \"type\": \"FactSet\",\n"
+			+ "                  \"facts\": [\n"
+			+ "                    { \"title\": \"Type\",         \"value\": \"${type}\" },\n"
+			+ "                    { \"title\": \"Server\",       \"value\": \"${serviceName}\" },\n"
+			+ "                    { \"title\": \"Alarm\",        \"value\": \"${alarmClassAbriviated}\" },\n"
+			+ "                    { \"title\": \"Collector\",    \"value\": \"${serviceInfo}\" },\n"
+			+ "                    { \"title\": \"Category\",     \"value\": \"${category}\" },\n"
+			+ "                    { \"title\": \"Severity\",     \"value\": \"${severity}\" },\n"
+			+ "                    { \"title\": \"State\",        \"value\": \"${state}\" }\n"
+			+ "<#if hasExtraInfo>\n"
+			+ "                   ,{ \"title\": \"Info\",         \"value\": \"${extraInfo}\" }\n"
+			+ "</#if>\n"
+			+ "                   ,{ \"title\": \"Raise Time\",   \"value\": \"${crTimeStr}\" }\n"
+			+ "<#if type == 'RE-RAISE'>\n"
+			+ "                   ,{ \"title\": \"ReRaise Time\", \"value\": \"${reRaiseTimeStr}\" }\n"
+			+ "</#if>\n"
+			+ "                   ,{ \"title\": \"Active Cnt\",   \"value\": \"${activeAlarmCount}\" }\n"
+			+ "                  ]\n"
+			+ "                }\n"
+			+ "<#if hasExtendedDescription && extendedDescriptionLength < 1024>\n"
+			+ "               ,{ \"type\": \"TextBlock\", \"text\": \"${extendedDescription}\", \"wrap\": true, \"isSubtle\": true, \"fontType\": \"Monospace\", \"spacing\": \"Small\" }\n"
+			+ "<#elseif hasExtendedDescription>\n"
+			+ "               ,{ \"type\": \"TextBlock\", \"text\": \"Extended description left out (${extendedDescriptionLength} characters)<#if hasDbxCentralUrl> - see DbxCentral</#if>\", \"wrap\": true, \"isSubtle\": true, \"size\": \"Small\", \"spacing\": \"Small\" }\n"
+			+ "</#if>\n"
+			+ "              ]\n"
+			+ "            }\n"
+			+ "          }\n"
 			+ "<#assign sep = ','>\n"
 			+ "</#if>\n"
 			+ "<#if (activeAlarmsSummaryCount > 0)>\n"
-			+ "              ${sep}{ \"type\": \"Action.ToggleVisibility\", \"title\": \"Active alarms (${activeAlarmsSummaryCount})\", \"targetElements\": [ \"activeAlarms\" ] }\n"
+			+ "          ${sep}{\n"
+			+ "            \"type\": \"Action.ShowCard\",\n"
+			+ "            \"title\": \"Active alarms (${activeAlarmsSummaryCount})\",\n"
+			+ "            \"card\": {\n"
+			+ "              \"type\": \"AdaptiveCard\",\n"
+			+ "              \"body\": [ ${activeAlarmsSummaryTeamsItems} ]\n"
+			+ "            }\n"
+			+ "          }\n"
 			+ "<#assign sep = ','>\n"
 			+ "</#if>\n"
 			+ "<#if hasDbxCentralUrl>\n"
-			+ "              ${sep}{ \"type\": \"Action.OpenUrl\", \"title\": \"View in DbxCentral\", \"url\": \"${dbxCentralUrl}\" }\n"
-			+ "</#if>\n"
-			+ "            ]\n"
-			+ "          }\n"
+			+ "          ${sep}{ \"type\": \"Action.OpenUrl\", \"title\": \"View in DbxCentral\", \"url\": \"${dbxCentralUrl}\" }\n"
 			+ "</#if>\n"
 			+ "        ]\n"
+			+ "</#if>\n"
 			+ "      }\n"
 			+ "    }\n"
 			+ "  ]\n"

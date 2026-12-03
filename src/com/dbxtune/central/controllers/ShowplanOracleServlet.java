@@ -135,7 +135,8 @@ extends HttpServlet
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplanOracle.js") +
 				HtmlUtils.createJsScriptTag("/scripts/panzoom/4.6.2/panzoom.min.js") +
 
-				// The LLM Optimization Advice / LLM Prompt Preview sections of the dialog
+				// Table Information styles + LLM Optimization Advice / LLM Prompt Preview sections of the dialog
+				HtmlUtils.createCssLinkTag("/scripts/dbxtune/css/dbxTableInfo.css") +
 				"    <script src='/scripts/marked/18.0.14/marked.min.js'></script> \n" +
 				"    <script src='/scripts/dompurify/3.4.16/purify.min.js'></script> \n" +
 				"    <script src='/scripts/dbxtune/js/dbxLlmAdvice.js'></script> \n" +
@@ -146,31 +147,48 @@ extends HttpServlet
 				HtmlUtils.createJsScriptTag("/scripts/sql-formatter/15.9.0/sql-formatter.min.js") +
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxSqlFormat.js") +
 
-				// The dialog itself: showOracleShowplanDialog()
+				// The dialog itself: showOracleShowplanDialog() + shared example plans & state manager
 				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplan.js") +
+				HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxShowplanExamples.js") +
 				"</head> \n" +
 				" \n" +
 				"<body> \n" +
 				HtmlStatic.getHtmlNavbar(PageSection.Tools, "<li class='nav-item'><a class='nav-link' href='/showplan/'>All Showplan Viewers</a></li>", true) +
 
-				"    <div class='container-fluid px-4 py-3' style='max-width: 1100px;'> \n" +
+				"    <div class='container-fluid px-4 py-3' style='max-width: 960px;'> \n" +
 				"      <h2>Oracle Execution Plan Viewer</h2> \n" +
-				"      <p class='text-muted'>Paste the text that <code>DBMS_XPLAN</code> prints (or a SQL Monitor report) and press <b>Show Plan</b>. The plan is drawn in your browser: it is only sent to the server if you open one of the LLM sections of the dialog.</p> \n" +
+				"      <p class='text-muted'>Paste the text that <code>DBMS_XPLAN</code> prints (or a SQL Monitor report) and press <b>Show Plan</b>. The plan is drawn in your browser: it is only sent to the server if you open Table Information or one of the LLM sections of the dialog.</p> \n" +
 				"      <div class='card shadow-sm'> \n" +
 				"        <div class='card-body'> \n" +
-				"          <div class='mb-2'> \n" +
-				"            <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('ora-showplan-file-input').click();\">&#128194; Load from File</button> \n" +
-				"            <input type='file' id='ora-showplan-file-input' accept='.txt,.log,.lst,.out' style='display:none' onchange='oraShowplanPasteLoadFile(event)'> \n" +
-				"            <span style='font-size:0.8em;color:#888;margin-left:6px;'>or drag &amp; drop a file onto the text area below</span> \n" +
-				"          </div> \n" +
-				"          <textarea class='form-control mb-3' id='plan' rows='22' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the output of DBMS_XPLAN here...' ondragover='oraShowplanPasteDragOver(event)' ondragleave='oraShowplanPasteDragLeave(event)' ondrop='oraShowplanPasteDrop(event)'></textarea> \n" +
-				"          <details class='mb-3'> \n" +
-				"            <summary style='cursor:pointer;font-size:0.85em;color:#555;'>SQL Text (optional)</summary> \n" +
-				"            <p class='text-muted' style='font-size:0.8em;margin-top:6px;'>Only needed when the plan text does not hold the statement: <code>DISPLAY_CURSOR</code> prints it above the plan, <code>EXPLAIN PLAN</code> + <code>DISPLAY</code> does not.</p> \n" +
-				"            <textarea class='form-control' id='sql' rows='6' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the SQL statement here (optional)...'></textarea> \n" +
-				"          </details> \n" +
-				"          <button type='button' class='btn btn-primary' onclick='oraShowplanPasteShow()'>Show Plan</button> \n" +
-				"          <span id='ora-showplan-paste-msg' style='margin-left:10px;font-size:0.85em;color:#b45309;'></span> \n" +
+				"          <form id='showplan-form' action='/showplan/oracle' method='post'> \n" +
+				"            <div class='row g-2'> \n" +
+				"              <div class='col-md-4 mb-2'> \n" +
+				"                <label for='srv' class='mb-1 text-muted' style='font-size:0.85em;'>At Server Name (optional)</label> \n" +
+				"                <input type='text' class='form-control form-control-sm' id='srv' name='srv' list='ora-showplan-srv-datalist' placeholder='e.g. PROD_ORA_01' autocomplete='off'> \n" +
+				"                <datalist id='ora-showplan-srv-datalist'></datalist> \n" +
+				"              </div> \n" +
+				"              <div class='col-md-4 mb-2'> \n" +
+				"                <label for='dbname' class='mb-1 text-muted' style='font-size:0.85em;'>Container / PDB (optional)</label> \n" +
+				"                <input type='text' class='form-control form-control-sm' id='dbname' name='dbname' placeholder='e.g. FREEPDB1'> \n" +
+				"              </div> \n" +
+				"            </div> \n" +
+				"            <p class='text-muted' style='font-size:0.8em;margin-top:-4px;'>Fill these in (with an actively-monitored DbxTune server) to also get live Table Information and DDL-enriched LLM advice &mdash; leave blank to just view the diagram.</p> \n" +
+				"            <div class='mb-2 d-flex flex-wrap align-items-center gap-1'> \n" +
+				"              <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('ora-showplan-file-input').click();\">&#128194; Load from File</button> \n" +
+				"              <input type='file' id='ora-showplan-file-input' accept='.txt,.log,.lst,.out' style='display:none'> \n" +
+				"              <span id='ora-showplan-examples-mount'></span> \n" +
+				"              <span class='text-muted' style='font-size:0.8em;margin-left:6px;'>or drag &amp; drop a file onto the text area below</span> \n" +
+				"            </div> \n" +
+				"            <textarea class='form-control mb-3' id='plan' name='plan' rows='20' wrap='off' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the output of DBMS_XPLAN or REPORT_SQL_MONITOR here...'></textarea> \n" +
+				"            <details id='ora-showplan-sqltext-details' class='mb-3'> \n" +
+				"              <summary id='ora-showplan-sqltext-summary' class='text-muted' style='cursor:pointer;font-size:0.85em;'>SQL Text (optional)</summary> \n" +
+				"              <p class='text-muted' style='font-size:0.8em;margin-top:6px;'>Only needed when the plan text does not hold the statement: <code>DISPLAY_CURSOR</code> and SQL Monitor print it above the plan, <code>EXPLAIN PLAN</code> + <code>DISPLAY</code> does not.</p> \n" +
+				"              <textarea class='form-control' id='sql' name='sql' rows='6' spellcheck='false' style='font-family:monospace;font-size:0.8rem;' placeholder='Paste the SQL statement here (optional)...'></textarea> \n" +
+				"            </details> \n" +
+				"            <button type='submit' class='btn btn-primary'>Show Plan</button> \n" +
+				"            <button type='button' id='ora-showplan-clear-btn' class='btn btn-outline-secondary ms-2' title='Clear all input fields and saved draft'>Clear</button> \n" +
+				"            <span id='ora-showplan-paste-msg' class='ms-2' style='font-size:0.85em;color:#b45309;'></span> \n" +
+				"          </form> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
 
@@ -179,66 +197,50 @@ extends HttpServlet
 				"        <div class='card-body' style='font-size:0.85em;'> \n" +
 				"          <h6>How to get the plan text</h6> \n" +
 				"          <p class='mb-1'>The plan of a statement that <b>is in the shared pool</b> (it has run, or is running). The SQL_ID is in <code>V$SESSION</code> and <code>V$SQL</code>, and in the Active Statements and SQL Statistics of OracleTune:</p> \n" +
-				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select * from table(DBMS_XPLAN.DISPLAY_CURSOR('&lt;sql_id&gt;', null, 'TYPICAL'));</pre> \n" +
+				"          <pre class='mb-2' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>select * from table(DBMS_XPLAN.DISPLAY_CURSOR('&lt;sql_id&gt;', null, 'TYPICAL'));</pre> \n" +
 				"          <p class='mb-1'>The plan of the statement <b>you just ran</b> in this session, with what it really did (rows, time, buffers per operation). The statement needs the hint <code>/*+ gather_plan_statistics */</code>, or the session <code>STATISTICS_LEVEL = ALL</code>; in SQL*Plus also <code>set serveroutput off</code>:</p> \n" +
-				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select * from table(DBMS_XPLAN.DISPLAY_CURSOR(null, null, 'ALLSTATS LAST'));</pre> \n" +
+				"          <pre class='mb-2' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>select * from table(DBMS_XPLAN.DISPLAY_CURSOR(null, null, 'ALLSTATS LAST'));</pre> \n" +
 				"          <p class='mb-1'>The plan the optimizer <b>would</b> use, without running the statement:</p> \n" +
-				"          <pre class='mb-2' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>explain plan for &lt;statement&gt;;\nselect * from table(DBMS_XPLAN.DISPLAY);</pre> \n" +
+				"          <pre class='mb-2' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>explain plan for &lt;statement&gt;;\nselect * from table(DBMS_XPLAN.DISPLAY);</pre> \n" +
 				"          <p class='mb-2 text-muted'>These need no extra license from Oracle. <code>DBMS_XPLAN.DISPLAY_AWR</code> and SQL Monitor reports do (the Diagnostics Pack and the Tuning Pack).</p> \n" +
 				"          <p class='mb-1'>A <b>SQL Monitor report</b> can be pasted too, if you have one (the TEXT report, not the HTML or ACTIVE one). It is the plan of one execution with what it really did and where its time went, also while the statement is still running. <b>Only for a database that is licensed for the Tuning Pack</b>:</p> \n" +
-				"          <pre class='mb-0' style='background:#f4f4f4;padding:6px 8px;border-radius:3px;'>select DBMS_SQLTUNE.REPORT_SQL_MONITOR(sql_id =&gt; '&lt;sql_id&gt;', type =&gt; 'TEXT', report_level =&gt; 'ALL') from DUAL;</pre> \n" +
+				"          <pre class='mb-0' style='background:var(--sp-bg-code,#f4f4f4);color:var(--sp-text,inherit);padding:6px 8px;border-radius:3px;'>select DBMS_SQLTUNE.REPORT_SQL_MONITOR(sql_id =&gt; '&lt;sql_id&gt;', type =&gt; 'TEXT', report_level =&gt; 'ALL') from DUAL;</pre> \n" +
 				"        </div> \n" +
 				"      </div> \n" +
 				"    </div> \n" +
 				" \n" +
 				"    <script> \n" +
-				// 'meta' is only given for the plan that was POSTED to this page: a plan that is pasted afterwards came from nowhere we know
-				"        function oraShowplanPasteShow(meta) { \n" +
-				"            var plan = document.getElementById('plan').value; \n" +
-				"            var msg  = document.getElementById('ora-showplan-paste-msg'); \n" +
-				"            msg.textContent = plan.trim() ? '' : 'Paste a plan first.'; \n" +
-				"            if (plan.trim()) showOracleShowplanDialog(plan, document.getElementById('sql').value, '', meta); \n" +
-				"        } \n" +
-				"        function oraShowplanPasteReadFile(file) { \n" +
-				"            if (!file) return; \n" +
-				"            var reader = new FileReader(); \n" +
-				"            reader.onload = function(e) { document.getElementById('plan').value = e.target.result; }; \n" +
-				"            reader.readAsText(file); \n" +
-				"        } \n" +
-				"        function oraShowplanPasteLoadFile(event) { \n" +
-				"            oraShowplanPasteReadFile(event.target.files[0]); \n" +
-				"            event.target.value = ''; \n" + // so that choosing the same file again fires onchange again
-				"        } \n" +
-				"        function oraShowplanPasteDragOver(event) { \n" +
-				"            event.preventDefault(); \n" +
-				"            event.currentTarget.style.borderColor = '#4a90d9'; \n" +
-				"        } \n" +
-				"        function oraShowplanPasteDragLeave(event) { \n" +
-				"            event.currentTarget.style.borderColor = ''; \n" +
-				"        } \n" +
-				"        function oraShowplanPasteDrop(event) { \n" +
-				"            event.preventDefault(); \n" +
-				"            event.currentTarget.style.borderColor = ''; \n" +
-				"            oraShowplanPasteReadFile(event.dataTransfer.files && event.dataTransfer.files[0]); \n" +
-				"        } \n" +
+				"        (function () { \n" +
+				"            var initialPost = " + (StringUtil.hasValue(plan)
+					? "{\n"
+						+ "                plan:         '" + StringEscapeUtils.escapeEcmaScript(plan) + "',\n"
+						+ "                sql:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql         , "")) + "',\n"
+						+ "                srv:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , "")) + "',\n"
+						+ "                dbname:       '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , "")) + "',\n"
+						+ "                dbmsVersion:  '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion , "")) + "',\n"
+						+ "                workloadData: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, "")) + "',\n"
+						+ "                savedContext: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, "")) + "'\n"
+						+ "            }"
+					: "null") + "; \n" +
+				"            DbxShowplanExamples.initPageState({ \n" +
+				"                vendor:         'oracle', \n" +
+				"                detailsId:      'ora-showplan-sqltext-details', \n" +
+				"                summaryId:      'ora-showplan-sqltext-summary', \n" +
+				"                msgId:          'ora-showplan-paste-msg', \n" +
+				"                fileInputId:    'ora-showplan-file-input', \n" +
+				"                exampleMountId: 'ora-showplan-examples-mount', \n" +
+				"                srvDatalistId:  'ora-showplan-srv-datalist', \n" +
+				"                clearBtnId:     'ora-showplan-clear-btn', \n" +
+				"                hasEmbeddedSql: function (planText) { \n" +
+				"                    return /^\\s*(?:SQL_ID\\s+\\S|EXPLAINED SQL STATEMENT:|EXPLAIN PLAN FOR\\s|SQL Text\\s*$)/mi.test(planText || ''); \n" +
+				"                }, \n" +
+				"                openDialog:     function (planText, sqlText, meta) { \n" +
+				"                    showOracleShowplanDialog(planText, sqlText, '', meta || {}); \n" +
+				"                }, \n" +
+				"                initialPost:    initialPost \n" +
+				"            }); \n" +
+				"        })(); \n" +
 				"    </script> \n";
-
-		// A plan was posted: put it in the form too (closing the dialog must not leave an empty page) and open the dialog on it
-		if (StringUtil.hasValue(plan))
-		{
-			str += "" +
-				"    <script> \n" +
-				"        document.getElementById('plan').value = '" + StringEscapeUtils.escapeEcmaScript(plan) + "'; \n" +
-				"        document.getElementById('sql').value  = '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(sql, "")) + "'; \n" +
-				"        oraShowplanPasteShow({ \n" +
-				"            srv:          '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(srv         , "")) + "', \n" +
-				"            dbname:       '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbname      , "")) + "', \n" +
-				"            dbmsVersion:  '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(dbmsVersion , "")) + "', \n" +
-				"            workloadData: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(workloadData, "")) + "', \n" +
-				"            savedContext: '" + StringEscapeUtils.escapeEcmaScript(StringUtil.nullToValue(savedContext, "")) + "' \n" +
-				"        }); \n" +
-				"    </script> \n";
-		}
 
 		str += "" +
 				HtmlStatic.getJavaScriptAtEnd(true) +

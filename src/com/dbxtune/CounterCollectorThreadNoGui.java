@@ -94,6 +94,7 @@ import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.AseLicensInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.HeartbeatMonitor;
 import com.dbxtune.utils.MandatoryPropertyException;
 import com.dbxtune.utils.Memory;
@@ -104,7 +105,8 @@ import com.dbxtune.utils.PropPropEntry;
 import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
-import com.github.vertical_blank.sqlformatter.core.util.Util;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 
 public class CounterCollectorThreadNoGui
@@ -115,6 +117,52 @@ implements Memory.MemoryListener
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	public static final String THREAD_NAME = "GetCountersNoGui";
+
+	// The connection and sample settings of a collector (normally set by the command line switches)
+	@PropDoc(unit = "seconds", desc = "Seconds between each sample (the sample interval). Same as the command line switch `-i, --interval`.")
+	public static final String    PROPKEY_offline_sampleTime   = "offline.sampleTime";
+
+	@PropDoc(desc = "The DBMS user the collector logs in with. Normally the command line switch `-U, --user`.")
+	public static final String    PROPKEY_conn_dbmsUsername    = "conn.dbmsUsername";
+
+	@PropDoc(sensitive = true, desc = "The DBMS password. Normally not set: the password is read from `${HOME}/.passwd.enc` (maintained with dbxPassword.sh / dbxPassword.bat), or the command line switch `-P, --passwd`.")
+	public static final String    PROPKEY_conn_dbmsPassword    = "conn.dbmsPassword";
+
+	@PropDoc(desc = "The DBMS server name (as in the interfaces file / sql.ini for ASE). Normally the command line switch `-S, --server`.")
+	public static final String    PROPKEY_conn_dbmsName        = "conn.dbmsName";
+
+	@PropDoc(desc = "An alternate name for the server, used in the recording and in DbxCentral instead of the host name. Same as the command line switch `-A, --serverAlias`.")
+	public static final String    PROPKEY_conn_dbmsServerAlias = "conn.dbmsServerAlias";
+
+	@PropDoc(desc = "The name DbxCentral shows on the server's button on the start page. Same as the command line switch `-N, --displayName`.")
+	public static final String    PROPKEY_conn_dbmsDisplayName = "conn.dbmsDisplayName";
+
+	@PropDoc(desc = "The DBMS host name (with `conn.dbmsPort`). Normally the command line switch `-S, --server host:port`.")
+	public static final String    PROPKEY_conn_dbmsHost        = "conn.dbmsHost";
+
+	@PropDoc(desc = "The DBMS port number (with `conn.dbmsHost`).")
+	public static final String    PROPKEY_conn_dbmsPort        = "conn.dbmsPort";
+
+	@PropDoc(desc = "The DBMS host and port as `host:port` (several: `host1:port1,host2:port2`). Normally the command line switch `-S, --server`.")
+	public static final String    PROPKEY_conn_dbmsHostPort    = "conn.dbmsHostPort";
+
+	@PropDoc(level = Level.ADVANCED, desc = "Extra options added to the JDBC URL of the DBMS connection.")
+	public static final String    PROPKEY_conn_jdbcUrlOptions  = "conn.jdbcUrlOptions";
+
+	@PropDoc(desc = "Host Monitoring (OS counters, with SSH): the user to log in with. Normally the command line switch `-u, --sshUser`.")
+	public static final String    PROPKEY_conn_sshUsername     = "conn.sshUsername";
+
+	@PropDoc(sensitive = true, desc = "Host Monitoring (SSH): the password. Normally not set: read from `${HOME}/.passwd.enc` (dbxPassword.sh / dbxPassword.bat), or the command line switch `-p, --sshPasswd`.")
+	public static final String    PROPKEY_conn_sshPassword     = "conn.sshPassword";
+
+	@PropDoc(desc = "Host Monitoring (SSH): a private key file to log in with, instead of a password. Same as the command line switch `-k, --sshKeyFile`.")
+	public static final String    PROPKEY_conn_sshKeyFile      = "conn.sshKeyFile";
+
+	@PropDoc(desc = "Host Monitoring (SSH): the host to connect to. Normally the command line switch `-s, --sshServer`. Not set, but a user is: the DBMS host is used.")
+	public static final String    PROPKEY_conn_sshHostname     = "conn.sshHostname";
+
+	@PropDoc(desc = "Host Monitoring (SSH): the port (default 22).")
+	public static final String    PROPKEY_conn_sshPort         = "conn.sshPort";
 
 	public static final String    PROPKEY_noGuiDoJavaGcAfterRefresh         = "no.gui.do.java.gc.after.refresh";	
 	public static final boolean   DEFAULT_noGuiDoJavaGcAfterRefresh         = true;
@@ -273,7 +321,7 @@ implements Memory.MemoryListener
 		_logger.info("              SYSTEM_CONF Using Configuration file '" + (Configuration.getInstance(Configuration.SYSTEM_CONF) == null ? "-no-instance-" : Configuration.getInstance(Configuration.SYSTEM_CONF).getFilename()) + "'.");
 
 		// PROPERTY: sleepTime
-		_sleepTime               = _storeProps.getIntMandatoryProperty(offlinePrefix + "sampleTime");
+		_sleepTime               = _storeProps.getIntMandatoryProperty(PROPKEY_offline_sampleTime);
 		_scriptWaitForNextSample = _storeProps.getProperty(            offlinePrefix + "script.waitForNextSample");
 
 		// PROPERTY: shutdownAfterXHours
@@ -298,21 +346,21 @@ implements Memory.MemoryListener
 
 		
 		// PROPERTY: username, password, server
-		_dbmsUsername    = _storeProps.getProperty("conn.dbmsUsername");
-		_dbmsPassword    = _storeProps.getProperty("conn.dbmsPassword"); 
-		_dbmsServer      = _storeProps.getProperty("conn.dbmsName");
-		_dbmsServerAlias = _storeProps.getProperty("conn.dbmsServerAlias");
-		_dbmsDisplayName = _storeProps.getProperty("conn.dbmsDisplayName");
-		String dbmsHosts = _storeProps.getProperty("conn.dbmsHost");
-		String dbmsPorts = _storeProps.getProperty("conn.dbmsPort");
-		_dbmsHostPortStr = _storeProps.getProperty("conn.dbmsHostPort");
-		_jdbcUrlOptions  = _storeProps.getProperty("conn.jdbcUrlOptions");
+		_dbmsUsername    = _storeProps.getProperty(PROPKEY_conn_dbmsUsername);
+		_dbmsPassword    = _storeProps.getProperty(PROPKEY_conn_dbmsPassword);
+		_dbmsServer      = _storeProps.getProperty(PROPKEY_conn_dbmsName);
+		_dbmsServerAlias = _storeProps.getProperty(PROPKEY_conn_dbmsServerAlias);
+		_dbmsDisplayName = _storeProps.getProperty(PROPKEY_conn_dbmsDisplayName);
+		String dbmsHosts = _storeProps.getProperty(PROPKEY_conn_dbmsHost);
+		String dbmsPorts = _storeProps.getProperty(PROPKEY_conn_dbmsPort);
+		_dbmsHostPortStr = _storeProps.getProperty(PROPKEY_conn_dbmsHostPort);
+		_jdbcUrlOptions  = _storeProps.getProperty(PROPKEY_conn_jdbcUrlOptions);
 
-		_sshUsername     = _storeProps.getProperty("conn.sshUsername");
-		_sshPassword     = _storeProps.getProperty("conn.sshPassword"); 
-		_sshKeyFile      = _storeProps.getProperty("conn.sshKeyFile"); 
-		_sshHostname     = _storeProps.getProperty("conn.sshHostname");
-		_sshPortStr      = _storeProps.getProperty("conn.sshPort");
+		_sshUsername     = _storeProps.getProperty(PROPKEY_conn_sshUsername);
+		_sshPassword     = _storeProps.getProperty(PROPKEY_conn_sshPassword);
+		_sshKeyFile      = _storeProps.getProperty(PROPKEY_conn_sshKeyFile);
+		_sshHostname     = _storeProps.getProperty(PROPKEY_conn_sshHostname);
+		_sshPortStr      = _storeProps.getProperty(PROPKEY_conn_sshPort);
 		if (_sshPortStr != null && ! _sshPortStr.equals(""))
 			_sshPort = Integer.parseInt(_sshPortStr);
 
@@ -642,7 +690,8 @@ implements Memory.MemoryListener
 		{
 			// Get a "template level" that will be used from the Config File
 			CounterSetTemplates.Type cfgTemplateLevel = CounterSetTemplates.Type.LARGE;
-			String cfgTemplateLevelStr = _storeProps.getProperty(CounterSetTemplates.PROPKEY_templateDefaultName, null);
+			// Only a value IN the file (the default "NOT_SET" from the property dictionary means: not set)
+			String cfgTemplateLevelStr = _storeProps.containsKey(CounterSetTemplates.PROPKEY_templateDefaultName) ? _storeProps.getProperty(CounterSetTemplates.PROPKEY_templateDefaultName) : null;
 			if (cfgTemplateLevelStr != null)
 				cfgTemplateLevel = CounterSetTemplates.Type.fromString(cfgTemplateLevelStr, cfgTemplateLevel);
 
@@ -1309,7 +1358,7 @@ implements Memory.MemoryListener
 //					{
 //					}
 
-					if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+					if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 						System.out.println("#### DEBUG ####: Connecting to DBMS server using. user='" + _dbmsUsername + "', passwd='" + _dbmsPassword + "', hostPortStr='" + _dbmsHostPortStr + "'. dbmsServer='" + _dbmsServer + "'");
 
 					// Make a connection using any specific implementation for the installed counter controller
@@ -1461,7 +1510,7 @@ implements Memory.MemoryListener
 					if (_sshHostname != null && _sshUsername != null && (_sshPassword != null || _sshKeyFile != null))
 					{
 						_logger.info( "Connecting to SSH server using. user='" + _sshUsername + "', passwd='" + "*hidden*" + "', port='" + _sshPort + "'. hostname='" + _sshHostname + "', keyFile='" + _sshKeyFile + "'.");
-						if (System.getProperty("nogui.password.print", "false").equalsIgnoreCase("true"))
+						if (System.getProperty(DbxEnvironment.NOGUI_PASSWORD_PRINT, "false").equalsIgnoreCase("true"))
 							System.out.println("#### DEBUG ####: Connecting to SSH server using. user='" + _sshUsername + "', passwd='" + _sshPassword + "', port='" + _sshPort + "', hostname='" + _sshHostname + "', keyFile='" + _sshKeyFile + "'.");
 		
 						// get a connection
@@ -1724,6 +1773,10 @@ implements Memory.MemoryListener
 							// move this into cm.refresh()
 //							cm.setValidSampleData( (cm.getRowCount() > 0) ); 
 
+							// Ensure sampleTime is populated even if refresh failed on the very first sample
+							if (cm.getSampleTime() == null && headerInfo.getMainSampleTime() != null)
+								cm.setSampleTime(headerInfo.getMainSampleTime());
+
 							// Add the CM to the container, which will 
 							// be posted to persister thread later.
 							pc.add(cm);
@@ -1767,9 +1820,12 @@ implements Memory.MemoryListener
 								_logger.warn("Problem when refreshing cm '" + cm.getName() + "'. Caught: " + ex, ex);
 
 							cm.setSampleException(ex);
+							cm.setValidSampleData(false);
+							if (cm.getSampleTime() == null && headerInfo.getMainSampleTime() != null)
+								cm.setSampleTime(headerInfo.getMainSampleTime());
 
-							// move this into cm.refresh()
-//							cm.setValidSampleData(false);
+							// Also persist failed CM sample details (exceptionMsg / exceptionFullText) in MonSessionSampleDetailes
+							pc.add(cm);
 						}
 						finally
 						{
