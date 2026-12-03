@@ -836,25 +836,267 @@ var DbxTopSql = (function () {
 		document.addEventListener('scroll', hide, true);
 	}
 
-	function isAseWait250(w) {
-		if (!w) return false;
-		if (Number(w.waitCategoryId) === 250) return true;
-		return /^\[250\]/.test(String(w.category || '').trim());
+	/**
+	 * Per-vendor waits that start UNCHECKED by default in Wait Statistics so idle,
+	 * sleep, or parallel thread-coordination waits do not swamp Share %.
+	 * Users can toggle any wait row on/off; only diffs from these defaults are
+	 * persisted per vendor in localStorage (`tsq.waitFilterOverrides`).
+	 */
+	var DEFAULT_EXCLUDED_WAITS = {
+		ase: {
+			ids: {
+				250: 'SPID idle time waiting for incoming network data from the client',
+				260: 'Intentional WAITFOR DELAY/TIME sleep (not a server bottleneck)',
+				178: 'Idle network listener waiting for client connection requests',
+				179: 'Idle network handler waiting while no network I/O is required'
+			},
+			names: {}
+		},
+		sqlserver: {
+			ids: {
+				16: 'SQL Server Parallelism waits (CXPACKET / CXCONSUMER / exchange) accumulate across worker threads and often mask the true bottleneck',
+				11: 'Idle / background sleep waits (SLEEP_*, LAZYWRITER_SLEEP, CHECKPOINT_QUEUE, etc.)',
+				18: 'Intentional User Wait (WAITFOR / WAIT_FOR_RESULTS / BROKER_RECEIVE_WAITFOR)'
+			},
+			names: {
+				'parallelism': 'SQL Server Parallelism waits (CXPACKET / CXCONSUMER / exchange) accumulate across worker threads and often mask the true bottleneck',
+				'idle':        'Idle / background sleep waits (SLEEP_*, LAZYWRITER_SLEEP, CHECKPOINT_QUEUE, etc.)',
+				'user wait':   'Intentional User Wait (WAITFOR / WAIT_FOR_RESULTS / BROKER_RECEIVE_WAITFOR)'
+			}
+		},
+		oracle: {
+			ids: {},
+			names: {
+				'idle':                        'Oracle Idle wait class',
+				'sql*net message from client': 'Idle wait for next request from client',
+				'px idle wait':                'Parallel execution slave idle wait',
+				'px deq: execution msg':       'Parallel execution coordination wait',
+				'px deq: table q normal':      'Parallel execution table queue wait',
+				'px deq credit: send blkd':    'Parallel execution flow-control wait'
+			},
+			classes: {
+				'idle': 'Oracle Idle wait class'
+			}
+		},
+		postgres: {
+			ids: {},
+			names: {
+				'clientread':              'Idle wait for next query from client',
+				'activity':                'Background process idle activity loop',
+				'idle':                    'Idle wait',
+				'ipc:parallelfinish':      'Parallel worker finish coordination wait',
+				'ipc:executegather':       'Parallel Gather coordination wait',
+				'ipc:messagequeuereceive': 'Parallel worker message queue wait'
+			},
+			classes: {
+				'activity': 'Background process idle activity loop',
+				'idle':     'Idle wait'
+			}
+		},
+		db2: {
+			ids: {},
+			names: {
+				'client idle wait':          'Idle wait for next request from client',
+				'client_idle_wait_time':     'Idle wait for next request from client',
+				'uow_client_idle_wait_time': 'Idle wait between statements in unit of work'
+			}
+		},
+		mysql: {
+			ids: {},
+			names: {
+				'idle':                                 'Idle wait for next request from client',
+				'wait/io/socket/sql/client_connection': 'Idle socket wait for client request'
+			}
+		},
+		hana: {
+			ids: {},
+			names: {
+				'idle':        'Idle wait',
+				'networkread': 'Idle network read wait for client input'
+			}
+		}
+	};
+
+	function extractAseWaitId(w) {
+		if (!w) return -1;
+		if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '' && Number(w.waitCategoryId) >= 0) {
+			return Number(w.waitCategoryId);
+		}
+		var m = /^\[(\d+)\]/.exec(String(w.category || '').trim());
+		return m ? Number(m[1]) : -1;
 	}
 
-	function filterAndRecomputeWaitStats(rawWs, includeAseWait250) {
-		if (!Array.isArray(rawWs) || rawWs.length === 0) return [];
-		if (includeAseWait250 !== false) return rawWs;
-		var filtered = rawWs.filter(function (w) { return !isAseWait250(w); });
-		if (filtered.length === rawWs.length) return rawWs;
-		var totalMs = 0;
-		filtered.forEach(function (w) { totalMs += Math.max(0, Number(w.waitMs) || 0); });
-		return filtered.map(function (w) {
-			var ms = Math.max(0, Number(w.waitMs) || 0);
-			return Object.assign({}, w, {
-				pct: totalMs > 0 ? Math.round((1000 * ms) / totalMs) / 10 : 0
-			});
+	function getWaitItemKey(vendorKey, w) {
+		if (!w) return '';
+		var vk      = String(vendorKey || '').toLowerCase();
+		var normCat = String(w.category || '').trim().toLowerCase();
+		if (vk === 'ase') {
+			var aseId = extractAseWaitId(w);
+			if (aseId >= 0) return 'id:' + aseId;
+			return 'cat:' + normCat;
+		}
+		if (vk === 'sqlserver') {
+			if (w.isParallel) return 'cat:parallelism';
+			if (normCat && !/^category\s+\d+$/.test(normCat)) return 'cat:' + normCat;
+			if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '' && Number(w.waitCategoryId) >= 0) {
+				return 'id:' + Number(w.waitCategoryId);
+			}
+		}
+		return 'cat:' + normCat;
+	}
+
+	function getDefaultExcludedReason(vendorKey, w) {
+		if (!w) return '';
+		var vk  = String(vendorKey || '').toLowerCase();
+		var cfg = DEFAULT_EXCLUDED_WAITS[vk];
+		if (!cfg) return '';
+		if (vk === 'ase') {
+			var aseId = extractAseWaitId(w);
+			if (aseId >= 0 && cfg.ids && cfg.ids[aseId]) return cfg.ids[aseId];
+		}
+		if (vk === 'sqlserver' && w.isParallel && cfg.names && cfg.names.parallelism) {
+			return cfg.names.parallelism;
+		}
+		if (w.waitCategoryId !== undefined && w.waitCategoryId !== null && w.waitCategoryId !== '') {
+			var cid = Number(w.waitCategoryId);
+			if (cid >= 0 && cfg.ids && cfg.ids[cid]) return cfg.ids[cid];
+		}
+		var normCat = String(w.category || '').trim().toLowerCase();
+		if (normCat && cfg.names && cfg.names[normCat]) return cfg.names[normCat];
+		var normCls = String(w.waitClass || '').trim().toLowerCase();
+		if (normCls && cfg.classes && cfg.classes[normCls]) return cfg.classes[normCls];
+		return '';
+	}
+
+	function loadWaitOverrides() {
+		var raw = loadPref('tsq.waitFilterOverrides', '');
+		if (raw) {
+			try {
+				var parsed = JSON.parse(raw);
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					return parsed;
+				}
+			} catch (e) { /* fall through */ }
+		}
+		// One-time migration from legacy ASE [250] boolean pref
+		var legacy250 = loadPref('tsq.includeAseWait250', '');
+		if (legacy250 === 'true') {
+			return { ase: { 'id:250': true } };
+		}
+		return {};
+	}
+
+	function saveWaitOverrides(overrides) {
+		try {
+			var cleaned = {};
+			if (overrides && typeof overrides === 'object') {
+				Object.keys(overrides).forEach(function (vk) {
+					var vm = overrides[vk];
+					if (!vm || typeof vm !== 'object') return;
+					var sub = {};
+					var hasAny = false;
+					Object.keys(vm).forEach(function (k) {
+						if (typeof vm[k] === 'boolean') {
+							sub[k] = vm[k];
+							hasAny = true;
+						}
+					});
+					if (hasAny) cleaned[vk] = sub;
+				});
+			}
+			savePref('tsq.waitFilterOverrides', JSON.stringify(cleaned));
+		} catch (e) { /* ignore */ }
+	}
+
+	function applyWaitOverride(overrides, vendorKey, waitKey, checked, defaultIncluded) {
+		var vk = String(vendorKey || '').toLowerCase();
+		if (!vk || !waitKey || !overrides) return;
+		if (!overrides[vk] || typeof overrides[vk] !== 'object') {
+			overrides[vk] = {};
+		}
+		if (checked === defaultIncluded) {
+			delete overrides[vk][waitKey];
+			if (Object.keys(overrides[vk]).length === 0) {
+				delete overrides[vk];
+			}
+		} else {
+			overrides[vk][waitKey] = !!checked;
+		}
+	}
+
+	/**
+	 * Computes the display & filtered model for Wait Statistics:
+	 *  - Keeps ALL rows in order (so unchecked rows stay visible and can be re-checked)
+	 *  - Recomputes Share % across ONLY the included (checked) rows to sum to 100%
+	 *  - Tracks excluded names, counts, and whether any row differs from vendor defaults
+	 */
+	function computeWaitStatsView(rawWs, vendorKey, waitOverrides) {
+		if (!Array.isArray(rawWs) || rawWs.length === 0) {
+			return {
+				rows: [], includedRows: [], includedCount: 0, excludedCount: 0,
+				includedTotalMs: 0, allTotalMs: 0, excludedNames: [], hasCustomOverrides: false
+			};
+		}
+		var vk = String(vendorKey || '').toLowerCase();
+		var vm = (waitOverrides && typeof waitOverrides === 'object') ? waitOverrides[vk] : null;
+
+		var includedTotalMs = 0;
+		var allTotalMs      = 0;
+		var hasCustomOnRows = false;
+		var prelim = rawWs.map(function (w, idx) {
+			var ms        = Math.max(0, Number(w.waitMs) || 0);
+			var waitKey   = getWaitItemKey(vk, w);
+			var defReason = getDefaultExcludedReason(vk, w);
+			var defInc    = !defReason;
+			var hasOvr    = !!(vm && typeof vm[waitKey] === 'boolean');
+			var included  = hasOvr ? vm[waitKey] : defInc;
+			if (included !== defInc) hasCustomOnRows = true;
+			allTotalMs += ms;
+			if (included) includedTotalMs += ms;
+			return {
+				raw: w,
+				rawIdx: idx,
+				waitKey: waitKey,
+				defaultExcludedReason: defReason,
+				defaultIncluded: defInc,
+				included: included,
+				waitMs: ms
+			};
 		});
+
+		var rows          = [];
+		var includedRows  = [];
+		var excludedNames = [];
+		prelim.forEach(function (item) {
+			var pct = (item.included && includedTotalMs > 0)
+				? Math.round((1000 * item.waitMs) / includedTotalMs) / 10
+				: 0;
+			var rowObj = Object.assign({}, item.raw, {
+				rawIdx: item.rawIdx,
+				waitKey: item.waitKey,
+				defaultExcludedReason: item.defaultExcludedReason,
+				defaultIncluded: item.defaultIncluded,
+				included: item.included,
+				pct: pct
+			});
+			rows.push(rowObj);
+			if (item.included) {
+				includedRows.push(rowObj);
+			} else {
+				excludedNames.push(String(item.raw.category || item.waitKey));
+			}
+		});
+
+		return {
+			rows: rows,
+			includedRows: includedRows,
+			includedCount: includedRows.length,
+			excludedCount: excludedNames.length,
+			includedTotalMs: includedTotalMs,
+			allTotalMs: allTotalMs,
+			excludedNames: excludedNames,
+			hasCustomOverrides: hasCustomOnRows
+		};
 	}
 
 	/**
@@ -1098,10 +1340,11 @@ var DbxTopSql = (function () {
 		var rawWaitStats = (Array.isArray(row.waitStats) && row.waitStats.length > 0)
 			? row.waitStats
 			: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
-		var effWaitSrc = row.waitStatsSource || (detail && detail.waitStatsSource) || '';
-		var incWait250 = !(viewCtx && viewCtx.includeAseWait250 === false);
+		var effWaitSrc     = row.waitStatsSource || (detail && detail.waitStatsSource) || '';
+		var effWaitVendor  = (data && data.vendor) || (detail && detail.vendor) || '';
 		var isAseSpidWaits = effWaitSrc.indexOf('MonSqlCapWaitInfo') >= 0;
-		var effWaitStats = isAseSpidWaits ? filterAndRecomputeWaitStats(rawWaitStats, incWait250) : rawWaitStats;
+		var waitView       = computeWaitStatsView(rawWaitStats, effWaitVendor, viewCtx && viewCtx.waitOverrides);
+		var effWaitStats   = waitView.includedRows;
 		if (effWaitStats.length > 0) {
 			var wDescs = effWaitStats.slice(0, 12).map(function (w) {
 				return w.category
@@ -1111,9 +1354,15 @@ var DbxTopSql = (function () {
 					+ (Number(w.waitCount) > 0 ? ', waits=' + fmtCount(w.waitCount) : '') + ')';
 			});
 			var wsLabel = 'Wait Statistics' + (effWaitSrc ? ' [' + effWaitSrc + ']' : '');
+			var wsNotes = [];
 			if (isAseSpidWaits) {
-				wsLabel += ' (SPID-level +/-1s approx; be skeptical, may include unrelated waits'
-					+ (incWait250 ? '' : '; [250] incoming network excluded') + ')';
+				wsNotes.push('SPID-level +/-1s approx; be skeptical, may include unrelated waits');
+			}
+			if (waitView.excludedNames.length > 0) {
+				wsNotes.push('excluded: ' + waitView.excludedNames.join(', '));
+			}
+			if (wsNotes.length > 0) {
+				wsLabel += ' (' + wsNotes.join('; ') + ')';
 			}
 			rows.push({
 				k: wsLabel,
@@ -1151,7 +1400,7 @@ var DbxTopSql = (function () {
 			Object.keys(row.extras).forEach(function (ek) {
 				var meta = getExtraMeta(ek);
 				if (meta.hideInGrid) return;
-				if (meta.waitDetail && effWaitStats.length > 0) return;
+				if (meta.waitDetail && rawWaitStats.length > 0) return;
 				var ev = row.extras[ek];
 				if (ev === 0 || ev === '' || ev === null || typeof ev === 'undefined') return;
 				if (typeof ev === 'number') {
@@ -1308,7 +1557,7 @@ var DbxTopSql = (function () {
 			+     '<h6>Statement Inspector: Source-Aware KPIs, Wait Statistics &amp; Plan Parameters</h6>'
 			+     '<ul>'
 			+       '<li><b>Source-Aware KPIs</b>: The Inspector displays only KPIs supported by the selected DBMS &amp; source (aligned with the Daily Summary Report), including CPU/Wait/Rows sparklines and derived ratios (SQL Server CPU Efficiency &amp; Memory Grant Used %, PostgreSQL Cache Hit % &amp; Reads/Row, ASE LIO/Row, Oracle Buffer Gets/Row, MySQL Examined/Sent, Db2 Rows Read/Returned).</li>'
-			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically, optional <code>[250]</code> incoming network filter; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>).</li>'
+			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>). Each wait row has a checkbox to include or exclude it and immediately recalculate <b>Share %</b> (kept in sync with LLM prompts and HTML export). Benign idle/sleep/parallelism waits start unchecked by default (e.g. ASE <code>[250]</code>/<code>[260]</code>, SQL Server <code>Parallelism</code>/<code>Idle</code>/<code>User Wait</code>); overrides are remembered per DBMS with a <b>Reset defaults</b> button.</li>'
 			+       '<li><b>Inline SQL Parameter Values</b>: When a captured execution plan contains compile or runtime parameter values (SQL Server <code>ParameterList</code>, ASE <code>compileParameters</code>/<code>execParameters</code>, Oracle <code>Peeked Binds</code>, PostgreSQL <code>Query Parameters</code>), <code>?</code> and named placeholders in SQL Text are annotated inline (e.g. <code>? /** PreparedStatementParam: compile=..., runtime=... **/</code>; toggle via the <b>Param Values</b> checkbox).</li>'
 			+       '<li><b>Plan Compare (SAP ASE &amp; SQL Server)</b>: When multiple execution plans are captured for a statement, each plan is automatically fingerprinted with a shape letter (<code>[A]</code>, <code>[B]</code>, ...) and a verdict badge (<code>Same structure</code>, <code>estimates differ</code>, or <code>N distinct shapes</code>). Click <b>Compare</b> to inspect timing/<code>PreQueryTime</code>, table/index access changes, operator tree diffs, compile parameters, or send both plans to <b>Compare with LLM</b>.</li>'
 			+     '</ul>'
@@ -1399,7 +1648,7 @@ var DbxTopSql = (function () {
 			planAnalysisCache: {},
 			formatSql:         true,
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
-			includeAseWait250: loadPref('tsq.includeAseWait250', 'false') === 'true',
+			waitOverrides:     loadWaitOverrides(),
 			llmEnabled:        false,
 			brushDrag:         null
 		};
@@ -3326,18 +3575,14 @@ var DbxTopSql = (function () {
 				});
 			});
 
-			// Per-wait-category sparklines inside the Wait Statistics panel
+			// Per-wait-category sparklines inside the Wait Statistics panel (1:1 with rawWaits rows)
 			var rawWaits = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
 				? sel.waitStats
 				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
-			var effWaitSrcSp = sel.waitStatsSource || (detail && detail.waitStatsSource) || '';
-			var effWaits = effWaitSrcSp.indexOf('MonSqlCapWaitInfo') >= 0
-				? filterAndRecomputeWaitStats(rawWaits, state.includeAseWait250)
-				: rawWaits;
-			if (effWaits.length > 0) {
+			if (rawWaits.length > 0) {
 				box.querySelectorAll('.tsq-wait-spark').forEach(function (node) {
 					var wIdx = Number(node.getAttribute('data-widx'));
-					var w    = effWaits[wIdx];
+					var w    = rawWaits[wIdx];
 					if (!w || !Array.isArray(w.sparkMs) || !w.sparkMs.length) return;
 					var wColor = w.isParallel ? (cs.getPropertyValue('--tsq-sel').trim() || '#8957e5') : waitCol;
 					jQuery(node).empty().sparkline(w.sparkMs, {
@@ -3377,29 +3622,31 @@ var DbxTopSql = (function () {
 		 * PostgreSQL Block I/O).
 		 */
 		function waitStatsHelpTooltip(vendorKey, selectedSource, wsSrc) {
+			var chkHint = ' Use the checkboxes before each wait name to include or exclude categories and recalculate Share %.';
 			if ((vendorKey === 'ase' && selectedSource === 'sqlcap') || (wsSrc && wsSrc.indexOf('MonSqlCapWaitInfo') >= 0)) {
 				return 'Where this comes from: SAP ASE monSysStatement (MonSqlCapStatements) does NOT record per-statement WaitEventIDs. '
 					+ 'These wait statistics are correlated from MonSqlCapWaitInfo at the SPID/KPID level within +/-1s of execution -- '
 					+ 'so they can include all sorts of other waits on that SPID that are NOT valid for this SQL statement '
 					+ '(other statements in the batch, idle client waits like [250], etc.). '
-					+ 'Be skeptical when reading or using these numbers; treat them as rough guidance only.';
+					+ 'Be skeptical when reading or using these numbers; treat them as rough guidance only.' + chkHint;
 			}
 			if (vendorKey === 'sqlserver' && selectedSource === 'querystore') {
-				return 'Per-plan wait categories captured directly by SQL Server Query Store (sys.query_store_wait_stats).';
+				return 'Per-plan wait categories captured directly by SQL Server Query Store (sys.query_store_wait_stats). '
+					+ 'Parallelism, Idle, and User Wait start unchecked by default so they do not swamp Share %.' + chkHint;
 			}
 			if (vendorKey === 'oracle') {
-				return 'Per-statement wait classes recorded natively by Oracle V$SQLSTATS (User I/O, Application/Locks, Concurrency, Cluster).';
+				return 'Per-statement wait classes recorded natively by Oracle V$SQLSTATS (User I/O, Application/Locks, Concurrency, Cluster).' + chkHint;
 			}
 			if (vendorKey === 'db2') {
-				return 'Per-statement wait times recorded natively by IBM Db2 MON_GET_PKG_CACHE_STMT (Lock Wait, Pool Read, Direct Read, Log Disk).';
+				return 'Per-statement wait times recorded natively by IBM Db2 MON_GET_PKG_CACHE_STMT (Lock Wait, Pool Read, Direct Read, Log Disk).' + chkHint;
 			}
 			if (vendorKey === 'postgres') {
-				return 'Per-statement block I/O wait times from pg_stat_statements (requires track_io_timing = on; does not include lock waits).';
+				return 'Per-statement block I/O wait times from pg_stat_statements (requires track_io_timing = on; does not include lock waits).' + chkHint;
 			}
 			if (vendorKey === 'ase' && selectedSource === 'cache') {
-				return 'Statement Cache (monCachedStatement) lock wait time (LockWaitTimeDiff) vs remaining estimated wait (Elapsed - CPU).';
+				return 'Statement Cache (monCachedStatement) lock wait time (LockWaitTimeDiff) vs remaining estimated wait (Elapsed - CPU).' + chkHint;
 			}
-			return 'Wait breakdown recorded for this statement in the selected time window.';
+			return 'Wait breakdown recorded for this statement in the selected time window.' + chkHint;
 		}
 
 		function waitStatsSectionHtml(sel, detail, vendorKey, selectedSource) {
@@ -3432,62 +3679,75 @@ var DbxTopSql = (function () {
 				return '';
 			}
 
-			var ws = isAseSpidWaits ? filterAndRecomputeWaitStats(rawWs, state.includeAseWait250) : rawWs;
-			var aseWait250ChkHtml = '';
-			if (isAseSpidWaits) {
-				aseWait250ChkHtml = '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);margin:0;white-space:nowrap;" '
-					+ 'title="Include ASE WaitEventID [250] \'waiting for incoming network data\' (SPID idle time waiting for client input). Excluded by default so idle waits do not swamp Share %; check to include [250].">'
-					+ '<input type="checkbox" id="' + uid + '_incAseWait250" ' + (state.includeAseWait250 ? 'checked' : '') + '> Include [250] incoming network data'
-					+ '</label>';
-			}
-
-			if (ws.length === 0) {
-				return '<div class="tsq-wait-section">'
-					+ '<div class="tsq-wait-head">'
-					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'
-					+     titleHtml
-					+     (wsSrc ? '<span class="tsq-badge" title="' + esc(helpTip) + '">' + esc(wsSrc) + '</span>' : '')
-					+   '</div>'
-					+   aseWait250ChkHtml
-					+ '</div>'
-					+ '<div class="tsq-wait-note">Only [250] waiting for incoming network data was recorded for this SPID window. Check "Include [250] incoming network data" above to show it.</div>'
-					+ (wsNote ? '<div class="tsq-wait-note">' + esc(wsNote) + '</div>' : '')
-					+ '</div>';
-			}
-
+			var wsView   = computeWaitStatsView(rawWs, vendorKey, state.waitOverrides);
+			var ws       = wsView.rows;
 			var hasSpark = ws.some(function (w) { return Array.isArray(w.sparkMs) && w.sparkMs.length > 0; });
 			var hasMax   = ws.some(function (w) { return Number(w.maxWaitMs) > 0; });
 			var hasCnt   = ws.some(function (w) { return Number(w.waitCount) > 0; });
 			var avgIsPerWait = isAseSpidWaits;
 			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
 
-			// SQL Server Query Store DSR highlight: Other vs Parallelism split chip when parallel waits exist
-			var parChipHtml = '';
+			// Header right controls: SQL Server DSR Other vs Parallelism split chip + excluded badge + Reset defaults button
+			var rightParts = [];
 			var ex = sel.extras || {};
 			if (Number(ex.waitParallelMs) > 0) {
-				parChipHtml = '<span class="tsq-badge" title="DSR Parallelism split: wait_category != 16 (Other) vs wait_category = 16 (Parallelism)">'
+				rightParts.push(
+					'<span class="tsq-badge" title="DSR Parallelism split: wait_category != 16 (Other) vs wait_category = 16 (Parallelism)">'
 					+ 'Other: <strong>' + esc(fmtDurationMs(ex.waitOtherMs || 0)) + '</strong>'
 					+ ' &middot; Parallelism: <strong>' + esc(fmtDurationMs(ex.waitParallelMs)) + '</strong>'
-					+ '</span>';
+					+ '</span>'
+				);
 			}
+			if (wsView.excludedCount > 0) {
+				rightParts.push(
+					'<span class="tsq-badge" title="Excluded from Share %, LLM prompt, and HTML export: ' + esc(wsView.excludedNames.join(', ')) + '">'
+					+ wsView.excludedCount + ' excluded</span>'
+				);
+			}
+			if (wsView.hasCustomOverrides) {
+				rightParts.push(
+					'<button type="button" id="' + uid + '_waitReset" class="tsq-btn tsq-btn-xs" '
+					+ 'title="Restore default Wait Statistics checkboxes for this DBMS">Reset defaults</button>'
+				);
+			}
+			var headRightHtml = rightParts.length > 0
+				? '<div class="tsq-wait-head-right">' + rightParts.join('') + '</div>'
+				: '';
 
-			var rowsHtml = ws.map(function (w, idx) {
-				var pct = Math.max(0, Math.min(100, Number(w.pct) || 0));
-				return '<tr class="tsq-tabular">'
+			var rowsHtml = ws.map(function (w) {
+				var isInc = !!w.included;
+				var pct   = isInc ? Math.max(0, Math.min(100, Number(w.pct) || 0)) : 0;
+				var chkTip = w.defaultExcludedReason
+					? ('Excluded by default: ' + w.defaultExcludedReason + '. '
+						+ (isInc ? 'Uncheck to exclude from Share %, LLM prompt, and HTML export.' : 'Check to include in Share %, LLM prompt, and HTML export.'))
+					: (isInc
+						? 'Uncheck to exclude from Share %, LLM prompt, and HTML export.'
+						: 'Check to include in Share %, LLM prompt, and HTML export.');
+				var showParBadge = !!(w.isParallel && String(w.category || '').trim().toLowerCase() !== 'parallelism');
+				var shareCellHtml = isInc
+					? '<div class="tsq-wait-bar-wrap" title="' + pct.toFixed(1) + '% of checked statement wait time">'
+						+ '<div class="tsq-wait-bar-track"><div class="tsq-wait-bar-fill' + (w.isParallel ? ' tsq-wait-bar-par' : '') + '" style="width:' + pct + '%;"></div></div>'
+						+ '<span class="tsq-mono" style="min-width:40px;text-align:right;">' + pct.toFixed(1) + '%</span>'
+						+ '</div>'
+					: '<div class="tsq-wait-bar-wrap" title="Excluded from Share % calculation (check the box to include)">'
+						+ '<div class="tsq-wait-bar-track"></div>'
+						+ '<span class="tsq-mono tsq-wait-excl-pct" style="min-width:40px;text-align:right;">-</span>'
+						+ '</div>';
+				return '<tr class="tsq-tabular' + (isInc ? '' : ' tsq-wait-row-excluded') + '">'
 					+ '<td>'
-					+   '<strong>' + esc(w.category) + '</strong>'
-					+   (w.isParallel ? ' <span class="tsq-badge" title="SQL Server Query Store wait_category = 16 (CXPACKET / CXCONSUMER / exchange waits)">Parallelism</span>' : '')
-					+   (w.waitClass ? '<span class="tsq-wait-class">' + esc(w.waitClass) + '</span>' : '')
-					+ '</td>'
-					+ '<td>'
-					+   '<div class="tsq-wait-bar-wrap" title="' + pct.toFixed(1) + '% of recorded statement wait time">'
-					+     '<div class="tsq-wait-bar-track"><div class="tsq-wait-bar-fill' + (w.isParallel ? ' tsq-wait-bar-par' : '') + '" style="width:' + pct + '%;"></div></div>'
-					+     '<span class="tsq-mono" style="min-width:40px;text-align:right;">' + pct.toFixed(1) + '%</span>'
+					+   '<div class="tsq-wait-name-cell">'
+					+     '<input type="checkbox" class="tsq-wait-chk" data-wkey="' + esc(w.waitKey) + '" ' + (isInc ? 'checked ' : '') + 'title="' + esc(chkTip) + '">'
+					+     '<div class="tsq-wait-name-body">'
+					+       '<strong>' + esc(w.category) + '</strong>'
+					+       (showParBadge ? ' <span class="tsq-badge" title="SQL Server Query Store wait_category = 16 (CXPACKET / CXCONSUMER / exchange waits)">Parallelism</span>' : '')
+					+       (w.waitClass ? '<span class="tsq-wait-class">' + esc(w.waitClass) + '</span>' : '')
+					+     '</div>'
 					+   '</div>'
 					+ '</td>'
+					+ '<td>' + shareCellHtml + '</td>'
 					+ (hasSpark
 						? '<td>' + (Array.isArray(w.sparkMs) && w.sparkMs.length > 0
-							? '<span class="tsq-wait-spark" data-widx="' + idx + '">' + (hasJqSpark ? '' : sparkFallbackSvg(w.sparkMs)) + '</span>'
+							? '<span class="tsq-wait-spark" data-widx="' + w.rawIdx + '">' + (hasJqSpark ? '' : sparkFallbackSvg(w.sparkMs)) + '</span>'
 							: '<span style="color:var(--tsq-muted);">-</span>') + '</td>'
 						: '')
 					+ '<td class="tsq-mono" style="text-align:right;font-weight:600;">' + esc(fmtDurationMs(w.waitMs)) + '</td>'
@@ -3497,18 +3757,25 @@ var DbxTopSql = (function () {
 					+ '</tr>';
 			}).join('');
 
+			var allExcludedNote = wsView.includedCount === 0
+				? '<div class="tsq-wait-note">All recorded wait categories are currently unchecked (excluded from Share %). Check one or more boxes above to include them.</div>'
+				: '';
+
 			return '<div class="tsq-wait-section">'
 				+ '<div class="tsq-wait-head">'
 				+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'
 				+     titleHtml
 				+     (wsSrc ? '<span class="tsq-badge" title="' + esc(helpTip) + '">' + esc(wsSrc) + '</span>' : '')
 				+   '</div>'
-				+   (aseWait250ChkHtml || parChipHtml)
+				+   headRightHtml
 				+ '</div>'
 				+ '<div style="overflow-x:auto;">'
 				+   '<table class="tsq-wait-table">'
 				+     '<thead><tr>'
-				+       '<th>Wait Category</th>'
+				+       '<th><div class="tsq-wait-name-cell">'
+				+         '<input type="checkbox" id="' + uid + '_waitAll" class="tsq-wait-chk" ' + (wsView.excludedCount === 0 ? 'checked ' : '') + 'title="Toggle all wait categories in this table">'
+				+         '<span>Wait Category</span>'
+				+       '</div></th>'
 				+       '<th>Share</th>'
 				+       (hasSpark ? '<th>Trend</th>' : '')
 				+       '<th style="text-align:right;">Total Wait</th>'
@@ -3519,6 +3786,7 @@ var DbxTopSql = (function () {
 				+     '<tbody>' + rowsHtml + '</tbody>'
 				+   '</table>'
 				+ '</div>'
+				+ allExcludedNote
 				+ (wsNote ? '<div class="tsq-wait-note">' + esc(wsNote) + '</div>' : '')
 				+ '</div>';
 		}
@@ -3960,8 +4228,8 @@ var DbxTopSql = (function () {
 					totalRows:         rows.length,
 					rankAngleLabel:    getAngleLabel(state.rankBy),
 					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
-					dbFilter:          state.dbname || '',
-					includeAseWait250: state.includeAseWait250
+					dbFilter:       state.dbname || '',
+					waitOverrides:  state.waitOverrides
 				};
 			}
 
@@ -3995,13 +4263,50 @@ var DbxTopSql = (function () {
 				);
 			}
 
-			var w250Chk = el('incAseWait250');
-			if (w250Chk) {
-				w250Chk.addEventListener('change', function () {
-					state.includeAseWait250 = w250Chk.checked;
-					savePref('tsq.includeAseWait250', String(state.includeAseWait250));
-					renderInspector();
+			// Wire generic Wait Statistics per-row checkboxes, master toggle, and Reset defaults
+			var wireRawWaits = (Array.isArray(sel.waitStats) && sel.waitStats.length > 0)
+				? sel.waitStats
+				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
+			if (wireRawWaits.length > 0) {
+				var wireWaitView = computeWaitStatsView(wireRawWaits, vendorKey, state.waitOverrides);
+				var waitRowByKey = {};
+				wireWaitView.rows.forEach(function (wr) { waitRowByKey[wr.waitKey] = wr; });
+
+				var waitAllChk = el('waitAll');
+				if (waitAllChk) {
+					waitAllChk.indeterminate = (wireWaitView.includedCount > 0 && wireWaitView.excludedCount > 0);
+					waitAllChk.addEventListener('change', function () {
+						var targetChecked = !!waitAllChk.checked;
+						wireWaitView.rows.forEach(function (wr) {
+							applyWaitOverride(state.waitOverrides, vendorKey, wr.waitKey, targetChecked, wr.defaultIncluded);
+						});
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
+				}
+
+				box.querySelectorAll('.tsq-wait-chk[data-wkey]').forEach(function (chk) {
+					chk.addEventListener('change', function () {
+						var wk = chk.getAttribute('data-wkey');
+						var wr = waitRowByKey[wk];
+						if (!wr) return;
+						applyWaitOverride(state.waitOverrides, vendorKey, wk, !!chk.checked, wr.defaultIncluded);
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
 				});
+
+				var waitResetBtn = el('waitReset');
+				if (waitResetBtn) {
+					waitResetBtn.addEventListener('click', function () {
+						var vk = String(vendorKey || '').toLowerCase();
+						if (vk && state.waitOverrides[vk]) {
+							delete state.waitOverrides[vk];
+						}
+						saveWaitOverrides(state.waitOverrides);
+						renderInspector();
+					});
+				}
 			}
 
 			var retryDetBtn = el('retryDetail');
@@ -4819,15 +5124,19 @@ var DbxTopSql = (function () {
 					if (supA.indexOf('lio')  >= 0) stats.push(getAngleLabel('lio') + ': ' + fmtCount(r.lio));
 					if (supA.indexOf('pio')  >= 0) stats.push(getAngleLabel('pio') + ': ' + fmtCount(r.pio));
 					var wsLine = '';
-					var expWs = Array.isArray(r.waitStats) ? r.waitStats : [];
-					if (expWs.length > 0 && r.waitStatsSource && r.waitStatsSource.indexOf('MonSqlCapWaitInfo') >= 0) {
-						expWs = filterAndRecomputeWaitStats(expWs, state.includeAseWait250);
-					}
+					var expDet = state.detailCache[state.srv + '|' + (r.dbname || '') + '|' + r.statementId];
+					var rawExpWs = (Array.isArray(r.waitStats) && r.waitStats.length > 0)
+						? r.waitStats
+						: ((expDet && Array.isArray(expDet.waitStats) && expDet.waitStats.length > 0) ? expDet.waitStats : []);
+					var expView = computeWaitStatsView(rawExpWs, d.vendor, state.waitOverrides);
+					var expWs   = expView.includedRows;
 					if (expWs.length > 0) {
 						wsLine = '<div style="margin-top:4px;font-size:11.5px;color:#57606a;"><b>Wait Stats:</b> '
 							+ expWs.slice(0, 6).map(function (w) {
 								return esc(w.category) + ' ' + Number(w.pct || 0).toFixed(1) + '% (' + esc(fmtDurationMs(w.waitMs)) + ')';
-							}).join(' &middot; ') + '</div>';
+							}).join(' &middot; ')
+							+ (expView.excludedNames.length > 0 ? ' <span style="color:#8b949e;">(excluded: ' + esc(expView.excludedNames.join(', ')) + ')</span>' : '')
+							+ '</div>';
 					}
 					return '<div class="card"><b>#' + (idx + 1) + ' ' + esc(r.statementId) + '</b> (' + esc(r.dbname || '-') + ') &mdash; '
 						+ esc(stats.join(', '))

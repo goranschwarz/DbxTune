@@ -778,6 +778,38 @@
 	font-size: 12px;
 }
 
+.tsq-wait-head-right {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.tsq-wait-name-cell {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.tsq-wait-table thead th .tsq-wait-name-cell {
+	align-items: center;
+}
+
+.tsq-wait-chk {
+	margin: 2px 0 0 0;
+	cursor: pointer;
+	flex: 0 0 auto;
+	accent-color: var(--tsq-primary);
+}
+
+.tsq-wait-table thead th .tsq-wait-chk {
+	margin: 0;
+}
+
+.tsq-wait-name-body {
+	min-width: 0;
+}
+
 .tsq-wait-table {
 	width: 100%;
 	border-collapse: collapse;
@@ -812,6 +844,25 @@
 
 .tsq-wait-table tbody tr:last-child td {
 	border-bottom: none;
+}
+
+.tsq-wait-table tbody tr.tsq-wait-row-excluded td,
+.tsq-wait-table tbody tr.tsq-wait-row-excluded:nth-child(even) td {
+	color: var(--tsq-muted);
+}
+
+.tsq-wait-table tbody tr.tsq-wait-row-excluded .tsq-wait-name-body strong {
+	font-weight: 500;
+}
+
+.tsq-wait-table tbody tr.tsq-wait-row-excluded .tsq-wait-name-body,
+.tsq-wait-table tbody tr.tsq-wait-row-excluded .tsq-wait-bar-wrap,
+.tsq-wait-table tbody tr.tsq-wait-row-excluded .tsq-wait-spark {
+	opacity: 0.72;
+}
+
+.tsq-wait-excl-pct {
+	color: var(--tsq-muted);
 }
 
 .tsq-wait-bar-wrap {
