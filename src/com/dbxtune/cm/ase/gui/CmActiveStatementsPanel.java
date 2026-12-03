@@ -114,13 +114,13 @@ extends TabularCntrPanel
 				String blockingSpid = adapter.getString(adapter.getColumnIndex("BlockingSPID"));
 				if (blockingSpid != null)
 					blockingSpid = blockingSpid.trim();
-				if ( ! "0".equals(blockingSpid))
+				if (blockingSpid != null && ! "".equals(blockingSpid) && ! "0".equals(blockingSpid))
 					return true;
 				return false;
 			}
 		}, SwingUtils.parseColor(colorStr, Color.PINK), null));
 
-		// Mark the row as RED if blocks other users from working
+		// Mark the row as RED if this SPID is a root blocker (blocks others and is not itself blocked)
 		if (conf != null) colorStr = conf.getProperty(getName() + ".color.blocking");
 		addHighlighter( new ColorHighlighter(new HighlightPredicate()
 		{
@@ -128,12 +128,13 @@ extends TabularCntrPanel
 			public boolean isHighlighted(Component renderer, ComponentAdapter adapter)
 			{
 				String listOfBlockedSpids = adapter.getString(adapter.getColumnIndex("BlockingOtherSpids"));
+				String blockingSpid       = adapter.getString(adapter.getColumnIndex("BlockingSPID"));
 				String monSource          = adapter.getString(adapter.getColumnIndex("monSource"));
 				if (listOfBlockedSpids != null)
 					listOfBlockedSpids = listOfBlockedSpids.trim();
-				if ( ! "".equals(listOfBlockedSpids))
-					return true;
-				if ( "BLOCKER".equals(monSource))
+				if (blockingSpid != null)
+					blockingSpid = blockingSpid.trim();
+				if ( "0".equals(blockingSpid) && ( (listOfBlockedSpids != null && ! "".equals(listOfBlockedSpids)) || "BLOCKER".equals(monSource) ) )
 					return true;
 				return false;
 			}

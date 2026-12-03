@@ -196,6 +196,9 @@ extends CountersModel
 	public static final String  PROPKEY_sample_liveQueryPlan      = PROP_PREFIX + ".sample.liveQueryPlan";
 	public static final boolean DEFAULT_sample_liveQueryPlan      = true;
 
+	public static final String  PROPKEY_sample_blocker            = PROP_PREFIX + ".sample.BLOCKER";
+	public static final boolean DEFAULT_sample_blocker            = true;
+
 	public static final String  PROPKEY_sample_holdingLocks       = PROP_PREFIX + ".sample.holdingLocks";
 	public static final boolean DEFAULT_sample_holdingLocks       = true;
 	
@@ -487,7 +490,7 @@ extends CountersModel
 		String where_skipProgramNameInAzureDb = ""; 
 		if ( ssVersionInfo.isAzureDb() )
 		{
-			where_skipProgramNameInAzureDb = "  AND des.program_name != 'TdService' \n";
+			where_skipProgramNameInAzureDb = "  AND ISNULL(des.program_name, '') != 'TdService' \n";
 		}
 
 
@@ -631,9 +634,18 @@ extends CountersModel
 			"OUTER APPLY sys." + dm_exec_sql_text + "(der.sql_handle) dest \n" +
 			"OUTER APPLY sys." + dm_exec_query_plan + "(der.plan_handle) deqp \n" +
 			"WHERE des.session_id != @@spid \n" +
+			"  AND ( \n" +
+			"          ( \n" +
+			"              1 = 1 \n" +
 			whereIsUserSpid +
 			where_skipProgramNameInAzureDb + 
-			"  AND (der.executing_managed_code = 0 OR (der.executing_managed_code = 1 AND der.wait_type != 'SLEEP_TASK')) \n" + // SSIS seems to be executing ALL THE TIME... so discard some of them... (this may be unique to MaxM)
+			"              AND (der.executing_managed_code = 0 OR (der.executing_managed_code = 1 AND der.wait_type != 'SLEEP_TASK')) \n" + // SSIS seems to be executing ALL THE TIME... so discard some of them... (this may be unique to MaxM)
+			"          ) \n" +
+			"          OR ( \n" +
+			"              der.session_id IS NOT NULL \n" +
+			"              AND des.session_id IN (SELECT r2.blocking_session_id FROM sys." + dm_exec_requests + " r2 WHERE r2.blocking_session_id > 0 AND r2.blocking_session_id != r2.session_id AND r2.session_id != @@spid) \n" +
+			"          ) \n" +
+			"      ) \n" +
 			"";
 
 		//-----------------------------------------------------------------------
@@ -768,12 +780,26 @@ extends CountersModel
 //			"";
 
 		//-----------------------------------------------------------------------
-		// do we REALLY NEED section 2 "BLOCKER" in SQL Server...
-		// DEFAULT: do NOT sample... if we need it it can be enabled with config: CmActiveStatements.sample.BLOCKER
+		// SPID's that are BLOCKING other SPID's, and are NOT already covered by sql1 (ACTIVE) or sql3 (HOLDING-LOCKS).
+		// Catches sleeping blockers with open_tran = 0 (e.g. session-level sp_getapplock),
+		// sleeping blockers holding DATABASE locks / non-'AWAITING COMMAND' / system SPIDs,
+		// and all sleeping blockers when 'sample.holdingLocks' is disabled.
 		//
 		String sql2 = ""; 
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("CmActiveStatements.sample.BLOCKER", false))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_blocker, DEFAULT_sample_blocker))
 		{
+			String sql2_notInHoldingLocks = "";
+			if (showHoldingLocks)
+			{
+				sql2_notInHoldingLocks =
+					"  AND NOT ( \n" +
+					"          (p1.open_tran > 0 OR EXISTS (SELECT 1 FROM #tran_info WHERE #tran_info.session_id = p1.spid AND #tran_info.tran_id > 0)) \n" +
+					"      AND p1.status = 'sleeping' \n" +
+					"      AND p1.cmd    = 'AWAITING COMMAND' \n" +
+					"      AND EXISTS (SELECT 1 FROM sys.dm_tran_locks WHERE request_session_id = p1.spid AND resource_type != 'DATABASE') \n" +
+					"  ) \n";
+			}
+
 			sql2 = 
 				"\n" +
 				"UNION ALL \n" +
@@ -782,11 +808,14 @@ extends CountersModel
 				"SELECT DISTINCT /* ${cmCollectorName} */  \n" +
 				sql2_cols +
 				"FROM sys.sysprocesses p1 \n" +
-				"JOIN sys.sysprocesses p2 ON p1.spid = p2.spid AND p2.blocked > 0 \n" +
+				"JOIN (SELECT DISTINCT blocked FROM sys.sysprocesses WHERE blocked > 0 AND blocked != spid AND spid != @@spid) p2 ON p1.spid = p2.blocked \n" +
 				sql_tranInfo_join_2 +
 				"OUTER APPLY sys." + dm_exec_sql_text + "(p1.sql_handle) dest  \n" +
 				"WHERE 1 = 1 \n" + 
+				"  AND p1.spid != @@spid \n" +
 				"  AND p1.ecid = 0 \n" + // Only Parent SPID's in parallel statements ... or we can add/introduce the ECID in the primary key... 
+				"  AND NOT EXISTS (SELECT 1 FROM sys." + dm_exec_requests + " der2 WHERE der2.session_id = p1.spid) \n" +
+				sql2_notInHoldingLocks +
 				"";
 		}
 		else
@@ -795,7 +824,7 @@ extends CountersModel
 					"\n" +
 					"\n" +
 					"/*----------------------------------------------------------------------------------------------------------------------------------*/ \n" +
-					"/* NOTE: The 'BLOCKER' Section is disabled, but can be enabled using Configuration Property: CmActiveStatements.sample.BLOCKER=true */ \n" +
+					"/* NOTE: The 'BLOCKER' Section is disabled, but can be enabled using Configuration Property: " + PROPKEY_sample_blocker + "=true */ \n" +
 					"/*----------------------------------------------------------------------------------------------------------------------------------*/ \n" +
 					"\n" +
 					"";
@@ -2781,18 +2810,21 @@ System.out.println("Can't find the position for columns ('sql_handle'=" + pos_sq
 			.gt("memory_grant_wait_time_ms", 0)
 			.bgColor("#ADD8E6"));
 
-		// PINK — blocked by another session
-		list.add(new CmHighlighterDescriptor()
-			.name("Blocked")
-			.ne("ImBlockedBySessionId", 0)
-			.bgColor("#FFB6C1"));
-
-		// RED — blocking other sessions (root blocker)
+		// RED - blocking other sessions (root blocker)
+		// Priority 105 (below Blocked at 110) so intermediate blockers (both blocked AND blocking others) stay PINK,
+		// while true root blockers (blocking others AND ImBlockedBySessionId == 0) stay RED.
 		list.add(new CmHighlighterDescriptor()
 			.name("Blocking Others")
 			.notEmpty("ImBlockingOtherSessionIds")
 			.bgColor("#FF6666")
 			.fgColor("#fff")
+			.priority(105));
+
+		// PINK - blocked by another session (overrides RED for intermediate blockers)
+		list.add(new CmHighlighterDescriptor()
+			.name("Blocked")
+			.ne("ImBlockedBySessionId", 0)
+			.bgColor("#FFB6C1")
 			.priority(110));
 
 		// GREEN cell — DOP > 1

@@ -79,7 +79,7 @@ extends CountersModel
 		"<ul>" +
 		"    <li>executing something (Command is not Sleep),</li>" +
 		"    <li>or has an open InnoDB transaction (HasOpenTxn is Y), even if it is not executing anything right now,</li>" +
-		"    <li>or holds a metadata lock that another connection waits for (for example LOCK TABLES).</li>" +
+		"    <li>or holds a row lock or metadata lock that another connection waits for (including background/daemon threads).</li>" +
 		"</ul>" +
 		"<p>Who blocks who (row locks and metadata locks), the locks of the connections that block or are blocked, " +
 		"and the execution plan of statements that has run for a while (only if the login has ALL global privileges, see the tooltip of 'ExecPlan').</p>" +
@@ -256,6 +256,7 @@ extends CountersModel
 			+ "    ,t.PROCESSLIST_HOST                                       as Host \n"
 			+ "    ,a.ATTR_VALUE                                             as ProgramName \n"
 			+ "    ,t.PROCESSLIST_DB                                         as CurrentSchema \n"
+			+ "    ,t.TYPE                                                   as ThreadType \n"
 			+ "    ,t.PROCESSLIST_COMMAND                                    as Command \n"
 			+ "    ,t.PROCESSLIST_STATE                                      as State \n"
 			+ "    ,CAST(IF(s.EVENT_ID is not null and s.END_EVENT_ID is null, s.TIMER_WAIT / 1000000000000.0, 0) as DECIMAL(12,1)) as ExecTimeInSec \n"
@@ -294,11 +295,15 @@ extends CountersModel
 			+ "left join performance_schema.events_statements_current s on s.THREAD_ID = t.THREAD_ID \n"
 			+ "left join information_schema.INNODB_TRX                x on x.trx_mysql_thread_id = t.PROCESSLIST_ID \n"
 			+ "left join performance_schema.session_connect_attrs     a on a.PROCESSLIST_ID = t.PROCESSLIST_ID and a.ATTR_NAME = 'program_name' \n"
-			+ "where t.TYPE = 'FOREGROUND' \n"
-			+ "  and t.PROCESSLIST_ID <> CONNECTION_ID() \n"
-			+ "  and (   t.PROCESSLIST_COMMAND not in ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID') \n"
-			+ "       or x.trx_id is not null \n"
-			+ "       or t.PROCESSLIST_ID in (select blocking_pid from sys.x$schema_table_lock_waits) \n"
+			+ "where t.PROCESSLIST_ID is not null \n"
+			+ "  and (   (    t.TYPE = 'FOREGROUND' \n"
+			+ "           and t.PROCESSLIST_ID <> CONNECTION_ID() \n"
+			+ "           and (   t.PROCESSLIST_COMMAND not in ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID') \n"
+			+ "                or x.trx_id is not null \n"
+			+ "               ) \n"
+			+ "          ) \n"
+			+ "       or t.PROCESSLIST_ID in (select blocking_pid from sys.x$innodb_lock_waits       where blocking_pid is not null and waiting_pid <> blocking_pid) \n"
+			+ "       or t.PROCESSLIST_ID in (select blocking_pid from sys.x$schema_table_lock_waits where blocking_pid is not null and waiting_pid <> blocking_pid) \n"
 			+ "      ) \n"
 			+ "order by t.PROCESSLIST_ID \n"
 			+ "";
@@ -726,7 +731,7 @@ extends CountersModel
 			return;
 
 		// The columns of the blocked connection that goes into the "Info" cell (the ones that have a value)
-		String[] infoColumns = { "UserName", "Host", "ProgramName", "CurrentSchema", "Command", "State", "BlockedSeconds", "BlockedLockType", "BlockedOn", "TxnStartTime" };
+		String[] infoColumns = { "UserName", "Host", "ProgramName", "CurrentSchema", "ThreadType", "Command", "State", "BlockedSeconds", "BlockedLockType", "BlockedOn", "TxnStartTime" };
 
 		for (int rowId = 0; rowId < newSample.getRowCount(); rowId++)
 		{
@@ -955,7 +960,7 @@ extends CountersModel
 				String hasOpenTxn     = cm.getAbsString(r, "HasOpenTxn");
 				long   timeInStateSec = cm.getAbsValueAsLong(r, "TimeInStateSec", 0L);
 
-				if ("Y".equals(hasOpenTxn) && "Sleep".equals(command))
+				if ("Y".equals(hasOpenTxn) && "Sleep".equals(command) && ! "BACKGROUND".equals(cm.getAbsString(r, "ThreadType")))
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_HoldingLocksWhileWaitForClientInputInSec, DEFAULT_alarm_HoldingLocksWhileWaitForClientInputInSec);
 
@@ -1017,7 +1022,7 @@ extends CountersModel
 			{
 				double execTimeInSec = cm.getAbsValueAsDouble(r, "ExecTimeInSec", 0d);
 
-				if (execTimeInSec > 0)
+				if (execTimeInSec > 0 && ! "BACKGROUND".equals(cm.getAbsString(r, "ThreadType")))
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_StatementExecInSec, DEFAULT_alarm_StatementExecInSec);
 
@@ -1122,6 +1127,7 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("Host",                 "<html>The client host of the connection.</html>");
 		setLocalToolTipTextOnTableColumnHeader("ProgramName",          "<html>The client program, as the client said when it connected (the connection attribute 'program_name'). Empty if the client did not say.</html>");
 		setLocalToolTipTextOnTableColumnHeader("CurrentSchema",        "<html>The current (default) schema of the connection.</html>");
+		setLocalToolTipTextOnTableColumnHeader("ThreadType",           "<html>Thread type from performance_schema.threads: FOREGROUND (client/user connection) or BACKGROUND (server thread - only included when it blocks another connection).</html>");
 		setLocalToolTipTextOnTableColumnHeader("Command",              "<html>What the connection does: Query (a statement), Sleep (it waits for the client), Connect...</html>");
 		setLocalToolTipTextOnTableColumnHeader("State",                "<html>What the statement does right now, for example 'executing', 'Sending data', 'Waiting for table metadata lock', 'User sleep'.</html>");
 		setLocalToolTipTextOnTableColumnHeader("ExecTimeInSec",        "<html>How long the statement has been running, in seconds. 0 when no statement is running (Command is Sleep).<br><b>Alarm</b>: StatementExecInSec</html>");

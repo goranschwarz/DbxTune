@@ -90,7 +90,7 @@ extends CountersModel
 		"    <li>or has an open transaction (HasOpenTxn is Y), even if it is not executing anything right now.</li>" +
 		"    <li>or is blocking other sessions (BlockingOtherSids)</li>" +
 		"</ul>" +
-		"<p>The background processes, and the session used to collect this information, are not included.</p>" +
+		"<p>The session used to collect this information is not included (unless it is blocking another session). Background processes (TYPE=BACKGROUND, e.g. CKPT, LGWR) are only included when they are blocking a user session (directly or indirectly).</p>" +
 		"<b>Blocking</b>: <code>BlockedBySid</code> is the session this session waits for. <code>BlockingOtherSids</code> are the sessions that waits for this session.<br>" +
 		"A session with an open transaction that is INACTIVE (it waits for the client) holds its locks until the client does COMMIT or ROLLBACK.<br>" +
 		"<br>" +
@@ -406,6 +406,7 @@ extends CountersModel
 			+ "    ," + CON_NAME + " as CON_NAME \n"
 			+ "    ,s.USERNAME \n"
 			+ "    ,s.STATUS \n"
+			+ "    ,s.TYPE \n"
 			+ "    ,s.OSUSER \n"
 			+ "    ,s.MACHINE \n"
 			+ "    ,s.PROGRAM \n"
@@ -469,11 +470,21 @@ extends CountersModel
 			+ "                 and q.CHILD_NUMBER = NVL2(s.SQL_ID, s.SQL_CHILD_NUMBER, s.PREV_CHILD_NUMBER) \n"
 			+ joinSqlOnConId
 
-			+ "where s.TYPE = 'USER' \n"
-			+ "  and s.SID <> SYS_CONTEXT('USERENV','SID') \n"
-			+ "  and (   (s.STATUS = 'ACTIVE' and not (s.STATE = 'WAITING' and s.WAIT_CLASS = 'Idle')) \n"
-			+ "       or t.ADDR is not null \n"
-			+ "       or s.SID in (select b.BLOCKING_SESSION from V$SESSION b where b.BLOCKING_SESSION is not null) \n"
+			+ "where (   (    s.TYPE = 'USER' \n"
+			+ "           and s.SID <> SYS_CONTEXT('USERENV','SID') \n"
+			+ "           and (   (s.STATUS = 'ACTIVE' and not (s.STATE = 'WAITING' and s.WAIT_CLASS = 'Idle')) \n"
+			+ "                or t.ADDR is not null \n"
+			+ "               ) \n"
+			+ "          ) \n"
+			+ "       or s.SID in (select b.BLOCKING_SESSION \n"
+			+ "                    from V$SESSION b \n"
+			+ "                    where b.BLOCKING_SESSION is not null \n"
+			+ "                    start with b.TYPE = 'USER' \n"
+			+ "                           and b.SID <> SYS_CONTEXT('USERENV','SID') \n"
+			+ "                           and b.BLOCKING_SESSION is not null \n"
+			+ "                    connect by nocycle b.SID = prior b.BLOCKING_SESSION \n"
+			+ "                                   and prior b.BLOCKING_SESSION is not null \n"
+			+ "                   ) \n"
 			+ "      ) \n"
 			+ "order by s.SID \n"
 			+ "";
@@ -1673,7 +1684,7 @@ extends CountersModel
 			return;
 
 		// The columns of the blocked session that goes into the "Info" cell (the ones that have a value)
-		String[] infoColumns = { "USERNAME", "STATUS", "OSUSER", "MACHINE", "PROGRAM", "MODULE", "ACTION", "BlockedSeconds", "EVENT", "RowWaitObject", "RowWaitRowid", "SQL_ID", "SQL_EXEC_START", "PlsqlEntryObject", "TxnStartTime" };
+		String[] infoColumns = { "USERNAME", "STATUS", "TYPE", "OSUSER", "MACHINE", "PROGRAM", "MODULE", "ACTION", "BlockedSeconds", "EVENT", "RowWaitObject", "RowWaitRowid", "SQL_ID", "SQL_EXEC_START", "PlsqlEntryObject", "TxnStartTime" };
 
 		for (int rowId = 0; rowId < newSample.getRowCount(); rowId++)
 		{
@@ -1744,6 +1755,7 @@ extends CountersModel
 			String     username = cm.getAbsString(r, "USERNAME");
 			String     program  = cm.getAbsString(r, "PROGRAM");
 			String     status   = cm.getAbsString(r, "STATUS");
+			String     type     = cm.getAbsString(r, "TYPE");
 
 			//-------------------------------------------------------
 			// ImBlockingOthersMaxTimeInSec: This session blocks others, and is NOT blocked itself (it is the root cause)
@@ -1819,7 +1831,7 @@ extends CountersModel
 				String hasOpenTxn    = cm.getAbsString(r, "HasOpenTxn");
 				long   execTimeInSec = cm.getAbsValueAsLong(r, "ExecTimeInSec", 0L);
 
-				if ("Y".equals(hasOpenTxn) && "INACTIVE".equals(status))
+				if ("Y".equals(hasOpenTxn) && "INACTIVE".equals(status) && ! "BACKGROUND".equals(type))
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_HoldingLocksWhileWaitForClientInputInSec, DEFAULT_alarm_HoldingLocksWhileWaitForClientInputInSec);
 
@@ -1883,7 +1895,8 @@ extends CountersModel
 				String module        = cm.getAbsString(r, "MODULE");
 				long   execTimeInSec = cm.getAbsValueAsLong(r, "ExecTimeInSec", 0L);
 
-				if ("ACTIVE".equals(status) && StringUtil.hasValue(sqlId))
+				// Skip BACKGROUND sessions: their LAST_CALL_ET (ExecTimeInSec) counts from instance startup, not current SQL duration
+				if ("ACTIVE".equals(status) && ! "BACKGROUND".equals(type) && StringUtil.hasValue(sqlId))
 				{
 					int threshold = conf.getIntProperty(PROPKEY_alarm_StatementExecInSec, DEFAULT_alarm_StatementExecInSec);
 
@@ -1994,6 +2007,7 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("CON_NAME",             "<html>Name of the Container (PDB) the session is in. NULL if this is not a Container Database.</html>");
 		setLocalToolTipTextOnTableColumnHeader("USERNAME",             "<html>Oracle username of the session.</html>");
 		setLocalToolTipTextOnTableColumnHeader("STATUS",               "<html>Status of the session: ACTIVE (currently executing SQL) or INACTIVE (waiting for the client).</html>");
+		setLocalToolTipTextOnTableColumnHeader("TYPE",                 "<html>Session type: USER (client connection) or BACKGROUND (Oracle background process such as CKPT, LGWR, DBW0 - only included when it blocks a user session).</html>");
 		setLocalToolTipTextOnTableColumnHeader("OSUSER",               "<html>Operating system client username.</html>");
 		setLocalToolTipTextOnTableColumnHeader("MACHINE",              "<html>Operating system machine name of the client.</html>");
 		setLocalToolTipTextOnTableColumnHeader("PROGRAM",              "<html>Operating system program name of the client.</html>");

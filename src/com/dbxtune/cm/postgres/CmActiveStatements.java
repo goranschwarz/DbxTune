@@ -361,6 +361,7 @@ extends CountersModel
 		String wait_event_type                    = "";
 		String wait_event                         = "";
 		String where__wait_event                  = "";
+		String where__includeBlocker              = "";
 		if (versionInfo.getLongVersion() >= Ver.ver(9, 6))
 		{
 			im_blocked_by_pids                 = "    ,CAST(array_to_string(pg_blocking_pids(pid), ', ') as varchar(512)) AS im_blocked_by_pids \n";
@@ -373,7 +374,13 @@ extends CountersModel
 			wait_event      = "    ,CAST(wait_event      as varchar(128)) AS wait_event \n";
 
 			// or: WalSenderMain. NOTE: wait_event is NULL for a statement that runs on CPU, and 'NULL not like ...' is NULL (= the row was removed): keep those rows
-			where__wait_event = "  AND (wait_event IS NULL OR wait_event not like '%Main') \n";
+			where__wait_event     = "           AND (wait_event IS NULL OR wait_event not like '%Main') \n";
+			// Also include root/intermediate blockers even if they are 'idle' (e.g. session-level advisory lock) or auxiliary/background processes (state IS NULL)
+			where__includeBlocker = "       OR pid IN (SELECT blk.pid \n"
+			                      + "                  FROM pg_stat_activity b, LATERAL unnest(pg_blocking_pids(b.pid)) AS blk(pid) \n"
+			                      + "                  WHERE b.wait_event_type = 'Lock' \n"
+			                      + "                    AND b.pid != pg_backend_pid() \n"
+			                      + "                 ) \n";
 		}
 
 		// ----- 10
@@ -479,10 +486,13 @@ extends CountersModel
 				+ "     END as \"xactTimeInMs\" \n"
 
 				+ "FROM pg_stat_activity \n"
-				+ "WHERE state != 'idle' \n"
-				+ "  AND pid   != pg_backend_pid() \n"
-				+ "  AND application_name != '" + Version.getAppName() + "' \n"
+				+ "WHERE (   (    state != 'idle' \n"
+				+ "           AND pid   != pg_backend_pid() \n"
+				+ "           AND (application_name IS NULL OR application_name != '" + Version.getAppName() + "') \n"
 				+ where__wait_event
+				+ "          ) \n"
+				+ where__includeBlocker
+				+ "      ) \n"
 				+ "";
 
 		// Note: This FILTER should be MOVED into the HTML page (so users can decide the filter criteria) 
@@ -786,7 +796,8 @@ extends CountersModel
 		} // end: setHasQueryPlan
 			
 		
-		boolean resolvImBlockedByPids = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_pidLocks, DEFAULT_sample_pidLocks);
+		// Always resolve im_blocking_other_pids in-memory from im_blocked_by_pids (even if sample.pidLocks is disabled)
+		boolean resolvImBlockedByPids = true;
 		if (resolvImBlockedByPids)
 		{
 			int pos_pid                    = newSample.findColumn("pid");
@@ -895,6 +906,48 @@ extends CountersModel
 					if (pos_im_blocking_others_max_time_in_sec != -1 && blocking_others_max_time_in_sec != null)
 					{
 						newSample.setValueAt(blocking_others_max_time_in_sec, rowId, pos_im_blocking_others_max_time_in_sec);
+					}
+				}
+
+				// Fallback for non-transactionid locks (e.g. advisory or relation locks):
+				// derive 'im_blocking_others_max_time_in_sec' from the blocked rows' 'im_blocked_max_wait_time_in_sec'
+				int pos_im_blocked_by_pids_2 = newSample.findColumn("im_blocked_by_pids");
+				if (pos_im_blocked_by_pids_2 != -1 && pos_im_blocked_max_wait_time_in_sec != -1 && pos_im_blocking_others_max_time_in_sec != -1)
+				{
+					for (int rowId = 0; rowId < newSample.getRowCount(); rowId++)
+					{
+						int pid = newSample.getValueAsInteger(rowId, pos_pid, -1);
+						if (pid == -1)
+							continue;
+
+						double curMax = newSample.getValueAsDouble(rowId, pos_im_blocking_others_max_time_in_sec, -1d);
+						double best   = curMax;
+
+						for (int r = 0; r < newSample.getRowCount(); r++)
+						{
+							String blkBy = newSample.getValueAsString(r, pos_im_blocked_by_pids_2);
+							if (StringUtil.isNullOrBlank(blkBy))
+								continue;
+
+							boolean blocksR = false;
+							for (String s : StringUtil.parseCommaStrToList(blkBy, true))
+							{
+								if (StringUtil.parseInt(s, -1) == pid)
+								{
+									blocksR = true;
+									break;
+								}
+							}
+							if ( ! blocksR )
+								continue;
+
+							double waiterSec = newSample.getValueAsDouble(r, pos_im_blocked_max_wait_time_in_sec, -1d);
+							if (waiterSec >= 0d && waiterSec > best)
+								best = waiterSec;
+						}
+
+						if (best >= 0d && best != curMax)
+							newSample.setValueAt(MathUtils.roundToBigDecimal(best, 1), rowId, pos_im_blocking_others_max_time_in_sec);
 					}
 				}
 			} // end: 

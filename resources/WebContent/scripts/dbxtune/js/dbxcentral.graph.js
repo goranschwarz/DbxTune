@@ -2790,14 +2790,16 @@ function dbxTuneGraphSubscribe()
 					tr.className = "active-statement-row-holding-locks-while-idle";
 				
 				// Blocked by some spid
-				if (row.hasOwnProperty('BlockingSPID') && row.BlockingSPID !== 0)
+				if (row.hasOwnProperty('BlockingSPID') && row.BlockingSPID !== 0 && row.BlockingSPID !== null)
 					tr.className = "active-statement-row-blocked";
 				
-				// Blocking OTHER Spids
-				if (row.hasOwnProperty('BlockingOtherSpids') && row.BlockingOtherSpids !== '')
+				// Blocking OTHER Spids (only root blockers, i.e. BlockingSPID === 0; intermediate blockers stay PINK)
+				if (   row.hasOwnProperty('BlockingSPID') && row.BlockingSPID === 0
+				    && (   (row.hasOwnProperty('BlockingOtherSpids') && row.BlockingOtherSpids !== '')
+				        || (row.hasOwnProperty('monSource')          && row.monSource          === 'BLOCKER') ) )
+				{
 					tr.className = "active-statement-row-blocking";
-				if (row.hasOwnProperty('monSource') && row.monSource === 'BLOCKER')
-					tr.className = "active-statement-row-blocking";
+				}
 			};
 			tooltip = "Background colors: \n"
 			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"

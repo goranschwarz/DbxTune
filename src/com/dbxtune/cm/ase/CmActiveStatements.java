@@ -207,7 +207,7 @@ extends CountersModel
 			                                                               "This is the <i>source</i> of what part of the monitoring query the row resides from." +
 			                                                               "<ul>" +
 			                                                               "   <li>ACTIVE        - Statements that are currently executing SQL Statements at the server. <br>Basically rows in <code>monProcessStatement</code></li>" +
-			                                                               "   <li>BLOCKER       - Statements that are holding <b>blocking</b> locks (stops other SPID's form working). <br><code>select ... from monProcess where WaitEventID = 250 and SPID in (select blocked from sysprocesses where blocked > 0)</code></li>" +
+			                                                               "   <li>BLOCKER       - Statements that are holding <b>blocking</b> locks (stops other SPID's from working) and are not already in ACTIVE (either WaitEventID = 250 or not present in <code>monProcessStatement</code>, e.g. system/background/utility tasks). <br><code>select ... from monProcess P where (P.WaitEventID = 250 or not exists (select 1 from monProcessStatement S where S.KPID = P.KPID)) and P.SPID in (select blocked from sysprocesses where blocked > 0 and blocked != spid)</code></li>" +
 			                                                               "   <li>HOLDING-LOCKS - Statements that are holding <b>any</b> locks (may cause <i>blocking</i> locks soon and are <b>not</b> active in the server, WaitEventID=250). <br><code>select ... from monProcess where WaitEventID = 250 and SPID in (select spid from syslocks)</code></li>" +
 			                                                               "</ul>" +
 			                                                           "</html>");
@@ -432,10 +432,12 @@ extends CountersModel
 
 		// in 12.5.4 (esd#9) will produce an "empty" resultset using "S.SPID != @@spid"
 		//                   so this will be a workaround for those releses below 15.0.0
-		String whereSpidNotMe = "S.SPID != @@spid";
+		String whereSpidNotMe  = "S.SPID != @@spid";
+		String wherePSpidNotMe = "P.SPID != @@spid";
 		if (srvVersion < Ver.ver(15,0))
 		{
-			whereSpidNotMe = "S.SPID != convert(int,@@spid)";
+			whereSpidNotMe  = "S.SPID != convert(int,@@spid)";
+			wherePSpidNotMe = "P.SPID != convert(int,@@spid)";
 		}
 
 		// The above I had in the Properties file for a long time
@@ -527,13 +529,16 @@ extends CountersModel
 		}
 
 
-		// The above I had in the Properties file for a long time
+		// Get blocking SPIDs that were NOT already returned by Query 1 (ACTIVE):
+		// either WaitEventID = 250 ('waiting for input from the network'), OR not present in monProcessStatement
+		// (e.g. background/system/housekeeper/checkpoint/dump/load/rollback tasks with WaitEventID != 250).
 		String sqlShowBlockers = 
 			"select " + cols1 + cols2 + cols3 + "\n" +
 			"from master.dbo.monProcess P \n" +
 			"where 1 = 1 \n" + 
-			"  and P.WaitEventID = 250 -- 'waiting for input from the network' \n" + 
-			"  and P.SPID in (select blocked from master.dbo.sysprocesses where blocked > 0) \n" +
+			"  and (P.WaitEventID = 250 or not exists (select 1 from master.dbo.monProcessStatement S where S.KPID = P.KPID" + (isClusterEnabled ? " and S.InstanceID = P.InstanceID" : "") + ")) \n" + 
+			"  and P.SPID in (select blocked from master.dbo.sysprocesses where blocked > 0 and blocked != spid) \n" +
+			"  and " + wherePSpidNotMe + " \n" +
 			optGoalPlan;
 
 		// Construct SQL for SPID's that HOLDS LOCKS

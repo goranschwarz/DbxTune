@@ -2255,9 +2255,9 @@ function _cmHighlighterEval(rules, row)
 				if (rule.fgColor) result.cells[idx].fg = rule.fgColor;
 			}
 		} else {
-			// ROW scope
-			if (rule.bgColor) result.rowBg = rule.bgColor;
-			if (rule.fgColor) result.rowFg = rule.fgColor;
+			// ROW scope: reset rowFg when a higher-priority rule overrides rowBg without its own fgColor
+			if (rule.bgColor) { result.rowBg = rule.bgColor; result.rowFg = rule.fgColor || null; }
+			else if (rule.fgColor) { result.rowFg = rule.fgColor; }
 		}
 	}
 
