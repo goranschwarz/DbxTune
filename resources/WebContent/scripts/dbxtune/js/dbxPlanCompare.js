@@ -1902,7 +1902,7 @@
 			+ '  --pc-est-bg: #edf5ff; --pc-est-fg: #0a58ca;'
 			+ '  z-index: 1075;'
 			+ '}\n'
-			+ '[data-theme="dark"] #' + MODAL_ID + ' {'
+			+ '[data-theme="dark"] #' + MODAL_ID + ', html.dbx-sp-dark #' + MODAL_ID + ', #' + MODAL_ID + '.pc-dark {'
 			+ '  --pc-bg: #1e2227; --pc-bg-2: #252a31; --pc-bg-3: #2d333b;'
 			+ '  --pc-border: #444c56; --pc-text: #e6edf3; --pc-muted: #9aa5b1;'
 			+ '  --pc-warn-bg: #3b2f0e; --pc-warn-bd: #9e7314; --pc-warn-fg: #f8d477;'
@@ -1913,11 +1913,33 @@
 			+ '  --pc-chg-bg: #3b2d0c; --pc-chg-fg: #f8d477;'
 			+ '  --pc-est-bg: #132842; --pc-est-fg: #79c0ff;'
 			+ '}\n'
-			+ '#' + MODAL_ID + ' .modal-dialog { max-width: min(1380px, 96vw); }\n'
-			+ '#' + MODAL_ID + ' .modal-content { background: var(--pc-bg); color: var(--pc-text); border: 1px solid var(--pc-border); }\n'
-			+ '#' + MODAL_ID + ' .modal-header { background: var(--pc-bg-2); border-bottom: 1px solid var(--pc-border); padding: 10px 16px; }\n'
-			+ '#' + MODAL_ID + ' .modal-footer { background: var(--pc-bg-2); border-top: 1px solid var(--pc-border); padding: 8px 16px; }\n'
-			+ '#' + MODAL_ID + ' .modal-body { padding: 12px 16px; max-height: 78vh; overflow-y: auto; }\n'
+			+ 'html:not([data-bs-theme="dark"]).dbx-sp-dark #' + MODAL_ID + ' .btn-close, '
+			+ 'html:not([data-bs-theme="dark"])[data-theme="dark"] #' + MODAL_ID + ' .btn-close, '
+			+ 'html:not([data-bs-theme="dark"]) #' + MODAL_ID + '.pc-dark .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }\n'
+			+ '#' + MODAL_ID + ' { overflow: hidden; }\n'
+			+ '#' + MODAL_ID + ' .modal-dialog { position: fixed; margin: 0; max-width: none; max-height: none; transform: none !important; transition: none !important; overflow: visible; }\n'
+			+ '#' + MODAL_ID + ' .modal-content { position: relative; width: 100%; height: 100%; max-height: none; display: flex; flex-direction: column; overflow: hidden; background: var(--pc-bg); color: var(--pc-text); border: 1px solid var(--pc-border); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35); }\n'
+			+ '#' + MODAL_ID + ' .modal-header { flex: 0 0 auto; background: var(--pc-bg-2); border-bottom: 1px solid var(--pc-border); padding: 10px 16px; cursor: move; user-select: none; }\n'
+			+ '#' + MODAL_ID + ' .modal-footer { flex: 0 0 auto; position: relative; background: var(--pc-bg-2); border-top: 1px solid var(--pc-border); padding: 8px 16px; }\n'
+			+ '#' + MODAL_ID + ' .modal-body { flex: 1 1 auto; min-height: 0; height: auto !important; max-height: none !important; padding: 12px 16px; overflow: auto; }\n'
+			+ '#' + MODAL_ID + ' .pc-hdr-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: 12px; }\n'
+			+ '#' + MODAL_ID + ' .pc-hdr-btn { padding: 2px 7px; line-height: 1.2; border: 1px solid var(--pc-border); background: transparent; color: var(--pc-text); border-radius: 4px; cursor: pointer; }\n'
+			+ '#' + MODAL_ID + ' .pc-hdr-btn:hover { background: var(--pc-bg-3); }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-handle { position: absolute; z-index: 25; pointer-events: auto; touch-action: none; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-n  { top: -5px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-s  { bottom: -5px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-w  { left: -5px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-e  { right: -5px; top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-nw { top: -5px; left: -5px; width: 14px; height: 14px; cursor: nwse-resize; z-index: 26; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-ne { top: -5px; right: -5px; width: 14px; height: 14px; cursor: nesw-resize; z-index: 26; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-sw { bottom: -5px; left: -5px; width: 14px; height: 14px; cursor: nesw-resize; z-index: 26; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-se { bottom: -5px; right: -5px; width: 14px; height: 14px; cursor: nwse-resize; z-index: 26; }\n'
+			+ '#' + MODAL_ID + ' .pc-resize-grip { position: absolute; right: 3px; bottom: 3px; margin: 0 !important; width: 11px; height: 11px; pointer-events: none; opacity: 0.55; z-index: 5; background: linear-gradient(135deg, transparent 0 42%, var(--pc-muted) 42% 50%, transparent 50% 66%, var(--pc-muted) 66% 74%, transparent 74%); }\n'
+			+ '#' + MODAL_ID + ' .modal-dialog.pc-fullscreen .modal-content, #' + MODAL_ID + ' .modal-dialog.pc-fullscreen .modal-header, #' + MODAL_ID + ' .modal-dialog.pc-fullscreen .modal-footer { border-radius: 0; }\n'
+			+ '#' + MODAL_ID + ' .modal-dialog.pc-fullscreen .modal-content { border: 0; }\n'
+			+ '#' + MODAL_ID + ' .modal-dialog.pc-fullscreen .modal-header { cursor: default; }\n'
+			+ '#' + MODAL_ID + ' .modal-dialog.pc-fullscreen .pc-resize-handle, #' + MODAL_ID + ' .modal-dialog.pc-fullscreen .pc-resize-grip { display: none; }\n'
+			+ 'body.pc-no-select { user-select: none !important; -webkit-user-select: none !important; }\n'
 			+ '#' + MODAL_ID + ' .pc-picker-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; background:var(--pc-bg-2); border:1px solid var(--pc-border); border-radius:6px; margin-bottom:10px; }\n'
 			+ '#' + MODAL_ID + ' .pc-picker-slot { flex:1 1 320px; display:flex; align-items:center; gap:6px; min-width:240px; }\n'
 			+ '#' + MODAL_ID + ' .pc-picker-slot label { font-weight:700; font-size:12px; white-space:nowrap; margin:0; }\n'
@@ -1968,14 +1990,17 @@
 		var wrap = document.createElement('div');
 		wrap.innerHTML = ''
 			+ '<div class="modal fade" id="' + MODAL_ID + '" tabindex="-1" aria-hidden="true" data-dbx-sp-themed="1">'
-			+   '<div class="modal-dialog modal-xl modal-dialog-scrollable">'
+			+   '<div class="modal-dialog">'
 			+     '<div class="modal-content">'
-			+       '<div class="modal-header">'
-			+         '<div>'
+			+       '<div class="modal-header" title="Drag to move \u00b7 Double-click to toggle full screen \u00b7 Drag any edge or corner to resize">'
+			+         '<div style="min-width:0;flex:1 1 auto;">'
 			+           '<h5 class="modal-title mb-0" style="font-size:15px;font-weight:700;"><i class="fa fa-columns"></i> <span id="dbx-pc-title">Compare Execution Plans</span></h5>'
 			+           '<div id="dbx-pc-subtitle" class="pc-muted" style="font-size:11.5px;"></div>'
 			+         '</div>'
-			+         '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>'
+			+         '<div class="pc-hdr-actions">'
+			+           '<button type="button" id="dbx-pc-max-btn" class="pc-hdr-btn" title="Full screen (or double-click header)" aria-label="Toggle full screen"><i class="fa fa-expand"></i></button>'
+			+           '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
+			+         '</div>'
 			+       '</div>'
 			+       '<div class="modal-body">'
 			+         '<div class="pc-picker-bar">'
@@ -1998,12 +2023,23 @@
 			+           '<button type="button" id="dbx-pc-llm-preview-btn" class="btn btn-outline-secondary btn-sm" style="display:none;" title="Preview / copy the full Plan Compare prompt for any external AI chat"><i class="fa fa-file-text-o"></i> Compare Prompt</button>'
 			+           '<button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>'
 			+         '</div>'
+			+         '<span class="pc-resize-grip" aria-hidden="true"></span>'
 			+       '</div>'
 			+     '</div>'
+			+     '<div class="pc-resize-handle pc-resize-n"  data-pc-dir="n"></div>'
+			+     '<div class="pc-resize-handle pc-resize-s"  data-pc-dir="s"></div>'
+			+     '<div class="pc-resize-handle pc-resize-w"  data-pc-dir="w"></div>'
+			+     '<div class="pc-resize-handle pc-resize-e"  data-pc-dir="e"></div>'
+			+     '<div class="pc-resize-handle pc-resize-nw" data-pc-dir="nw"></div>'
+			+     '<div class="pc-resize-handle pc-resize-ne" data-pc-dir="ne"></div>'
+			+     '<div class="pc-resize-handle pc-resize-sw" data-pc-dir="sw"></div>'
+			+     '<div class="pc-resize-handle pc-resize-se" data-pc-dir="se"></div>'
 			+   '</div>'
 			+ '</div>';
 		var modalEl = wrap.firstElementChild;
 		document.body.appendChild(modalEl);
+
+		setupModalDragResize(modalEl);
 
 		// Preserve body.modal-open when closing on top of another open Bootstrap modal (e.g. Showplan dialog on graph.html)
 		modalEl.addEventListener('shown.bs.modal', function () {
@@ -2019,6 +2055,300 @@
 		});
 
 		return modalEl;
+	}
+
+	/**
+	 * Makes the Compare Execution Plans modal movable (drag header), 8-direction
+	 * resizable (drag any edge or corner), and full-screen toggleable (header button
+	 * or header double-click), with geometry persisted per screen resolution in
+	 * localStorage. Zero dependency on jQuery UI so it works identically on
+	 * top-sql.html, graph.html, /showplan/ase, and any standalone page.
+	 */
+	function setupModalDragResize(modalEl) {
+		var dialogEl = modalEl.querySelector('.modal-dialog');
+		var headerEl = modalEl.querySelector('.modal-header');
+		var maxBtn   = modalEl.querySelector('#dbx-pc-max-btn');
+		if (!dialogEl || !headerEl) return;
+
+		var MIN_W = 520;
+		var MIN_H = 320;
+		var hasPointer = (typeof window !== 'undefined' && 'PointerEvent' in window);
+		var EV_DOWN   = hasPointer ? 'pointerdown'   : 'mousedown';
+		var EV_MOVE   = hasPointer ? 'pointermove'   : 'mousemove';
+		var EV_UP     = hasPointer ? 'pointerup'     : 'mouseup';
+		var EV_CANCEL = hasPointer ? 'pointercancel' : 'blur';
+
+		var geomState = { left: 0, top: 0, width: 1000, height: 700, fullscreen: false };
+
+		function storageKey() {
+			var sw = (typeof screen !== 'undefined' && screen.width)  ? screen.width  : 0;
+			var sh = (typeof screen !== 'undefined' && screen.height) ? screen.height : 0;
+			return 'dbx.planCompare.geom.' + sw + 'x' + sh;
+		}
+
+		function defaultGeom() {
+			var vw = window.innerWidth  || 1280;
+			var vh = window.innerHeight || 800;
+			var minW = Math.min(MIN_W, Math.max(280, vw - 16));
+			var minH = Math.min(MIN_H, Math.max(220, vh - 16));
+			var w = Math.min(1380, Math.max(minW, Math.round(vw * 0.94)));
+			var h = Math.min(920,  Math.max(minH, Math.round(vh * 0.88)));
+			return {
+				left:   Math.max(8, Math.round((vw - w) / 2)),
+				top:    Math.max(8, Math.round((vh - h) / 2)),
+				width:  w,
+				height: h
+			};
+		}
+
+		function clampForOpen(g) {
+			var vw = window.innerWidth  || 1280;
+			var vh = window.innerHeight || 800;
+			var minW = Math.min(MIN_W, Math.max(280, vw - 16));
+			var minH = Math.min(MIN_H, Math.max(220, vh - 16));
+			var w = Math.max(minW, Math.min(Math.round(g.width),  Math.max(minW, vw - 16)));
+			var h = Math.max(minH, Math.min(Math.round(g.height), Math.max(minH, vh - 16)));
+			var maxL = Math.max(8, vw - w - 8);
+			var maxT = Math.max(8, vh - h - 8);
+			return {
+				left:   Math.max(8, Math.min(Math.round(g.left), maxL)),
+				top:    Math.max(8, Math.min(Math.round(g.top),  maxT)),
+				width:  w,
+				height: h
+			};
+		}
+
+		function clampForDrag(l, t, w) {
+			var vw = window.innerWidth  || 1280;
+			var vh = window.innerHeight || 800;
+			var minVisX = Math.min(160, Math.max(80, Math.round(w * 0.25)));
+			return {
+				left: Math.max(minVisX - w, Math.min(Math.round(l), vw - minVisX)),
+				top:  Math.max(0, Math.min(Math.round(t), Math.max(0, vh - 52)))
+			};
+		}
+
+		function loadSavedGeom() {
+			var def = defaultGeom();
+			var res = { left: def.left, top: def.top, width: def.width, height: def.height, fullscreen: false };
+			try {
+				var raw = window.localStorage.getItem(storageKey());
+				if (raw) {
+					var parsed = JSON.parse(raw);
+					if (parsed && typeof parsed === 'object') {
+						if (isFinite(parsed.width) && parsed.width > 0 && isFinite(parsed.height) && parsed.height > 0) {
+							res.width  = parsed.width;
+							res.height = parsed.height;
+						}
+						if (isFinite(parsed.left) && isFinite(parsed.top)) {
+							res.left = parsed.left;
+							res.top  = parsed.top;
+						}
+						res.fullscreen = !!parsed.fullscreen;
+					}
+				}
+			} catch (e) {}
+			var clamped = clampForOpen(res);
+			clamped.fullscreen = res.fullscreen;
+			return clamped;
+		}
+
+		function saveGeom() {
+			try {
+				window.localStorage.setItem(storageKey(), JSON.stringify({
+					left:       Math.round(geomState.left),
+					top:        Math.round(geomState.top),
+					width:      Math.round(geomState.width),
+					height:     Math.round(geomState.height),
+					fullscreen: !!geomState.fullscreen
+				}));
+			} catch (e) {}
+		}
+
+		function applyGeom() {
+			var vw = window.innerWidth  || 1280;
+			var vh = window.innerHeight || 800;
+			if (geomState.fullscreen) {
+				dialogEl.classList.add('pc-fullscreen');
+				dialogEl.style.left   = '0px';
+				dialogEl.style.top    = '0px';
+				dialogEl.style.width  = vw + 'px';
+				dialogEl.style.height = vh + 'px';
+				if (maxBtn) {
+					maxBtn.title = 'Normal size (or double-click header)';
+					maxBtn.innerHTML = '<i class="fa fa-compress"></i>';
+				}
+			} else {
+				dialogEl.classList.remove('pc-fullscreen');
+				dialogEl.style.left   = Math.round(geomState.left)   + 'px';
+				dialogEl.style.top    = Math.round(geomState.top)    + 'px';
+				dialogEl.style.width  = Math.round(geomState.width)  + 'px';
+				dialogEl.style.height = Math.round(geomState.height) + 'px';
+				if (maxBtn) {
+					maxBtn.title = 'Full screen (or double-click header)';
+					maxBtn.innerHTML = '<i class="fa fa-expand"></i>';
+				}
+			}
+		}
+
+		function syncTheme() {
+			var isDark = (document.documentElement.getAttribute('data-theme') === 'dark')
+				|| document.documentElement.classList.contains('dbx-sp-dark')
+				|| (typeof root !== 'undefined' && root._colorSchema === 'dark');
+			modalEl.classList.toggle('pc-dark', !!isDark);
+		}
+
+		function toggleFullscreen() {
+			geomState.fullscreen = !geomState.fullscreen;
+			if (!geomState.fullscreen) {
+				var c = clampForOpen(geomState);
+				geomState.left   = c.left;
+				geomState.top    = c.top;
+				geomState.width  = c.width;
+				geomState.height = c.height;
+			}
+			applyGeom();
+			saveGeom();
+		}
+
+		if (maxBtn) {
+			maxBtn.addEventListener('click', function (ev) {
+				ev.stopPropagation();
+				toggleFullscreen();
+			});
+		}
+
+		headerEl.addEventListener('dblclick', function (ev) {
+			if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select, textarea, .btn-close')) {
+				return;
+			}
+			toggleFullscreen();
+		});
+
+		// Drag (move) by header
+		headerEl.addEventListener(EV_DOWN, function (ev) {
+			if (ev.button !== 0 || geomState.fullscreen) return;
+			if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select, textarea, .btn-close')) {
+				return;
+			}
+			ev.preventDefault();
+			var startX = ev.clientX;
+			var startY = ev.clientY;
+			var startL = geomState.left;
+			var startT = geomState.top;
+			document.body.classList.add('pc-no-select');
+
+			function onMove(moveEv) {
+				var c = clampForDrag(startL + (moveEv.clientX - startX), startT + (moveEv.clientY - startY), geomState.width);
+				geomState.left = c.left;
+				geomState.top  = c.top;
+				dialogEl.style.left = c.left + 'px';
+				dialogEl.style.top  = c.top  + 'px';
+			}
+			function onUp() {
+				window.removeEventListener(EV_MOVE,   onMove);
+				window.removeEventListener(EV_UP,     onUp);
+				window.removeEventListener(EV_CANCEL, onUp);
+				document.body.classList.remove('pc-no-select');
+				saveGeom();
+			}
+			window.addEventListener(EV_MOVE,   onMove);
+			window.addEventListener(EV_UP,     onUp);
+			window.addEventListener(EV_CANCEL, onUp);
+		});
+
+		// 8-direction resize handles
+		var CURSOR_BY_DIR = {
+			n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
+			nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize'
+		};
+		var handles = dialogEl.querySelectorAll('.pc-resize-handle');
+		for (var i = 0; i < handles.length; i++) {
+			(function (handle) {
+				handle.addEventListener(EV_DOWN, function (ev) {
+					if (ev.button !== 0 || geomState.fullscreen) return;
+					ev.preventDefault();
+					ev.stopPropagation();
+					var dir    = handle.getAttribute('data-pc-dir') || '';
+					var startX = ev.clientX;
+					var startY = ev.clientY;
+					var startL = geomState.left;
+					var startT = geomState.top;
+					var startW = geomState.width;
+					var startH = geomState.height;
+					document.body.classList.add('pc-no-select');
+					var prevCursor = document.body.style.cursor;
+					document.body.style.cursor = CURSOR_BY_DIR[dir] || '';
+
+					function onMove(moveEv) {
+						var dx = moveEv.clientX - startX;
+						var dy = moveEv.clientY - startY;
+						var vw = window.innerWidth  || 1280;
+						var vh = window.innerHeight || 800;
+						var minW = Math.min(MIN_W, Math.max(280, vw - 16));
+						var minH = Math.min(MIN_H, Math.max(220, vh - 16));
+						var l = startL, t = startT, w = startW, h = startH;
+
+						if (dir.indexOf('e') >= 0) {
+							var maxW = Math.max(startW, vw - startL);
+							w = Math.max(minW, Math.min(startW + dx, maxW));
+						}
+						if (dir.indexOf('w') >= 0) {
+							var right = startL + startW;
+							l = Math.max(0, Math.min(startL + dx, right - minW));
+							w = right - l;
+						}
+						if (dir.indexOf('s') >= 0) {
+							var maxH = Math.max(startH, vh - startT);
+							h = Math.max(minH, Math.min(startH + dy, maxH));
+						}
+						if (dir.indexOf('n') >= 0) {
+							var bottom = startT + startH;
+							t = Math.max(0, Math.min(startT + dy, bottom - minH));
+							h = bottom - t;
+						}
+						geomState.left   = Math.round(l);
+						geomState.top    = Math.round(t);
+						geomState.width  = Math.round(w);
+						geomState.height = Math.round(h);
+						applyGeom();
+					}
+					function onUp() {
+						window.removeEventListener(EV_MOVE,   onMove);
+						window.removeEventListener(EV_UP,     onUp);
+						window.removeEventListener(EV_CANCEL, onUp);
+						document.body.classList.remove('pc-no-select');
+						document.body.style.cursor = prevCursor;
+						saveGeom();
+					}
+					window.addEventListener(EV_MOVE,   onMove);
+					window.addEventListener(EV_UP,     onUp);
+					window.addEventListener(EV_CANCEL, onUp);
+				});
+			})(handles[i]);
+		}
+
+		// Keep dialog within viewport if the browser window is resized while open
+		window.addEventListener('resize', function () {
+			if (!modalEl.classList.contains('show')) return;
+			if (!geomState.fullscreen) {
+				var c = clampForOpen(geomState);
+				geomState.left   = c.left;
+				geomState.top    = c.top;
+				geomState.width  = c.width;
+				geomState.height = c.height;
+			}
+			applyGeom();
+		});
+
+		modalEl._pcPrepareOpen = function () {
+			syncTheme();
+			geomState = loadSavedGeom();
+			applyGeom();
+		};
+		modalEl.addEventListener('show.bs.modal', function (e) {
+			if (e.target === modalEl) modalEl._pcPrepareOpen();
+		});
 	}
 
 	function renderComparisonHtml(planA, planB, diff, diffOnly) {
@@ -2356,6 +2686,9 @@
 	}
 
 	function showBootstrapModal(modalEl) {
+		if (typeof modalEl._pcPrepareOpen === 'function') {
+			modalEl._pcPrepareOpen();
+		}
 		if (typeof root !== 'undefined' && root.bootstrap && root.bootstrap.Modal) {
 			root.bootstrap.Modal.getOrCreateInstance(modalEl).show();
 		} else if (typeof root !== 'undefined' && root.jQuery && typeof root.jQuery(modalEl).modal === 'function') {
