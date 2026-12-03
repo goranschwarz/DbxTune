@@ -1327,9 +1327,21 @@ implements Runnable
 					// only call saveDdl() the first time...
 					if ( ! pw.isDdlCreated(cm) )
 					{
-						if (pw.saveDdl(cm))
+						try
 						{
-							pw.markDdlAsCreated(cm);
+							if (pw.saveDdl(cm))
+							{
+								pw.markDdlAsCreated(cm);
+							}
+						}
+						catch (PersistWriterSevereException ex)
+						{
+							// Severe/connection storage failure (disk full, shutdown, closed DB): abort this writer for this sample
+							throw ex;
+						}
+						catch (RuntimeException ex)
+						{
+							_logger.error("Unexpected RuntimeException in saveDdl() for CM '" + (cm == null ? "null" : cm.getName()) + "' in Persistent Writer named '" + pw.getName() + "'. Skipping this CM and continuing with remaining CMs.", ex);
 						}
 					}
 				}
@@ -1343,7 +1355,19 @@ implements Runnable
 				// SAVE-COUNTERS
 				for (CountersModel cm : cont.getCounterObjects())
 				{
-					pw.saveCounters(cm);
+					try
+					{
+						pw.saveCounters(cm);
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						// Severe/connection storage failure: abort this writer for this sample
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveCounters() for CM '" + (cm == null ? "null" : cm.getName()) + "' in Persistent Writer named '" + pw.getName() + "'. Skipping this CM and continuing with remaining CMs.", ex);
+					}
 				}
 
 				

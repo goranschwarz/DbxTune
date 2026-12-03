@@ -4271,18 +4271,40 @@ public class PersistWriterJdbc
 				//--------------------------------------
 				for (CountersModel cm : cont.getCounterObjects())
 				{
-					saveCounterData(conn, schemaName, cm, sessionStartTime, sessionSampleTime);
+					try
+					{
+						saveCounterData(conn, schemaName, cm, sessionStartTime, sessionSampleTime);
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveCounterData() for CM '" + (cm == null ? "null" : cm.getName()) + "'. Skipping this CM so remaining CMs and MonSessionSamples can still be committed.", ex);
+					}
 				}
 			}
 				
 			// CLOSE the transaction
 			conn.commit();
 		}
+		catch (PersistWriterSevereException e)
+		{
+			try
+			{
+				if ( ! conn.isClosed() && conn.getAutoCommit() == false )
+					conn.rollback();
+			}
+			catch (SQLException e2) {}
+
+			throw e;
+		}
 		catch (SQLException e)
 		{
 			try 
 			{
-				if (conn.getAutoCommit() == true)
+				if ( ! conn.isClosed() && conn.getAutoCommit() == false )
 					conn.rollback();
 			}
 			catch (SQLException e2) {}
@@ -4292,7 +4314,11 @@ public class PersistWriterJdbc
 		}
 		finally
 		{
-			try { conn.setAutoCommit(true); }
+			try
+			{
+				if ( ! conn.isClosed() )
+					conn.setAutoCommit(true);
+			}
 			catch (SQLException e2) { _logger.error("Problems when setting AutoCommit to true.", e2); }
 
 			_inSaveSample = false;
@@ -4437,6 +4463,11 @@ public class PersistWriterJdbc
 			_logger.debug("saveDdl: conn == null.");
 			return false;
 		}
+		if (isShutdownWithNoWait())
+		{
+			_logger.info("saveDdl: Discard entry for CM '" + cm.getName() + "' due to 'ShutdownWithNoWait'.");
+			return false;
+		}
 
 		// Do some checks...
 		try
@@ -4448,6 +4479,13 @@ public class PersistWriterJdbc
 			}
 		}
 		catch (SQLException ignore) { }
+
+		if (shouldSkipDdlDueToBackoff(cm))
+		{
+			if (_logger.isDebugEnabled())
+				_logger.debug("saveDdl: Skipping DDL retry for CM '" + cm.getName() + "' during backoff window after previous non-severe DDL failure.");
+			return false;
+		}
 		
 		
 		//------------------------------
@@ -4461,16 +4499,40 @@ public class PersistWriterJdbc
 		}
 		catch (SQLException e)
 		{
-			_logger.error("SQLException, Error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB. Skipping DDL/storage for this CM so remaining CMs can still be persisted.", e);
-			boolean severe = isSevereProblem(conn, e);
+			// dbDdlExec() already ran isSevereProblem() if the failure came from DDL execution.
+			// Check closed / shutdownWithNoWait first to avoid duplicate side effects, while still
+			// invoking isSevereProblem() if SQLException originated before dbDdlExec (e.g. getColumns/rsmd).
 			boolean closed = false;
 			try { closed = conn.isClosed(); } catch (SQLException ignore) {}
+			boolean severe = isShutdownWithNoWait() || (!closed && isSevereProblem(conn, e));
+			if (!closed)
+			{
+				try { closed = conn.isClosed(); } catch (SQLException ignore) {}
+			}
+
 			if (severe || closed)
-				throw new RuntimeException("SQLException, Error writing DDL to Persistent Counter DB. Caught: " + e);
+			{
+				_logger.error("Severe/connection SQLException writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB (severe=" + severe + ", closed=" + closed + "). Aborting this sample for writer.", e);
+				throw new PersistWriterSevereException("SQLException, Severe/connection error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB. Caught: " + e, e);
+			}
+
+			int failCount = recordDdlFailure(cm, e);
+			if (failCount <= DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES)
+			{
+				_logger.error("SQLException, Error writing DDL for CM '" + cm.getName() + "' to Persistent Counter DB (attempt " + failCount + "/" + DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES
+						+ "). Skipping DDL/storage for this CM so remaining CMs can still be persisted."
+						+ (failCount == DEFAULT_DDL_FAIL_MAX_IMMEDIATE_RETRIES ? " Backing off retries for " + (getDdlFailBackoffMs() / 1000L) + "s (or until CM columns change)." : ""), e);
+			}
+			else
+			{
+				_logger.error("SQLException, Periodic DDL retry still failing for CM '" + cm.getName() + "' (attempt " + failCount
+						+ "). Skipping this CM; next retry in " + (getDdlFailBackoffMs() / 1000L) + "s. Caught: " + e);
+			}
 
 			return false;
 		}
 
+		clearDdlFailure(cm);
 		return true;
   	} // end: method
 
@@ -4540,11 +4602,22 @@ public class PersistWriterJdbc
 			{
 				for (Map.Entry<String,TrendGraphDataPoint> entry : tgdMap.entrySet()) 
 				{
-				//	String              key  = entry.getKey();
+					String              key  = entry.getKey();
 					TrendGraphDataPoint tgdp = entry.getValue();
 
-					saveGraphData(conn, schemaName, cm, tgdp, sessionStartTime, sessionSampleTime);
-					graphCount++;
+					try
+					{
+						saveGraphData(conn, schemaName, cm, tgdp, sessionStartTime, sessionSampleTime);
+						graphCount++;
+					}
+					catch (PersistWriterSevereException ex)
+					{
+						throw ex;
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.error("Unexpected RuntimeException in saveGraphData() for CM '" + cm.getName() + "', graph '" + (tgdp == null ? key : tgdp.getName()) + "'. Skipping this graph and continuing.", ex);
+					}
 				}
 			}
 		}
