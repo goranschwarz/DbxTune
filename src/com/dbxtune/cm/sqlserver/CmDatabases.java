@@ -2080,10 +2080,11 @@ extends CountersModel
 				+ "    ,PvsCleanupLagInMin       = CASE WHEN pvs.database_id IS NULL THEN NULL \n"
 				+ "                                     ELSE (SELECT max(v) FROM (VALUES \n"
 				+ "                                               (CASE WHEN pvsBlk.elapsed_time_seconds >= 60 THEN pvsBlk.elapsed_time_seconds / 60 ELSE 0 END) \n"
-				+ "                                              ,(datediff(second, CASE WHEN pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time \n"
-				+ "                                                                      THEN pvs.offrow_version_cleaner_start_time /* running now */ \n"
-				+ "                                                                      ELSE isnull(pvs.offrow_version_cleaner_end_time, (SELECT sqlserver_start_time FROM sys.dm_os_sys_info)) \n"
-				+ "                                                                 END, sysdatetime()) / 60) \n"
+				+ "                                              ,(datediff_big(second, CASE WHEN pvs.offrow_version_cleaner_start_time IS NOT NULL \n"
+				+ "                                                                               AND (pvs.offrow_version_cleaner_end_time IS NULL OR pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time) \n"
+				+ "                                                                          THEN pvs.offrow_version_cleaner_start_time /* running now */ \n"
+				+ "                                                                          ELSE isnull(pvs.offrow_version_cleaner_end_time, (SELECT sqlserver_start_time FROM sys.dm_os_sys_info)) \n"
+				+ "                                                                     END, sysdatetime()) / 60) \n"
 				+ "                                           ) x(v)) \n"
 				+ "                                END \n"
 				+ "    ,PvsCleanupWait           = convert(varchar(160), \n"
@@ -2095,9 +2096,10 @@ extends CountersModel
 				+ "                                          THEN 'AG_SECONDARY' \n"
 				+ "                                     WHEN pvs.current_aborted_transaction_count > 0 \n"
 				+ "                                          THEN 'ABORTED_TRANSACTIONS: count=' + cast(pvs.current_aborted_transaction_count as varchar(20)) \n"
-				+ "                                     WHEN pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time \n"
+				+ "                                     WHEN pvs.offrow_version_cleaner_start_time IS NOT NULL \n"
+				+ "                                      AND (pvs.offrow_version_cleaner_end_time IS NULL OR pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time) \n"
 				+ "                                          THEN 'CLEANER_RUNNING' \n"
-				+ "                                     WHEN pvs.offrow_version_cleaner_end_time IS NULL \n"
+				+ "                                     WHEN pvs.offrow_version_cleaner_start_time IS NULL AND pvs.offrow_version_cleaner_end_time IS NULL \n"
 				+ "                                          THEN 'CLEANER_NOT_YET_RUN' \n"
 				+ "                                     ELSE 'NOTHING' \n"
 				+ "                                END) \n";
@@ -2105,7 +2107,7 @@ extends CountersModel
 			// Only databases with ADR on (or with PVS left after ADR was turned off) get values, all others get NULL
 			pvsJoin = ""
 				+ "LEFT OUTER JOIN sys.dm_tran_persistent_version_store_stats        pvs ON d.database_id = pvs.database_id AND (d.is_accelerated_database_recovery_on = 1 OR pvs.persistent_version_store_size_kb > 0) \n"
-				+ "LEFT OUTER JOIN sys.dm_tran_active_snapshot_database_transactions pvsBlk    ON pvsBlk.transaction_sequence_num = pvs.min_transaction_timestamp \n"
+				+ "LEFT OUTER JOIN sys.dm_tran_active_snapshot_database_transactions pvsBlk    ON pvs.min_transaction_timestamp > 0 AND pvsBlk.transaction_sequence_num = pvs.min_transaction_timestamp \n"
 				+ "LEFT OUTER JOIN " + dm_exec_sessions + "                                    pvsBlkSes ON pvsBlkSes.session_id = pvsBlk.session_id \n";
 		}
 
@@ -3129,6 +3131,7 @@ extends CountersModel
 			else if (waitStr.startsWith("ACTIVE_SNAPSHOT"))       todo = "End the SNAPSHOT isolation transaction (commit, rollback or kill the spid). Note: it holds back PVS cleanup in <b>all</b> ADR databases.";
 			else if (waitStr.startsWith("AG_SECONDARY"))          todo = "A query on a readable secondary replica holds back cleanup on the primary. Look for long running queries on the secondary replicas.";
 			else if (waitStr.startsWith("ABORTED_TRANSACTIONS"))  todo = "Aborted transactions are normally cleaned within a minute. If this stays, run the manual cleanup below.";
+			else if (waitStr.startsWith("CLEANER_RUNNING"))       todo = "The PVS cleaner is running right now (SQL Server 2022+: if it takes a long time, consider the server option 'ADR cleaner thread count').";
 			else if (waitStr.startsWith("CLEANER_NOT_YET_RUN"))   todo = "The PVS cleaner has not run since SQL Server started (it normally runs within a minute or two).";
 
 			sb.append("<br>");
@@ -3638,9 +3641,9 @@ extends CountersModel
 										String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, rowId, true, false, false);
 
 										// ADR: if this transaction is what holds back cleanup of the Persistent Version Store (PVS), say so
-										String pvsCleanupWait = cm.getAbsString(rowId, "PvsCleanupWait");   // NULL if ADR is not enabled
-										String oldestTranSpid = cm.getAbsString(rowId, "OldestTranSpid");
-										if (pvsCleanupWait != null && pvsCleanupWait.startsWith("ACTIVE_") && pvsCleanupWait.contains("spid=" + oldestTranSpid + ","))
+										String  pvsCleanupWait = cm.getAbsString        (rowId, "PvsCleanupWait");   // empty if ADR is not enabled
+										Integer oldestTranSpid = cm.getAbsValueAsInteger(rowId, "OldestTranSpid");
+										if (pvsCleanupWait != null && oldestTranSpid != null && pvsCleanupWait.startsWith("ACTIVE_") && pvsCleanupWait.contains("spid=" + oldestTranSpid + ","))
 										{
 											String pvsInfo = "ADR: this transaction also holds back cleanup of the Persistent Version Store (PVS)."
 											               + " PVS in this database is " + cm.getAbsValueAsDouble(rowId, "PvsSizeInMb") + " MB, and grows until the transaction ends.";
@@ -5083,7 +5086,7 @@ extends CountersModel
 				if (pvsSizeInMb != null && usedDataInMb != null)
 				{
 					double pctMb       = usedDataInMb * pct / 100.0;
-					double thresholdMb = Math.min(Math.max(pctMb, minMb), maxMb);
+					double thresholdMb = Math.round(Math.min(Math.max(pctMb, minMb), maxMb) * 10.0) / 10.0;
 
 					String thresholdDesc;
 					if      (pctMb < minMb) thresholdDesc = "minimum; " + pct + "% of used data would be " + Math.round(pctMb) + " MB";
