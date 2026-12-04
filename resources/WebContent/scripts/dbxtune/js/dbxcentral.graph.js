@@ -560,6 +560,7 @@ function openActiveStatementsWindow()
 	var $as = $("#active-statements");
 	$as.toggle();
 	if ($as.is(':visible')) $as.css('z-index', ++window._dbxTopZ);
+	_asRestoreLayout(); // widths/scroll positions can only be set while it is visible
 }
 function activeStatementsExecTimeClick(textField)
 {
@@ -658,23 +659,23 @@ function activeStatementsAutoOpenChkClick(checkbox)
 	// Save last known value in "WebBrowser storage"
 	getStorage('dbxtune_checkboxes_').set("active-statements-auto-open-chk", checkbox.checked ? 'checked' : 'not');
 }
-function activeStatementsSolidChkClick(checkbox) 
+function activeStatementsStickyChkClick(checkbox)
 {
 	if (checkbox === null)
 		return;
 
-	console.log('activeStatementsSolidChkClick(): Checked: ' + checkbox.checked);
-	if (checkbox.checked)
-	{
-		$("#active-statements").css("background-color", 'rgba(229, 228, 226, 1.0)');
-	}
-	else
-	{
-		$("#active-statements").css("background-color", 'rgba(229, 228, 226, 0.7)');
-	}
-
 	// Save last known value in "WebBrowser storage"
-	getStorage('dbxtune_checkboxes_').set("active-statements-solid-chk", checkbox.checked ? 'checked' : 'not');
+	getStorage('dbxtune_checkboxes_').set("active-statements-sticky-chk", checkbox.checked ? 'checked' : 'not');
+
+	// Only the CSS classes / offsets change: no need to rebuild the tables
+	$('#active-statements-win .as-srv').each(function() { _asApplySticky(this); });
+}
+function activeStatementsCollapseAll()
+{
+	var $all    = $('#active-statements-win .as-srv');
+	var anyOpen = $all.filter(':not(.as-collapsed)').length > 0;
+	$all.each(function() { _asSetCollapsed(this, anyOpen); });
+	_asRestoreLayout();
 }
 function activeStatementsCompExtDescClick(checkbox)
 {
@@ -751,11 +752,8 @@ $(function()
 	if (savedVal_alarmAutoOpenChk == 'not')     $("#alarm-auto-open-chk").removeAttr('checked');
 	//activeStatementsAutoOpenChkClick( document.getElementById("active-statements-auto-open-chk") );
 
-	// Restore 'Solid Background' at the ACTIVE STATEMENTS "window"
-	var savedVal_activeStatementsSolidChk = getStorage('dbxtune_checkboxes_').get("active-statements-solid-chk");
-	if (savedVal_activeStatementsSolidChk == 'checked') $("#active-statements-solid-chk").attr('checked', 'checked');
-	if (savedVal_activeStatementsSolidChk == 'not')     $("#active-statements-solid-chk").removeAttr('checked');
-	activeStatementsSolidChkClick( document.getElementById("active-statements-solid-chk") );
+	// Restore 'Sticky PK' at the ACTIVE STATEMENTS "window"
+	if (getStorage('dbxtune_checkboxes_').get("active-statements-sticky-chk") == 'not') $("#active-statements-sticky-chk").prop('checked', false);
 
 	// Restore 'Window Size' at the ACTIVE STATEMENTS "window"
 	var savedVal_activeStatementsShowRadio = getStorage('dbxtune_checkboxes_').get("active-statements-show-radio");
@@ -900,6 +898,332 @@ function _asBuildCollectorProblemBanner(srvName, problem)
 	div.innerHTML = html;
 	return div;
 }
+
+
+//-----------------------------------------------------------
+// ACTIVE STATEMENTS: server blocks, sticky columns, marked row, scroll positions, context menu
+//-----------------------------------------------------------
+// The panel is rebuilt for every new sample (setActiveStatement()), so everything the user did in it
+// (scroll, marked row, collapsed servers) is kept here and put back after each rebuild.
+
+// Primary key of CmActiveStatements per collector (getPkForVersion() of each CmActiveStatements):
+// the sample JSON in Central has no PK information, and this also works for the history samples.
+var ACTIVE_STMT_PK_COLS = {
+	AseTune:       ['InstanceID', 'SPID', 'monSource'], // InstanceID: only on Cluster Edition
+	SqlServerTune: ['session_id', 'monSource'],
+	PostgresTune:  ['pid'],
+	OracleTune:    ['SID'],
+	MySqlTune:     ['Pid'],
+	Db2Tune:       ['APPLICATION_HANDLE', 'MEMBER'],
+	HanaTune:      ['HOST', 'PORT', 'CONNECTION_ID', 'STATEMENT_ID']
+};
+
+function _asLoadJson(key) { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch(e) { return {}; } }
+function _asSaveJson(key, obj) { try { localStorage.setItem(key, JSON.stringify(obj)); } catch(e) {} }
+
+var _asScroll    = _asLoadJson('dbxc-as-scroll');      // srvName -> {l, t};  '\u0000panel' -> scrollTop of the whole panel
+var _asCollapsed = _asLoadJson('dbxc-as-collapsed');   // srvName -> true
+var _asMarked    = {};                                 // srvName -> row key (the PK values) of the marked row
+var _asScrollSaveTimer = null;
+function _asSaveScroll()
+{
+	clearTimeout(_asScrollSaveTimer);
+	_asScrollSaveTimer = setTimeout(function() { _asSaveJson('dbxc-as-scroll', _asScroll); }, 300);
+}
+
+/** Sticky columns of a collector: the user's choice (right-click menu), or else the PK */
+function _asGetStickyCols(appName, pkCols)
+{
+	var all = _asLoadJson('dbxc-as-sticky-cols');
+	return Array.isArray(all[appName]) ? all[appName] : pkCols;
+}
+function _asSetStickyCols(appName, cols) // null = back to the PK
+{
+	var all = _asLoadJson('dbxc-as-sticky-cols');
+	if (cols) all[appName] = cols; else delete all[appName];
+	_asSaveJson('dbxc-as-sticky-cols', all);
+}
+function _asGetHiddenCols(appName) { return _asLoadJson('dbxc-as-hidden-cols')[appName] || {}; }
+function _asSetHiddenCols(appName, map)
+{
+	var all = _asLoadJson('dbxc-as-hidden-cols');
+	if (map && Object.keys(map).length) all[appName] = map; else delete all[appName];
+	_asSaveJson('dbxc-as-hidden-cols', all);
+}
+
+/** Identifies a row between samples: its PK values (or the first columns when the collector has no known PK) */
+function _asRowKey(row, pkCols, cols)
+{
+	var keyCols = pkCols.length ? pkCols : cols.slice(0, 3);
+	return keyCols.map(function(c) { return String(row[c]); }).join('\u0001');
+}
+
+/** One block per server: header (collapse, name, collector, count, colour legend); the content is added by the caller */
+function _asBuildSrvDiv(appName, srvName, rowCount, legend)
+{
+	var div = document.createElement("div");
+	div.id        = "active-statements-srv-" + srvName;
+	div.className = "as-srv" + (_asCollapsed[srvName] ? " as-collapsed" : "");
+	div.setAttribute("data-srv", srvName);
+	div.statementsRowCount = rowCount;
+
+	var legendHtml = "";
+	if (legend)
+	{
+		legendHtml = '<span class="as-legend">' + legend.map(function(l) {
+			var shortTxt = l[1].split(/[(,]/)[0].trim(); // the full text is the tooltip
+			return '<span title="' + escHtml(l[1]) + '"><i class="active-statement-row-' + l[0] + '"></i>' + escHtml(shortTxt) + '</span>';
+		}).join('') + '</span>';
+	}
+
+	var hdr = document.createElement("div");
+	hdr.className = "as-srv-hdr";
+	hdr.title     = "Click to collapse / expand";
+	hdr.innerHTML = '<span class="as-caret">&#9662;</span>'
+		+ '<span class="as-srv-name">' + escHtml(srvName) + '</span>'
+		+ '<span class="as-app-tag">' + escHtml(appName) + '</span>'
+		+ '<span class="badge rounded-pill ' + (rowCount ? 'text-bg-danger' : 'text-bg-secondary') + '">' + rowCount + '</span>'
+		+ '<span>Active Statement' + (rowCount === 1 ? '' : 's') + '</span>'
+		+ legendHtml;
+	div.appendChild(hdr);
+	return div;
+}
+
+function _asSetCollapsed(srvDiv, collapsed)
+{
+	var srvName = srvDiv.getAttribute("data-srv");
+	srvDiv.classList.toggle("as-collapsed", collapsed);
+	if (collapsed) _asCollapsed[srvName] = true; else delete _asCollapsed[srvName];
+	_asSaveJson('dbxc-as-collapsed', _asCollapsed);
+}
+
+/**
+ * Pin the sticky columns of one server table to the left edge (same idea as Counter Details 'Sticky PK'):
+ * the k-th sticky column gets 'left' = the widths of the sticky columns before it.
+ * Needs the real column widths, so it only works while the panel is visible (see _asRestoreLayout()).
+ */
+function _asApplySticky(srvDiv)
+{
+	var d   = srvDiv._asData;
+	var tab = srvDiv.querySelector("table.as-tab");
+	if (!d || !tab) return;
+
+	Array.prototype.forEach.call(tab.querySelectorAll(".as-sticky"), function(el) {
+		el.classList.remove("as-sticky", "as-sticky-last");
+		el.style.left = "";
+	});
+	if ( ! document.getElementById("active-statements-sticky-chk").checked ) return;
+
+	var hiddenMap  = _asGetHiddenCols(d.appName);
+	var stickyCols = _asGetStickyCols(d.appName, d.pkCols);
+	var headCells  = tab.tHead.rows[0].cells;
+	var maxLeft    = srvDiv.querySelector(".as-tab-wrap").clientWidth * 0.6; // never let the pinned columns take the whole width
+	var stickyIdx  = [], lefts = [], left = 0;
+	for (var ci = 0; ci < d.cols.length; ci++)
+	{
+		if (stickyCols.indexOf(d.cols[ci]) < 0 || hiddenMap[d.cols[ci]]) continue;
+		var w = headCells[ci].getBoundingClientRect().width;
+		if (w === 0 || left + w > maxLeft) break; // not visible (yet), or too wide
+		stickyIdx.push(ci); lefts.push(left); left += w;
+	}
+	Array.prototype.forEach.call(tab.rows, function(tr) {
+		stickyIdx.forEach(function(ci, k) {
+			var cell = tr.cells[ci];
+			if (!cell) return;
+			cell.classList.add("as-sticky");
+			if (k === stickyIdx.length - 1) cell.classList.add("as-sticky-last");
+			cell.style.left = lefts[k] + "px";
+		});
+	});
+}
+
+/**
+ * After a rebuild (or when the panel is opened): size the table scrollers, pin the sticky columns, and put back
+ * the scroll positions. Done right after the new content is in the (visible) document: a scroll position set on
+ * an element that is not in the document, or not visible, is ignored by the browser.
+ */
+function _asRestoreLayout()
+{
+	var as  = document.getElementById("active-statements");
+	var win = document.getElementById("active-statements-win");
+	if (!as || !win || !$(as).is(':visible')) return;
+
+	// Height of the table scrollers: a single server may use the whole panel, several servers share it
+	var maxH    = parseFloat(getComputedStyle(as).maxHeight) || window.innerHeight * 0.85;
+	if (as.style.height) maxH = Math.min(maxH, parseFloat(as.style.height)); // resized by the user
+	var srvDivs = win.querySelectorAll(".as-srv");
+	var avail   = maxH - document.getElementById("active-statements-ctl").offsetHeight - 16 - srvDivs.length * 30;
+	var openCnt = win.querySelectorAll(".as-srv:not(.as-collapsed) .as-tab-wrap").length;
+	var wrapH   = Math.max(120, openCnt <= 1 ? avail : avail / Math.min(openCnt, 2));
+
+	Array.prototype.forEach.call(srvDivs, function(srvDiv) {
+		var wrap = srvDiv.querySelector(".as-tab-wrap");
+		if (!wrap) return;
+		wrap.style.maxHeight = Math.floor(wrapH) + "px";
+		_asApplySticky(srvDiv);
+		var pos = _asScroll[srvDiv.getAttribute("data-srv")];
+		if (pos)
+		{
+			wrap._asRestoring = true;
+			wrap.scrollLeft   = pos.l;
+			wrap.scrollTop    = pos.t;
+			setTimeout(function() { wrap._asRestoring = false; }, 0); // the scroll event of the restore comes after this
+		}
+	});
+	if (_asScroll['\u0000panel']) win.scrollTop = _asScroll['\u0000panel'];
+}
+
+/** Mark the row (single click); remembered per server by its PK, so it stays marked in the next samples */
+function _asMarkRow(srvDiv, ri)
+{
+	var d = srvDiv._asData;
+	$(srvDiv).find("tr.as-row-marked").removeClass("as-row-marked");
+	if (ri < 0) { delete _asMarked[d.srvName]; return; }
+	_asMarked[d.srvName] = _asRowKey(d.rows[ri], d.pkCols, d.cols);
+	$(srvDiv).find('tbody tr[data-ri="' + ri + '"]').addClass("as-row-marked");
+}
+
+/** Right-click menu: the same menu (and copy formats) as Counter Details, see dbxGraphCounterDetails.js */
+function _asShowContextMenu(clientX, clientY, srvDiv, ri, ci)
+{
+	var d = srvDiv._asData;
+	var menu = _cmEnsureTableContextMenu();
+	$(menu).toggleClass('cm-ctx-dark', $('#active-statements').hasClass('as-dark'));
+
+	var hiddenMap  = _asGetHiddenCols(d.appName);
+	var visCols    = d.cols.filter(function(c) { return !hiddenMap[c]; });
+	var isNumeric  = visCols.map(function(c) { return d.rows.some(function(r) { return typeof r[c] === 'number'; }); });
+	var rowVals    = function(row) { return visCols.map(function(c) { return row[c]; }); };
+	var onRow      = ri >= 0;
+	var colName    = ci >= 0 ? d.cols[ci] : '';
+	var shortCol   = colName.length > 22 ? colName.substring(0, 21) + '…' : colName;
+	var stickyCols = _asGetStickyCols(d.appName, d.pkCols);
+	var isSticky   = stickyCols.indexOf(colName) >= 0;
+	var hiddenCnt  = Object.keys(hiddenMap).length;
+	var copy       = function(txt, what) { _cmCopyToClipboard(txt, what + ' copied to clipboard'); };
+
+	var actions = [];
+	var item = function(icon, labelHtml, hint, fn) {
+		actions.push(fn || null);
+		return '<div class="cm-ctx-item' + (fn ? '' : ' cm-ctx-disabled') + '" data-act="' + (actions.length - 1) + '">'
+			+ '<span class="cm-ctx-lbl"><i class="fa ' + icon + '"></i><span>' + labelHtml + '</span></span>'
+			+ (hint ? '<span class="cm-ctx-hint">' + escHtml(hint) + '</span>' : '') + '</div>';
+	};
+	var subMenu = function(icon, labelHtml, subHtml, enabled) {
+		return '<div class="cm-ctx-item cm-ctx-has-sub' + (enabled ? '' : ' cm-ctx-disabled') + '">'
+			+ '<span class="cm-ctx-lbl"><i class="fa ' + icon + '"></i><span>' + labelHtml + '</span></span><span class="cm-ctx-hint">&#9656;</span>'
+			+ (enabled ? '<div class="cm-ctx-sub">' + subHtml + '</div>' : '') + '</div>';
+	};
+	var sep = '<div class="cm-ctx-sep"></div>';
+	var row = onRow ? d.rows[ri] : null;
+
+	var html = item('fa-list-alt', 'Row Detail&hellip;', 'Dbl-click', onRow ? function() { d.openDetail(row); } : null);
+	html += sep;
+	html += item('fa-clone', 'Copy Cell to clipboard' + (onRow && colName ? ' <small style="opacity:0.8;">(' + escHtml(shortCol) + ')</small>' : ''), '',
+		onRow && colName ? function() { copy(_cmCleanCellStr(row[colName], ''), 'Cell'); } : null);
+	html += subMenu('fa-bars', 'Copy Row to clipboard', ''
+		+ item('fa-table',       'ASCII Table',                            '',      function() { copy(_cmFormatAsciiTable(visCols, [rowVals(row)], isNumeric, {}), 'Row'); })
+		+ item('fa-columns',     'Tab separator (\\t), With Column Names', 'Excel', function() { copy(_cmFormatDelimited(visCols, [rowVals(row)], '\t', { withColNames: true }), 'Row'); })
+		+ item('fa-file-text-o', 'Comma separator (,), With Column Names', 'CSV',   function() { copy(_cmFormatDelimited(visCols, [rowVals(row)], ',',  { withColNames: true }), 'Row'); })
+		+ item('fa-align-left',  'Column = Value list (vertical)',         '',      function() { copy(visCols.map(function(c) { return c + ' = ' + _cmCleanCellStr(row[c], 'NULL'); }).join('\n'), 'Row'); }),
+		onRow);
+	html += subMenu('fa-clipboard', 'Copy Table to clipboard', ''
+		+ item('fa-table',       'ASCII Table',                            '',      function() { copy(_cmFormatAsciiTable(visCols, d.rows.map(rowVals), isNumeric, {}), 'Table'); })
+		+ item('fa-columns',     'Tab separator (\\t), With Column Names', 'Excel', function() { copy(_cmFormatDelimited(visCols, d.rows.map(rowVals), '\t', { withColNames: true }), 'Table'); })
+		+ item('fa-file-text-o', 'Comma separator (,), With Column Names', 'CSV',   function() { copy(_cmFormatDelimited(visCols, d.rows.map(rowVals), ',',  { withColNames: true }), 'Table'); }),
+		true);
+
+	// Sticky + hidden columns: saved per collector type (the same columns for all its servers)
+	html += sep;
+	if (colName)
+	{
+		html += isSticky
+			? item('fa-thumb-tack', "Remove sticky from column '" + escHtml(shortCol) + "'", '', function() { _asSetStickyCols(d.appName, stickyCols.filter(function(c) { return c !== colName; })); _asReapplyAll(false); })
+			: item('fa-thumb-tack', "Make column '"              + escHtml(shortCol) + "' sticky", '', function() { _asSetStickyCols(d.appName, stickyCols.concat([colName])); _asReapplyAll(false); });
+	}
+	if (_asGetStickyCols(d.appName, d.pkCols) !== d.pkCols)
+		html += item('fa-undo', 'Reset sticky columns (to the PK)', '', function() { _asSetStickyCols(d.appName, null); _asReapplyAll(false); });
+	if (colName && visCols.length > 1)
+		html += item('fa-eye-slash', "Hide column '" + escHtml(shortCol) + "'", '', function() { hiddenMap[colName] = true; _asSetHiddenCols(d.appName, hiddenMap); _asReapplyAll(true); });
+	if (hiddenCnt > 0)
+		html += item('fa-eye', 'Reset Hidden Columns (' + hiddenCnt + ')', '', function() { _asSetHiddenCols(d.appName, null); _asReapplyAll(true); });
+
+	if (_asMarked[d.srvName] !== undefined)
+	{
+		html += sep;
+		html += item('fa-eraser', 'Unmark Selected Row', 'Ctrl+Click', function() { _asMarkRow(srvDiv, -1); });
+	}
+
+	menu.innerHTML = html;
+	$(menu).off('click.cmAct').on('click.cmAct', '.cm-ctx-item[data-act]', function(ev) {
+		ev.preventDefault();
+		ev.stopPropagation();
+		var fn = actions[parseInt($(this).attr('data-act'), 10)];
+		_cmHideTableContextMenu();
+		if (typeof fn === 'function') fn();
+	});
+
+	menu.style.left = '0px'; menu.style.top = '0px'; menu.style.display = 'block';
+	var r = menu.getBoundingClientRect();
+	menu.style.left = Math.max(6, Math.min(clientX, window.innerWidth  - r.width  - 6)) + 'px';
+	menu.style.top  = Math.max(6, Math.min(clientY, window.innerHeight - r.height - 6)) + 'px';
+}
+
+/** After a sticky/hidden column change: hidden columns need a re-render (the cells' classes), sticky only new offsets */
+function _asReapplyAll(rerender)
+{
+	if (rerender && _lastActiveStatementData)
+		setActiveStatement(JSON.parse(_lastActiveStatementData));
+	else
+		$('#active-statements-win .as-srv').each(function() { _asApplySticky(this); });
+}
+
+// Mouse actions on the tables (bound once: the content is rebuilt for every sample)
+$(function()
+{
+	var $win = $('#active-statements-win');
+
+	$win.on('scroll', function() { _asScroll['\u0000panel'] = this.scrollTop; _asSaveScroll(); });
+
+	$win.on('click', '.as-srv-hdr', function() {
+		var srvDiv = this.parentNode;
+		_asSetCollapsed(srvDiv, !srvDiv.classList.contains('as-collapsed'));
+		_asRestoreLayout();
+	});
+
+	// Single click: mark the row (Ctrl/Cmd+click on the marked row: unmark). Not on the plan/SQL/lock icons, they open their own dialog
+	$win.on('click', 'table.as-tab tbody tr[data-ri]', function(e) {
+		if ($(e.target).closest('[data-bs-toggle="modal"]').length > 0) return;
+		var srvDiv = $(this).closest('.as-srv')[0];
+		if ((e.ctrlKey || e.metaKey) && this.classList.contains('as-row-marked'))
+			_asMarkRow(srvDiv, -1);
+		else
+			_asMarkRow(srvDiv, parseInt(this.getAttribute('data-ri'), 10));
+	});
+
+	// Double click: the row detail dialog
+	$win.on('dblclick', 'table.as-tab tbody tr[data-ri]', function(e) {
+		if ($(e.target).closest('[data-bs-toggle="modal"]').length > 0) return;
+		try { window.getSelection().removeAllRanges(); } catch(ex) {} // the word the double click selected
+		var srvDiv = $(this).closest('.as-srv')[0];
+		var ri     = parseInt(this.getAttribute('data-ri'), 10);
+		_asMarkRow(srvDiv, ri);
+		srvDiv._asData.openDetail(srvDiv._asData.rows[ri]);
+	});
+
+	// Right click on a row or a column header: the menu
+	$win.on('contextmenu', 'table.as-tab tbody tr[data-ri], table.as-tab thead th[data-ci]', function(e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var srvDiv = $(this).closest('.as-srv')[0];
+		var $tr    = $(this).closest('tbody tr[data-ri]');
+		var ri     = $tr.length ? parseInt($tr.attr('data-ri'), 10) : -1;
+		var $cell  = $(e.target).closest('td, th');
+		var ci     = $cell.length ? $cell.index() : -1;
+		if (ri >= 0) _asMarkRow(srvDiv, ri);
+		_asShowContextMenu(e.clientX, e.clientY, srvDiv, ri, ci);
+	});
+});
 
 
 /**
@@ -2572,17 +2896,7 @@ function dbxTuneGraphSubscribe()
 		var hasCounterData = counters && Array.isArray(counters.rateCounters);
 		if (collectorProblem && ! hasCounterData)
 		{
-			var problemOnlyDiv = document.createElement("div");
-			problemOnlyDiv.setAttribute("id",    "active-statements-srv-" + srvName);
-			problemOnlyDiv.setAttribute("class", "active-statements-srv-class");
-			problemOnlyDiv.style.marginTop = "8px"; // spacer between server blocks, instead of a full <br> line
-			problemOnlyDiv.statementsRowCount = 0;
-
-			var infoDivPO = document.createElement("div");
-			infoDivPO.innerHTML = "Active Statements on server: <b>" + srvName + "</b>";
-			infoDivPO.setAttribute("class", "active-statements-srv-info-class");
-
-			problemOnlyDiv.appendChild(infoDivPO);
+			var problemOnlyDiv = _asBuildSrvDiv(appName, srvName, 0, null);
 			problemOnlyDiv.appendChild(_asBuildCollectorProblemBanner(srvName, collectorProblem));
 
 			return problemOnlyDiv;
@@ -2774,7 +3088,7 @@ function dbxTuneGraphSubscribe()
 		// Create a CALLBACK function to set TableRow Colors
 		// This is done per: DbxTune Collector
 		var trCallback = "";
-		var tooltip = "";
+		var legend = null;
 		if ("AseTune" === appName)
 		{
 			trCallback = function(tr, row)
@@ -2801,12 +3115,12 @@ function dbxTuneGraphSubscribe()
 					tr.className = "active-statement-row-blocking";
 				}
 			};
-			tooltip = "Background colors: \n"
-			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * YELLOW: Holding locks, while client has control (poor transaction control) \n"
-			        + " * PINK:   Blocked by some other SPID \n"
-			        + " * RED:    BLOCKING other spid's from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['holding-locks-while-idle', 'Holding locks, while client has control (poor transaction control)'],
+				['blocked', 'Blocked by some other SPID'],
+				['blocking', 'BLOCKING other spid\'s from working.']
+			];
 		}
 		else if ("SqlServerTune" === appName)
 		{
@@ -2837,13 +3151,13 @@ function dbxTuneGraphSubscribe()
 					tr.className = "active-statement-row-blocking";
 				}
 			};
-			tooltip = "Background colors: \n"
-			        + " * ORANGE:     Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * LIGHT_BLUE: Waiting for a memory grant \n"
-			        + " * YELLOW:     Holding locks, while client has control (poor transaction control) \n"
-			        + " * PINK:       Blocked by some other SPID \n"
-			        + " * RED:        BLOCKING other spid's from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['waiting-for-memory-grant', 'Waiting for a memory grant'],
+				['holding-locks-while-idle', 'Holding locks, while client has control (poor transaction control)'],
+				['blocked', 'Blocked by some other SPID'],
+				['blocking', 'BLOCKING other spid\'s from working.']
+			];
 		}
 		else if ("PostgresTune" === appName)
 		{
@@ -2871,12 +3185,12 @@ function dbxTuneGraphSubscribe()
 					tr.className = "active-statement-row-blocking";
 				}
 			};
-			tooltip = "Background colors: \n"
-			        + " * YELLOW: In Transaction, while client has control (poor transaction control) \n"
-			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * PINK:   Blocked by some other session(s) \n"
-			        + " * RED:    BLOCKING other session(s) from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['holding-locks-while-idle', 'In Transaction, while client has control (poor transaction control)'],
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['blocked', 'Blocked by some other session(s)'],
+				['blocking', 'BLOCKING other session(s) from working.']
+			];
 		}
 		else if ("OracleTune" === appName)
 		{
@@ -2901,12 +3215,12 @@ function dbxTuneGraphSubscribe()
 				if (row.hasOwnProperty('BlockingOtherSids') && row.BlockingOtherSids !== null && row.BlockingOtherSids !== '' && ! isBlocked)
 					tr.className = "active-statement-row-blocking";
 			};
-			tooltip = "Background colors: \n"
-			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * YELLOW: Holds an open transaction while STATUS is not ACTIVE (waits for the client, and holds its locks) \n"
-			        + " * PINK:   Blocked by some other session \n"
-			        + " * RED:    BLOCKING other session(s) from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['holding-locks-while-idle', 'Holds an open transaction while STATUS is not ACTIVE (waits for the client, and holds its locks)'],
+				['blocked', 'Blocked by some other session'],
+				['blocking', 'BLOCKING other session(s) from working.']
+			];
 		}
 		else if ("MySqlTune" === appName)
 		{
@@ -2931,12 +3245,12 @@ function dbxTuneGraphSubscribe()
 				if (row.hasOwnProperty('BlockingOtherPids') && row.BlockingOtherPids !== null && row.BlockingOtherPids !== '' && ! isBlocked)
 					tr.className = "active-statement-row-blocking";
 			};
-			tooltip = "Background colors: \n"
-			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * YELLOW: Holds an open transaction while Command is Sleep (waits for the client, and holds its locks) \n"
-			        + " * PINK:   Blocked by some other connection \n"
-			        + " * RED:    BLOCKING other connection(s) from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['holding-locks-while-idle', 'Holds an open transaction while Command is Sleep (waits for the client, and holds its locks)'],
+				['blocked', 'Blocked by some other connection'],
+				['blocking', 'BLOCKING other connection(s) from working.']
+			];
 		}
 		else if ("Db2Tune" === appName)
 		{
@@ -2960,12 +3274,12 @@ function dbxTuneGraphSubscribe()
 				if (row.hasOwnProperty('BLOCKING_OTHER_APPL_HANDLES') && row.BLOCKING_OTHER_APPL_HANDLES !== null && row.BLOCKING_OTHER_APPL_HANDLES !== '' && ! isBlocked)
 					tr.className = "active-statement-row-blocking";
 			};
-			tooltip = "Background colors: \n"
-			        + " * ORANGE: Multi Sampled Statement (has been running for more than 1 sample) \n"
-			        + " * YELLOW: An open unit of work while the connection waits for the client (UOWWAIT, it holds its locks) \n"
-			        + " * PINK:   Blocked by some other connection \n"
-			        + " * RED:    BLOCKING other connection(s) from working.\n"
-					+ "";
+			legend = [ // row class (active-statement-row-*), text
+				['multi-sampled', 'Multi Sampled Statement (has been running for more than 1 sample)'],
+				['holding-locks-while-idle', 'An open unit of work while the connection waits for the client (UOWWAIT, it holds its locks)'],
+				['blocked', 'Blocked by some other connection'],
+				['blocking', 'BLOCKING other connection(s) from working.']
+			];
 		}
 		else
 		{
@@ -2973,19 +3287,11 @@ function dbxTuneGraphSubscribe()
 		}
 
 
-		// Wrap the appName-specific trCallback to add click-to-detail modal behaviour
-		// (one place — applies to AseTune, SqlServerTune, PostgresTune variants uniformly)
+		// Wrap the appName-specific trCallback: mouse actions are delegated (see _asBindPanelEvents())
 		var _origTrCallback = trCallback;
-		var _metaDataArrRef = metaDataArr; // capture for closure
 		trCallback = function(tr, row) {
 			if (typeof _origTrCallback === 'function') _origTrCallback(tr, row);
-			tr.style.cursor = 'pointer';
-			tr.title = 'Click to view full row details';
-			var rowSnap = row;
-			tr.addEventListener('click', function(e) {
-				if ($(e.target).closest('[data-bs-toggle="modal"]').length > 0) return;
-				activeStmtDetailShowModal(rowSnap, _metaDataArrRef, false, appName, srvName);
-			});
+			tr.title = 'Click to mark row · Double-click for details · Right-click for menu';
 		};
 
 		//-----------------------------------------------------------
@@ -3022,89 +3328,71 @@ function dbxTuneGraphSubscribe()
 //			console.log("stmntSrvTabClasses["+i+"].id=" + stmntSrvTabClasses[i].id + ", scrollLeft=" + stmntSrvTabClasses[i].scrollLeft );
 //		}
 
-		// NOTE: Maybe we should move this to "outside" the call to createActiveStatementToolTipDiv() ... 
-		//       meaning in function: setActiveStatement()
-		//   OR: listen on 'scroll' events to save the value into the 'localStorage' see: https://developer.mozilla.org/en-US/docs/Web/API/Document/scroll_event
-		var srvTabScrollLeft = -1;
-		if (localStorage.getItem('active-statements-srv-tab-' + srvName + '-scrollLeft') != null)
-		{
-			srvTabScrollLeft = localStorage.getItem('active-statements-srv-tab-' + srvName + '-scrollLeft');
-			if (document.getElementById('active-statements-srv-tab-' + srvName))
-				srvTabScrollLeft = document.getElementById('active-statements-srv-tab-' + srvName).scrollLeft;
-		}
+		// The server block: header (collapse, name, collector, count, colour legend), problem banner, table
+		var newSrvDiv = _asBuildSrvDiv(appName, srvName, filteredCounterData.length, legend);
+		newSrvDiv.statementsRowCount = filteredCounterData.length; // read later by setActiveStatement()
+		if (collectorProblem)
+			newSrvDiv.appendChild(_asBuildCollectorProblemBanner(srvName, collectorProblem));
 
-		if (srvTabScrollLeft > 0)
-			localStorage.setItem('active-statements-srv-tab-' + srvName + '-scrollLeft', srvTabScrollLeft);
-//console.log("active-statements-srv-tab-" + srvName + "... srvTabScrollLeft=" + srvTabScrollLeft);
-
-		// create a new SrvDiv 
-		var newSrvDiv = document.createElement("div");
-		newSrvDiv.setAttribute("id",    "active-statements-srv-" + srvName);
-		newSrvDiv.setAttribute("class", "active-statements-srv-class");
-		newSrvDiv.setAttribute("title", tooltip);
-		newSrvDiv.style.marginTop = "8px"; // spacer between server blocks, instead of a full <br> line
-
-		
-		// "add" a property 'statementsRowCount' to a div the we read later.
-		newSrvDiv.statementsRowCount = filteredCounterData.length;
-		
-		var newSrvInfoDiv = document.createElement("div");
-		newSrvInfoDiv.innerHTML = "<b>" + filteredCounterData.length +"</b> Active Statements on server: <b>" + srvName + "</b>";
-		newSrvInfoDiv.setAttribute("class", "active-statements-srv-info-class");
-
-		
 		// Kick off a one-time tooltip fetch for this server (no-op if already cached or in-flight)
 		_asFetchTooltips(srvName);
 
-		// Create a table and add it to 'newSrvDiv'
-		let tab = jsonToTable(filteredCounterData, false, trCallback, tdCallback, metaDataArr);
-		tab.style.fontSize = '0.78em';
-		tab.style.whiteSpace = 'nowrap';
-
-		// Apply cached column-header tooltips (map may be populated already or on next render)
-		var _tipMap = _asTooltipCache[srvName] || {};
-		tab.querySelectorAll('thead th').forEach(function(th) {
-			var tt = _tipMap[th.textContent];
-			if (tt) th.title = tt;
-		});
-
-		var newSrvTabDiv = document.createElement("div");
-		newSrvTabDiv.id               = "active-statements-srv-tab-" + srvName;
-		newSrvTabDiv.class            = "active-statements-srv-tab-class";
-		newSrvTabDiv.style.overflowX  = "scroll";
-//		newSrvTabDiv.scrollLeft       = srvTabScrollLeft;
-		newSrvTabDiv.appendChild(tab);
-
-		// On scroll -- save 'scrollLeft' in localStorage (so it can be restored when the popup is rebuilt)
-		newSrvTabDiv.addEventListener("scroll", function(e)
+		if (filteredCounterData.length === 0)
 		{
-			setTimeout(function(ev) 
-			{
-				//console.log("DEBUG: saving scrollLeft=" + newSrvTabDiv.scrollLeft + " into localStorage, for 'active-statements-srv-tab-" + srvName + "'.");
-				localStorage.setItem('active-statements-srv-tab-' + srvName + '-scrollLeft', newSrvTabDiv.scrollLeft);
-			}, 500);
+			var emptyDiv = document.createElement("div");
+			emptyDiv.className   = "as-srv-empty";
+			emptyDiv.textContent = "No active statements in the last sample.";
+			newSrvDiv.appendChild(emptyDiv);
+			return newSrvDiv;
+		}
+
+		// Create the table: jsonToTable() + the callbacks above, then the classes of the new layout
+		let tab = jsonToTable(filteredCounterData, false, trCallback, tdCallback, metaDataArr);
+		tab.className = "as-tab";
+		tab.removeAttribute("style"); // jsonToTable() puts a black border on the table and on every cell: the CSS does the grid
+
+		var cols      = Array.prototype.map.call(tab.tHead.rows[0].cells, function(th) { return th.textContent; });
+		var pkCols    = (ACTIVE_STMT_PK_COLS[appName] || []).filter(function(c) { return cols.indexOf(c) >= 0; });
+		var hiddenMap = _asGetHiddenCols(appName);
+		var markedKey = _asMarked[srvName];
+		var _tipMap   = _asTooltipCache[srvName] || {}; // cached column-header tooltips (map may be populated already or on next render)
+
+		Array.prototype.forEach.call(tab.tHead.rows[0].cells, function(th, ci) {
+			th.removeAttribute("style");
+			th.setAttribute("data-ci", ci);
+			if (_tipMap[cols[ci]]) th.title = _tipMap[cols[ci]];
+			if (pkCols.indexOf(cols[ci]) >= 0) th.innerHTML = '<span class="as-key" title="Primary Key">&#128273;</span>' + th.innerHTML;
+			if (hiddenMap[cols[ci]]) th.classList.add("as-col-hidden");
+		});
+		Array.prototype.forEach.call(tab.tBodies[0].rows, function(tr, ri) {
+			var row = filteredCounterData[ri];
+			tr.setAttribute("data-ri", ri);
+			if (markedKey !== undefined && _asRowKey(row, pkCols, cols) === markedKey)
+				tr.classList.add("as-row-marked");
+			Array.prototype.forEach.call(tr.cells, function(td, ci) {
+				td.style.border = "";
+				var v = row[cols[ci]];
+				if (typeof v === "number") { td.classList.add("as-num"); if (v === 0) td.classList.add("as-zero"); }
+				if (hiddenMap[cols[ci]]) td.classList.add("as-col-hidden");
+			});
 		});
 
-		// NOTE 1: Since data in the TAB is "unknown" or not yet rendered... We need to postpone this to "later"
-		//         This will probably make the screen to "flicker" a bit
-		// NOTE 2: We might want to save this setting in the browsers storage... otherwise we need to scroll to XXX everytime the row is "new" (or vanishes and re-apear)
-		//         localStorage.getItem("name"),  localStorage.setItem("name")
-		if (srvTabScrollLeft > 0)
-			setTimeout(function(){ newSrvTabDiv.scrollLeft = srvTabScrollLeft; }, 1);
+		// Kept on the block: used by the mouse actions, the context menu and _asApplySticky()
+		newSrvDiv._asData = { appName: appName, srvName: srvName, cols: cols, pkCols: pkCols, rows: filteredCounterData,
+		                      openDetail: function(row) { activeStmtDetailShowModal(row, metaDataArr, false, appName, srvName); } };
 
+		// Scrolls in both directions; the position is kept per server (restored by _asRestoreLayout() after each new sample)
+		var newSrvTabDiv = document.createElement("div");
+		newSrvTabDiv.id        = "active-statements-srv-tab-" + srvName;
+		newSrvTabDiv.className = "as-tab-wrap";
+		newSrvTabDiv.appendChild(tab);
+		newSrvTabDiv.addEventListener("scroll", function() {
+			if (newSrvTabDiv._asRestoring) return; // our own restore, not the user
+			_asScroll[srvName] = { l: newSrvTabDiv.scrollLeft, t: newSrvTabDiv.scrollTop };
+			_asSaveScroll();
+		}, { passive: true });
 
-		// Add stuff to the 'newSrvDiv'
-		newSrvDiv.appendChild(newSrvInfoDiv);
-		if (collectorProblem)
-			newSrvDiv.appendChild(_asBuildCollectorProblemBanner(srvName, collectorProblem));
 		newSrvDiv.appendChild(newSrvTabDiv);
-//		newSrvDiv.appendChild(tab);
-//		newSrvDiv.appendChild(document.createElement("br"));
-
-		// Set this LATE seems like we dont need to do above: setTimeout(...)
-		if (srvTabScrollLeft > 0)
-			newSrvTabDiv.scrollLeft = srvTabScrollLeft;
-
 		return newSrvDiv;
 	}
 
@@ -3173,18 +3461,11 @@ function dbxTuneGraphSubscribe()
 			activeStatementsDivArr.push(problemSrvDiv);
 		}
 
-		// Emty the Statements Window
-		document.getElementById("active-statements-win").innerHTML = "";
-
-		// Finally add the 'activeStatementsDivArr' to the outer div
+		// Replace the content of the Statements Window in one go (the scroll positions are put back by _asRestoreLayout() below)
 		var activeStatementsWin = document.getElementById("active-statements-win");
+		activeStatementsWin.replaceChildren.apply(activeStatementsWin, activeStatementsDivArr);
 		for (let i=0; i<activeStatementsDivArr.length; i++) 
 		{
-			const srvDiv = activeStatementsDivArr[i];
-			
-			// Add SrvDiv to WinDiv
-			activeStatementsWin.appendChild( srvDiv );
-
 			// Read "user defined" name 'statementsRowCount' from the SrvDiv
 			totalActiveStatementsCount += activeStatementsDivArr[i].statementsRowCount;
 		}
@@ -3196,14 +3477,15 @@ function dbxTuneGraphSubscribe()
 			if (!$as.is(':visible')) return;
 			var top  = $as[0].getBoundingClientRect().top;
 			var maxH = Math.max(80, Math.floor(window.innerHeight - top - 8));
-			$as.css({ 'max-height': maxH + 'px', 'overflow-y': 'auto' });
+			$as.css({ 'max-height': maxH + 'px' }); // the panel itself does not scroll: #active-statements-win does
 		})();
 
 		// Re-apply the panel colours after every render (Auto/Light/Dark choice)
 		$('#active-statements').toggleClass('as-dark', _activeStatementsTheme.isDark());
 
 		// Set count at the top of the poupup window
-		$("#active-statements-count").html(totalActiveStatementsCount);
+		$("#active-statements-count").text(totalActiveStatementsCount)
+			.toggleClass("text-bg-danger", totalActiveStatementsCount > 0).toggleClass("text-bg-secondary", totalActiveStatementsCount === 0);
 
 		// A collector problem should draw the same attention as active statements do, even
 		// when the current row count is 0 -- which is exactly the case a collector problem
@@ -3229,10 +3511,13 @@ function dbxTuneGraphSubscribe()
 		if ( document.getElementById("active-statements-auto-open-chk").checked )
 		{
 			if ( totalActiveStatementsCount > 0 || hasAnyCollectorProblem )
-				$("#active-statements").css("display", "block"); // show
+				$("#active-statements").css("display", "flex"); // show (flex: header + scrolling body, see the CSS)
 			else
 				$("#active-statements").css("display", "none"); // hide
 		}
+
+		// Column widths + scroll positions: only now, when the new content is in the (visible) document
+		_asRestoreLayout();
 	}
 
 	function setHistoryStatement(allEntries)

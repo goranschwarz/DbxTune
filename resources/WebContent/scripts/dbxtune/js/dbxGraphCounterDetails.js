@@ -380,13 +380,32 @@ function _cmFormatProblemHtml(problemDesc)
 	return html;
 }
 
+/**
+ * The sticky column headers sit just below the sticky info bar (#cm-detail-sticky-top): '--cm-sticky-h' = its height.
+ * That height changes after the render too (the colour legend wraps onto more lines when the panel gets narrower,
+ * a warning banner is closed), so a ResizeObserver keeps it up to date. Call after every render of the info bar.
+ */
+var _cmStickyTopObserver = null;
+function _cmTrackStickyTopHeight()
+{
+	var tblEl = document.getElementById('cm-detail-table');
+	var topEl = document.getElementById('cm-detail-sticky-top');
+	if (!tblEl) return;
+	var apply = function() { tblEl.style.setProperty('--cm-sticky-h', (topEl ? topEl.offsetHeight : 0) + 'px'); };
+	apply();
+	if (!window.ResizeObserver) return;
+	if (!_cmStickyTopObserver) _cmStickyTopObserver = new ResizeObserver(function() { _cmStickyTopObserver._apply(); });
+	_cmStickyTopObserver.disconnect();
+	_cmStickyTopObserver._apply = apply;
+	if (topEl) _cmStickyTopObserver.observe(topEl);
+}
+
 function _cmDismissConfigWarning(key, btnEl)
 {
 	if (key) _cmDismissedConfigWarnings[key] = true;
 	var $banner = $(btnEl).closest('.cm-config-warning-banner');
 	$banner.remove();
-	var tblEl = document.getElementById('cm-detail-table');
-	if (tblEl) tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	_cmTrackStickyTopHeight();
 }
 
 function _cmBuildConfigWarningsBannerHtml(srvName, cmName, warnings, forCard)
@@ -870,8 +889,7 @@ function _cmUnpivotRender(r, filter)
 	_cmBindTableInteractions(r);
 
 	// Sticky column headers sit just below the sticky info bar
-	var tblEl = document.getElementById('cm-detail-table');
-	if (tblEl) tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	_cmTrackStickyTopHeight();
 
 	// Put the scroll position back. _cmRestoringScroll tells the scroll listener that the 'scroll' events this causes
 	// are ours and not the user's (a position that the browser has to clamp must not be saved as the new one).
@@ -1711,11 +1729,30 @@ function cmDetailRenderFiltered(r, filter)
 	if (r.cmSampleMs  ) sampleInfo += '&nbsp; SampleMs: <b>'   + escHtml(String(r.cmSampleMs)) + '</b>';
 
 	// #cm-detail-sticky-top (info bar + postpone watermark) and <thead> stay pinned while scrolling (CSS in graph.html)
-	var h = '<div id="cm-detail-sticky-top"><p style="color:#6c757d;font-size:0.8em;margin:2px 0;">'
+	// Colour legend of the row/cell highlighters (same as in the CM tab tooltip), at the right edge of the info bar
+	var legendHtml = '', legendSeen = {};
+	(r.highlighterDescriptors || []).forEach(function(hd) {
+		var name = hd.name || hd.column || '';
+		var key  = name + '|' + (hd.bgColor || '') + '|' + (hd.fgColor || '');
+		if (!name || legendSeen[key]) return;
+		legendSeen[key] = true;
+		legendHtml += '<span title="' + escHtml(name) + (hd.scope === 'CELL' ? ' (colours the cell, not the row)' : '') + '">'
+			+ '<i class="cm-legend-swatch" style="background:' + escHtml(hd.bgColor || '#eeeeee') + ';"></i>'
+			+ escHtml(name) + (hd.scope === 'CELL' ? ' <small>(cell)</small>' : '') + '</span>';
+	});
+	// Not a highlighter, but a row colour too (the same colour as the Swing GUI, see the row loop below)
+	if (firstDiffSet.size > 0)
+		legendHtml += '<span title="New Diff or Rate entries: the first sample of this row, so there is no earlier value to calculate the Diff/Rate from (same as \'Mark new Diff or Rate entries with a Aqua Marine Green background color\' in the GUI)">'
+			+ '<i class="cm-legend-swatch" style="background:rgb(102,205,170);"></i>New Diff/Rate row</span>';
+
+	var h = '<div id="cm-detail-sticky-top"><p style="color:#6c757d;font-size:0.8em;margin:2px 0;display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;">'
+		+ '<span>'
 		+ 'CM: <b>' + escHtml(r.cmName) + '</b>'
 		+ '&nbsp; Type: <b>' + escHtml(r.type) + '</b>'
 		+ sampleInfo
-		+ '&nbsp; Rows: <b>' + r.rowCount + '</b></p></div>'
+		+ '&nbsp; Rows: <b>' + r.rowCount + '</b></span>'
+		+ (legendHtml ? '<span class="cm-legend">' + legendHtml + '</span>' : '')
+		+ '</p></div>'
 		+ '<table class="table table-sm table-bordered table-hover" style="font-size:0.78em;white-space:nowrap;width:auto;">'
 		+ '<thead class="table-light"><tr>'
 		+ dispCols.map(function(c, i) {
@@ -1739,8 +1776,9 @@ function cmDetailRenderFiltered(r, filter)
 			}
 			if (isPct[i])                                  thStyle += 'color:var(--cm-pct-fg,#cc0000);';
 			else if (isDiff[i] && effectiveType !== 'abs') thStyle += 'color:var(--cm-diff-fg,#0066cc);';
+			var pkIcon = pkDisplayCols.some(function(pc) { return pc.dispIdx === i; }) ? '<span class="cm-pk-key">&#128273;</span>' : '';
 			return '<th data-ci="' + i + '"' + thCls + ' style="' + thStyle + '" onclick="cmDetailSortCol(' + i + ');"' + ttAttr + '>'
-				+ escHtml(c) + indicator + '</th>';
+				+ pkIcon + escHtml(c) + indicator + '</th>';
 		}).join('')
 		+ '</tr></thead><tbody>';
 
@@ -2076,9 +2114,8 @@ function cmDetailRenderFiltered(r, filter)
 			$('#cm-detail-sticky-top').prepend(_cwHtml);
 	}
 
-	// Sticky column headers sit just below the sticky info bar -- its height varies (watermark or not)
-	var _tblEl = document.getElementById('cm-detail-table');
-	if (_tblEl) _tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	// Sticky column headers sit just below the sticky info bar -- its height varies (watermark, legend lines)
+	_cmTrackStickyTopHeight();
 
 	// Activate Bootstrap tooltips on the freshly rendered column headers
 	$('#cm-detail-table th[data-bs-toggle="tooltip"]').tooltip({ container: '#cm-detail-panel' });

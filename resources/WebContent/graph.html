@@ -147,7 +147,7 @@ at pc:
 		}
 */
 
-		#cm-detail-counter-type, #cm-detail-options, #cm-detail-numfmt, #dbms-config-options, #query-store-options, #qs-numfmt {
+		#cm-detail-options, #cm-detail-numfmt, #dbms-config-options, #query-store-options, #qs-numfmt {
 			border: 1px solid gray;
 			border-radius: 5px;
 			margin-left: 10px;
@@ -155,27 +155,76 @@ at pc:
 			padding-right: 3px;
 		}
 
-		#active-statements-win-size {
-			border: 1px solid gray;
-			border-radius: 5px;
-/*			padding: 1px;*/
-			margin-left: 20px;
-			padding-left: 3px;
-		}
-		#active-statements-counter-type {
-			border: 1px solid gray;
-			border-radius: 5px;
-/*			padding: 1px;*/
-			margin-left: 20px;
-			padding-left: 3px;
-		}
-		#active-statements-options {
-			border: 1px solid gray;
-			border-radius: 5px;
-/*			padding: 1px;*/
-			margin-left: 20px;
-			padding-left: 3px;
-		}
+		/* ---- Toolbar group + segmented radio buttons (Active Statements, Counter Details) ----
+		   <span class="as-grp"><span class="as-grp-lbl">..</span><span class="as-seg"><label><input type="radio"><span>Text</span></label>...</span></span>
+		   The (invisible) radio covers its button: clicks and its title (tooltip) work as before */
+		.as-grp                   { display: inline-flex; align-items: center; gap: 6px; padding: 1px 6px; border: 1px solid #ced4da; border-radius: 6px; background: #fff; cursor: default; white-space: nowrap; }
+		.as-grp label             { display: inline-flex; align-items: center; gap: 3px; margin: 0; cursor: pointer; white-space: nowrap; font-weight: normal; }
+		.as-grp-lbl               { color: #6c757d; }
+		.as-seg                   { display: inline-flex; border: 1px solid #ced4da; border-radius: 4px; overflow: hidden; }
+		.as-seg label             { position: relative; gap: 0; }
+		.as-seg input             { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+		.as-seg span              { padding: 0 8px; background: #fff; color: #495057; }
+		.as-seg label + label span { border-left: 1px solid #ced4da; }
+		.as-seg .as-seg-blue span { color: #0d6efd; }
+		.as-seg input:checked + span  { background: #0d6efd; color: #fff !important; }
+		.as-seg input:disabled        { cursor: not-allowed; }
+		.as-seg input:disabled + span { opacity: 0.45; }
+		.cm-pk-key                { color: #b8860b; font-size: 0.85em; margin-right: 2px; }
+		/* Counter Details: colour legend (highlighters) at the right edge of the info bar */
+		.cm-legend                { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-left: auto; }
+		.cm-legend > span         { white-space: nowrap; cursor: default; }
+		.cm-legend-swatch         { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin-right: 3px; border: 1px solid rgba(0,0,0,.25); }
+		#active-statements .as-hdr-btn       { color: #6c757d; font-size: 1.1em; line-height: 1; margin-right: 6px; }
+		#active-statements .as-hdr-btn:hover { color: #000; }
+
+		/* ---- Active Statements: one block per server ---- */
+		#active-statements .as-srv           { margin-bottom: 8px; border: 1px solid #ced4da; border-radius: 5px; background: #fff; }
+		#active-statements .as-srv-hdr       { position: sticky; top: -6px; z-index: 6; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 3px 8px;
+		                                       background: #e9ecef; border-bottom: 1px solid #ced4da; border-radius: 5px 5px 0 0; font-size: 0.8em; cursor: pointer; user-select: none; }
+		#active-statements .as-srv.as-collapsed .as-srv-hdr { border-bottom: 0; border-radius: 5px; }
+		#active-statements .as-srv.as-collapsed > :not(.as-srv-hdr) { display: none; }
+		#active-statements .as-caret         { width: 10px; color: #6c757d; transition: transform .15s; }
+		#active-statements .as-srv.as-collapsed .as-caret { transform: rotate(-90deg); }
+		#active-statements .as-srv-name      { font-weight: 700; font-size: 1.1em; }
+		#active-statements .as-app-tag       { font-size: 0.9em; padding: 0 6px; border-radius: 3px; background: #6c757d; color: #fff; }
+		#active-statements .as-legend        { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; color: #495057; }
+		#active-statements .as-legend i      { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin-right: 3px; border: 1px solid rgba(0,0,0,.25); }
+		#active-statements .as-srv-empty     { padding: 3px 10px; color: #6c757d; font-size: 0.8em; font-style: italic; }
+		#active-statements .as-srv .alert    { margin: 4px 8px !important; }
+		#active-statements .as-tab-wrap      { overflow: auto; max-height: 45vh; }   /* max-height is set per render: _asRestoreLayout() */
+
+		/* ---- Active Statements: the table (z-index: srv header 6 > sticky th 3 > th 2 > sticky td 1) ---- */
+		#active-statements table.as-tab      { border-collapse: separate; border-spacing: 0; font-size: 0.78em; white-space: nowrap; width: max-content; min-width: 100%; }
+		#active-statements .as-tab th,
+		#active-statements .as-tab td        { padding: 1px 5px; border-right: 1px solid #e3e6e9; border-bottom: 1px solid #e3e6e9; }
+		#active-statements .as-tab thead th  { position: sticky; top: 0; z-index: 2; background: #f1f3f5; color: #343a40; font-weight: 600; border-bottom: 1px solid #adb5bd; }
+		#active-statements .as-tab tbody tr  { --as-row-bg: #fff; cursor: pointer; }
+		#active-statements .as-tab tbody tr:nth-child(even):not([class*="active-statement-row-"]) { --as-row-bg: #fafbfc; }
+		#active-statements .as-tab tbody td  { background-color: var(--as-row-bg); }
+		#active-statements .as-tab tbody tr:hover td { filter: brightness(0.94); }
+		#active-statements .as-tab td.as-num { text-align: right; font-variant-numeric: tabular-nums; }
+		#active-statements .as-tab tr:not([class*="active-statement-row-"]) > td.as-zero { color: #adb5bd !important; font-weight: normal !important; }   /* dimmed zeros, only on uncoloured rows */
+		#active-statements .as-tab .as-col-hidden { display: none; }
+		#active-statements .as-tab th .as-key { color: #b8860b; font-size: 0.85em; margin-right: 2px; }
+		/* sticky columns: 'left' is set per cell by _asApplySticky() */
+		#active-statements .as-tab .as-sticky       { position: sticky; z-index: 1; }
+		#active-statements .as-tab thead th.as-sticky { z-index: 3; background: #e7eaee; }
+		#active-statements .as-tab .as-sticky-last  { box-shadow: inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+		/* classic row colours (same as before), as a variable so the sticky cells get the same (opaque) colour */
+		#active-statements .as-tab tr.active-statement-row-multi-sampled            { --as-row-bg: orange;              --as-acc: #c46a00; }
+		#active-statements .as-tab tr.active-statement-row-holding-locks-while-idle { --as-row-bg: gold;                --as-acc: #9c8500; }
+		#active-statements .as-tab tr.active-statement-row-blocking                 { --as-row-bg: rgb(220, 20, 60);    --as-acc: #7a0018; }
+		#active-statements .as-tab tr.active-statement-row-blocked                  { --as-row-bg: pink;                --as-acc: #d0607a; }
+		#active-statements .as-tab tr.active-statement-row-waiting-for-memory-grant { --as-row-bg: lightblue;           --as-acc: #3c82b4; }
+		#active-statements .as-tab tr[class*="active-statement-row-"] > td:first-child { box-shadow: inset 4px 0 0 var(--as-acc); }
+		#active-statements .as-tab tr[class*="active-statement-row-"] > td:first-child.as-sticky-last { box-shadow: inset 4px 0 0 var(--as-acc), inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+		/* marked row (single click) */
+		#active-statements .as-tab tbody tr.as-row-marked:not([class*="active-statement-row-"]) { --as-row-bg: #d6e8ff; }
+		#active-statements .as-tab tbody tr.as-row-marked > td                 { box-shadow: inset 0 2px 0 #0d6efd, inset 0 -2px 0 #0d6efd; }
+		#active-statements .as-tab tbody tr.as-row-marked > td:first-child     { box-shadow: inset 5px 0 0 #0d6efd, inset 0 2px 0 #0d6efd, inset 0 -2px 0 #0d6efd; }
+		#active-statements .as-tab tbody tr.as-row-marked > td.as-sticky-last  { box-shadow: inset 0 2px 0 #0d6efd, inset 0 -2px 0 #0d6efd, inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+		#active-statements .as-tab tbody tr.as-row-marked > td:first-child.as-sticky-last { box-shadow: inset 5px 0 0 #0d6efd, inset 0 2px 0 #0d6efd, inset 0 -2px 0 #0d6efd, inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
 
 		#active-statements-btn {
 /*			width: 40px;*/
@@ -804,17 +853,33 @@ at pc:
 	#active-statements.as-dark #active-statements-ctl { background:#2d2d2d !important; color:#e0e0e0 !important; border-bottom: 1px solid #444; }
 	#active-statements.as-dark #active-statements-ctl label,
 	#active-statements.as-dark #active-statements-ctl span { color:#e0e0e0 !important; }
-	#active-statements.as-dark table                { color:#e0e0e0; }
-	#active-statements.as-dark table th             { background:#2d2d2d !important; color:#ddd !important; border-color:#555 !important; }
-	#active-statements.as-dark table td             { color:#e0e0e0 !important; background-color:#1e1e1e !important; border-color:#444 !important; }
-	#active-statements.as-dark table tr:nth-of-type(odd) td { background-color:#252525 !important; }
-	#active-statements.as-dark table tr:hover td    { background-color:#2a2a2a !important; color:#fff !important; } /* background-color, NOT the 'background' shorthand: that also resets background-image = the checkbox icons (.image-checked/.image-unchecked) */
-	/* Preserve row highlight colors in dark mode — these must override the td rule above */
-	#active-statements.as-dark table tr.active-statement-row-multi-sampled           td { background-color: rgba(220,130,0,0.9)  !important; color:#fff !important; }
-	#active-statements.as-dark table tr.active-statement-row-holding-locks-while-idle td { background-color: rgba(180,150,0,0.9)  !important; color:#fff !important; }
-	#active-statements.as-dark table tr.active-statement-row-blocking                td { background-color: rgba(180,20,40,0.9)  !important; color:#fff !important; }
-	#active-statements.as-dark table tr.active-statement-row-blocked                 td { background-color: rgba(200,80,80,0.9)  !important; color:#fff !important; }
-	#active-statements.as-dark table tr.active-statement-row-waiting-for-memory-grant td { background-color: rgba(60,130,180,0.9) !important; color:#fff !important; }
+	#active-statements.as-dark .as-grp,
+	#active-statements.as-dark .as-seg span          { background:#2d2d2d; border-color:#555; }
+	#active-statements.as-dark .as-seg .as-seg-blue span { color:#6ea8fe !important; }
+	#active-statements.as-dark .as-grp-lbl            { color:#adb5bd !important; }
+	#active-statements.as-dark .as-hdr-btn            { color:#adb5bd; }
+	#active-statements.as-dark .as-srv                { background:#1e1e1e; border-color:#444; }
+	#active-statements.as-dark .as-srv-hdr            { background:#2b2d30; border-color:#444; color:#e0e0e0; }
+	#active-statements.as-dark .as-legend             { color:#ccc; }
+	#active-statements.as-dark .as-tab th,
+	#active-statements.as-dark .as-tab td             { border-color:#3a3a3a; }
+	#active-statements.as-dark .as-tab thead th       { background:#2d2d2d; color:#ddd; border-bottom-color:#666; }
+	#active-statements.as-dark .as-tab thead th.as-sticky { background:#353739; }
+	#active-statements.as-dark .as-tab td             { color:#e0e0e0 !important; }   /* also over .active-statement-cell-abs (black) */
+	#active-statements.as-dark .as-tab td.active-statement-cell-diff,
+	#active-statements.as-dark .as-tab td.active-statement-cell-rate { color:#6ea8fe !important; }
+	#active-statements.as-dark .as-tab tr:not([class*="active-statement-row-"]) > td.as-zero { color:#666 !important; }
+	#active-statements.as-dark .as-tab tbody tr       { --as-row-bg:#1e1e1e; }
+	#active-statements.as-dark .as-tab tbody tr:nth-child(even):not([class*="active-statement-row-"]) { --as-row-bg:#252525; }
+	#active-statements.as-dark .as-tab tbody tr.as-row-marked:not([class*="active-statement-row-"])  { --as-row-bg:#1f3a5f; }
+	#active-statements.as-dark .as-tab .as-sticky-last { box-shadow: inset -2px 0 0 #6c757d, 4px 0 8px -2px rgba(0,0,0,.55); }
+	/* Row highlight colours in dark mode: opaque (= the earlier rgba(...,0.9) over #1e1e1e), so the sticky cells hide what scrolls below them */
+	#active-statements.as-dark .as-tab tr.active-statement-row-multi-sampled            { --as-row-bg: rgb(201,120,3);  }
+	#active-statements.as-dark .as-tab tr.active-statement-row-holding-locks-while-idle { --as-row-bg: rgb(165,138,3);  }
+	#active-statements.as-dark .as-tab tr.active-statement-row-blocking                 { --as-row-bg: rgb(165,21,39);  }
+	#active-statements.as-dark .as-tab tr.active-statement-row-blocked                  { --as-row-bg: rgb(183,75,75);  }
+	#active-statements.as-dark .as-tab tr.active-statement-row-waiting-for-memory-grant { --as-row-bg: rgb(57,120,165); }
+	#active-statements.as-dark .as-tab tr[class*="active-statement-row-"] > td          { color:#fff !important; }
 
 	/* ── Dark mode — Counter Details ───────────────────────────────────── */
 	#cm-detail-panel.cm-dark                             { background-color:#1e1e1e; border-color:#555; }
@@ -846,7 +911,12 @@ at pc:
 	#cm-detail-panel.cm-dark .cm-status-desc                       { border-top-color: rgba(255,255,255,0.12); color:#9aa4b2; }
 	#cm-detail-panel.cm-dark .nav-tabs .nav-link.active           { box-shadow: inset 0 -3px 0 #5bc8ff !important; }
 	#cm-detail-panel.cm-dark #cm-detail-type-bar          { background:#2a2a2a !important; border-bottom-color:#444 !important; color:#ccc; }
-	#cm-detail-panel.cm-dark #cm-detail-type-bar font[color="blue"] { color:#5bc8ff; } /* "Delta", "Rate/s" labels (same blue as the delta/rate columns) */
+	#cm-detail-panel.cm-dark .as-grp,
+	#cm-detail-panel.cm-dark .as-seg span            { background:#2d2d2d; border-color:#555; color:#ccc; }
+	#cm-detail-panel.cm-dark .as-seg .as-seg-blue span { color:#5bc8ff; } /* "Delta", "Rate/s" (same blue as the delta/rate columns) */
+	#cm-detail-panel.cm-dark .as-grp-lbl             { color:#adb5bd; }
+	#cm-detail-panel.cm-dark .as-seg input:checked + span,
+	#active-statements.as-dark .as-seg input:checked + span { background:#0d6efd; color:#fff !important; } /* over the dark .as-seg span above */
 	#cm-detail-panel.cm-dark #cm-detail-type-bar font[color="red"]  { color:#ff6b6b; } /* "Percent" label */
 	#cm-detail-panel.cm-dark .btn-outline-secondary       { color:#ccc; border-color:#6c757d; } /* Trend Graphs, << time >> ... */
 	#cm-detail-panel.cm-dark .btn-outline-secondary:hover:not(:disabled) { color:#fff; background:#3a3a3a; }
@@ -1624,15 +1694,17 @@ at pc:
 		<ul class="nav nav-tabs" id="cm-group-tabs" style="flex-shrink:0;padding:4px 8px 0;background:#e9ecef;"></ul>
 		<ul class="nav nav-tabs" id="cm-name-tabs"  style="flex-shrink:0;padding:2px 8px 0;background:#f8f9fa;font-size:0.9em;"></ul>
 		<div id="cm-detail-type-bar" style="display:none;flex-shrink:0;padding:3px 8px;background:#e9ecef;border-bottom:1px solid #dee2e6;display:flex;align-items:center;gap:8px;font-size:0.82em;">
-			<span id="cm-detail-counter-type" style="white-space:nowrap;">
-				Counter&nbsp;Type:
-				<input type="radio" name="cm-detail-type" id="cm-detail-type-abs"  onclick="cmDetailTypeChanged('abs');"  value="abs"
-					title="Absolute values — the raw counter values as reported by the server."> Absolute
-				<input type="radio" name="cm-detail-type" id="cm-detail-type-diff" onclick="cmDetailTypeChanged('diff');" value="diff"
-					title="Delta values — the difference between this sample and the previous one. Displayed in blue."> <span id="cm-detail-label-diff"><font color="blue">Delta</font></span>
-				<input type="radio" name="cm-detail-type" id="cm-detail-type-rate" onclick="cmDetailTypeChanged('rate');" value="rate" checked
-					title="Rate per second — the delta divided by the elapsed time between samples, giving a per-second rate. Displayed in blue."> <span id="cm-detail-label-rate"><font color="blue">Rate/s</font></span>
-				&nbsp;&nbsp;<font color="red" title="Percent columns are highlighted in red. This is not a warning — it simply indicates that the column represents a percentage value." style="cursor:help;">Percent</font>
+			<span id="cm-detail-counter-type" class="as-grp">
+				<span class="as-grp-lbl">Counter Type</span>
+				<span class="as-seg">
+					<label><input type="radio" name="cm-detail-type" id="cm-detail-type-abs"  onclick="cmDetailTypeChanged('abs');"  value="abs"
+						title="Absolute values — the raw counter values as reported by the server."><span>Absolute</span></label>
+					<label class="as-seg-blue"><input type="radio" name="cm-detail-type" id="cm-detail-type-diff" onclick="cmDetailTypeChanged('diff');" value="diff"
+						title="Delta values — the difference between this sample and the previous one. Displayed in blue."><span id="cm-detail-label-diff">Delta</span></label>
+					<label class="as-seg-blue"><input type="radio" name="cm-detail-type" id="cm-detail-type-rate" onclick="cmDetailTypeChanged('rate');" value="rate" checked
+						title="Rate per second — the delta divided by the elapsed time between samples, giving a per-second rate. Displayed in blue."><span id="cm-detail-label-rate">Rate/s</span></label>
+				</span>
+				<font color="red" title="Percent columns are highlighted in red. This is not a warning — it simply indicates that the column represents a percentage value." style="cursor:help;">Percent</font>
 			</span>
 			<span style="color:#ccc;">|</span>
 			<label style="margin:0;font-weight:normal;cursor:pointer;white-space:nowrap;flex-shrink:0;"
@@ -1973,37 +2045,39 @@ at pc:
 
 	<div id="active-statements" class="active-statements-class" style="display: none;">
 		<div id="active-statements-ctl" class="active-statements-ctl-class">
-			<strong><i class="fa fa-bolt"></i> Active Statements</strong>
-			&nbsp;<span id="active-statements-count" style="color:#555;font-size:0.85em;font-weight:normal;"></span>
-			<button type="button" class="btn-close" aria-label="Close" onclick="$('#active-statements').hide();" title="Close" style="position:absolute;top:8px;right:8px;z-index:5;"></button>
+			<strong><i class="fa fa-bolt" style="color:#e8a200;"></i> Active Statements</strong>
+			<span id="active-statements-count" class="badge rounded-pill text-bg-secondary">0</span>
 
-			<span id="active-statements-win-size">
-				Window Max Size:
-<!--				<input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-10" onclick="activeStatementsRadioClick(this);" value="10%"        > 10%-->
-				<input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-30" onclick="activeStatementsRadioClick(this);" value="30%" checked> 30%
-				<input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-60" onclick="activeStatementsRadioClick(this);" value="60%"        > 60%
-				<input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-85" onclick="activeStatementsRadioClick(this);" value="85%"        > 85%
-<!--				<input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-0"  onclick="activeStatementsRadioClick(this);" value="hide"       > Minimize-->
+			<!-- Radio groups drawn as segmented buttons (CSS .as-seg): the inputs, names and handlers are unchanged -->
+			<span id="active-statements-counter-type" class="as-grp">
+				<span class="as-grp-lbl">Counters</span>
+				<span class="as-seg">
+					<label title="Absolute counter values"><input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-abs"  onclick="activeStatementsCounterTypeClick(this);" value="abs"         ><span>Abs</span></label>
+					<label title="Difference since the previous sample" class="as-seg-blue"><input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-diff" onclick="activeStatementsCounterTypeClick(this);" value="diff"><span>Diff</span></label>
+					<label title="Difference per second" class="as-seg-blue"><input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-rate" onclick="activeStatementsCounterTypeClick(this);" value="rate" checked><span>Rate</span></label>
+				</span>
 			</span>
 
-			<span id="active-statements-counter-type">
-				Counter Type:
-				<input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-abs"  onclick="activeStatementsCounterTypeClick(this);" value="abs"         > Abs
-				<input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-diff" onclick="activeStatementsCounterTypeClick(this);" value="diff"        > <font color="blue">Diff</font>
-				<input type="radio" name="active-statements-counter-type" id="active-statements-counter-type-rate" onclick="activeStatementsCounterTypeClick(this);" value="rate" checked> <font color="blue">Rate</font>
+			<span id="active-statements-win-size" class="as-grp">
+				<span class="as-grp-lbl">Max size</span>
+				<span class="as-seg">
+					<label><input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-30" onclick="activeStatementsRadioClick(this);" value="30%" checked><span>30%</span></label>
+					<label><input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-60" onclick="activeStatementsRadioClick(this);" value="60%"        ><span>60%</span></label>
+					<label><input type="radio" name="active-statements-show-radio" id="active-statements-show-radio-85" onclick="activeStatementsRadioClick(this);" value="85%"        ><span>85%</span></label>
+				</span>
 			</span>
 
-			<span id="active-statements-options">
-				Options: &nbsp;
-<!-- 				Min Exec Time
-				<input type="text"     name="active-statements-execTime-txt"    id="active-statements-execTime-txt"    onchange="activeStatementsExecTimeClick(this);"   title='Only show Statements that has been executing for more than #### milliseconds'  value="-1" style="height:20px;width:50px" size="6"> &nbsp;&nbsp;
--->
-				<input type="checkbox" name="active-statements-paused-chk"      id="active-statements-paused-chk"      onclick="activeStatementsPausedChkClick(this);"   title="Pause refresh of Active Statement (so you can read without beeing interupted)" value="paused"> Pause &nbsp;&nbsp;
-				<input type="checkbox" name="active-statements-auto-open-chk"   id="active-statements-auto-open-chk"   onclick="activeStatementsAutoOpenChkClick(this);" title="Auto: Open=Has Active Statements, Close=NO Active Statement"                   value="auto-open"   checked> Auto Open &nbsp;&nbsp;
-				<input type="checkbox" name="active-statements-solid-chk"       id="active-statements-solid-chk"       onclick="activeStatementsSolidChkClick(this);"    title="Use Solid background color"                                                    value="solid"       checked> Solid Background &nbsp;&nbsp;
-	
-				<span id="active-statements-theme"></span> <!-- Auto/Light/Dark: DbxTheme.panelMode() in dbxcentral.graph.js -->
+			<span id="active-statements-options" class="as-grp">
+				<label title="Pause refresh of Active Statement (so you can read without beeing interupted)"><input type="checkbox" name="active-statements-paused-chk"    id="active-statements-paused-chk"    onclick="activeStatementsPausedChkClick(this);"   value="paused"> Pause</label>
+				<label title="Auto: Open=Has Active Statements, Close=NO Active Statement"                  ><input type="checkbox" name="active-statements-auto-open-chk" id="active-statements-auto-open-chk" onclick="activeStatementsAutoOpenChkClick(this);" value="auto-open" checked> Auto Open</label>
+				<label title="Keep the sticky columns (default: the primary key) pinned to the left edge when scrolling horizontally.&#10;Right-click a column to make it sticky, or not."><input type="checkbox" name="active-statements-sticky-chk" id="active-statements-sticky-chk" onclick="activeStatementsStickyChkClick(this);" value="sticky" checked> Sticky PK</label>
 			</span>
+
+			<span id="active-statements-theme"></span> <!-- Auto/Light/Dark: DbxTheme.panelMode() in dbxcentral.graph.js -->
+
+			<span style="margin-left:auto;"></span>
+			<button type="button" class="btn btn-sm btn-link p-0 as-hdr-btn" onclick="activeStatementsCollapseAll();" title="Collapse / expand all servers"><i class="fa fa-arrows-v"></i></button>
+			<button type="button" class="btn-close" aria-label="Close" onclick="$('#active-statements').hide();" title="Close"></button>
 		</div>
 		<div id="active-statements-watermark"></div>
 		<div id="active-statements-win" class="active-statements-win-class"></div>

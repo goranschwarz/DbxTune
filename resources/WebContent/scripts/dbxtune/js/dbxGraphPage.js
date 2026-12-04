@@ -305,12 +305,18 @@
 				// pixel-valued entries are silently ignored rather than mis-applied.
 				function _saveDialogGeom(id) {
 					var el = document.getElementById(id);
-					localStorage.setItem('dbx.geom.pct.' + id, JSON.stringify({
+					var g  = {
 						top:    (el.offsetTop    / window.innerHeight * 100).toFixed(2) + '%',
 						left:   (el.offsetLeft   / window.innerWidth  * 100).toFixed(2) + '%',
 						width:  (el.offsetWidth  / window.innerWidth  * 100).toFixed(2) + '%',
 						height: (el.offsetHeight / window.innerHeight * 100).toFixed(2) + '%'
-					}));
+					};
+					localStorage.setItem('dbx.geom.pct.' + id, JSON.stringify(g));
+					// jQuery UI leaves the new size/position in PIXELS: use the percent values right away, so the
+					// dialog keeps following the browser window size (and not only after the next page load)
+					el.style.top = g.top; el.style.left = g.left;
+					if (el.style.width)  el.style.width  = g.width;  // only when it has one (a move does not set a size)
+					if (el.style.height) el.style.height = g.height;
 				}
 				function _restoreDialogGeom(id) {
 					try {
