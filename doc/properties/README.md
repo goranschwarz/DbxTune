@@ -8,7 +8,7 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 | [All tools (common)](PROPERTIES_all.md) | 814 |
 | [DbxCentral](PROPERTIES_central.md) | 164 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 194 |
-| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 233 |
+| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 246 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 94 |
 | [OracleTune (Oracle)](PROPERTIES_oracle.md) | 100 |
 | [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 47 |

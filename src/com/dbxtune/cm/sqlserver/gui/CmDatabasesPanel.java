@@ -249,6 +249,27 @@ extends TabularCntrPanel
 				return false;
 			}
 		}, SwingUtils.parseColor(colorStr, Color.RED), null));
+
+		// ORANGE (1 cell) = ADR: Persistent Version Store cleanup is held back (by a transaction or an AG secondary)
+		if (conf != null) colorStr = conf.getProperty(getName() + ".color.pvs.cleanup.blocked");
+		addHighlighter( new ColorHighlighter(new HighlightPredicate()
+		{
+			@Override
+			public boolean isHighlighted(Component renderer, ComponentAdapter adapter)
+			{
+				int pvsCleanupWait_mpos = adapter.getColumnIndex("PvsCleanupWait");
+
+				// If CURRENT cell IS "PvsCleanupWait"
+				int mcol = adapter.convertColumnIndexToModel(adapter.column);
+				if (mcol == pvsCleanupWait_mpos)
+				{
+					Object val = adapter.getValue(pvsCleanupWait_mpos);
+					String str = val == null ? "" : val.toString();
+					return str.startsWith("ACTIVE_") || str.startsWith("AG_SECONDARY");
+				}
+				return false;
+			}
+		}, SwingUtils.parseColor(colorStr, Color.ORANGE), null));
 	}
 
 	private CategoryDataset createDatasetForLog(GTable dataTable)

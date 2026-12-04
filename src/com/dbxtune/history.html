@@ -470,6 +470,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 		<LI><b>CmDatabases         </b> -- Added new graphs: DbLogSizeMbGraph & DbDataSizeMbGraph -- mainly used for: DbxCentral Space Prediction Report</LI>
 		<LI><b>CmDatabases         </b> -- Only get "Database Scoped Configuration (Only Non Defaults)" for databases with higher compatibility_level than 130 (or higher) </LI>
 		<LI><b>CmDatabases         </b> -- changed default for 'alarm.system.if.LastDbBackupAgeInHours.skip.dbs=(model|tempdb)' and 'alarm.system.if.LastIncDbBackupAgeInHours.skip.dbs=(model|tempdb)' and 'alarm.system.if.LastLogBackupAgeInHours.skip.dbs=(master|msdb|model|tempdb)' </LI>
+		<LI><b>CmDatabases         </b> -- ADR Persistent Version Store (PVS) size, cleanup lag and what holds back cleanup, a PVS size graph, and alarms when PVS cleanup is held back too long or the PVS gets big</LI>
 
 		<LI><b>CmDeadlocks         </b> -- New CM <code>CmDeadlocks</code> saves each deadlock (objects, victim, statements, XML) from 'system_health'; the deadlock alarm and the Daily Summary Report show them with a timeline picture (sp_BlitzLock is no longer needed)</LI>
 
