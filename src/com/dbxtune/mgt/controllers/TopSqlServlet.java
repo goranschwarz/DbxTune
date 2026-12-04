@@ -4578,6 +4578,10 @@ extends HttpServlet
 			}
 		}
 
+		// ASE SQL Capture: no cached XML plan in MonDdlStorage -> the plans that were seen for the executions themselves
+		if (plansFound.isEmpty() && "ase".equals(spec.vendorKey) && "sqlcap".equals(spec.selectedSource) && StringUtil.hasValue(req.statementId))
+			lookupAsePlansFromSqlCapture(dayConns, req, seenPlans, plansFound);
+
 		// Fallback: check CmActiveStatements_abs if no plan was in MonDdlStorage
 		if (plansFound.isEmpty() && StringUtil.hasValue(req.statementId))
 		{
@@ -6648,6 +6652,173 @@ extends HttpServlet
 			}
 		}
 		catch (Exception ignored) {}
+	}
+
+	/**
+	 * ASE SQL Capture, when MonDdlStorage has no cached XML plan for the statement: the plans seen for its
+	 * slowest executions in the window (newest day first, identical plans only once):
+	 * <ol>
+	 *   <li>MonSqlCapStatements.PlanText - monSysPlanText, when the SQL Capture collects plan text</li>
+	 *   <li>else CmActiveStatements_abs CachedPlanInXml, or ShowPlanText (sp_showplan), sampled while that
+	 *       execution ran: same SPID, KPID and BatchID, SessionSampleTime between StartTime and EndTime</li>
+	 * </ol>
+	 */
+	private static void lookupAsePlansFromSqlCapture(List<DayConnection> dayConns, TopSqlRequest req, Set<String> seenPlans, List<Map<String, Object>> plansFound)
+	{
+		final int maxPlans = 5;
+		for (int i = dayConns.size() - 1; i >= 0 && plansFound.size() < maxPlans; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "MonSqlCapStatements"))
+				continue;
+
+			Map<String, String> capCols = getTableColumnsCi(conn, "MonSqlCapStatements");
+			String spid  = col(capCols, "spid");
+			String kpid  = col(capCols, "kpid");
+			String batch = col(capCols, "batchid");
+			String st    = col(capCols, "starttime");
+			String et    = col(capCols, "endtime");
+			String el    = col(capCols, "elapsed_ms");
+			String db    = col(capCols, "dbname");
+			String pt    = textColExpr(conn, "MonSqlCapStatements", capCols, "plantext");
+			String p     = col(capCols, "procname");
+			String n     = col(capCols, "normjavasqlhashcode");
+			String j     = col(capCols, "javasqlhashcode");
+			String h     = col(capCols, "hashkey");
+			if (spid == null || kpid == null || batch == null || st == null || et == null || p == null)
+				continue;
+
+			// The statement id, same expression as the Top SQL list (see buildDaySql(), case "ase")
+			StringBuilder kExpr = new StringBuilder("CASE");
+			for (String c : new String[] { n, j, h })
+				if (c != null)
+					kExpr.append(" WHEN ").append(c).append(" IS NOT NULL AND ").append(c).append(" NOT IN (-1, 0) THEN CAST(").append(c).append(" AS VARCHAR)");
+			kExpr.append(" ELSE ").append(p).append(" END");
+
+			// The CmActiveStatements plan columns of this day (an older recording can lack them)
+			Map<String, String> actCols = hasTable(conn, "CmActiveStatements_abs") ? getTableColumnsCi(conn, "CmActiveStatements_abs") : Collections.emptyMap();
+			String actXml  = textColExpr(conn, "CmActiveStatements", actCols, "cachedplaninxml");
+			String actText = textColExpr(conn, "CmActiveStatements", actCols, "showplantext");
+			String actSql  = null;
+			if ((actXml != null || actText != null) && col(actCols, "spid") != null && col(actCols, "kpid") != null && col(actCols, "batchid") != null && col(actCols, "sessionsampletime") != null)
+			{
+				actSql = "SELECT [SessionSampleTime], " + (actXml != null ? actXml : "NULL") + ", " + (actText != null ? actText : "NULL")
+						+ " FROM [CmActiveStatements_abs]"
+						+ " WHERE [SPID] = ? AND [KPID] = ? AND [BatchID] = ?"
+						+ "   AND [SessionSampleTime] >= ? AND [SessionSampleTime] <= ?"
+						+ " ORDER BY [SessionSampleTime] DESC"
+						+ " LIMIT 10";
+			}
+			if (pt == null && actSql == null)
+				continue;
+
+			boolean filterDb   = StringUtil.hasValue(req.dbname) && db != null;
+			boolean filterTime = req.startTs != null && req.endTs != null;
+			String sql = "SELECT " + spid + ", " + kpid + ", " + batch + ", " + st + ", " + et + ", " + (pt != null ? pt : "NULL")
+					+ " FROM [MonSqlCapStatements]"
+					+ " WHERE (" + kExpr + ") = ?"
+					+ (filterTime ? " AND " + st + " >= ? AND " + st + " <= ?" : "")
+					+ (filterDb   ? " AND LOWER(" + db + ") = LOWER(?)" : "")
+					+ (el != null ? " ORDER BY " + el + " DESC" : "")
+					+ " LIMIT 20";
+			try (PreparedStatement ps = prepare(conn, sql))
+			{
+				int idx = 1;
+				ps.setString(idx++, req.statementId);
+				if (filterTime)
+				{
+					ps.setTimestamp(idx++, req.startTs);
+					ps.setTimestamp(idx++, req.endTs);
+				}
+				if (filterDb)
+					ps.setString(idx++, req.dbname);
+
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next() && plansFound.size() < maxPlans)
+					{
+						int       execSpid  = rs.getInt(1);
+						int       execKpid  = rs.getInt(2);
+						int       execBatch = rs.getInt(3);
+						Timestamp execStart = rs.getTimestamp(4);
+						Timestamp execEnd   = rs.getTimestamp(5);
+						String    planText  = readClobOrString(rs, 6);
+						if (!planText.contains("QUERY PLAN FOR"))
+							planText = "";
+						String    source    = "SQL Capture (monSysPlanText)";
+						String    shortSrc  = "monSysPlanText";
+						Timestamp planTime  = execStart;
+
+						if (StringUtil.isNullOrBlank(planText) && actSql != null && execStart != null && execEnd != null)
+						{
+							try (PreparedStatement aps = prepare(conn, actSql))
+							{
+								aps.setInt      (1, execSpid);
+								aps.setInt      (2, execKpid);
+								aps.setInt      (3, execBatch);
+								aps.setTimestamp(4, execStart);
+								aps.setTimestamp(5, execEnd);
+								try (ResultSet ars = aps.executeQuery())
+								{
+									while (ars.next() && StringUtil.isNullOrBlank(planText))
+									{
+										// Only real plans: the columns also hold "Not Available", a show_cached_plan_in_xml()
+										// header with a null result, or sp_showplan messages like "The current batch id ... does not match"
+										String xml  = stripAseXmlPreamble(readClobOrString(ars, 2));
+										String text = readClobOrString(ars, 3);
+										int    preS = text.indexOf("<pre>");
+										int    preE = text.lastIndexOf("</pre>");
+										if (text.startsWith("<html>") && preS >= 0 && preE > preS) // AseConnectionUtils.getShowplan(..., addHtmlTags=true)
+											text = text.substring(preS + "<pre>".length(), preE);
+										planTime = ars.getTimestamp(1);
+										if (xml != null)
+										{
+											planText = xml;
+											source   = "Active Statements (show_cached_plan_in_xml)";
+											shortSrc = "cached XML";
+										}
+										else if (text.contains("QUERY PLAN FOR"))
+										{
+											planText = text;
+											source   = "Active Statements (sp_showplan)";
+											shortSrc = "sp_showplan";
+										}
+									}
+								}
+							}
+						}
+
+						if (StringUtil.isNullOrBlank(planText) || !seenPlans.add("ase_sqlcap_" + planText.trim().hashCode()))
+							continue;
+
+						Map<String, Object> pm = new LinkedHashMap<>();
+						pm.put("planKey",    shortSrc + ", SPID " + execSpid);
+						pm.put("source",     source);
+						pm.put("planText",   planText);
+						pm.put("sampleTime", planTime != null ? planTime.toString() : "");
+						plansFound.add(pm);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("TopSqlServlet.lookupAsePlansFromSqlCapture failed: " + ex.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * SQL expression for a text column that can be dictionary compressed: the value from the
+	 * {@code <dccBase>$dcc$<col>} table when the row holds the {@code <col>$dcc$} hash, else the plain column.
+	 * null when the table has neither.
+	 */
+	private static String textColExpr(DbxConnection conn, String dccBase, Map<String, String> cols, String colLower)
+	{
+		String hashCol  = cols.get(colLower + "$dcc$");
+		String dccTable = hashCol == null ? null : resolveDccTable(conn, dccBase, hashCol);
+		if (dccTable != null)
+			return "(SELECT [colVal] FROM [" + dccTable + "] WHERE [hashId] = [" + hashCol + "])";
+		return col(cols, colLower);
 	}
 
 	private static void lookupTablesInDdlStorage(

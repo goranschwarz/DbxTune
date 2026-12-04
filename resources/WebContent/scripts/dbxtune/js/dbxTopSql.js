@@ -4164,7 +4164,9 @@ var DbxTopSql = (function () {
 			} else if (detail && storedPlans.length === 0) {
 				var noPlanTip = isQueryStoreSrc
 					? 'No execution plan XML was stored in Query Store (or MonDdlStorage) for this statement in the selected window'
-					: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
+					: (vendorKey === 'ase' && selectedSrc === 'sqlcap')
+						? 'No execution plan was found for this statement: no cached XML plan in MonDdlStorage, no SQL Capture plan text (monSysPlanText), and no sp_showplan/XML plan in Active Statements while it ran'
+						: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
 				planActionsHtml = '<span class="tsq-badge" title="' + esc(noPlanTip) + '">No Stored Plan</span>';
 			}
 
