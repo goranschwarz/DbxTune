@@ -1867,7 +1867,7 @@ var DbxTopSql = (function () {
 			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
 			+         '</select>'
 			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
-			+         (isPanel ? '' : '<button type="button" id="' + uid + '_slShow" class="tsq-btn" title="Show / hide the Server Load charts (OS and DBMS graphs on the same time axis as the SQL Activity Timeline)"><i class="fa fa-area-chart"></i> Server Load</button>')
+			+         '<button type="button" id="' + uid + '_slShow" class="tsq-btn" title="Show / hide the Server Load charts (OS and DBMS graphs on the same time axis as the SQL Activity Timeline)"><i class="fa fa-area-chart"></i> Server Load</button>'
 			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
 			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
 			+       '</div>'
@@ -1875,8 +1875,7 @@ var DbxTopSql = (function () {
 			+     '<div id="' + uid + '_prov" class="tsq-provenance"></div>'
 			+     '<div id="' + uid + '_banners"></div>'
 			+   '</div>'
-			+   (isPanel ? '' : (
-			      '<div id="' + uid + '_slBackdrop" class="tsq-sl-backdrop"></div>'
+			+   '<div id="' + uid + '_slBackdrop" class="tsq-sl-backdrop"></div>'
 			+   '<div id="' + uid + '_slCard" class="tsq-card tsq-sl-card" style="display:none;">'
 			+     '<div id="' + uid + '_slHead" class="tsq-toolbar-row tsq-sl-head">'
 			+       '<div class="tsq-ctrl-group">'
@@ -1901,7 +1900,7 @@ var DbxTopSql = (function () {
 			+     '</div>'
 			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
 			+     '<div id="' + uid + '_slTip" class="tsq-tl-tooltip"></div>'
-			+   '</div>'))
+			+   '</div>'
 			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
 			+     '<div class="tsq-toolbar-row">'
 			+       '<div class="tsq-ctrl-group">'
@@ -2160,10 +2159,9 @@ var DbxTopSql = (function () {
 
 		/**
 		 * Server Load card: which graphs the server records in DbxCentral (once per server).
-		 * Not in panel mode: graph.html around it already shows the graphs.
 		 */
 		function loadServerLoadGraphs() {
-			if (isPanel || !state.srv || state.srvLoad.srv === state.srv) return;
+			if (!state.srv || state.srvLoad.srv === state.srv) return;
 			var srv = state.srv;
 			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, fetches: {} };
 			fetch('/api/graphs?sessionName=' + encodeURIComponent(srv), { credentials: 'same-origin' })
@@ -2186,7 +2184,7 @@ var DbxTopSql = (function () {
 		 */
 		function renderServerLoad() {
 			var card = el('slCard');
-			if (!card) return; // panel mode
+			if (!card) return;
 			var vendor = state.data && state.data.vendor;
 			var open   = loadPref('tsq.srvLoad.visible', 'true') !== 'false';
 			el('slShow').classList.toggle('tsq-btn-on', open);
@@ -5943,7 +5941,7 @@ var DbxTopSql = (function () {
 			}, true);
 		})();
 
-		// Server Load card (not in panel mode)
+		// Server Load card
 		if (el('slCard')) (function () {
 			el('slShow').addEventListener('click', function () { setServerLoadVisible(el('slCard').style.display === 'none'); });
 			el('slClose').addEventListener('click', function () { setServerLoadVisible(false); });
@@ -6265,14 +6263,64 @@ var DbxTopSql = (function () {
 			});
 		}
 
-		if (window.jQuery && jQuery.fn && jQuery.fn.draggable) {
-			jQuery(panel).draggable({ handle: '#top-sql-header', containment: 'window' })
+		// Size and position, remembered per screen resolution (normal size + full screen on/off)
+		var geomKey = 'tsq.panel.geom.' + screen.width + 'x' + screen.height;
+		var geom = null;
+		try { geom = JSON.parse(localStorage.getItem(geomKey) || 'null'); } catch (e) { geom = null; }
+		if (geom && geom.width > 0 && geom.height > 0) {
+			var w = Math.min(geom.width,  window.innerWidth);
+			var h = Math.min(geom.height, window.innerHeight);
+			panel.style.width  = w + 'px';
+			panel.style.height = h + 'px';
+			panel.style.left   = Math.max(0, Math.min(geom.left, window.innerWidth  - w)) + 'px';
+			panel.style.top    = Math.max(0, Math.min(geom.top,  window.innerHeight - h)) + 'px';
+		}
+		function saveGeom() {
+			var full = panel.classList.contains('tsq-panel-full');
+			var g = full && geom ? geom : { left: panel.offsetLeft, top: panel.offsetTop, width: panel.offsetWidth, height: panel.offsetHeight };
+			geom = { left: g.left, top: g.top, width: g.width, height: g.height, full: full };
+			try { localStorage.setItem(geomKey, JSON.stringify(geom)); } catch (e) { /* private mode */ }
+		}
+
+		var hasJqUi = !!(window.jQuery && jQuery.fn && jQuery.fn.draggable && jQuery.fn.resizable);
+		if (hasJqUi) {
+			jQuery(panel).draggable({ handle: '#top-sql-header', containment: 'window', cancel: 'button, a, input, select, #top-sql-theme', stop: saveGeom })
 				.resizable({
-					minWidth: 680,
+					handles:   'n, e, s, w, ne, se, sw, nw',
+					minWidth:  680,
 					minHeight: 380,
-					stop: function () { if (_panelInst) _panelInst.redraw(); }
+					stop: function () { saveGeom(); if (_panelInst) _panelInst.redraw(); }
 				});
 		}
+
+		// Full screen: the header button, or a double-click on the header
+		setPanelFull = function (on) {
+			if (!geom || !geom.full) saveGeom(); // keep the normal size to come back to
+			panel.classList.toggle('tsq-panel-full', on);
+			if (hasJqUi) {
+				jQuery(panel).draggable(on ? 'disable' : 'enable');
+				jQuery(panel).resizable(on ? 'disable' : 'enable');
+			}
+			var btn = document.getElementById('top-sql-max');
+			if (btn) {
+				btn.querySelector('i').className = on ? 'fa fa-compress' : 'fa fa-expand';
+				btn.title = on ? 'Normal size (or double-click the header)' : 'Full screen (or double-click the header)';
+			}
+			saveGeom();
+			if (_panelInst) _panelInst.redraw();
+		};
+		document.getElementById('top-sql-header').addEventListener('dblclick', function (ev) {
+			if (ev.target.closest('button, a, input, select, #top-sql-theme')) return;
+			setPanelFull(!panel.classList.contains('tsq-panel-full'));
+		});
+		if (geom && geom.full) setPanelFull(true);
+	}
+
+	var setPanelFull = function () {};
+
+	function toggleGraphPanelFull() {
+		var panel = document.getElementById('top-sql-panel');
+		if (panel) setPanelFull(!panel.classList.contains('tsq-panel-full'));
 	}
 
 	function toggleGraphPanel() {
@@ -6324,12 +6372,14 @@ var DbxTopSql = (function () {
 		initPage:                initPage,
 		toggleGraphPanel:        toggleGraphPanel,
 		closeGraphPanel:         closeGraphPanel,
+		toggleGraphPanelFull:    toggleGraphPanelFull,
 		buildGraphPageTopSqlUrl: buildGraphPageTopSqlUrl
 	};
 })();
 
 window.topSqlToggle = function () { DbxTopSql.toggleGraphPanel(); };
 window.topSqlClose  = function () { DbxTopSql.closeGraphPanel();  };
+window.topSqlFullScreen = function () { DbxTopSql.toggleGraphPanelFull(); };
 window.openTopSqlFromGraphPage = function (ev) {
 	var url = DbxTopSql.buildGraphPageTopSqlUrl();
 	if (ev && ev.currentTarget && ev.currentTarget.tagName === 'A') {

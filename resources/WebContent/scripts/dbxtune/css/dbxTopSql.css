@@ -1546,3 +1546,42 @@ html.tsq-sl-noscroll body {
 .tsq-sl-full .tsq-sl-remove {
 	z-index: 1; /* above the (now positioned) canvas, as in normal size */
 }
+
+/* graph.html Top SQL panel: full screen (header button / header double-click) */
+.tsq-panel-max {
+	border: none;
+	background: transparent;
+	color: var(--tsq-fg);
+	opacity: 0.6;
+	padding: 2px 6px;
+	font-size: 15px;
+}
+.tsq-panel-max:hover {
+	opacity: 1;
+}
+#top-sql-panel.tsq-panel-full {
+	top: 8px !important;
+	left: 8px !important;
+	width: calc(100vw - 16px) !important;
+	height: calc(100vh - 16px) !important;
+}
+#top-sql-panel.tsq-panel-full #top-sql-header {
+	cursor: default;
+}
+#top-sql-panel.tsq-panel-full .ui-resizable-handle {
+	display: none !important;
+}
+/* the panel clips its overflow, so jQuery UI's resize handles (5px outside the edge) were mostly hidden: keep them inside */
+#top-sql-panel > .ui-resizable-n  { top: 0;    height: 6px; }
+#top-sql-panel > .ui-resizable-s  { bottom: 0; height: 6px; }
+#top-sql-panel > .ui-resizable-e  { right: 0;  width: 6px; }
+#top-sql-panel > .ui-resizable-w  { left: 0;   width: 6px; }
+#top-sql-panel > .ui-resizable-nw { left: 0;  top: 0;    width: 10px; height: 10px; }
+#top-sql-panel > .ui-resizable-ne { right: 0; top: 0;    width: 10px; height: 10px; }
+#top-sql-panel > .ui-resizable-sw { left: 0;  bottom: 0; width: 10px; height: 10px; }
+/* full screen (the panel's own, or the Server Load card's inside it, which the panel's z-index caps): above the
+   sticky navbar (1020), below the dialogs opened from the panel (Plan Compare 1075, LLM advice 10000) */
+#top-sql-panel.tsq-panel-full,
+#top-sql-panel:has(.tsq-sl-full) {
+	z-index: 1030;
+}
