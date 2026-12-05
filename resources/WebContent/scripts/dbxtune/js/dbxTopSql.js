@@ -221,6 +221,144 @@ var DbxTopSql = (function () {
 	};
 
 	/**
+	 * Server Load card: the DbxCentral graphs it can show next to the SQL Activity Timeline
+	 * (which graphs a server has: /api/graphs, the values: /api/graph/data).
+	 *  - os:       host monitor graphs (all vendors), preferred when the server records them
+	 *  - <vendor>: the DBMS graphs, keyed like state.data.vendor (as ROWS_LABELS)
+	 * An item:
+	 *  - id, label, unit, color
+	 *  - cm, graph:   CM and graph name; graph may be an array = the first one the server records (Linux vs Windows)
+	 *  - series:      series labels to draw (those that exist); none of them there (or no list) = all series
+	 *  - combine:     'max' | 'sum' = fold the drawn series into one line (per device / per database graphs)
+	 *  - agg:         'avg' | 'max' = how the samples inside one Top SQL bucket are combined
+	 *  - isCpu:       a CPU % graph (gets the SQL CPU line)
+	 *  - def:         in the default selection (OS items first, then the vendor's)
+	 *  - cpuFallback: shown instead of OS CPU when the server has no OS counters
+	 * Graph names and series labels checked against the CM sources and real servers 2026-12-05.
+	 */
+	var SERVER_LOAD_CATALOG = {
+		os: [
+			{ id: 'osCpu',    cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU usage',          unit: '%',     color: '#0f766e', series: ['TotalPct (usr + sys + iowait)', '% Processor Time'], agg: 'avg', isCpu: true, def: true },
+			{ id: 'osIoWait', cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU iowait',         unit: '%',     color: '#14b8a6', series: ['iowaitPct'], agg: 'avg' },
+			{ id: 'osLoad',   cm: 'CmOsUptime', graph: ['AdjLoadAverage', 'WinLoadAverage'], label: 'OS load / run queue',   unit: '',      color: '#0891b2', series: ['adjLoadAverage_1Min', 'Processor Queue Length'], agg: 'avg' },
+			{ id: 'osMem',    cm: 'CmOsMeminfo', graph: 'MemAvailable',                     label: 'OS available memory',   unit: 'MB',    color: '#64748b', series: ['MemAvailable in MB'], agg: 'avg' },
+			{ id: 'osDisk',   cm: 'CmOsIostat', graph: 'IoBusyPct',                         label: 'OS disk busy (busiest)', unit: '%',    color: '#6366f1', series: ['_Total'], combine: 'max', agg: 'max' }
+		],
+		ase: [
+			{ id: 'aseCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',         label: 'ASE CPU (@@cpu_busy + @@cpu_io)', unit: '%',   color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, def: true, cpuFallback: true },
+			{ id: 'aseEng',   cm: 'CmEngines', graph: 'cpuSum',             label: 'ASE engine CPU',          unit: '%',   color: '#d97706', series: ['System+User CPU'], agg: 'avg', isCpu: true },
+			{ id: 'aseLR',    cm: 'CmSummary', graph: 'LogicalReadGraph',   label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['LogicalReads'], agg: 'avg', def: true },
+			{ id: 'asePIO',   cm: 'CmSummary', graph: 'IoRwGraph',          label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['PhysicalReads', 'PhysicalWrites'], agg: 'avg' },
+			{ id: 'aseTran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Transactions',            unit: '/s',  color: '#059669', series: ['Transactions'], agg: 'avg' },
+			{ id: 'aseBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'aseConn',  cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'User connections',        unit: '',    color: '#7c3aed', series: ['UserConnections (abs)'], agg: 'max' },
+			{ id: 'aseTmp',   cm: 'CmSummary', graph: 'TempdbAccessGraph',  label: 'Tempdb objects / work tables', unit: '/s', color: '#a16207', agg: 'avg' }
+		],
+		sqlserver: [
+			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, def: true, cpuFallback: true },
+			{ id: 'mssWfc',   cm: 'CmSummary', graph: 'WtWaitingForCpu',     label: 'Workers waiting for CPU', unit: '',   color: '#d97706', series: ['workersWaitingForCPU'], agg: 'max', def: true },
+			{ id: 'mssBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph',  label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'mssWfw',   cm: 'CmSummary', graph: 'TasksWaitForWorkers', label: 'Requests waiting for workers', unit: '', color: '#ea580c', series: ['requestsWaitingForWorkers'], agg: 'max' },
+			{ id: 'mssWrk',   cm: 'CmSummary', graph: 'WorkersThreadUsage',  label: 'Worker threads (used / allocated)', unit: '', color: '#9333ea', series: ['usedWorkers', 'allocatedWorkers'], agg: 'max' },
+			{ id: 'mssMem',   cm: 'CmSummary', graph: 'MemoryPressure',      label: 'Memory pressure signals', unit: '',   color: '#64748b', agg: 'max' },
+			{ id: 'mssConn',  cm: 'CmSummary', graph: 'ConnectionsGraph',    label: 'User connections',        unit: '',   color: '#7c3aed', series: ['UserConnections (abs)'], agg: 'max' },
+			{ id: 'mssMaxEx', cm: 'CmSummary', graph: 'MaxSqlExecTimeInSec', label: 'Longest running SQL',     unit: 's',  color: '#be123c', agg: 'max' }
+		],
+		postgres: [
+			{ id: 'pgCommit', cm: 'CmPgDatabase', graph: 'Commits',        label: 'Commits (all DBs)',       unit: '/s', color: '#059669', series: ['ALL-DBs'], agg: 'avg', def: true },
+			{ id: 'pgReads',  cm: 'CmPgDatabase', graph: 'TotalReads',     label: 'Block reads (all DBs)',   unit: '/s', color: '#2563eb', series: ['ALL-DBs'], agg: 'avg' },
+			{ id: 'pgOldX',   cm: 'CmSummary',    graph: 'oldestXactInSec', label: 'Oldest open transaction', unit: 's',  color: '#d97706', series: ['oldest_xact_start_in_sec'], agg: 'max', def: true },
+			{ id: 'pgBlk',    cm: 'CmSummary',    graph: 'blkLockCount',   label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['blocking_lock_count'], agg: 'max', def: true },
+			{ id: 'pgBlkW',   cm: 'CmSummary',    graph: 'blkMaxWaitTime', label: 'Longest lock wait',       unit: 's',  color: '#b91c1c', series: ['blocking_lock_wait_in_sec'], agg: 'max' },
+			{ id: 'pgConn',   cm: 'CmPgDatabase', graph: 'ConnectionsSum', label: 'Backends',                unit: '',   color: '#7c3aed', series: ['numbackends'], agg: 'max' }
+		],
+		oracle: [
+			{ id: 'oraAas',   cm: 'CmSummary', graph: 'AasGraph',           label: 'Average active sessions', unit: '',    color: '#d97706', series: ['Active Sessions [DB time]', 'On CPU [DB CPU]'], agg: 'avg', def: true },
+			{ id: 'oraHost',  cm: 'CmSummary', graph: 'HostCpuGraph',       label: 'Host CPU (V$OSSTAT)',     unit: '%',   color: '#b45309', series: ['Total (User + System + IO Wait)'], agg: 'avg', isCpu: true, cpuFallback: true },
+			{ id: 'oraPhys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['Physical Reads', 'Physical Writes'], agg: 'avg', def: true },
+			{ id: 'oraLR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'oraBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'oraCalls', cm: 'CmSummary', graph: 'CallsGraph',         label: 'User calls / executions', unit: '/s',  color: '#059669', series: ['User Calls', 'Executions'], agg: 'avg' },
+			{ id: 'oraParse', cm: 'CmSummary', graph: 'ParseGraph',         label: 'Parses (total / hard)',   unit: '/s',  color: '#9333ea', series: ['Total', 'Hard'], agg: 'avg' },
+			{ id: 'oraRedo',  cm: 'CmSummary', graph: 'RedoGraph',          label: 'Redo',                    unit: 'KB/s', color: '#64748b', series: ['Redo KB'], agg: 'avg' }
+		],
+		mysql: [
+			{ id: 'myQ',      cm: 'CmSummary', graph: 'StatementsGraph',    label: 'Questions',               unit: '/s',  color: '#059669', series: ['Questions'], agg: 'avg', def: true },
+			{ id: 'myRun',    cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'Threads running',         unit: '',    color: '#d97706', series: ['Threads_running'], agg: 'max', def: true },
+			{ id: 'myBlk',    cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waits (row / metadata)', unit: '', color: '#dc2626', series: ['Row Lock Waits', 'Metadata Lock Waits'], agg: 'max', def: true },
+			{ id: 'myPhys',   cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg' },
+			{ id: 'myLR',     cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'myTran',   cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
+			{ id: 'myHist',   cm: 'CmSummary', graph: 'HistoryListGraph',   label: 'InnoDB history list',     unit: '',    color: '#64748b', series: ['History List Length'], agg: 'max' }
+		],
+		db2: [
+			{ id: 'db2Cpu',   cm: 'CmSummary', graph: 'CpuGraph',           label: 'Db2 CPU',                 unit: 's',   color: '#b45309', series: ['CPU Seconds'], agg: 'avg', def: true, cpuFallback: true },
+			{ id: 'db2Phys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg', def: true },
+			{ id: 'db2LR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'db2Blk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waiters',            unit: '',    color: '#dc2626', series: ['Lock Waiters'], agg: 'max', def: true },
+			{ id: 'db2Wait',  cm: 'CmSummary', graph: 'WaitPctGraph',       label: 'Wait time',               unit: '%',   color: '#e08b00', series: ['Wait Pct'], agg: 'avg' },
+			{ id: 'db2Tran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
+			{ id: 'db2Sort',  cm: 'CmSummary', graph: 'SortsGraph',         label: 'Sorts / sort overflows',  unit: '/s',  color: '#9333ea', series: ['Sorts', 'Sort Overflows'], agg: 'avg' }
+		],
+		hana: [] // HanaTune's CmSummary has no load graphs yet: OS graphs only
+	};
+
+	/**
+	 * The Server Load items for one vendor (OS items first), each with what the server records:
+	 *  - recorded:  the server has the graph
+	 *  - graphName: the graph to read (the first recorded one when item.graph is a list)
+	 * graphs = Set of "CmName/graphName" from /api/graphs, null = not known (yet): then nothing is recorded.
+	 */
+	function serverLoadItems(vendor, graphs) {
+		var items = SERVER_LOAD_CATALOG.os.concat(SERVER_LOAD_CATALOG[vendor] || []);
+		return items.map(function (it) {
+			var names = Array.isArray(it.graph) ? it.graph : [it.graph];
+			var found = null;
+			for (var i = 0; i < names.length && graphs; i++) {
+				if (graphs.has(it.cm + '/' + names[i])) { found = names[i]; break; }
+			}
+			var r = Object.assign({}, it);
+			r.os        = SERVER_LOAD_CATALOG.os.indexOf(it) >= 0;
+			r.recorded  = !!found;
+			r.graphName = found || names[0];
+			return r;
+		});
+	}
+
+	/** The Server Load metrics the user chose for a vendor (localStorage), else the default items; unknown ids are dropped */
+	function serverLoadChosenIds(vendor, items) {
+		var saved = loadPref('tsq.srvLoad.metrics.' + vendor, null);
+		if (saved === null)
+			return items.filter(function (it) { return it.def; }).map(function (it) { return it.id; });
+		return saved.split(',').filter(function (id) {
+			return items.some(function (it) { return it.id === id; });
+		});
+	}
+
+	/**
+	 * The Server Load metrics to show for a vendor: the remembered choice (localStorage, per vendor),
+	 * else the default items; OS CPU is swapped for the vendor's DBMS CPU when the server has no OS CPU.
+	 * Returns { ids: [...], fallback: item|null } - fallback = the DBMS CPU item shown instead of OS CPU.
+	 */
+	function serverLoadSelection(vendor, items) {
+		var byId = {};
+		items.forEach(function (it) { byId[it.id] = it; });
+		var ids = serverLoadChosenIds(vendor, items);
+
+		var fallback = null;
+		var osCpu = byId.osCpu;
+		if (osCpu && !osCpu.recorded && ids.indexOf('osCpu') >= 0) {
+			items.forEach(function (it) { if (!fallback && it.cpuFallback && it.recorded) fallback = it; });
+			ids = ids.filter(function (id) { return id !== 'osCpu'; });
+			if (fallback && ids.indexOf(fallback.id) < 0) ids.unshift(fallback.id);
+		}
+		return {
+			ids:      ids.filter(function (id) { return byId[id].recorded; }),
+			fallback: fallback
+		};
+	}
+
+	/**
 	 * Descriptions for every Top SQL statement source across vendors:
 	 *  - from: origin DBMS view/pipe/extension and PCS recording table
 	 *  - desc: short explanation of how it works (thresholds, normalization/grouping, caveats)
@@ -1531,6 +1669,14 @@ var DbxTopSql = (function () {
 			+       '<li><b>Workbench</b>: Interactive two-pane layout. Hover any bar in the <b>SQL Activity Timeline</b> for exact CPU/Wait/IO numbers, or drag across bars to zoom into a spike. <b>Clicking any SQL statement row marks every time bucket on the timeline where that statement executed</b> (violet highlight + execution count callout like <code>42x</code>, plus per-bucket selected SQL stats in the bar tooltip; click the purple <code>Selected: ...</code> pill in the timeline header to toggle the highlight, or click the selected row again to unselect it).</li>'
 			+       '<li><b>Share Matrix</b>: Weight-free overview table (same principle as the Daily Summary Report\'s <i>Top SQL Overview</i>). Each column shows the statement\'s <b>percentage share of all captured SQL work</b> in that dimension. Click any column header to sort by that angle, or click a row to open it in the Workbench.</li>'
 			+     '</ul>'
+			+     '<h6>Server Load: what the server was doing at the same time</h6>'
+			+     '<ul>'
+			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (open/close it with the <b>Server Load</b> button in the toolbar, or <b>&#x2715;</b> in the card). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
+			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
+			+       '<li><b>SQL CPU line</b>: the CPU of the captured SQL drawn dashed on the CPU charts. It is scaled to its own maximum (its shape, not %): when the server CPU rises and the dashed line does not, the load is something other than the Top SQL (other SQL, the OS, other processes).</li>'
+			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
+			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). The <i class="fa fa-expand"></i> button or a double-click on the header shows the card in full screen (Esc to go back). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
+			+     '</ul>'
 			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
 			+     '<ul>'
 			+       '<li><b>Total</b>: Ranks and displays the sum across all executions in the window &mdash; best for finding what consumed the most overall server capacity.</li>'
@@ -1650,7 +1796,10 @@ var DbxTopSql = (function () {
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
 			waitOverrides:     loadWaitOverrides(),
 			llmEnabled:        false,
-			brushDrag:         null
+			brushDrag:         null,
+			// Server Load card: graphs = Set of "CmName/graphName" the server records (/api/graphs);
+			// data[itemId] = { loading } | { error } | { lines: [{ label, values per timeline bucket }] } for the window winKey
+			srvLoad:           { srv: '', graphs: null, winKey: '', data: {}, fetches: {} }
 		};
 
 		if (typeof dbxLlmAdvice !== 'undefined' && typeof dbxLlmAdvice.isEnabled === 'function') {
@@ -1718,6 +1867,7 @@ var DbxTopSql = (function () {
 			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
 			+         '</select>'
 			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
+			+         (isPanel ? '' : '<button type="button" id="' + uid + '_slShow" class="tsq-btn" title="Show / hide the Server Load charts (OS and DBMS graphs on the same time axis as the SQL Activity Timeline)"><i class="fa fa-area-chart"></i> Server Load</button>')
 			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
 			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
 			+       '</div>'
@@ -1725,6 +1875,33 @@ var DbxTopSql = (function () {
 			+     '<div id="' + uid + '_prov" class="tsq-provenance"></div>'
 			+     '<div id="' + uid + '_banners"></div>'
 			+   '</div>'
+			+   (isPanel ? '' : (
+			      '<div id="' + uid + '_slBackdrop" class="tsq-sl-backdrop"></div>'
+			+   '<div id="' + uid + '_slCard" class="tsq-card tsq-sl-card" style="display:none;">'
+			+     '<div id="' + uid + '_slHead" class="tsq-toolbar-row tsq-sl-head">'
+			+       '<div class="tsq-ctrl-group">'
+			+         '<button type="button" id="' + uid + '_slFold" class="tsq-sl-fold" aria-expanded="true" title="Collapse / expand the Server Load charts"><i class="fa fa-chevron-down"></i></button>'
+			+         '<strong title="Server load from the DbxCentral graphs (OS counters when the server has them, else the DBMS\'s own), on the same time buckets as the SQL Activity Timeline below">Server Load</strong>'
+			+         '<span id="' + uid + '_slSub" class="tsq-sl-sub"></span>'
+			+       '</div>'
+			+       '<div class="tsq-ctrl-group tsq-sl-ctrls">'
+			+         '<button type="button" id="' + uid + '_slMetrics" class="tsq-btn" aria-haspopup="listbox" aria-expanded="false" title="Choose the graphs to show (remembered per DBMS vendor)"><i class="fa fa-line-chart"></i> <span>Metrics (<span id="' + uid + '_slCnt">0</span>)</span> <span class="tsq-src-caret" aria-hidden="true">&#9662;</span></button>'
+			+         '<div id="' + uid + '_slMenu" class="tsq-src-menu tsq-sl-menu" role="listbox" aria-multiselectable="true"></div>'
+			+         '<span class="tsq-label">Layout:</span>'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" id="' + uid + '_slLyStack" class="tsq-seg-btn" title="One small chart per metric">Stacked</button>'
+			+           '<button type="button" id="' + uid + '_slLyOver"  class="tsq-seg-btn" title="All metrics in one chart: % graphs on 0-100 %, the others each on 0 to its own maximum">Overlay</button>'
+			+         '</div>'
+			+         '<label class="tsq-btn" title="Draw the SQL CPU of the timeline as a dashed line on the CPU charts (its shape, scaled to its own maximum; the seconds are in the tooltip): where the server CPU is above it, the load is not the Top SQL"><input type="checkbox" id="' + uid + '_slSqlCpu"> SQL CPU line</label>'
+			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
+			+         '<span class="tsq-sl-sep" aria-hidden="true"></span>'
+			+         '<button type="button" id="' + uid + '_slMax"   class="tsq-btn tsq-btn-icon" title="Full screen (or double-click the header)"><i class="fa fa-expand"></i></button>'
+			+         '<button type="button" id="' + uid + '_slClose" class="tsq-btn tsq-btn-icon" title="Close the Server Load charts (open them again with the Server Load button in the toolbar)"><i class="fa fa-times"></i></button>'
+			+       '</div>'
+			+     '</div>'
+			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
+			+     '<div id="' + uid + '_slTip" class="tsq-tl-tooltip"></div>'
+			+   '</div>'))
 			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
 			+     '<div class="tsq-toolbar-row">'
 			+       '<div class="tsq-ctrl-group">'
@@ -1981,6 +2158,462 @@ var DbxTopSql = (function () {
 				});
 		}
 
+		/**
+		 * Server Load card: which graphs the server records in DbxCentral (once per server).
+		 * Not in panel mode: graph.html around it already shows the graphs.
+		 */
+		function loadServerLoadGraphs() {
+			if (isPanel || !state.srv || state.srvLoad.srv === state.srv) return;
+			var srv = state.srv;
+			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, fetches: {} };
+			fetch('/api/graphs?sessionName=' + encodeURIComponent(srv), { credentials: 'same-origin' })
+				.then(function (r) { return r.ok ? r.json() : []; })
+				.then(function (list) {
+					if (state.srvLoad.srv !== srv) return; // the server was changed meanwhile
+					state.srvLoad.graphs = new Set((Array.isArray(list) ? list : []).map(function (g) { return g.cmName + '/' + g.graphName; }));
+					renderServerLoad();
+				})
+				.catch(function () {
+					if (state.srvLoad.srv !== srv) return;
+					state.srvLoad.graphs = new Set(); // no graphs: the card says so
+					renderServerLoad();
+				});
+		}
+
+		/**
+		 * The Server Load card: header (sub line, layout, metric count, graph.html link) and one row per metric.
+		 * Hidden until Top SQL data (its vendor) is there, and when the user closed it. The charts: drawServerLoad().
+		 */
+		function renderServerLoad() {
+			var card = el('slCard');
+			if (!card) return; // panel mode
+			var vendor = state.data && state.data.vendor;
+			var open   = loadPref('tsq.srvLoad.visible', 'true') !== 'false';
+			el('slShow').classList.toggle('tsq-btn-on', open);
+			card.style.display = (vendor && open) ? '' : 'none';
+			if (!vendor || !open) { closeServerLoadMenu(); return; }
+
+			var folded = loadPref('tsq.srvLoad.folded', 'false') === 'true' && !isServerLoadFull();
+			card.classList.toggle('tsq-sl-folded', folded);
+			el('slFold').setAttribute('aria-expanded', String(!folded));
+			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
+			el('slLyStack').classList.toggle('active', !overlay);
+			el('slLyOver').classList.toggle('active', overlay);
+			el('slSqlCpu').checked = loadPref('tsq.srvLoad.sqlCpu', 'true') !== 'false';
+
+			var graphs = state.srvLoad.graphs;
+			var items  = serverLoadItems(vendor, graphs);
+			var sel    = serverLoadSelection(vendor, items);
+			var shown  = sel.ids.map(function (id) { return items.filter(function (it) { return it.id === id; })[0]; });
+			el('slCnt').textContent = shown.length;
+
+			var sub;
+			if (!graphs)
+				sub = 'Reading the graph list from DbxCentral...';
+			else if (graphs.size === 0)
+				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> DbxCentral has no graphs for this server</span>';
+			else if (folded)
+				sub = shown.length ? esc(shown.map(function (it) { return it.label; }).join(', ')) : 'no metrics chosen';
+			else if (sel.fallback)
+				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> No OS counters recorded for this server: showing <b>' + esc(sel.fallback.label) + '</b> instead of OS CPU</span>';
+			else
+				sub = isServerLoadFull() ? 'same time buckets as the SQL Activity Timeline' : 'same time axis as the SQL Activity Timeline below';
+			el('slSub').innerHTML = sub;
+
+			var url = graphsUrl(state.data.startTime, state.data.endTime);
+			if (url && shown.length)
+				url += '&graphList=' + encodeURIComponent(shown.map(function (it) { return it.cm + '_' + it.graphName; }).join(','));
+			el('slGraphs').href = url || '/graph.html';
+
+			var body = el('slBody');
+			if (!graphs || graphs.size === 0) {
+				body.innerHTML = '';
+			} else if (!shown.length) {
+				body.innerHTML = '<div class="tsq-sl-empty">No metrics chosen: pick some with <b>Metrics</b>.</div>';
+			} else {
+				if (!folded && Array.isArray(state.data.timeline) && state.data.timeline.length) fetchServerLoad(shown);
+				var sqlLine = el('slSqlCpu').checked;
+				var rows = overlay ? [shown] : shown.map(function (it) { return [it]; });
+				body.innerHTML = rows.map(function (group) {
+					return '<div class="tsq-sl-row">'
+						+   '<div class="tsq-sl-title">' + group.map(function (it) {
+								return '<span><span class="tsq-sl-dot" style="background:' + it.color + ';"></span> ' + esc(it.label)
+									+ ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
+									+ (!overlay && it.isCpu && sqlLine ? ' <span class="tsq-sl-status" title="The SQL CPU of the SQL Activity Timeline, scaled to its own maximum (the shape, not %)">- - SQL CPU</span>' : '')
+									+ serverLoadStatusHtml(it) + '</span>';
+							}).join(' &nbsp; ') + '</div>'
+						+   (overlay ? '' : '<button type="button" class="tsq-sl-remove" data-id="' + esc(group[0].id) + '" title="Remove this metric (add it again with Metrics)"><i class="fa fa-times"></i></button>')
+						+   '<canvas data-ids="' + esc(group.map(function (it) { return it.id; }).join(',')) + '" style="height:' + (overlay ? 200 : 78) + 'px;"></canvas>'
+						+ '</div>';
+				}).join('');
+			}
+			if (isServerLoadMenuOpen()) renderServerLoadMenu();
+			drawServerLoad();
+		}
+
+		function isServerLoadMenuOpen() { return !!el('slMenu') && el('slMenu').style.display === 'block'; }
+
+		function isServerLoadFull() { return !!el('slCard') && el('slCard').classList.contains('tsq-sl-full'); }
+
+		/** Full screen on/off (not remembered: the page always opens in normal size) */
+		function setServerLoadFull(on) {
+			if (!el('slCard')) return;
+			closeServerLoadMenu();
+			el('slCard').classList.toggle('tsq-sl-full', on);
+			el('slBackdrop').style.display = on ? 'block' : 'none';
+			document.documentElement.classList.toggle('tsq-sl-noscroll', on);
+			el('slMax').querySelector('i').className = on ? 'fa fa-compress' : 'fa fa-expand';
+			el('slMax').title = on ? 'Normal size (or double-click the header, or Esc)' : 'Full screen (or double-click the header)';
+			renderServerLoad();
+		}
+
+		/** Show/hide the card: the toolbar button and the card's ✕; remembered */
+		function setServerLoadVisible(on) {
+			savePref('tsq.srvLoad.visible', String(on));
+			if (!on && isServerLoadFull()) setServerLoadFull(false);
+			renderServerLoad();
+			if (on) el('slCard').scrollIntoView({ block: 'nearest' });
+		}
+
+		function closeServerLoadMenu() {
+			if (!el('slMenu')) return;
+			el('slMenu').style.display = 'none';
+			el('slMetrics').setAttribute('aria-expanded', 'false');
+		}
+
+		/** The Metrics dropdown: OS graphs, then the vendor's; greyed = the server does not record it */
+		function renderServerLoadMenu() {
+			var vendor = state.data && state.data.vendor;
+			if (!vendor) return;
+			var items = serverLoadItems(vendor, state.srvLoad.graphs);
+			var sel   = serverLoadSelection(vendor, items);
+			var vName = { ase: 'SAP ASE', sqlserver: 'SQL Server', postgres: 'Postgres', oracle: 'Oracle', mysql: 'MySQL', db2: 'Db2', hana: 'SAP HANA' }[vendor] || vendor;
+
+			function itemHtml(it) {
+				var on = sel.ids.indexOf(it.id) >= 0;
+				return '<button type="button" class="tsq-sl-item" role="option" data-id="' + esc(it.id) + '"'
+					+ ' aria-selected="' + on + '"' + (it.recorded ? '' : ' aria-disabled="true"')
+					+ ' title="' + esc(it.recorded ? it.cm + ' / ' + it.graphName : 'Not recorded for this server') + '">'
+					+   '<span class="tsq-sl-item-chk">' + (on ? '<i class="fa fa-check"></i>' : '') + '</span>'
+					+   '<span class="tsq-sl-dot" style="background:' + it.color + ';"></span>'
+					+   esc(it.label)
+					+   ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
+					+   '<span class="tsq-sl-item-src">' + esc(it.recorded ? it.cm + ' / ' + it.graphName : 'not recorded') + '</span>'
+					+ '</button>';
+			}
+			var os   = items.filter(function (it) { return it.os; });
+			var dbms = items.filter(function (it) { return !it.os; });
+			el('slMenu').innerHTML =
+				  '<div class="tsq-sl-menu-h">Operating system (preferred when recorded)</div>' + os.map(itemHtml).join('')
+				+ (dbms.length ? '<div class="tsq-sl-menu-h">' + esc(vName) + ' (DBMS counters)</div>' + dbms.map(itemHtml).join('') : '')
+				+ '<div class="tsq-sl-menu-foot">'
+				+   '<button type="button" class="tsq-btn" data-act="default">Reset to ' + esc(vName) + ' default</button>'
+				+   '<button type="button" class="tsq-btn" data-act="clear">Clear</button>'
+				+   '<span class="tsq-sl-sub">Remembered per DBMS vendor in this browser.</span>'
+				+ '</div>';
+		}
+
+		/** Metrics dropdown click: tick/untick a metric (or reset/clear) and remember it for the vendor */
+		function onServerLoadMenuClick(ev) {
+			var vendor = state.data && state.data.vendor;
+			var t = ev.target.closest('[data-id],[data-act]');
+			if (!vendor || !t || t.getAttribute('aria-disabled') === 'true') return;
+			var key = 'tsq.srvLoad.metrics.' + vendor;
+			var act = t.getAttribute('data-act');
+			if (act === 'default') {
+				try { window.localStorage.removeItem(key); } catch (e) { /* not remembered */ }
+			} else if (act === 'clear') {
+				savePref(key, '');
+			} else {
+				toggleServerLoadMetric(t.getAttribute('data-id'));
+				return;
+			}
+			renderServerLoad();
+		}
+
+		/** Show / hide one Server Load metric and remember it for the vendor (the dropdown and a row's remove button) */
+		function toggleServerLoadMetric(id) {
+			var vendor = state.data && state.data.vendor;
+			if (!vendor) return;
+			var items = serverLoadItems(vendor, state.srvLoad.graphs);
+			var ids   = serverLoadChosenIds(vendor, items);
+			var sel   = serverLoadSelection(vendor, items);
+			if (sel.ids.indexOf(id) >= 0) {
+				// shown -> off; the DBMS CPU shown instead of OS CPU also takes OS CPU with it
+				var isFallback = !!sel.fallback && sel.fallback.id === id;
+				ids = ids.filter(function (x) { return x !== id && !(isFallback && x === 'osCpu'); });
+			} else if (ids.indexOf(id) < 0) {
+				ids.push(id);
+			}
+			savePref('tsq.srvLoad.metrics.' + vendor, ids.join(','));
+			renderServerLoad();
+		}
+
+		/**
+		 * Read the graph data of the shown Server Load metrics for the Top SQL window (only what is not read yet).
+		 * DbxCentral averages (MAX for agg 'max' items) over spans of a quarter bucket, at least 1 minute; the spans start
+		 * at its first sample, not on the bucket boundaries, so foldServerLoad() puts them into the timeline buckets here.
+		 * Items of the same graph and agg share one request. When it arrives: state.srvLoad.data[id], then renderServerLoad().
+		 */
+		function fetchServerLoad(shown) {
+			var buckets  = state.data.timeline;
+			var bucketMs = (Number(state.data.bucketSec) || 300) * 1000;
+			var winKey   = state.srv + '|' + buckets[0].epochMs + '|' + buckets.length + '|' + bucketMs;
+			if (state.srvLoad.winKey !== winKey) {
+				state.srvLoad.winKey  = winKey;
+				state.srvLoad.data    = {};
+				state.srvLoad.fetches = {};
+			}
+			var minutes = Math.max(1, Math.floor(bucketMs / 60000 / 4));
+			var start   = fmtLocalTs(new Date(buckets[0].epochMs));
+			var end     = fmtLocalTs(new Date(buckets[buckets.length - 1].epochMs + bucketMs));
+
+			shown.forEach(function (it) {
+				if (state.srvLoad.data[it.id]) return; // read (or being read)
+				state.srvLoad.data[it.id] = { loading: true };
+				var url = '/api/graph/data?sessionName=' + encodeURIComponent(state.srv)
+					+ '&cmName='      + encodeURIComponent(it.cm)
+					+ '&graphName='   + encodeURIComponent(it.graphName)
+					+ '&startTime='   + encodeURIComponent(start)
+					+ '&endTime='     + encodeURIComponent(end)
+					+ '&sampleType='  + (it.agg === 'max' ? 'MAX_OVER_MINUTES' : 'AVG_OVER_MINUTES')
+					+ '&sampleValue=' + minutes;
+				if (!state.srvLoad.fetches[url]) {
+					state.srvLoad.fetches[url] = fetch(url, { credentials: 'same-origin' })
+						.then(function (r) {
+							if (!r.ok) throw new Error('HTTP ' + r.status);
+							return r.json();
+						});
+				}
+				state.srvLoad.fetches[url]
+					.then(function (list) {
+						if (state.srvLoad.winKey !== winKey) return; // another window meanwhile
+						state.srvLoad.data[it.id] = { lines: foldServerLoad(it, Array.isArray(list) ? list : [], buckets, bucketMs) };
+						renderServerLoad();
+					})
+					.catch(function (err) {
+						if (state.srvLoad.winKey !== winKey) return;
+						state.srvLoad.data[it.id] = { error: err.message || String(err) };
+						renderServerLoad();
+					});
+			});
+		}
+
+		/**
+		 * Graph samples -> one value per timeline bucket (null = no sample in that bucket), per drawn series:
+		 * the item's series that exist (else all), averaged (or MAX for agg 'max') per bucket,
+		 * folded into one line when the item says combine 'max' | 'sum'. At most 6 lines.
+		 */
+		function foldServerLoad(it, list, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs;
+			var have = {};
+			list.forEach(function (d) { Object.keys(d.data || {}).forEach(function (l) { have[l] = true; }); });
+			var labels = (it.series || []).filter(function (l) { return have[l]; });
+			if (!labels.length) labels = Object.keys(have);
+
+			var lines = labels.map(function (label) {
+				var sum = new Array(n).fill(0), cnt = new Array(n).fill(0), max = new Array(n).fill(null);
+				list.forEach(function (d) {
+					var i = Math.floor((Date.parse(d.sessionSampleTime) - t0) / bucketMs);
+					var v = d.data ? d.data[label] : null;
+					if (!(i >= 0 && i < n) || v === null || v === undefined || !isFinite(v)) return;
+					sum[i] += v;
+					cnt[i]++;
+					if (max[i] === null || v > max[i]) max[i] = v;
+				});
+				return {
+					label:  label,
+					values: cnt.map(function (c, i) { return c ? (it.agg === 'max' ? max[i] : sum[i] / c) : null; })
+				};
+			});
+
+			if (it.combine && lines.length > 1) {
+				var folded = new Array(n).fill(null);
+				lines.forEach(function (ln) {
+					ln.values.forEach(function (v, i) {
+						if (v === null) return;
+						folded[i] = (folded[i] === null) ? v : (it.combine === 'max' ? Math.max(folded[i], v) : folded[i] + v);
+					});
+				});
+				lines = [{ label: it.combine === 'max' ? 'busiest of ' + lines.length : 'sum of ' + lines.length, values: folded }];
+			}
+			return lines.slice(0, 6);
+		}
+
+		/** A row's read state, shown after its title: reading / no data / error ('' when there are values) */
+		function serverLoadStatusHtml(it) {
+			var d = state.srvLoad.data && state.srvLoad.data[it.id];
+			if (!d || d.loading)
+				return ' <span class="tsq-sl-status"><i class="fa fa-spinner fa-spin"></i> reading...</span>';
+			if (d.error)
+				return ' <span class="tsq-sl-status tsq-sl-warn" title="' + esc(d.error) + '"><i class="fa fa-exclamation-triangle"></i> could not read the graph data</span>';
+			var any = d.lines.some(function (ln) { return ln.values.some(function (v) { return v !== null; }); });
+			return any ? '' : ' <span class="tsq-sl-status">no data in DbxCentral for this period</span>';
+		}
+
+		/** A Server Load value: 2 decimals under 1, 1 under 100, then compact counts ("12.3K") */
+		function fmtLoadValue(v) {
+			var a = Math.abs(v);
+			if (a < 1)   return v.toFixed(2);
+			if (a < 100) return v.toFixed(1);
+			return fmtCount(v);
+		}
+
+		/**
+		 * Draw the Server Load charts: the bucket x positions are the SQL Activity Timeline's (slot i = i * W/n, no
+		 * gutter), so a spike lines up with the bars below. Per item its first series is a filled line, more series
+		 * are dashed; empty buckets break the line. % items are scaled 0..100, the others 0..their max rounded up.
+		 * Stacked: one canvas per item, with the SQL CPU (timeline) as a dashed line on CPU items when switched on.
+		 * Overlay: one canvas, every item on its own scale. hoverIdx: the bucket under the mouse (-1 = none).
+		 */
+		function drawServerLoad(hoverIdx) {
+			var body = el('slBody');
+			if (!body || !body.offsetParent || !state.data || !Array.isArray(state.data.timeline)) return;
+			var buckets = state.data.timeline, n = buckets.length;
+			if (!n) return;
+			if (hoverIdx === undefined) hoverIdx = -1;
+
+			var cs      = getComputedStyle(mountEl);
+			var colMute = cs.getPropertyValue('--tsq-muted').trim()   || '#777';
+			var colGrid = cs.getPropertyValue('--tsq-sl-grid').trim() || '#eef0f3';
+			var colCpu  = cs.getPropertyValue('--tsq-cpu').trim()     || '#198754';
+			var colFg   = cs.getPropertyValue('--tsq-fg').trim()      || '#1f2328';
+			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
+			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'true') !== 'false';
+			var byId = {};
+			serverLoadItems(state.data.vendor, state.srvLoad.graphs).forEach(function (it) { byId[it.id] = it; });
+
+			var sqlCpu = buckets.map(function (b) { return Number(b.cpuMs) || 0; });
+			var sqlMax = Math.max.apply(null, sqlCpu);
+
+			// the buckets where the selected SQL ran, shaded as in the timeline: only when it ran in < 60 % of them
+			var selRow = state.highlightSelected ? getSelectedRow() : null;
+			var selRan = buckets.map(function (b, i) {
+				return !!selRow && ((Number((selRow.sparkExecs || [])[i]) || 0) > 0 || (Number((selRow.sparkElapsedMs || [])[i]) || 0) > 0);
+			});
+			var selCnt = selRan.filter(Boolean).length;
+			var shadeSel = selCnt > 0 && selCnt < n * 0.6;
+			var colSelBg = cs.getPropertyValue('--tsq-sel-bg').trim() || 'rgba(124, 58, 237, 0.14)';
+			var colIo    = cs.getPropertyValue('--tsq-io').trim()     || '#0d6efd';
+
+			body.querySelectorAll('canvas[data-ids]').forEach(function (canvas) {
+				var rect = canvas.getBoundingClientRect();
+				if (rect.width <= 0 || rect.height <= 0) return;
+				var dpr = window.devicePixelRatio || 1;
+				canvas.width  = Math.round(rect.width * dpr);
+				canvas.height = Math.round(rect.height * dpr);
+				var ctx = canvas.getContext('2d');
+				ctx.scale(dpr, dpr);
+				var W = rect.width, H = rect.height, slotW = W / n;
+				var titleEl = canvas.parentNode.querySelector('.tsq-sl-title');
+				var padT = (titleEl ? titleEl.offsetHeight : 14) + 4, padB = 3;
+				var plotH = Math.max(10, H - padT - padB);
+				ctx.clearRect(0, 0, W, H);
+
+				var items = canvas.getAttribute('data-ids').split(',')
+					.map(function (id) { return byId[id]; })
+					.filter(function (it) { var d = it && state.srvLoad.data[it.id]; return d && d.lines; });
+
+				// selected SQL, hover column (not while brushing, as the timeline), grid (top / middle / bottom)
+				if (shadeSel) {
+					ctx.fillStyle = colSelBg;
+					selRan.forEach(function (ran, i) { if (ran) ctx.fillRect(i * slotW, padT, slotW, plotH); });
+				}
+				if (hoverIdx >= 0 && hoverIdx < n && !state.brushDrag) {
+					ctx.fillStyle = 'rgba(128, 140, 160, 0.16)';
+					ctx.fillRect(hoverIdx * slotW, padT, slotW, plotH);
+				}
+				ctx.strokeStyle = colGrid;
+				ctx.lineWidth = 1;
+				[0, 0.5, 1].forEach(function (f) {
+					var gy = Math.round(padT + plotH * f) + 0.5;
+					ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+				});
+
+				function scaleOf(it) {
+					var mx = 0;
+					state.srvLoad.data[it.id].lines.forEach(function (ln) {
+						ln.values.forEach(function (v) { if (v !== null && v > mx) mx = v; });
+					});
+					if (it.unit === '%' && mx <= 100) return 100;
+					if (!(mx > 0)) return 1;
+					var p = Math.pow(10, Math.floor(Math.log10(mx))); // round up to 1, 2, 2.5, 5 or 10 x 10^k
+					return [1, 2, 2.5, 5, 10].map(function (f) { return f * p; }).filter(function (s) { return s >= mx; })[0];
+				}
+				function line(values, scale, color, dash, width, fill) {
+					var ys = values.map(function (v) { return v === null ? null : padT + plotH - (Math.min(v, scale) / scale) * plotH; });
+					ctx.save();
+					ctx.strokeStyle = color;
+					ctx.fillStyle   = color;
+					ctx.lineWidth   = width;
+					ctx.setLineDash(dash);
+					for (var i = 0; i < n; i++) { // one stretch of non-empty buckets at a time
+						if (ys[i] === null) continue;
+						var j = i;
+						while (j + 1 < n && ys[j + 1] !== null) j++;
+						var x0 = i * slotW + slotW / 2;
+						if (j === i) {
+							ctx.beginPath(); ctx.arc(x0, ys[i], 1.6, 0, Math.PI * 2); ctx.fill();
+						} else {
+							ctx.beginPath();
+							for (var k = i; k <= j; k++) ctx.lineTo(k * slotW + slotW / 2, ys[k]);
+							ctx.stroke();
+							if (fill) {
+								ctx.lineTo(j * slotW + slotW / 2, padT + plotH);
+								ctx.lineTo(x0, padT + plotH);
+								ctx.closePath();
+								ctx.globalAlpha = 0.13;
+								ctx.fill();
+								ctx.globalAlpha = 1;
+							}
+						}
+						i = j;
+					}
+					ctx.restore();
+				}
+
+				var scaleTxt = '', valueTxt = [];
+				items.forEach(function (it) {
+					var lines = state.srvLoad.data[it.id].lines;
+					var scale = scaleOf(it);
+					lines.forEach(function (ln, li) {
+						line(ln.values, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.6 : 1.2, li === 0 && !overlay);
+					});
+					if (!overlay) {
+						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
+						if (it.isCpu && sqlLine && sqlMax > 0) // the timeline's SQL CPU: its shape only, at most 80 % high
+							line(sqlCpu.map(function (v) { return v / sqlMax * scale * 0.8; }), scale, colCpu, [4, 3], 1.2, false);
+						// values of at most 2 series here (more: "+N", all of them in the tooltip)
+						lines.slice(0, lines.length > 2 ? 1 : 2).forEach(function (ln) {
+							var v = hoverIdx >= 0 ? ln.values[hoverIdx] : ln.values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null);
+							valueTxt.push((lines.length > 1 ? ln.label + ' ' : '') + (v === null || v === undefined ? '-' : fmtLoadValue(v)) + (it.unit ? ' ' + it.unit : ''));
+						});
+						if (lines.length > 2) valueTxt.push('(+' + (lines.length - 1) + ')');
+					}
+				});
+
+				// scale (left, under the top grid line) and value: max, or at the hovered bucket (right, above the plot)
+				ctx.font = '10px Consolas, monospace';
+				ctx.fillStyle = colMute;
+				ctx.fillText(overlay ? '% graphs 0-100 %, others 0-their max' : scaleTxt, 3, padT + 11);
+				if (valueTxt.length) {
+					var txt = (hoverIdx >= 0 ? (buckets[hoverIdx].label || '') + '  ' : 'max  ') + valueTxt.join('  ');
+					ctx.font = '11px Consolas, monospace';
+					ctx.textAlign = 'right';
+					ctx.fillStyle = hoverIdx >= 0 ? colFg : colMute;
+					ctx.fillText(txt, W - 4, padT - 5);
+					ctx.textAlign = 'left';
+				}
+
+				// the brush (drag to zoom), as in the timeline
+				if (state.brushDrag) {
+					ctx.strokeStyle = colIo;
+					ctx.lineWidth = 1.5;
+					ctx.strokeRect(state.brushDrag[0] * slotW + 0.5, padT, (state.brushDrag[1] - state.brushDrag[0] + 1) * slotW - 1, plotH);
+				}
+			});
+		}
+
 		function setBusyUI(isBusy) {
 			if (state.busyTimer) {
 				clearTimeout(state.busyTimer);
@@ -2077,6 +2710,7 @@ var DbxTopSql = (function () {
 				renderBody();
 				return;
 			}
+			loadServerLoadGraphs();
 			if (state.rankBy === 'chatty') {
 				fetchChatty();
 				return;
@@ -2953,6 +3587,7 @@ var DbxTopSql = (function () {
 
 			renderTimelineSelectionBadge();
 			drawTimeline();
+			renderServerLoad();
 
 			if (state.rankBy === 'chatty' || state.rankBy === 'gone') {
 				el('wbView').style.display  = '';
@@ -4659,6 +5294,7 @@ var DbxTopSql = (function () {
 		}
 
 		function drawTimeline(hoverIdx) {
+			drawServerLoad(hoverIdx); // same buckets: hover, brush and selected SQL are shown there too
 			var canvas = el('canvas');
 			if (!canvas || !canvas.offsetParent) return;
 			var rect = canvas.getBoundingClientRect();
@@ -4956,8 +5592,13 @@ var DbxTopSql = (function () {
 			}
 		}
 
-		function showTimelineTooltip(ev, idx) {
-			var tip = el('tlTip');
+		/**
+		 * The bucket tooltip: in the timeline (tip = its own, at the top of the timeline) or on the Server Load card
+		 * (tip = the card's, next to the mouse). Both list the Server Load values of that bucket too.
+		 */
+		function showTimelineTooltip(ev, idx, tip) {
+			tip = tip || el('tlTip');
+			var onTimeline = (tip === el('tlTip'));
 			var buckets = (state.data && state.data.timeline) || [];
 			if (!tip || idx < 0 || idx >= buckets.length) {
 				if (tip) tip.style.display = 'none';
@@ -4972,10 +5613,10 @@ var DbxTopSql = (function () {
 			var cpuPct = (cpuMs + waitMs) > 0 ? Math.round((cpuMs / denom) * 100) : 0;
 			var wtPct  = (cpuMs + waitMs) > 0 ? (100 - cpuPct) : 0;
 
-			var wrapRect = el('canvas').getBoundingClientRect();
+			var wrapRect = (onTimeline ? el('canvas') : el('slCard')).getBoundingClientRect();
 			var relY = ev.clientY - wrapRect.top;
 			var selRow = getSelectedRow();
-			var hoveringExecStrip = !!selRow && state.highlightSelected && (relY >= wrapRect.height - 18 - 25);
+			var hoveringExecStrip = onTimeline && !!selRow && state.highlightSelected && (relY >= wrapRect.height - 18 - 25);
 
 			var headerHtml = '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">'
 				+   esc((b.ts || '').slice(0, 16)) + ' -> ' + esc(fmtEpochEnd(b.epochMs, sec))
@@ -5015,61 +5656,106 @@ var DbxTopSql = (function () {
 					+ '</div>';
 			}
 
-			tip.innerHTML = headerHtml + (hoveringExecStrip ? (selHtml + bucketTotalsHtml) : (bucketTotalsHtml + selHtml));
+			tip.innerHTML = headerHtml + (hoveringExecStrip ? (selHtml + bucketTotalsHtml) : (bucketTotalsHtml + selHtml))
+				+ serverLoadTooltipHtml(idx);
 
 			tip.style.display = 'block';
 			var tipW = tip.offsetWidth || 245;
 			var relX = ev.clientX - wrapRect.left;
 			var leftPx = (relX + tipW + 24 < wrapRect.width) ? (relX + 14) : Math.max(4, relX - tipW - 14);
 			tip.style.left = leftPx + 'px';
+			if (!onTimeline) { // below the mouse, or above it when it would leave the card
+				var tipH = tip.offsetHeight || 120;
+				tip.style.top = Math.round((relY + 16 + tipH < wrapRect.height) ? relY + 16 : Math.max(0, relY - tipH - 10)) + 'px';
+			}
 		}
 
-		function bindTimelineBrush() {
-			var canvas = el('canvas');
-			var tip    = el('tlTip');
-			var dragging = false, startIdx = 0;
+		/** The Server Load values of one bucket for the bucket tooltip ('' when the card is not shown or has no values) */
+		function serverLoadTooltipHtml(idx) {
+			var card = el('slCard');
+			if (!card || card.style.display === 'none' || !state.data || !state.srvLoad.data) return '';
+			var items = serverLoadItems(state.data.vendor, state.srvLoad.graphs);
+			var sel   = serverLoadSelection(state.data.vendor, items);
+			var html  = '';
+			sel.ids.forEach(function (id) {
+				var it = items.filter(function (x) { return x.id === id; })[0];
+				var d  = state.srvLoad.data[id];
+				if (!it || !d || !d.lines) return;
+				var vals = d.lines.map(function (ln) {
+					var v = ln.values[idx];
+					return (d.lines.length > 1 ? esc(ln.label) + ' ' : '') + '<b>' + (v === null || v === undefined ? '-' : esc(fmtLoadValue(v)) + (it.unit ? ' ' + esc(it.unit) : '')) + '</b>';
+				});
+				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
+			});
+			return html
+				? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);">'
+				+   '<div style="color:#5eead4;font-weight:700;">Server Load</div>' + html + '</div>'
+				: '';
+		}
 
-			function bucketAt(ev) {
+		/**
+		 * The mouse on the SQL Activity Timeline and on the Server Load charts (the same bucket axis): hover = that
+		 * bucket marked in all of them + a tooltip next to the mouse, drag = brush, release = zoom to the brushed buckets.
+		 * The Server Load canvases are made again on every render: their events are taken on the card body.
+		 */
+		function bindTimelineBrush() {
+			var tlCanvas = el('canvas');
+			var tlTip    = el('tlTip');
+			var slBody   = el('slBody'); // null in panel mode
+			var slTip    = el('slTip');
+			var dragCanvas = null, startIdx = 0;
+
+			function bucketAt(ev, canvas) {
 				var buckets = (state.data && state.data.timeline) || [];
-				if (!buckets.length) return -1;
 				var r = canvas.getBoundingClientRect();
+				if (!buckets.length || r.width <= 0) return -1; // (a chart made again during the drag)
 				var x = Math.max(0, Math.min(r.width - 1, ev.clientX - r.left));
 				return Math.floor((x / r.width) * buckets.length);
 			}
-
-			canvas.addEventListener('mousemove', function (ev) {
-				if (dragging) return;
-				var idx = bucketAt(ev);
+			function hideTips() {
+				if (tlTip) tlTip.style.display = 'none';
+				if (slTip) slTip.style.display = 'none';
+			}
+			function hover(ev, canvas, tip) {
+				if (dragCanvas) return;
+				var idx = bucketAt(ev, canvas);
 				drawTimeline(idx);
-				showTimelineTooltip(ev, idx);
-			});
-
-			canvas.addEventListener('mouseleave', function () {
-				if (tip) tip.style.display = 'none';
-				if (!dragging) drawTimeline(-1);
-			});
-
-			canvas.addEventListener('mousedown', function (ev) {
-				var idx = bucketAt(ev);
+				showTimelineTooltip(ev, idx, tip);
+			}
+			function leave() {
+				hideTips();
+				if (!dragCanvas) drawTimeline(-1);
+			}
+			function down(ev, canvas) {
+				var idx = bucketAt(ev, canvas);
 				if (idx < 0) return;
-				dragging = true;
+				dragCanvas = canvas;
 				startIdx = idx;
 				state.brushDrag = [idx, idx];
-				if (tip) tip.style.display = 'none';
+				hideTips();
 				drawTimeline();
-			});
+			}
+
+			tlCanvas.addEventListener('mousemove',  function (ev) { hover(ev, tlCanvas, tlTip); });
+			tlCanvas.addEventListener('mouseleave', leave);
+			tlCanvas.addEventListener('mousedown',  function (ev) { down(ev, tlCanvas); });
+			if (slBody) {
+				slBody.addEventListener('mousemove',  function (ev) { if (ev.target.tagName === 'CANVAS') hover(ev, ev.target, slTip); });
+				slBody.addEventListener('mouseleave', leave);
+				slBody.addEventListener('mousedown',  function (ev) { if (ev.target.tagName === 'CANVAS') down(ev, ev.target); });
+			}
 
 			window.addEventListener('mousemove', function (ev) {
-				if (!dragging) return;
-				var cur = bucketAt(ev);
+				if (!dragCanvas) return;
+				var cur = bucketAt(ev, dragCanvas);
 				if (cur < 0) return;
 				state.brushDrag = [Math.min(startIdx, cur), Math.max(startIdx, cur)];
 				drawTimeline();
 			});
 
 			window.addEventListener('mouseup', function () {
-				if (!dragging) return;
-				dragging = false;
+				if (!dragCanvas) return;
+				dragCanvas = null;
 				var buckets = (state.data && state.data.timeline) || [];
 				if (state.brushDrag && buckets.length > 0) {
 					var b0 = buckets[state.brushDrag[0]];
@@ -5257,6 +5943,54 @@ var DbxTopSql = (function () {
 			}, true);
 		})();
 
+		// Server Load card (not in panel mode)
+		if (el('slCard')) (function () {
+			el('slShow').addEventListener('click', function () { setServerLoadVisible(el('slCard').style.display === 'none'); });
+			el('slClose').addEventListener('click', function () { setServerLoadVisible(false); });
+			el('slMax').addEventListener('click', function () { setServerLoadFull(!isServerLoadFull()); });
+			el('slBackdrop').addEventListener('click', function () { setServerLoadFull(false); });
+			el('slHead').addEventListener('dblclick', function (ev) {
+				if (ev.target.closest('button, input, label, a, .tsq-seg, .tsq-sl-menu')) return;
+				setServerLoadFull(!isServerLoadFull());
+			});
+
+			el('slFold').addEventListener('click', function () {
+				savePref('tsq.srvLoad.folded', String(!el('slCard').classList.contains('tsq-sl-folded')));
+				closeServerLoadMenu();
+				renderServerLoad();
+			});
+			el('slLyStack').addEventListener('click', function () { savePref('tsq.srvLoad.layout', 'stack');   renderServerLoad(); });
+			el('slLyOver').addEventListener('click',  function () { savePref('tsq.srvLoad.layout', 'overlay'); renderServerLoad(); });
+			el('slSqlCpu').addEventListener('change', function () { savePref('tsq.srvLoad.sqlCpu', String(el('slSqlCpu').checked)); renderServerLoad(); });
+
+			var btn = el('slMetrics'), menu = el('slMenu');
+			btn.addEventListener('click', function () {
+				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); return; }
+				renderServerLoadMenu();
+				menu.style.display = 'block';
+				btn.setAttribute('aria-expanded', 'true');
+				var pad = 8, r = btn.getBoundingClientRect();
+				menu.style.left = Math.round(Math.max(pad, Math.min(r.left, window.innerWidth - menu.offsetWidth - pad))) + 'px';
+				menu.style.top  = Math.round(r.bottom + 2) + 'px';
+			});
+			menu.addEventListener('click', onServerLoadMenuClick);
+			el('slBody').addEventListener('click', function (ev) {
+				var rm = ev.target.closest('.tsq-sl-remove');
+				if (rm) toggleServerLoadMetric(rm.getAttribute('data-id'));
+			});
+			document.addEventListener('mousedown', function (ev) {
+				if (isServerLoadMenuOpen() && !btn.contains(ev.target) && !menu.contains(ev.target)) closeServerLoadMenu();
+			});
+			document.addEventListener('keydown', function (ev) {
+				if (ev.key !== 'Escape') return;
+				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); btn.focus(); }
+				else if (isServerLoadFull()) setServerLoadFull(false);
+			});
+			window.addEventListener('scroll', function (ev) {
+				if (isServerLoadMenuOpen() && !(ev.target && menu.contains(ev.target))) closeServerLoadMenu();
+			}, true);
+		})();
+
 		el('period').addEventListener('change', function () {
 			var pKey = el('period').value;
 			state.periodKey = pKey;
@@ -5423,6 +6157,7 @@ var DbxTopSql = (function () {
 
 		window.addEventListener('resize', function () {
 			closeSourceMenu();
+			closeServerLoadMenu();
 			drawTimeline();
 			applyTableWrapMaxHeight(state.viewMode === 'matrix' ? el('matBody') : el('tbody'));
 			var rows = getVisibleRows();

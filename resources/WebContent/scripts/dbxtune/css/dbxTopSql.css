@@ -1266,3 +1266,283 @@
 	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 	pointer-events: none;
 }
+
+/* =====================================================================
+   Server Load card (above the SQL Activity Timeline): DbxCentral graphs on the timeline's buckets
+   ===================================================================== */
+.tsq-root {
+	--tsq-sl-os:        #0f766e;
+	--tsq-sl-os-bg:     #ccfbf1;
+	--tsq-sl-dbms:      #92400e;
+	--tsq-sl-dbms-bg:   #fef3c7;
+	--tsq-sl-grid:      #eef0f3;
+}
+[data-theme="dark"] .tsq-root,
+.tsq-root[data-tsq-theme="dark"] {
+	--tsq-sl-os:        #5eead4;
+	--tsq-sl-os-bg:     #0f3d39;
+	--tsq-sl-dbms:      #fcd34d;
+	--tsq-sl-dbms-bg:   #3f2d07;
+	--tsq-sl-grid:      #2d333b;
+}
+
+.tsq-sl-head {
+	cursor: default;
+}
+
+.tsq-sl-fold {
+	background: transparent;
+	border: none;
+	color: var(--tsq-muted);
+	padding: 0 2px;
+	width: 18px;
+	cursor: pointer;
+	transition: transform 0.15s;
+}
+.tsq-sl-card.tsq-sl-folded .tsq-sl-fold {
+	transform: rotate(-90deg);
+}
+.tsq-sl-card.tsq-sl-folded .tsq-sl-body,
+.tsq-sl-card.tsq-sl-folded .tsq-sl-ctrls {
+	display: none;
+}
+
+.tsq-sl-sub {
+	color: var(--tsq-muted);
+	font-size: 11.5px;
+}
+.tsq-sl-sub .tsq-sl-warn {
+	color: var(--tsq-warn-fg);
+}
+
+.tsq-sl-sep {
+	width: 1px;
+	height: 20px;
+	background-color: var(--tsq-border);
+	margin: 0 2px;
+}
+
+.tsq-btn-icon {
+	width: 28px;
+	padding: 0;
+	justify-content: center;
+}
+
+.tsq-btn.tsq-btn-on {
+	border-color: var(--tsq-primary);
+	background-color: var(--tsq-info-bg);
+	color: var(--tsq-info-fg);
+}
+
+.tsq-sl-body {
+	margin-top: 6px;
+}
+
+.tsq-sl-row {
+	position: relative;
+	border-top: 1px dashed var(--tsq-sl-grid);
+	min-height: 78px;
+}
+.tsq-sl-row:first-child {
+	border-top: none;
+}
+.tsq-sl-row canvas {
+	display: block;
+	width: 100%;
+}
+
+.tsq-sl-title {
+	position: absolute;
+	left: 2px;
+	right: 40%;
+	top: 2px;
+	font-size: 11.5px;
+	font-weight: 600;
+	pointer-events: none;
+}
+
+.tsq-sl-empty {
+	color: var(--tsq-muted);
+	padding: 10px 4px;
+}
+
+.tsq-sl-badge {
+	display: inline-block;
+	margin-left: 4px;
+	padding: 0 5px;
+	border-radius: 8px;
+	font-size: 10px;
+	font-weight: 700;
+	font-family: Consolas, "SFMono-Regular", Menlo, Monaco, monospace;
+	vertical-align: 1px;
+}
+.tsq-sl-badge-os {
+	background-color: var(--tsq-sl-os-bg);
+	color: var(--tsq-sl-os);
+}
+.tsq-sl-badge-dbms {
+	background-color: var(--tsq-sl-dbms-bg);
+	color: var(--tsq-sl-dbms);
+}
+
+/* Metrics dropdown (positioned like the Source menu) */
+.tsq-sl-menu {
+	min-width: 420px;
+	max-height: min(460px, calc(100vh - 24px));
+	overflow-y: auto;
+}
+.tsq-sl-menu-h {
+	padding: 6px 8px 2px;
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--tsq-muted);
+}
+.tsq-sl-item {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	text-align: left;
+	background: transparent;
+	color: var(--tsq-fg);
+	border: none;
+	border-radius: 4px;
+	padding: 4px 8px;
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.tsq-sl-item:hover {
+	background-color: var(--tsq-row-hover);
+}
+.tsq-sl-item[aria-disabled="true"] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.tsq-sl-item-chk {
+	flex: 0 0 12px;
+	width: 12px;
+	color: var(--tsq-primary);
+}
+.tsq-sl-dot {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+	flex: 0 0 auto;
+}
+.tsq-sl-item-src {
+	margin-left: auto;
+	padding-left: 12px;
+	color: var(--tsq-muted);
+	font-family: Consolas, "SFMono-Regular", Menlo, Monaco, monospace;
+	font-size: 10.5px;
+}
+.tsq-sl-menu-foot {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+	border-top: 1px solid var(--tsq-border);
+	margin-top: 4px;
+	padding: 6px 8px 2px;
+}
+.tsq-sl-menu-foot .tsq-sl-sub {
+	width: 100%;
+}
+
+.tsq-sl-status {
+	margin-left: 6px;
+	font-weight: 400;
+	color: var(--tsq-muted);
+}
+.tsq-sl-status.tsq-sl-warn {
+	color: var(--tsq-warn-fg);
+	pointer-events: auto;
+}
+
+.tsq-sl-remove {
+	position: absolute;
+	right: 4px;
+	bottom: 6px;
+	display: none;
+	border: 1px solid var(--tsq-border);
+	border-radius: 4px;
+	background-color: var(--tsq-card);
+	color: var(--tsq-muted);
+	font-size: 11px;
+	line-height: 1;
+	padding: 3px 5px;
+	cursor: pointer;
+}
+.tsq-sl-row:hover .tsq-sl-remove {
+	display: block;
+}
+.tsq-sl-remove:hover {
+	color: var(--tsq-err-fg);
+	border-color: var(--tsq-err-fg);
+}
+.tsq-sl-title > span {
+	white-space: nowrap;
+}
+
+.tsq-sl-card {
+	position: relative; /* the card's bucket tooltip (_slTip) is placed in it */
+}
+.tsq-sl-body canvas {
+	cursor: crosshair;
+}
+
+/* Server Load: full screen (the ⛶ button, header double-click; Esc / backdrop click / ⛶ again = normal size) */
+.tsq-sl-backdrop {
+	display: none;
+	position: fixed;
+	inset: 0;
+	z-index: 10040;
+	background-color: rgba(0, 0, 0, 0.45);
+}
+.tsq-sl-card.tsq-sl-full {
+	position: fixed;
+	inset: 12px;
+	z-index: 10045;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.tsq-sl-full .tsq-sl-head {
+	cursor: default;
+}
+.tsq-sl-full .tsq-sl-fold {
+	display: none;
+}
+.tsq-sl-full .tsq-sl-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+}
+.tsq-sl-full .tsq-sl-row {
+	flex: 1 1 0;
+	min-height: 120px;
+}
+/* absolute, so the canvas' own pixel size never feeds back into the row height */
+.tsq-sl-full .tsq-sl-row canvas {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100% !important;
+}
+html.tsq-sl-noscroll,
+html.tsq-sl-noscroll body {
+	overflow: hidden;
+}
+.tsq-sl-full .tsq-sl-title,
+.tsq-sl-full .tsq-sl-remove {
+	z-index: 1; /* above the (now positioned) canvas, as in normal size */
+}
