@@ -1671,11 +1671,11 @@ var DbxTopSql = (function () {
 			+     '</ul>'
 			+     '<h6>Server Load: what the server was doing at the same time</h6>'
 			+     '<ul>'
-			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (open/close it with the <b>Server Load</b> button in the toolbar, or <b>&#x2715;</b> in the card). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
+			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (show/hide it with the <b>Server Load</b> button in the toolbar, collapse it with the arrow in its header). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
 			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
-			+       '<li><b>SQL CPU line</b>: the CPU of the captured SQL drawn dashed on the CPU charts. It is scaled to its own maximum (its shape, not %): when the server CPU rises and the dashed line does not, the load is something other than the Top SQL (other SQL, the OS, other processes).</li>'
+			+       '<li><b>SQL CPU line</b> (the green <i>dotted</i> line on the CPU charts): the CPU time of the captured SQL, from the SQL Activity Timeline. It is drawn to its own scale (compare its shape, not its height): when the server CPU rises and the dotted line does not, the load is something other than the Top SQL (other SQL, the OS, other programs). A note under the charts says the same. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
 			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
-			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). The <i class="fa fa-expand"></i> button or a double-click on the header shows the card in full screen (Esc to go back). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
+			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
 			+     '</ul>'
 			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
 			+     '<ul>'
@@ -1875,7 +1875,6 @@ var DbxTopSql = (function () {
 			+     '<div id="' + uid + '_prov" class="tsq-provenance"></div>'
 			+     '<div id="' + uid + '_banners"></div>'
 			+   '</div>'
-			+   '<div id="' + uid + '_slBackdrop" class="tsq-sl-backdrop"></div>'
 			+   '<div id="' + uid + '_slCard" class="tsq-card tsq-sl-card" style="display:none;">'
 			+     '<div id="' + uid + '_slHead" class="tsq-toolbar-row tsq-sl-head">'
 			+       '<div class="tsq-ctrl-group">'
@@ -1891,11 +1890,8 @@ var DbxTopSql = (function () {
 			+           '<button type="button" id="' + uid + '_slLyStack" class="tsq-seg-btn" title="One small chart per metric">Stacked</button>'
 			+           '<button type="button" id="' + uid + '_slLyOver"  class="tsq-seg-btn" title="All metrics in one chart: % graphs on 0-100 %, the others each on 0 to its own maximum">Overlay</button>'
 			+         '</div>'
-			+         '<label class="tsq-btn" title="Draw the SQL CPU of the timeline as a dashed line on the CPU charts (its shape, scaled to its own maximum; the seconds are in the tooltip): where the server CPU is above it, the load is not the Top SQL"><input type="checkbox" id="' + uid + '_slSqlCpu"> SQL CPU line</label>'
+			+         '<label class="tsq-btn" title="Draw the SQL CPU of the timeline as a green dotted line on the CPU charts (its shape, scaled to its own maximum; the seconds are in the tooltip): where the server CPU is above it, the load is not the Top SQL"><input type="checkbox" id="' + uid + '_slSqlCpu"> SQL CPU line</label>'
 			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
-			+         '<span class="tsq-sl-sep" aria-hidden="true"></span>'
-			+         '<button type="button" id="' + uid + '_slMax"   class="tsq-btn tsq-btn-icon" title="Full screen (or double-click the header)"><i class="fa fa-expand"></i></button>'
-			+         '<button type="button" id="' + uid + '_slClose" class="tsq-btn tsq-btn-icon" title="Close the Server Load charts (open them again with the Server Load button in the toolbar)"><i class="fa fa-times"></i></button>'
 			+       '</div>'
 			+     '</div>'
 			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
@@ -2191,7 +2187,7 @@ var DbxTopSql = (function () {
 			card.style.display = (vendor && open) ? '' : 'none';
 			if (!vendor || !open) { closeServerLoadMenu(); return; }
 
-			var folded = loadPref('tsq.srvLoad.folded', 'false') === 'true' && !isServerLoadFull();
+			var folded = loadPref('tsq.srvLoad.folded', 'false') === 'true';
 			card.classList.toggle('tsq-sl-folded', folded);
 			el('slFold').setAttribute('aria-expanded', String(!folded));
 			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
@@ -2215,7 +2211,7 @@ var DbxTopSql = (function () {
 			else if (sel.fallback)
 				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> No OS counters recorded for this server: showing <b>' + esc(sel.fallback.label) + '</b> instead of OS CPU</span>';
 			else
-				sub = isServerLoadFull() ? 'same time buckets as the SQL Activity Timeline' : 'same time axis as the SQL Activity Timeline below';
+				sub = 'same time axis as the SQL Activity Timeline below';
 			el('slSub').innerHTML = sub;
 
 			var url = graphsUrl(state.data.startTime, state.data.endTime);
@@ -2231,44 +2227,50 @@ var DbxTopSql = (function () {
 			} else {
 				if (!folded && Array.isArray(state.data.timeline) && state.data.timeline.length) fetchServerLoad(shown);
 				var sqlLine = el('slSqlCpu').checked;
+				var colCpu  = getComputedStyle(mountEl).getPropertyValue('--tsq-cpu').trim() || '#198754';
 				var rows = overlay ? [shown] : shown.map(function (it) { return [it]; });
+				var anySqlLine = !overlay && sqlLine && shown.some(function (it) { return it.isCpu; });
 				body.innerHTML = rows.map(function (group) {
 					return '<div class="tsq-sl-row">'
 						+   '<div class="tsq-sl-title">' + group.map(function (it) {
+								// a graph with several series: which line is which (1st solid, the others dashed)
+								var d = state.srvLoad.data[it.id];
+								var series = !overlay && d && d.lines && d.lines.length > 1
+									? ' ' + d.lines.slice(0, 3).map(function (ln, li) {
+										return '<span class="tsq-sl-key">' + serverLoadSwatch(it.color, li === 0 ? '' : '4 3') + esc(ln.label) + '</span>';
+									}).join(' ') + (d.lines.length > 3 ? ' <span class="tsq-sl-key">(+' + (d.lines.length - 3) + ')</span>' : '')
+									: '';
 								return '<span><span class="tsq-sl-dot" style="background:' + it.color + ';"></span> ' + esc(it.label)
 									+ ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
-									+ (!overlay && it.isCpu && sqlLine ? ' <span class="tsq-sl-status" title="The SQL CPU of the SQL Activity Timeline, scaled to its own maximum (the shape, not %)">- - SQL CPU</span>' : '')
+									+ series
+									+ (!overlay && it.isCpu && sqlLine ? ' <span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'SQL CPU</span>' : '')
 									+ serverLoadStatusHtml(it) + '</span>';
 							}).join(' &nbsp; ') + '</div>'
 						+   (overlay ? '' : '<button type="button" class="tsq-sl-remove" data-id="' + esc(group[0].id) + '" title="Remove this metric (add it again with Metrics)"><i class="fa fa-times"></i></button>')
 						+   '<canvas data-ids="' + esc(group.map(function (it) { return it.id; }).join(',')) + '" style="height:' + (overlay ? 200 : 78) + 'px;"></canvas>'
 						+ '</div>';
-				}).join('');
+				}).join('')
+				+ (anySqlLine
+					? '<div class="tsq-sl-note">' + serverLoadSwatch(colCpu, '1.5 3') + '<b>SQL CPU</b> (dotted, on the CPU charts): the CPU time of the SQL in the timeline below, drawn to its own scale: compare the shape, not the height. '
+						+ 'Server CPU high while the dotted line stays low = something else uses the CPU (SQL not in the Top SQL, the OS, other programs). '
+						+ 'Turn it off with <b>SQL CPU line</b>. Dashed lines = the 2nd and 3rd series of a graph (named in the chart title).</div>'
+					: '');
 			}
 			if (isServerLoadMenuOpen()) renderServerLoadMenu();
 			drawServerLoad();
 		}
 
-		function isServerLoadMenuOpen() { return !!el('slMenu') && el('slMenu').style.display === 'block'; }
-
-		function isServerLoadFull() { return !!el('slCard') && el('slCard').classList.contains('tsq-sl-full'); }
-
-		/** Full screen on/off (not remembered: the page always opens in normal size) */
-		function setServerLoadFull(on) {
-			if (!el('slCard')) return;
-			closeServerLoadMenu();
-			el('slCard').classList.toggle('tsq-sl-full', on);
-			el('slBackdrop').style.display = on ? 'block' : 'none';
-			document.documentElement.classList.toggle('tsq-sl-noscroll', on);
-			el('slMax').querySelector('i').className = on ? 'fa fa-compress' : 'fa fa-expand';
-			el('slMax').title = on ? 'Normal size (or double-click the header, or Esc)' : 'Full screen (or double-click the header)';
-			renderServerLoad();
+		/** A short line sample for the legends: dash '' = solid, '4 3' = dashed (2nd+ series), '1.5 3' = dotted (SQL CPU) */
+		function serverLoadSwatch(color, dash) {
+			return '<svg class="tsq-sl-swatch" width="18" height="8" aria-hidden="true"><line x1="0" y1="4" x2="18" y2="4" stroke="' + color + '" stroke-width="2"'
+				+ (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/></svg>';
 		}
 
-		/** Show/hide the card: the toolbar button and the card's ✕; remembered */
+		function isServerLoadMenuOpen() { return !!el('slMenu') && el('slMenu').style.display === 'block'; }
+
+		/** Show/hide the card: the Server Load button in the toolbar; remembered */
 		function setServerLoadVisible(on) {
 			savePref('tsq.srvLoad.visible', String(on));
-			if (!on && isServerLoadFull()) setServerLoadFull(false);
 			renderServerLoad();
 			if (on) el('slCard').scrollIntoView({ block: 'nearest' });
 		}
@@ -2461,7 +2463,7 @@ var DbxTopSql = (function () {
 		 * Draw the Server Load charts: the bucket x positions are the SQL Activity Timeline's (slot i = i * W/n, no
 		 * gutter), so a spike lines up with the bars below. Per item its first series is a filled line, more series
 		 * are dashed; empty buckets break the line. % items are scaled 0..100, the others 0..their max rounded up.
-		 * Stacked: one canvas per item, with the SQL CPU (timeline) as a dashed line on CPU items when switched on.
+		 * Stacked: one canvas per item, with the SQL CPU (timeline) as a dotted line on CPU items when switched on.
 		 * Overlay: one canvas, every item on its own scale. hoverIdx: the bucket under the mouse (-1 = none).
 		 */
 		function drawServerLoad(hoverIdx) {
@@ -2580,13 +2582,13 @@ var DbxTopSql = (function () {
 					if (!overlay) {
 						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
 						if (it.isCpu && sqlLine && sqlMax > 0) // the timeline's SQL CPU: its shape only, at most 80 % high
-							line(sqlCpu.map(function (v) { return v / sqlMax * scale * 0.8; }), scale, colCpu, [4, 3], 1.2, false);
-						// values of at most 2 series here (more: "+N", all of them in the tooltip)
-						lines.slice(0, lines.length > 2 ? 1 : 2).forEach(function (ln) {
+							line(sqlCpu.map(function (v) { return v / sqlMax * scale * 0.8; }), scale, colCpu, [1.5, 3], 1.8, false);
+						// the values, without the series names: the title names them with a line sample, in this order (at most 3, all in the tooltip)
+						var vals = lines.slice(0, 3).map(function (ln) {
 							var v = hoverIdx >= 0 ? ln.values[hoverIdx] : ln.values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null);
-							valueTxt.push((lines.length > 1 ? ln.label + ' ' : '') + (v === null || v === undefined ? '-' : fmtLoadValue(v)) + (it.unit ? ' ' + it.unit : ''));
+							return v === null || v === undefined ? '-' : fmtLoadValue(v);
 						});
-						if (lines.length > 2) valueTxt.push('(+' + (lines.length - 1) + ')');
+						valueTxt.push(vals.join(' / ') + (it.unit ? ' ' + it.unit : ''));
 					}
 				});
 
@@ -5944,13 +5946,6 @@ var DbxTopSql = (function () {
 		// Server Load card
 		if (el('slCard')) (function () {
 			el('slShow').addEventListener('click', function () { setServerLoadVisible(el('slCard').style.display === 'none'); });
-			el('slClose').addEventListener('click', function () { setServerLoadVisible(false); });
-			el('slMax').addEventListener('click', function () { setServerLoadFull(!isServerLoadFull()); });
-			el('slBackdrop').addEventListener('click', function () { setServerLoadFull(false); });
-			el('slHead').addEventListener('dblclick', function (ev) {
-				if (ev.target.closest('button, input, label, a, .tsq-seg, .tsq-sl-menu')) return;
-				setServerLoadFull(!isServerLoadFull());
-			});
 
 			el('slFold').addEventListener('click', function () {
 				savePref('tsq.srvLoad.folded', String(!el('slCard').classList.contains('tsq-sl-folded')));
@@ -5980,9 +5975,7 @@ var DbxTopSql = (function () {
 				if (isServerLoadMenuOpen() && !btn.contains(ev.target) && !menu.contains(ev.target)) closeServerLoadMenu();
 			});
 			document.addEventListener('keydown', function (ev) {
-				if (ev.key !== 'Escape') return;
-				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); btn.focus(); }
-				else if (isServerLoadFull()) setServerLoadFull(false);
+				if (ev.key === 'Escape' && isServerLoadMenuOpen()) { closeServerLoadMenu(); btn.focus(); }
 			});
 			window.addEventListener('scroll', function (ev) {
 				if (isServerLoadMenuOpen() && !(ev.target && menu.contains(ev.target))) closeServerLoadMenu();
