@@ -233,6 +233,7 @@ var DbxTopSql = (function () {
 	 *  - agg:         'avg' | 'max' = how the samples inside one Top SQL bucket are combined
 	 *  - isCpu:       a CPU % graph (gets the Statement CPU lines)
 	 *  - hostCpu:     the host's CPU (all cores): the Statement CPU lines as % of the host's cores go on these
+	 *  - dbmsCpuPct:  % of the CPUs the DBMS sees: gets those lines too when the count is the DBMS's own (no Host Monitoring)
 	 *  - def:         in the default selection: only OS CPU (space), more with Metrics
 	 *  - cpuFallback: shown instead of OS CPU when the server has no OS counters
 	 * Graph names and series labels checked against the CM sources and real servers 2026-12-05.
@@ -256,7 +257,7 @@ var DbxTopSql = (function () {
 			{ id: 'aseTmp',   cm: 'CmSummary', graph: 'TempdbAccessGraph',  label: 'Tempdb objects / work tables', unit: '/s', color: '#a16207', agg: 'avg' }
 		],
 		sqlserver: [
-			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, cpuFallback: true },
+			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, dbmsCpuPct: true, cpuFallback: true },
 			{ id: 'mssWfc',   cm: 'CmSummary', graph: 'WtWaitingForCpu',     label: 'Workers waiting for CPU', unit: '',   color: '#d97706', series: ['workersWaitingForCPU'], agg: 'max' },
 			{ id: 'mssBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph',  label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
 			{ id: 'mssWfw',   cm: 'CmSummary', graph: 'TasksWaitForWorkers', label: 'Requests waiting for workers', unit: '', color: '#ea580c', series: ['requestsWaitingForWorkers'], agg: 'max' },
@@ -1686,7 +1687,7 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (show/hide it with the <b>Server Load</b> button in the toolbar, collapse it with the arrow in its header). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
 			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). By default only one graph is shown, the host CPU (to save space): add more here. <b>More graphs...</b> at the bottom lists every other graph DbxCentral records for the server (by category, with a filter); a picked graph shows under <i>Other graphs</i> and is removed again by unticking it. OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
-			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn to their own scale on all CPU charts (the shape only). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
+			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core; without it the CPU count the DBMS reports: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count, also on the SQL Server CPU chart), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn paler, as a <b>relative shape, not %</b>, on all CPU charts: the busiest bucket at 80 % of the chart height, so only <i>when</i> they go up and down can be compared with the CPU line, not their height (the tooltip then shows CPU seconds). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
 			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
 			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
 			+     '</ul>'
@@ -2211,7 +2212,7 @@ var DbxTopSql = (function () {
 			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
 			el('slLyStack').classList.toggle('active', !overlay);
 			el('slLyOver').classList.toggle('active', overlay);
-			el('slSqlCpu').checked = loadPref('tsq.srvLoad.sqlCpu', 'true') !== 'false';
+			el('slSqlCpu').checked = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true';
 
 			var graphs = state.srvLoad.graphs;
 			var items  = serverLoadItems(vendor, graphs);
@@ -2251,7 +2252,7 @@ var DbxTopSql = (function () {
 				var cores      = serverLoadCores();
 				var colSel     = getComputedStyle(mountEl).getPropertyValue('--tsq-sel').trim() || '#7c3aed';
 				var hasSel     = !!serverLoadSelectedCpu();
-				var sqlKeyTxt  = '<span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'All SQL CPU' + (cores ? ' (% of ' + cores + ' CPUs)' : ' (shape only)') + '</span>'
+				var sqlKeyTxt  = '<span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'All SQL CPU' + (cores ? ' (% of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + ')' : ' (relative shape, not %)') + '</span>'
 					+ (hasSel ? ' <span class="tsq-sl-key">' + serverLoadSwatch(colSel, '1.5 3') + 'Selected SQL CPU</span>' : '');
 				body.innerHTML = rows.map(function (group) {
 					return '<div class="tsq-sl-row">'
@@ -2276,8 +2277,9 @@ var DbxTopSql = (function () {
 				+ (anySqlLine
 					? '<div class="tsq-sl-note">' + serverLoadSwatch(colCpu, '1.5 3') + '<b>Statement CPU</b>: the CPU time of <b>all</b> captured SQL (green dotted) '
 						+ (hasSel ? 'and of the <b>selected</b> statement (violet dotted) ' : '')
-						+ (cores ? 'as % of the host CPU capacity (' + cores + ' CPUs). The gap up to the host CPU = CPU not used by the Top SQL. '
-						         : '(shape only: no Host Monitoring, so the CPU count is not known). ')
+						+ (cores ? 'as % of the host CPU capacity (' + cores + (cores === 1 ? ' CPU' : ' CPUs') + (serverLoadCoresFrom() ? ', from ' + esc(serverLoadCoresFrom()) : '') + '). The gap up to the CPU line = CPU not used by the Top SQL. '
+						         : 'as a <b>relative shape, not %</b>: the CPU count of the host is not known, so the busiest bucket is drawn at 80 % of the chart '
+						         + 'height and the others in proportion. Compare <i>when</i> it goes up and down with the CPU line, not <i>how high</i> it is. ')
 						+ 'Hover the <b>Statement CPU</b> button for how to read it. Dashed lines = the 2nd and 3rd series of a graph.</div>'
 					: '');
 			}
@@ -2292,14 +2294,28 @@ var DbxTopSql = (function () {
 			return cpu && cpu.some(function (v) { return v > 0; }) ? cpu : null;
 		}
 
-		/** The host's CPU count (from the per-core OS graph), 0 = not known (no Host Monitoring, or not read yet) */
-		function serverLoadCores() { return state.srvLoad.cores > 0 ? state.srvLoad.cores : 0; }
+		/**
+		 * The host's CPU count: from the per-core OS graph (Host Monitoring), else as the DBMS itself sees it (the top-sql
+		 * answer's dbmsCpuCount: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count); 0 = not known
+		 */
+		function serverLoadCores() {
+			if (state.srvLoad.cores > 0) return state.srvLoad.cores;
+			return state.data && Number(state.data.dbmsCpuCount) > 0 ? Number(state.data.dbmsCpuCount) : 0;
+		}
+
+		/** Where serverLoadCores() comes from, for the texts: '' = Host Monitoring (or not known) */
+		function serverLoadCoresFrom() { return state.srvLoad.cores > 0 || !serverLoadCores() ? '' : String(state.data.dbmsCpuCountFrom || 'the DBMS'); }
 
 		/**
-		 * The Statement CPU lines: with the core count = % of the host's CPU capacity, on the host CPU charts only (the DBMS
-		 * CPU graphs are % of its engines/schedulers, not of the host); without it = its shape only, on all CPU charts.
+		 * The Statement CPU lines: with the OS core count = % of the host's CPU capacity, on the host CPU charts only (the DBMS
+		 * CPU graphs are % of its engines/schedulers, not of the host); with the DBMS's own count also on the DBMS CPU chart
+		 * that is % of the same CPUs (dbmsCpuPct); without a count = its shape only, on all CPU charts.
 		 */
-		function serverLoadSqlCpuOn(it) { return !!it.isCpu && (serverLoadCores() ? !!it.hostCpu : true); }
+		function serverLoadSqlCpuOn(it) {
+			if (!it.isCpu) return false;
+			if (state.srvLoad.cores > 0) return !!it.hostCpu;
+			return serverLoadCores() ? !!(it.hostCpu || it.dbmsCpuPct) : true;
+		}
 
 		/** A short line sample for the legends: dash '' = solid, '4 3' = dashed (2nd+ series), '1.5 3' = dotted (SQL CPU) */
 		function serverLoadSwatch(color, dash) {
@@ -2596,7 +2612,7 @@ var DbxTopSql = (function () {
 			var colCpu  = cs.getPropertyValue('--tsq-cpu').trim()     || '#198754';
 			var colFg   = cs.getPropertyValue('--tsq-fg').trim()      || '#1f2328';
 			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
-			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'true') !== 'false';
+			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true';
 			var byId = {};
 			serverLoadItems(state.data.vendor, state.srvLoad.graphs).forEach(function (it) { byId[it.id] = it; });
 
@@ -2707,8 +2723,11 @@ var DbxTopSql = (function () {
 							// with the core count: % of the host's CPU capacity, on its 0-100 % axis (a long statement's CPU,
 							// counted when it ends, can go above: cut at the top); without: the shape, all SQL at most 80 % high
 							var toY = function (v) { return sqlCores ? Math.min(v / (sqlBucketMs * sqlCores) * 100, scale) : v / sqlMax * scale * 0.8; };
+							ctx.save();
+							if (!sqlCores) ctx.globalAlpha = 0.5; // relative shape only: paler, it is not a % value
 							line(sqlCpu.map(toY), scale, colCpu, [1.5, 3], 1.8, false);
 							if (selCpu) line(selCpu.map(toY), scale, colSel, [1.5, 3], 2, false);
+							ctx.restore();
 						}
 						// the values, without the series names: the title names them with a line sample, in this order (at most 3, all in the tooltip)
 						var vals = lines.slice(0, 3).map(function (ln) {
@@ -3157,8 +3176,10 @@ var DbxTopSql = (function () {
 				+   '<b>Violet dotted</b> = the <b>selected</b> statement only (click a row in Top SQL Ranked by)'
 				+     (sel ? '' : ' - no statement is selected now') + '.<br><br>'
 				+   (cores
-					? 'Drawn as <b>% of the host CPU capacity</b> (' + cores + ' CPUs): CPU seconds / (bucket seconds * CPUs), on the same 0-100 % axis as the OS CPU chart. '
-					: 'The CPU count of the host is not known (no Host Monitoring), so only the <b>shape</b> is drawn, to its own scale. ')
+					? 'Drawn as <b>% of the host CPU capacity</b> (' + cores + (cores === 1 ? ' CPU' : ' CPUs') + (serverLoadCoresFrom() ? ', as the DBMS sees it: ' + esc(serverLoadCoresFrom()) : ', from Host Monitoring')
+					+ '): CPU seconds / (bucket seconds * CPUs), on the same 0-100 % axis as the CPU chart. '
+					: 'The CPU count of the host is not known, so the lines are a paler <b>relative shape, not %</b>: the busiest bucket is drawn at '
+					+ '80 % of the chart height. Compare <i>when</i> they go up and down with the CPU line, not how high they are. ')
 				+   '<br><br><b>How to use it</b><br>'
 				+   '- Green close to the OS CPU: the CPU is spent on SQL. Tune the statements at the top of the list.<br>'
 				+   '- A big gap between the OS CPU and green: something else uses the CPU (SQL still running or below the top-N cut-off, '
@@ -5845,11 +5866,16 @@ var DbxTopSql = (function () {
 				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
 			});
 			var cores = serverLoadCores(), b = state.data.timeline && state.data.timeline[idx];
+			if (html && !cores && b && el('slSqlCpu').checked) {
+				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue((Number(b.cpuMs) || 0) / 1000)) + ' s</b> in the bucket (CPU count not known: no %)</div>';
+				var selCpu0 = serverLoadSelectedCpu();
+				if (selCpu0) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu0[idx] / 1000)) + ' s</b></div>';
+			}
 			if (html && cores && b) {
 				var pct = (Number(b.cpuMs) || 0) / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100;
-				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue(pct)) + ' %</b> of ' + cores + ' CPUs</div>';
+				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue(pct)) + ' %</b> of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + '</div>';
 				var selCpu = serverLoadSelectedCpu();
-				if (selCpu) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu[idx] / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100)) + ' %</b> of ' + cores + ' CPUs</div>';
+				if (selCpu) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu[idx] / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100)) + ' %</b> of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + '</div>';
 			}
 			return html
 				? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);">'

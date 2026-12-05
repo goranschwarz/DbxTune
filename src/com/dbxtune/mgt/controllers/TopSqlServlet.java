@@ -1657,6 +1657,9 @@ extends HttpServlet
 		resp.put("startTime",                tsFmt.format(req.startTs));
 		resp.put("endTime",                  tsFmt.format(req.endTs));
 		resp.put("bucketSec",                bucketSec);
+		String[] cpuCol = dbmsCpuCountCol(spec.vendorKey);
+		resp.put("dbmsCpuCount",             cpuCol == null ? -1 : dbmsCpuCount(dayRes.dayConns, cpuCol[0], cpuCol[1]));
+		resp.put("dbmsCpuCountFrom",         cpuCol == null ? "" : cpuCol[2]);
 		resp.put("rankBy",                   req.rankBy);
 		resp.put("aggMode",                  req.aggMode);
 		resp.put("resolvedDays",             resolvedDays);
@@ -4167,6 +4170,51 @@ extends HttpServlet
 		{
 			return -1;
 		}
+	}
+
+	/**
+	 * Where the DBMS itself records the CPU count of its host: { CM, column, description }, null = it does not.
+	 * Used by the Top SQL Explorer page to draw the SQL CPU as % of the host CPUs when no OS counters are recorded.
+	 */
+	private static String[] dbmsCpuCountCol(String vendorKey)
+	{
+		if ("oracle"   .equals(vendorKey)) return new String[] { "CmSummary", "NUM_CPUS",        "V$OSSTAT NUM_CPUS" };
+		if ("sqlserver".equals(vendorKey)) return new String[] { "CmSummary", "scheduler_count", "sys.dm_os_sys_info scheduler_count" };
+		return null;
+	}
+
+	/** The DBMS's own CPU count (see dbmsCpuCountCol): from the running collector, else the newest recording; -1 if not known */
+	private static int dbmsCpuCount(List<DayConnection> dayConns, String cmName, String colName)
+	{
+		try
+		{
+			if (CounterController.hasInstance())
+			{
+				CountersModel cm = CounterController.getInstance().getCmByName(cmName);
+				Integer cnt = cm == null || !cm.hasAbsData() ? null : cm.getAbsValueAsInteger(0, colName);
+				if (cnt != null && cnt > 0)
+					return cnt;
+			}
+		}
+		catch (RuntimeException ignored) {}
+
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DayConnection dc = dayConns.get(i);
+			if (dc.conn == null || !hasTable(dc.conn, cmName + "_abs"))
+				continue;
+			String col = firstPresentCol(getTableColumnsCi(dc.conn, cmName + "_abs"), colName);
+			if (col == null)
+				continue;
+			try (PreparedStatement ps = prepare(dc.conn, "SELECT MAX([" + col + "]) FROM [" + cmName + "_abs]");
+			     ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next() && rs.getInt(1) > 0)
+					return rs.getInt(1);
+			}
+			catch (SQLException ignored) {}
+		}
+		return -1;
 	}
 
 	/** ASE's page size: CmSummary's asePageSize (@@maxpagesize) of the running collector, else from the recording; -1 if not known */
