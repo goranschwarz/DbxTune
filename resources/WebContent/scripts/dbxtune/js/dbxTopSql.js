@@ -231,33 +231,34 @@ var DbxTopSql = (function () {
 	 *  - series:      series labels to draw (those that exist); none of them there (or no list) = all series
 	 *  - combine:     'max' | 'sum' = fold the drawn series into one line (per device / per database graphs)
 	 *  - agg:         'avg' | 'max' = how the samples inside one Top SQL bucket are combined
-	 *  - isCpu:       a CPU % graph (gets the SQL CPU line)
-	 *  - def:         in the default selection (OS items first, then the vendor's)
+	 *  - isCpu:       a CPU % graph (gets the Statement CPU lines)
+	 *  - hostCpu:     the host's CPU (all cores): the Statement CPU lines as % of the host's cores go on these
+	 *  - def:         in the default selection: only OS CPU (space), more with Metrics
 	 *  - cpuFallback: shown instead of OS CPU when the server has no OS counters
 	 * Graph names and series labels checked against the CM sources and real servers 2026-12-05.
 	 */
 	var SERVER_LOAD_CATALOG = {
 		os: [
-			{ id: 'osCpu',    cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU usage',          unit: '%',     color: '#0f766e', series: ['TotalPct (usr + sys + iowait)', '% Processor Time'], agg: 'avg', isCpu: true, def: true },
+			{ id: 'osCpu',    cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU usage',          unit: '%',     color: '#0f766e', series: ['TotalPct (usr + sys + iowait)', '% Processor Time'], agg: 'avg', isCpu: true, hostCpu: true, def: true },
 			{ id: 'osIoWait', cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU iowait',         unit: '%',     color: '#14b8a6', series: ['iowaitPct'], agg: 'avg' },
 			{ id: 'osLoad',   cm: 'CmOsUptime', graph: ['AdjLoadAverage', 'WinLoadAverage'], label: 'OS load / run queue',   unit: '',      color: '#0891b2', series: ['adjLoadAverage_1Min', 'Processor Queue Length'], agg: 'avg' },
 			{ id: 'osMem',    cm: 'CmOsMeminfo', graph: 'MemAvailable',                     label: 'OS available memory',   unit: 'MB',    color: '#64748b', series: ['MemAvailable in MB'], agg: 'avg' },
 			{ id: 'osDisk',   cm: 'CmOsIostat', graph: 'IoBusyPct',                         label: 'OS disk busy (busiest)', unit: '%',    color: '#6366f1', series: ['_Total'], combine: 'max', agg: 'max' }
 		],
 		ase: [
-			{ id: 'aseCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',         label: 'ASE CPU (@@cpu_busy + @@cpu_io)', unit: '%',   color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, def: true, cpuFallback: true },
+			{ id: 'aseCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',         label: 'ASE CPU (@@cpu_busy + @@cpu_io)', unit: '%',   color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, cpuFallback: true },
 			{ id: 'aseEng',   cm: 'CmEngines', graph: 'cpuSum',             label: 'ASE engine CPU',          unit: '%',   color: '#d97706', series: ['System+User CPU'], agg: 'avg', isCpu: true },
-			{ id: 'aseLR',    cm: 'CmSummary', graph: 'LogicalReadGraph',   label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['LogicalReads'], agg: 'avg', def: true },
+			{ id: 'aseLR',    cm: 'CmSummary', graph: 'LogicalReadGraph',   label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['LogicalReads'], agg: 'avg' },
 			{ id: 'asePIO',   cm: 'CmSummary', graph: 'IoRwGraph',          label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['PhysicalReads', 'PhysicalWrites'], agg: 'avg' },
 			{ id: 'aseTran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Transactions',            unit: '/s',  color: '#059669', series: ['Transactions'], agg: 'avg' },
-			{ id: 'aseBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'aseBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
 			{ id: 'aseConn',  cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'User connections',        unit: '',    color: '#7c3aed', series: ['UserConnections (abs)'], agg: 'max' },
 			{ id: 'aseTmp',   cm: 'CmSummary', graph: 'TempdbAccessGraph',  label: 'Tempdb objects / work tables', unit: '/s', color: '#a16207', agg: 'avg' }
 		],
 		sqlserver: [
-			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, def: true, cpuFallback: true },
-			{ id: 'mssWfc',   cm: 'CmSummary', graph: 'WtWaitingForCpu',     label: 'Workers waiting for CPU', unit: '',   color: '#d97706', series: ['workersWaitingForCPU'], agg: 'max', def: true },
-			{ id: 'mssBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph',  label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, cpuFallback: true },
+			{ id: 'mssWfc',   cm: 'CmSummary', graph: 'WtWaitingForCpu',     label: 'Workers waiting for CPU', unit: '',   color: '#d97706', series: ['workersWaitingForCPU'], agg: 'max' },
+			{ id: 'mssBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph',  label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
 			{ id: 'mssWfw',   cm: 'CmSummary', graph: 'TasksWaitForWorkers', label: 'Requests waiting for workers', unit: '', color: '#ea580c', series: ['requestsWaitingForWorkers'], agg: 'max' },
 			{ id: 'mssWrk',   cm: 'CmSummary', graph: 'WorkersThreadUsage',  label: 'Worker threads (used / allocated)', unit: '', color: '#9333ea', series: ['usedWorkers', 'allocatedWorkers'], agg: 'max' },
 			{ id: 'mssMem',   cm: 'CmSummary', graph: 'MemoryPressure',      label: 'Memory pressure signals', unit: '',   color: '#64748b', agg: 'max' },
@@ -265,37 +266,37 @@ var DbxTopSql = (function () {
 			{ id: 'mssMaxEx', cm: 'CmSummary', graph: 'MaxSqlExecTimeInSec', label: 'Longest running SQL',     unit: 's',  color: '#be123c', agg: 'max' }
 		],
 		postgres: [
-			{ id: 'pgCommit', cm: 'CmPgDatabase', graph: 'Commits',        label: 'Commits (all DBs)',       unit: '/s', color: '#059669', series: ['ALL-DBs'], agg: 'avg', def: true },
+			{ id: 'pgCommit', cm: 'CmPgDatabase', graph: 'Commits',        label: 'Commits (all DBs)',       unit: '/s', color: '#059669', series: ['ALL-DBs'], agg: 'avg' },
 			{ id: 'pgReads',  cm: 'CmPgDatabase', graph: 'TotalReads',     label: 'Block reads (all DBs)',   unit: '/s', color: '#2563eb', series: ['ALL-DBs'], agg: 'avg' },
-			{ id: 'pgOldX',   cm: 'CmSummary',    graph: 'oldestXactInSec', label: 'Oldest open transaction', unit: 's',  color: '#d97706', series: ['oldest_xact_start_in_sec'], agg: 'max', def: true },
-			{ id: 'pgBlk',    cm: 'CmSummary',    graph: 'blkLockCount',   label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['blocking_lock_count'], agg: 'max', def: true },
+			{ id: 'pgOldX',   cm: 'CmSummary',    graph: 'oldestXactInSec', label: 'Oldest open transaction', unit: 's',  color: '#d97706', series: ['oldest_xact_start_in_sec'], agg: 'max' },
+			{ id: 'pgBlk',    cm: 'CmSummary',    graph: 'blkLockCount',   label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['blocking_lock_count'], agg: 'max' },
 			{ id: 'pgBlkW',   cm: 'CmSummary',    graph: 'blkMaxWaitTime', label: 'Longest lock wait',       unit: 's',  color: '#b91c1c', series: ['blocking_lock_wait_in_sec'], agg: 'max' },
 			{ id: 'pgConn',   cm: 'CmPgDatabase', graph: 'ConnectionsSum', label: 'Backends',                unit: '',   color: '#7c3aed', series: ['numbackends'], agg: 'max' }
 		],
 		oracle: [
-			{ id: 'oraAas',   cm: 'CmSummary', graph: 'AasGraph',           label: 'Average active sessions', unit: '',    color: '#d97706', series: ['Active Sessions [DB time]', 'On CPU [DB CPU]'], agg: 'avg', def: true },
-			{ id: 'oraHost',  cm: 'CmSummary', graph: 'HostCpuGraph',       label: 'Host CPU (V$OSSTAT)',     unit: '%',   color: '#b45309', series: ['Total (User + System + IO Wait)'], agg: 'avg', isCpu: true, cpuFallback: true },
-			{ id: 'oraPhys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['Physical Reads', 'Physical Writes'], agg: 'avg', def: true },
+			{ id: 'oraAas',   cm: 'CmSummary', graph: 'AasGraph',           label: 'Average active sessions', unit: '',    color: '#d97706', series: ['Active Sessions [DB time]', 'On CPU [DB CPU]'], agg: 'avg' },
+			{ id: 'oraHost',  cm: 'CmSummary', graph: 'HostCpuGraph',       label: 'Host CPU (V$OSSTAT)',     unit: '%',   color: '#b45309', series: ['Total (User + System + IO Wait)'], agg: 'avg', isCpu: true, hostCpu: true, cpuFallback: true },
+			{ id: 'oraPhys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['Physical Reads', 'Physical Writes'], agg: 'avg' },
 			{ id: 'oraLR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
-			{ id: 'oraBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max', def: true },
+			{ id: 'oraBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
 			{ id: 'oraCalls', cm: 'CmSummary', graph: 'CallsGraph',         label: 'User calls / executions', unit: '/s',  color: '#059669', series: ['User Calls', 'Executions'], agg: 'avg' },
 			{ id: 'oraParse', cm: 'CmSummary', graph: 'ParseGraph',         label: 'Parses (total / hard)',   unit: '/s',  color: '#9333ea', series: ['Total', 'Hard'], agg: 'avg' },
 			{ id: 'oraRedo',  cm: 'CmSummary', graph: 'RedoGraph',          label: 'Redo',                    unit: 'KB/s', color: '#64748b', series: ['Redo KB'], agg: 'avg' }
 		],
 		mysql: [
-			{ id: 'myQ',      cm: 'CmSummary', graph: 'StatementsGraph',    label: 'Questions',               unit: '/s',  color: '#059669', series: ['Questions'], agg: 'avg', def: true },
-			{ id: 'myRun',    cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'Threads running',         unit: '',    color: '#d97706', series: ['Threads_running'], agg: 'max', def: true },
-			{ id: 'myBlk',    cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waits (row / metadata)', unit: '', color: '#dc2626', series: ['Row Lock Waits', 'Metadata Lock Waits'], agg: 'max', def: true },
+			{ id: 'myQ',      cm: 'CmSummary', graph: 'StatementsGraph',    label: 'Questions',               unit: '/s',  color: '#059669', series: ['Questions'], agg: 'avg' },
+			{ id: 'myRun',    cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'Threads running',         unit: '',    color: '#d97706', series: ['Threads_running'], agg: 'max' },
+			{ id: 'myBlk',    cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waits (row / metadata)', unit: '', color: '#dc2626', series: ['Row Lock Waits', 'Metadata Lock Waits'], agg: 'max' },
 			{ id: 'myPhys',   cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg' },
 			{ id: 'myLR',     cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
 			{ id: 'myTran',   cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
 			{ id: 'myHist',   cm: 'CmSummary', graph: 'HistoryListGraph',   label: 'InnoDB history list',     unit: '',    color: '#64748b', series: ['History List Length'], agg: 'max' }
 		],
 		db2: [
-			{ id: 'db2Cpu',   cm: 'CmSummary', graph: 'CpuGraph',           label: 'Db2 CPU',                 unit: 's',   color: '#b45309', series: ['CPU Seconds'], agg: 'avg', def: true, cpuFallback: true },
-			{ id: 'db2Phys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg', def: true },
+			{ id: 'db2Cpu',   cm: 'CmSummary', graph: 'CpuGraph',           label: 'Db2 CPU',                 unit: 's',   color: '#b45309', series: ['CPU Seconds'], agg: 'avg', cpuFallback: true },
+			{ id: 'db2Phys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg' },
 			{ id: 'db2LR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
-			{ id: 'db2Blk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waiters',            unit: '',    color: '#dc2626', series: ['Lock Waiters'], agg: 'max', def: true },
+			{ id: 'db2Blk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waiters',            unit: '',    color: '#dc2626', series: ['Lock Waiters'], agg: 'max' },
 			{ id: 'db2Wait',  cm: 'CmSummary', graph: 'WaitPctGraph',       label: 'Wait time',               unit: '%',   color: '#e08b00', series: ['Wait Pct'], agg: 'avg' },
 			{ id: 'db2Tran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
 			{ id: 'db2Sort',  cm: 'CmSummary', graph: 'SortsGraph',         label: 'Sorts / sort overflows',  unit: '/s',  color: '#9333ea', series: ['Sorts', 'Sort Overflows'], agg: 'avg' }
@@ -307,10 +308,21 @@ var DbxTopSql = (function () {
 	 * The Server Load items for one vendor (OS items first), each with what the server records:
 	 *  - recorded:  the server has the graph
 	 *  - graphName: the graph to read (the first recorded one when item.graph is a list)
-	 * graphs = Set of "CmName/graphName" from /api/graphs, null = not known (yet): then nothing is recorded.
+	 * graphs = Map "CmName/graphName" -> the /api/graphs entry (graphLabel, graphCategory, percentGraph), null = not known
+	 * (yet): then nothing is recorded.
 	 */
 	function serverLoadItems(vendor, graphs) {
 		var items = SERVER_LOAD_CATALOG.os.concat(SERVER_LOAD_CATALOG[vendor] || []);
+		// graphs picked with "More graphs..." (id 'g:CmName/graphName'), remembered with the vendor's other choices
+		var palette = ['#0ea5e9', '#e11d48', '#65a30d', '#c026d3', '#ea580c', '#0d9488', '#4f46e5', '#a16207'];
+		String(loadPref('tsq.srvLoad.metrics.' + vendor, '') || '').split(',').filter(function (id) { return id.indexOf('g:') === 0; }).forEach(function (id, i) {
+			var key  = id.substring(2), slash = key.indexOf('/');
+			var info = graphs && typeof graphs.get === 'function' ? graphs.get(key) : null;
+			var lbl  = info && info.graphLabel ? String(info.graphLabel) : key;
+			items.push({ id: id, cm: key.substring(0, slash), graph: key.substring(slash + 1), custom: true,
+				label: lbl.length > 46 ? lbl.substring(0, 44) + '...' : lbl, unit: info && info.percentGraph ? '%' : '',
+				color: palette[i % palette.length], agg: 'avg' });
+		});
 		return items.map(function (it) {
 			var names = Array.isArray(it.graph) ? it.graph : [it.graph];
 			var found = null;
@@ -318,7 +330,7 @@ var DbxTopSql = (function () {
 				if (graphs.has(it.cm + '/' + names[i])) { found = names[i]; break; }
 			}
 			var r = Object.assign({}, it);
-			r.os        = SERVER_LOAD_CATALOG.os.indexOf(it) >= 0;
+			r.os        = it.custom ? it.cm.indexOf('CmOs') === 0 : SERVER_LOAD_CATALOG.os.indexOf(it) >= 0;
 			r.recorded  = !!found;
 			r.graphName = found || names[0];
 			return r;
@@ -349,6 +361,7 @@ var DbxTopSql = (function () {
 		var osCpu = byId.osCpu;
 		if (osCpu && !osCpu.recorded && ids.indexOf('osCpu') >= 0) {
 			items.forEach(function (it) { if (!fallback && it.cpuFallback && it.recorded) fallback = it; });
+			if (!fallback) items.forEach(function (it) { if (!fallback && !it.os && !it.custom && it.recorded) fallback = it; });
 			ids = ids.filter(function (id) { return id !== 'osCpu'; });
 			if (fallback && ids.indexOf(fallback.id) < 0) ids.unshift(fallback.id);
 		}
@@ -1672,8 +1685,8 @@ var DbxTopSql = (function () {
 			+     '<h6>Server Load: what the server was doing at the same time</h6>'
 			+     '<ul>'
 			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (show/hide it with the <b>Server Load</b> button in the toolbar, collapse it with the arrow in its header). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
-			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
-			+       '<li><b>SQL CPU line</b> (the green <i>dotted</i> line on the CPU charts): the CPU time of the captured SQL, from the SQL Activity Timeline. It is drawn to its own scale (compare its shape, not its height): when the server CPU rises and the dotted line does not, the load is something other than the Top SQL (other SQL, the OS, other programs). A note under the charts says the same. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
+			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). By default only one graph is shown, the host CPU (to save space): add more here. <b>More graphs...</b> at the bottom lists every other graph DbxCentral records for the server (by category, with a filter); a picked graph shows under <i>Other graphs</i> and is removed again by unticking it. OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
+			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn to their own scale on all CPU charts (the shape only). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
 			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
 			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
 			+     '</ul>'
@@ -1890,12 +1903,16 @@ var DbxTopSql = (function () {
 			+           '<button type="button" id="' + uid + '_slLyStack" class="tsq-seg-btn" title="One small chart per metric">Stacked</button>'
 			+           '<button type="button" id="' + uid + '_slLyOver"  class="tsq-seg-btn" title="All metrics in one chart: % graphs on 0-100 %, the others each on 0 to its own maximum">Overlay</button>'
 			+         '</div>'
-			+         '<label class="tsq-btn" title="Draw the SQL CPU of the timeline as a green dotted line on the CPU charts (its shape, scaled to its own maximum; the seconds are in the tooltip): where the server CPU is above it, the load is not the Top SQL"><input type="checkbox" id="' + uid + '_slSqlCpu"> SQL CPU line</label>'
+			+         '<label id="' + uid + '_slSqlCpuLbl" class="tsq-btn tsq-sl-cpubtn"><input type="checkbox" id="' + uid + '_slSqlCpu"> Statement CPU</label>'
 			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
 			+       '</div>'
 			+     '</div>'
 			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
 			+     '<div id="' + uid + '_slTip" class="tsq-tl-tooltip"></div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_slHidden" class="tsq-sl-hidden" style="display:none;">'
+			+     '<i class="fa fa-area-chart"></i> <b>Server Load</b> (hidden): OS and DBMS graphs on the same time axis as the SQL Activity Timeline'
+			+     '<button type="button" id="' + uid + '_slUnhide" class="tsq-btn" title="Show the Server Load charts again (the Server Load button in the toolbar does the same)"><i class="fa fa-eye"></i> Show</button>'
 			+   '</div>'
 			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
 			+     '<div class="tsq-toolbar-row">'
@@ -2159,17 +2176,17 @@ var DbxTopSql = (function () {
 		function loadServerLoadGraphs() {
 			if (!state.srv || state.srvLoad.srv === state.srv) return;
 			var srv = state.srv;
-			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, fetches: {} };
+			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, fetches: {}, cores: undefined };
 			fetch('/api/graphs?sessionName=' + encodeURIComponent(srv), { credentials: 'same-origin' })
 				.then(function (r) { return r.ok ? r.json() : []; })
 				.then(function (list) {
 					if (state.srvLoad.srv !== srv) return; // the server was changed meanwhile
-					state.srvLoad.graphs = new Set((Array.isArray(list) ? list : []).map(function (g) { return g.cmName + '/' + g.graphName; }));
+					state.srvLoad.graphs = new Map((Array.isArray(list) ? list : []).map(function (g) { return [g.cmName + '/' + g.graphName, g]; }));
 					renderServerLoad();
 				})
 				.catch(function () {
 					if (state.srvLoad.srv !== srv) return;
-					state.srvLoad.graphs = new Set(); // no graphs: the card says so
+					state.srvLoad.graphs = new Map(); // no graphs: the card says so
 					renderServerLoad();
 				});
 		}
@@ -2185,6 +2202,7 @@ var DbxTopSql = (function () {
 			var open   = loadPref('tsq.srvLoad.visible', 'true') !== 'false';
 			el('slShow').classList.toggle('tsq-btn-on', open);
 			card.style.display = (vendor && open) ? '' : 'none';
+			el('slHidden').style.display = (vendor && !open) ? '' : 'none'; // hidden: a thin bar instead, so it never just disappears
 			if (!vendor || !open) { closeServerLoadMenu(); return; }
 
 			var folded = loadPref('tsq.srvLoad.folded', 'false') === 'true';
@@ -2229,7 +2247,12 @@ var DbxTopSql = (function () {
 				var sqlLine = el('slSqlCpu').checked;
 				var colCpu  = getComputedStyle(mountEl).getPropertyValue('--tsq-cpu').trim() || '#198754';
 				var rows = overlay ? [shown] : shown.map(function (it) { return [it]; });
-				var anySqlLine = !overlay && sqlLine && shown.some(function (it) { return it.isCpu; });
+				var anySqlLine = !overlay && sqlLine && shown.some(serverLoadSqlCpuOn);
+				var cores      = serverLoadCores();
+				var colSel     = getComputedStyle(mountEl).getPropertyValue('--tsq-sel').trim() || '#7c3aed';
+				var hasSel     = !!serverLoadSelectedCpu();
+				var sqlKeyTxt  = '<span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'All SQL CPU' + (cores ? ' (% of ' + cores + ' CPUs)' : ' (shape only)') + '</span>'
+					+ (hasSel ? ' <span class="tsq-sl-key">' + serverLoadSwatch(colSel, '1.5 3') + 'Selected SQL CPU</span>' : '');
 				body.innerHTML = rows.map(function (group) {
 					return '<div class="tsq-sl-row">'
 						+   '<div class="tsq-sl-title">' + group.map(function (it) {
@@ -2243,7 +2266,7 @@ var DbxTopSql = (function () {
 								return '<span><span class="tsq-sl-dot" style="background:' + it.color + ';"></span> ' + esc(it.label)
 									+ ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
 									+ series
-									+ (!overlay && it.isCpu && sqlLine ? ' <span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'SQL CPU</span>' : '')
+									+ (!overlay && sqlLine && serverLoadSqlCpuOn(it) ? ' ' + sqlKeyTxt : '')
 									+ serverLoadStatusHtml(it) + '</span>';
 							}).join(' &nbsp; ') + '</div>'
 						+   (overlay ? '' : '<button type="button" class="tsq-sl-remove" data-id="' + esc(group[0].id) + '" title="Remove this metric (add it again with Metrics)"><i class="fa fa-times"></i></button>')
@@ -2251,14 +2274,32 @@ var DbxTopSql = (function () {
 						+ '</div>';
 				}).join('')
 				+ (anySqlLine
-					? '<div class="tsq-sl-note">' + serverLoadSwatch(colCpu, '1.5 3') + '<b>SQL CPU</b> (dotted, on the CPU charts): the CPU time of the SQL in the timeline below, drawn to its own scale: compare the shape, not the height. '
-						+ 'Server CPU high while the dotted line stays low = something else uses the CPU (SQL not in the Top SQL, the OS, other programs). '
-						+ 'Turn it off with <b>SQL CPU line</b>. Dashed lines = the 2nd and 3rd series of a graph (named in the chart title).</div>'
+					? '<div class="tsq-sl-note">' + serverLoadSwatch(colCpu, '1.5 3') + '<b>Statement CPU</b>: the CPU time of <b>all</b> captured SQL (green dotted) '
+						+ (hasSel ? 'and of the <b>selected</b> statement (violet dotted) ' : '')
+						+ (cores ? 'as % of the host CPU capacity (' + cores + ' CPUs). The gap up to the host CPU = CPU not used by the Top SQL. '
+						         : '(shape only: no Host Monitoring, so the CPU count is not known). ')
+						+ 'Hover the <b>Statement CPU</b> button for how to read it. Dashed lines = the 2nd and 3rd series of a graph.</div>'
 					: '');
 			}
 			if (isServerLoadMenuOpen()) renderServerLoadMenu();
 			drawServerLoad();
 		}
+
+		/** The selected statement's CPU ms per bucket (null = none selected, or it has no CPU) */
+		function serverLoadSelectedCpu() {
+			var row = state.highlightSelected ? getSelectedRow() : null;
+			var cpu = row && row.sparkSeries && Array.isArray(row.sparkSeries.cpu) ? row.sparkSeries.cpu.map(function (v) { return Number(v) || 0; }) : null;
+			return cpu && cpu.some(function (v) { return v > 0; }) ? cpu : null;
+		}
+
+		/** The host's CPU count (from the per-core OS graph), 0 = not known (no Host Monitoring, or not read yet) */
+		function serverLoadCores() { return state.srvLoad.cores > 0 ? state.srvLoad.cores : 0; }
+
+		/**
+		 * The Statement CPU lines: with the core count = % of the host's CPU capacity, on the host CPU charts only (the DBMS
+		 * CPU graphs are % of its engines/schedulers, not of the host); without it = its shape only, on all CPU charts.
+		 */
+		function serverLoadSqlCpuOn(it) { return !!it.isCpu && (serverLoadCores() ? !!it.hostCpu : true); }
 
 		/** A short line sample for the legends: dash '' = solid, '4 3' = dashed (2nd+ series), '1.5 3' = dotted (SQL CPU) */
 		function serverLoadSwatch(color, dash) {
@@ -2301,11 +2342,16 @@ var DbxTopSql = (function () {
 					+   '<span class="tsq-sl-item-src">' + esc(it.recorded ? it.cm + ' / ' + it.graphName : 'not recorded') + '</span>'
 					+ '</button>';
 			}
-			var os   = items.filter(function (it) { return it.os; });
-			var dbms = items.filter(function (it) { return !it.os; });
+			if (state.srvLoad.picker) { renderServerLoadPicker(vendor, items); return; }
+			var os     = items.filter(function (it) { return it.os && !it.custom; });
+			var dbms   = items.filter(function (it) { return !it.os && !it.custom; });
+			var custom = items.filter(function (it) { return it.custom; });
 			el('slMenu').innerHTML =
 				  '<div class="tsq-sl-menu-h">Operating system (preferred when recorded)</div>' + os.map(itemHtml).join('')
 				+ (dbms.length ? '<div class="tsq-sl-menu-h">' + esc(vName) + ' (DBMS counters)</div>' + dbms.map(itemHtml).join('') : '')
+				+ (custom.length ? '<div class="tsq-sl-menu-h">Other graphs (picked with More graphs)</div>' + custom.map(itemHtml).join('') : '')
+				+ '<button type="button" class="tsq-sl-item tsq-sl-more" data-act="more" title="Pick any other graph DbxCentral records for this server">'
+				+   '<span class="tsq-sl-item-chk"><i class="fa fa-plus"></i></span>More graphs... <span class="tsq-sl-item-src">all ' + (state.srvLoad.graphs ? state.srvLoad.graphs.size : 0) + ' recorded graphs</span></button>'
 				+ '<div class="tsq-sl-menu-foot">'
 				+   '<button type="button" class="tsq-btn" data-act="default">Reset to ' + esc(vName) + ' default</button>'
 				+   '<button type="button" class="tsq-btn" data-act="clear">Clear</button>'
@@ -2313,14 +2359,62 @@ var DbxTopSql = (function () {
 				+ '</div>';
 		}
 
-		/** Metrics dropdown click: tick/untick a metric (or reset/clear) and remember it for the vendor */
+		/** "More graphs...": every graph DbxCentral records for the server (not in the lists above), by category, with a filter */
+		function renderServerLoadPicker(vendor, items) {
+			var have = {};
+			items.forEach(function (it) { if (it.recorded) have[it.cm + '/' + it.graphName] = it; });
+			var chosen = serverLoadSelection(vendor, items).ids;
+			var flt    = (state.srvLoad.pickerFilter || '').toLowerCase();
+			var byCat  = {};
+			(state.srvLoad.graphs ? Array.from(state.srvLoad.graphs.values()) : []).forEach(function (g) {
+				var key = g.cmName + '/' + g.graphName;
+				var it  = have[key];
+				if (it && !it.custom) return; // in the lists already
+				var txt = (g.graphLabel || '') + ' ' + key;
+				if (flt && txt.toLowerCase().indexOf(flt) < 0) return;
+				(byCat[g.graphCategory || 'OTHER'] = byCat[g.graphCategory || 'OTHER'] || []).push(g);
+			});
+			var cats = Object.keys(byCat).sort();
+			el('slMenu').innerHTML =
+				  '<div class="tsq-sl-picker-top">'
+				+   '<button type="button" class="tsq-btn" data-act="back"><i class="fa fa-arrow-left"></i> Back</button>'
+				+   '<input type="search" class="tsq-sl-picker-flt" placeholder="Filter graphs..." value="' + esc(state.srvLoad.pickerFilter || '') + '">'
+				+ '</div>'
+				+ (cats.length ? cats.map(function (c) {
+					return '<div class="tsq-sl-menu-h">' + esc(c) + '</div>' + byCat[c].map(function (g) {
+						var id = 'g:' + g.cmName + '/' + g.graphName, on = chosen.indexOf(id) >= 0;
+						return '<button type="button" class="tsq-sl-item" role="option" data-id="' + esc(id) + '" aria-selected="' + on + '" title="' + esc((g.graphLabel || g.graphName) + ' - ' + g.cmName + ' / ' + g.graphName) + '">'
+							+ '<span class="tsq-sl-item-chk">' + (on ? '<i class="fa fa-check"></i>' : '') + '</span>'
+							+ '<span class="tsq-sl-pick-lbl">' + esc(g.graphLabel || g.graphName) + '</span></button>';
+					}).join('');
+				}).join('') : '<div class="tsq-sl-empty">No graph matches the filter.</div>');
+			var inp = el('slMenu').querySelector('.tsq-sl-picker-flt');
+			inp.addEventListener('input', function () {
+				state.srvLoad.pickerFilter = inp.value;
+				var pos = inp.selectionStart;
+				renderServerLoadMenu();
+				var again = el('slMenu').querySelector('.tsq-sl-picker-flt');
+				again.focus();
+				again.setSelectionRange(pos, pos);
+			});
+		}
+
+		/** Metrics dropdown click: tick/untick a metric (or reset/clear/More graphs/Back) and remember it for the vendor */
 		function onServerLoadMenuClick(ev) {
 			var vendor = state.data && state.data.vendor;
 			var t = ev.target.closest('[data-id],[data-act]');
 			if (!vendor || !t || t.getAttribute('aria-disabled') === 'true') return;
 			var key = 'tsq.srvLoad.metrics.' + vendor;
 			var act = t.getAttribute('data-act');
-			if (act === 'default') {
+			if (act === 'more' || act === 'back') {
+				state.srvLoad.picker = act === 'more';
+				state.srvLoad.pickerFilter = '';
+				renderServerLoadMenu();
+				var menu = el('slMenu'), r = el('slMetrics').getBoundingClientRect(); // the picker is wider: keep it on the screen
+				menu.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))) + 'px';
+				if (act === 'more') menu.querySelector('.tsq-sl-picker-flt').focus();
+				return;
+			} else if (act === 'default') {
 				try { window.localStorage.removeItem(key); } catch (e) { /* not remembered */ }
 			} else if (act === 'clear') {
 				savePref(key, '');
@@ -2342,6 +2436,7 @@ var DbxTopSql = (function () {
 				// shown -> off; the DBMS CPU shown instead of OS CPU also takes OS CPU with it
 				var isFallback = !!sel.fallback && sel.fallback.id === id;
 				ids = ids.filter(function (x) { return x !== id && !(isFallback && x === 'osCpu'); });
+				if (id.indexOf('g:') === 0 && !state.srvLoad.picker) ids = ids.filter(function (x) { return x !== id; });
 			} else if (ids.indexOf(id) < 0) {
 				ids.push(id);
 			}
@@ -2367,6 +2462,28 @@ var DbxTopSql = (function () {
 			var minutes = Math.max(1, Math.floor(bucketMs / 60000 / 4));
 			var start   = fmtLocalTs(new Date(buckets[0].epochMs));
 			var end     = fmtLocalTs(new Date(buckets[buckets.length - 1].epochMs + bucketMs));
+
+			// the host's CPU count, for the Statement CPU lines in % (once per server): the c-0, c-1, ... series of the per-core OS graph
+			if (state.srvLoad.cores === undefined) {
+				var srv = state.srv;
+				if (!(state.srvLoad.graphs && state.srvLoad.graphs.has('CmOsMpstat/MpCpu'))) {
+					state.srvLoad.cores = 0;
+				} else {
+					state.srvLoad.cores = null; // reading
+					fetch('/api/graph/data?sessionName=' + encodeURIComponent(srv) + '&cmName=CmOsMpstat&graphName=MpCpu'
+						+ '&startTime=' + encodeURIComponent(start) + '&endTime=' + encodeURIComponent(end)
+						+ '&sampleType=MAX_OVER_MINUTES&sampleValue=' + Math.max(1, Math.floor(bucketMs / 60000)), { credentials: 'same-origin' })
+						.then(function (r) { return r.ok ? r.json() : []; })
+						.then(function (list) {
+							var n = 0;
+							(Array.isArray(list) ? list : []).forEach(function (row) {
+								n = Math.max(n, Object.keys(row.data || {}).filter(function (k) { return /^c-\d+$/.test(k); }).length);
+							});
+							if (state.srvLoad.srv === srv) { state.srvLoad.cores = n; renderServerLoad(); }
+						})
+						.catch(function () { if (state.srvLoad.srv === srv) { state.srvLoad.cores = 0; renderServerLoad(); } });
+				}
+			}
 
 			shown.forEach(function (it) {
 				if (state.srvLoad.data[it.id]) return; // read (or being read)
@@ -2485,6 +2602,8 @@ var DbxTopSql = (function () {
 
 			var sqlCpu = buckets.map(function (b) { return Number(b.cpuMs) || 0; });
 			var sqlMax = Math.max.apply(null, sqlCpu);
+			var sqlCores = serverLoadCores();
+			var sqlBucketMs = (Number(state.data.bucketSec) || 300) * 1000;
 
 			// the buckets where the selected SQL ran, shaded as in the timeline: only when it ran in < 60 % of them
 			var selRow = state.highlightSelected ? getSelectedRow() : null;
@@ -2495,6 +2614,9 @@ var DbxTopSql = (function () {
 			var shadeSel = selCnt > 0 && selCnt < n * 0.6;
 			var colSelBg = cs.getPropertyValue('--tsq-sel-bg').trim() || 'rgba(124, 58, 237, 0.14)';
 			var colIo    = cs.getPropertyValue('--tsq-io').trim()     || '#0d6efd';
+			var colSel   = cs.getPropertyValue('--tsq-sel').trim()    || '#7c3aed';
+			// the selected statement's CPU per bucket (its sparkSeries.cpu), on the same scale as all SQL
+			var selCpu = serverLoadSelectedCpu();
 
 			body.querySelectorAll('canvas[data-ids]').forEach(function (canvas) {
 				var rect = canvas.getBoundingClientRect();
@@ -2581,8 +2703,13 @@ var DbxTopSql = (function () {
 					});
 					if (!overlay) {
 						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
-						if (it.isCpu && sqlLine && sqlMax > 0) // the timeline's SQL CPU: its shape only, at most 80 % high
-							line(sqlCpu.map(function (v) { return v / sqlMax * scale * 0.8; }), scale, colCpu, [1.5, 3], 1.8, false);
+						if (sqlLine && sqlMax > 0 && serverLoadSqlCpuOn(it)) {
+							// with the core count: % of the host's CPU capacity, on its 0-100 % axis (a long statement's CPU,
+							// counted when it ends, can go above: cut at the top); without: the shape, all SQL at most 80 % high
+							var toY = function (v) { return sqlCores ? Math.min(v / (sqlBucketMs * sqlCores) * 100, scale) : v / sqlMax * scale * 0.8; };
+							line(sqlCpu.map(toY), scale, colCpu, [1.5, 3], 1.8, false);
+							if (selCpu) line(selCpu.map(toY), scale, colSel, [1.5, 3], 2, false);
+						}
 						// the values, without the series names: the title names them with a line sample, in this order (at most 3, all in the tooltip)
 						var vals = lines.slice(0, 3).map(function (ln) {
 							var v = hoverIdx >= 0 ? ln.values[hoverIdx] : ln.values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null);
@@ -2975,10 +3102,16 @@ var DbxTopSql = (function () {
 				tip.style.display = 'none';
 				return;
 			}
-			tip.innerHTML = ''
+			placeTip(anchorEl, ''
 				+ '<div class="tsq-src-tip-title">' + esc(meta.title) + '</div>'
 				+ '<div class="tsq-src-tip-from"><strong>From:</strong> ' + esc(meta.from) + '</div>'
-				+ '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>';
+				+ '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>', alignBesideEl);
+		}
+
+		/** Show the (Source) tip with this HTML below the anchor (above when no room), or beside alignBesideEl */
+		function placeTip(anchorEl, html, alignBesideEl) {
+			var tip = el('srcTip');
+			tip.innerHTML = html;
 			tip.style.display = 'block';
 
 			var pad = 8;
@@ -3009,6 +3142,30 @@ var DbxTopSql = (function () {
 			top = Math.max(pad, Math.min(top, window.innerHeight - tipH - pad));
 			tip.style.left = Math.round(left) + 'px';
 			tip.style.top  = Math.round(top)  + 'px';
+		}
+
+		/** The Statement CPU button's tip: what the two dotted lines are, where the numbers come from, how to read them */
+		function showStatementCpuTip(anchorEl) {
+			var cores = serverLoadCores();
+			var sel   = state.highlightSelected ? getSelectedRow() : null;
+			placeTip(anchorEl, ''
+				+ '<div class="tsq-src-tip-title">Statement CPU: the CPU time of the captured SQL</div>'
+				+ '<div class="tsq-src-tip-from"><strong>From:</strong> the recorded statement statistics of the selected Source '
+				+   '(the same numbers as the green CPU part of the SQL Activity Timeline bars), not the CPU counter of the DBMS engine</div>'
+				+ '<div class="tsq-src-tip-desc">'
+				+   '<b>Green dotted</b> = all captured SQL statements in each time bucket.<br>'
+				+   '<b>Violet dotted</b> = the <b>selected</b> statement only (click a row in Top SQL Ranked by)'
+				+     (sel ? '' : ' - no statement is selected now') + '.<br><br>'
+				+   (cores
+					? 'Drawn as <b>% of the host CPU capacity</b> (' + cores + ' CPUs): CPU seconds / (bucket seconds * CPUs), on the same 0-100 % axis as the OS CPU chart. '
+					: 'The CPU count of the host is not known (no Host Monitoring), so only the <b>shape</b> is drawn, to its own scale. ')
+				+   '<br><br><b>How to use it</b><br>'
+				+   '- Green close to the OS CPU: the CPU is spent on SQL. Tune the statements at the top of the list.<br>'
+				+   '- A big gap between the OS CPU and green: something else uses the CPU (SQL still running or below the top-N cut-off, '
+				+     'DBMS background work such as checkpoints or GC, the OS, other programs on the host).<br>'
+				+   '- Violet following the OS CPU peaks: the selected statement causes them. Its share of the host is the violet value in the tooltip.<br><br>'
+				+   '<i>Note:</i> a statement\'s CPU is counted when it finishes, so a long statement can show as a spike (even above the host CPU) in the bucket where it ended.'
+				+ '</div>', null);
 		}
 
 		function hideSourceTip() {
@@ -5687,6 +5844,13 @@ var DbxTopSql = (function () {
 				});
 				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
 			});
+			var cores = serverLoadCores(), b = state.data.timeline && state.data.timeline[idx];
+			if (html && cores && b) {
+				var pct = (Number(b.cpuMs) || 0) / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100;
+				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue(pct)) + ' %</b> of ' + cores + ' CPUs</div>';
+				var selCpu = serverLoadSelectedCpu();
+				if (selCpu) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu[idx] / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100)) + ' %</b> of ' + cores + ' CPUs</div>';
+			}
 			return html
 				? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);">'
 				+   '<div style="color:#5eead4;font-weight:700;">Server Load</div>' + html + '</div>'
@@ -5945,7 +6109,8 @@ var DbxTopSql = (function () {
 
 		// Server Load card
 		if (el('slCard')) (function () {
-			el('slShow').addEventListener('click', function () { setServerLoadVisible(el('slCard').style.display === 'none'); });
+			el('slShow').addEventListener('click', function () { setServerLoadVisible(loadPref('tsq.srvLoad.visible', 'true') === 'false'); });
+			el('slUnhide').addEventListener('click', function () { setServerLoadVisible(true); });
 
 			el('slFold').addEventListener('click', function () {
 				savePref('tsq.srvLoad.folded', String(!el('slCard').classList.contains('tsq-sl-folded')));
@@ -5955,10 +6120,13 @@ var DbxTopSql = (function () {
 			el('slLyStack').addEventListener('click', function () { savePref('tsq.srvLoad.layout', 'stack');   renderServerLoad(); });
 			el('slLyOver').addEventListener('click',  function () { savePref('tsq.srvLoad.layout', 'overlay'); renderServerLoad(); });
 			el('slSqlCpu').addEventListener('change', function () { savePref('tsq.srvLoad.sqlCpu', String(el('slSqlCpu').checked)); renderServerLoad(); });
+			el('slSqlCpuLbl').addEventListener('mouseenter', function () { showStatementCpuTip(el('slSqlCpuLbl')); });
+			el('slSqlCpuLbl').addEventListener('mouseleave', function () { if (!isSourceMenuOpen()) hideSourceTip(); });
 
 			var btn = el('slMetrics'), menu = el('slMenu');
 			btn.addEventListener('click', function () {
 				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); return; }
+				state.srvLoad.picker = false;
 				renderServerLoadMenu();
 				menu.style.display = 'block';
 				btn.setAttribute('aria-expanded', 'true');
