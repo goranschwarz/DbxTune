@@ -111,6 +111,7 @@ extends HttpServlet
 			+ HtmlUtils.createCssLinkTag("/scripts/prism/prism-1.30.0.css")
 			+ HtmlUtils.createJsScriptTag("/scripts/prism/prism-1.30.0.js")
 			+ HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxDeadlockDb2.js")
+			+ HtmlUtils.createJsScriptTag("/scripts/dbxtune/js/dbxDeadlockExamples.js")
 			+ "</head> \n"
 			+ "<body> \n"
 			+ HtmlStatic.getHtmlNavbar(PageSection.Tools, "", true)
@@ -127,6 +128,7 @@ extends HttpServlet
 			+ "  <div class='card shadow-sm mb-3'><div class='card-body'> \n"
 			+ "    <div class='mb-2'> \n"
 			+ "      <button type='button' class='btn btn-outline-secondary btn-sm' onclick=\"document.getElementById('dl-file').click();\">&#128194; Load from File</button> \n"
+			+ "      <span id='dl-examples'></span> \n"
 			+ "      <input type='file' id='dl-file' accept='.xml,.txt,.log,.out' style='display:none' onchange='db2DlViewerReadFile(this.files[0]); this.value=\"\";'> \n"
 			+ "      <span style='font-size:0.8em;color:#888;margin-left:6px;'>or drag &amp; drop an XML or <code>db2evmonfmt</code> file onto the text area below</span> \n"
 			+ "    </div> \n"
@@ -141,6 +143,10 @@ extends HttpServlet
 			+ "  <div id='dl-details'></div> \n"
 			+ "</div> \n"
 			+ "<script> \n"
+			// Load Example Deadlock: fill the paste area and show it, the same as Load from File
+			+ "    DbxDeadlockExamples.mountDropdown('db2', 'dl-examples', function(ex) { \n"
+			+ "        document.getElementById('dl-log').value = ex.text; document.getElementById('dl-eventTime').value = ''; db2DlViewerShow(); \n"
+			+ "    }); \n"
 			+ "    function db2DlViewerReadFile(file) { \n"
 			+ "        if (!file) return; \n"
 			+ "        var reader = new FileReader(); \n"
