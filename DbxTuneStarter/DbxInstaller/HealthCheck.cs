@@ -201,14 +201,24 @@ namespace DbxInstaller
             else
                 r.Ok($"Profile folder: {s.ProfileDir}");
 
-            // The password stored in the service (LSA secret _SC_DbxStarterService): one service logon with it.
-            string? password = null;
+            // One service logon with the account's password. Right after Install / Upgrade the installer
+            // has the password that was just set in the service — use that. Otherwise (--diagnose) try
+            // the copy the service keeps (LSA secret _SC_DbxStarterService); Windows normally lets only
+            // SYSTEM read it, so an elevated installer usually can't — that is not a fault of the install.
+            string? password = string.IsNullOrEmpty(s.C.Password) ? null : s.C.Password;
+            string which = "The password entered in this installer (set in DbxStarterService)";
             if (!s.Gmsa)
             {
-                try { password = LsaPrivileges.GetServicePassword(SvcName); } catch { /* reported below */ }
+                if (password == null)
+                {
+                    which = "The password stored in DbxStarterService";
+                    try { password = LsaPrivileges.GetServicePassword(SvcName); } catch { /* reported below */ }
+                }
                 if (string.IsNullOrEmpty(password))
-                    r.Warn("Could not read the password stored in DbxStarterService — the logon test is skipped.",
-                           "Run the installer as Administrator. If the service has no password set: run Upgrade / Repair.");
+                    r.Warn("Service logon not tested: Windows does not let this check read the password stored in DbxStarterService " +
+                           "(a protected LSA secret) — the logon test and check 4 are skipped.",
+                           "Nothing to fix when the service runs (check 1). For the full test, run the health check from the installer " +
+                           "after Install or Upgrade / Repair: it then uses the password entered there.");
                 else
                 {
                     int err = InstallActions.LogonAs(account, password, InstallActions.LOGON32_LOGON_SERVICE, s.Sids);
@@ -216,10 +226,10 @@ namespace DbxInstaller
                     {
                         s.ServiceLogonOk = true;
                         s.Password = password;
-                        r.Ok("The password stored in DbxStarterService works (service logon test).");
+                        r.Ok($"{which} works (service logon test).");
                     }
                     else
-                        r.Fail("The password stored in DbxStarterService does NOT work: " + InstallActions.DescribeLogonError(err),
+                        r.Fail($"{which} does NOT work: " + InstallActions.DescribeLogonError(err),
                                err == 1326
                                    ? "The password was changed after the install (in AD, or with 'net user'). Run this installer: " +
                                      "Upgrade / Repair, and enter the new password — it sets it in the service. " +
@@ -354,7 +364,8 @@ namespace DbxInstaller
             // Failure recovery — older installs reboot the server at the 3rd crash
             var (_, qf) = InstallActions.Run("sc", $"qfailure {SvcName}");
             const string recoveryCmd = "sc failure DbxStarterService reset= 86400 actions= restart/60000/restart/60000/restart/60000";
-            if (qf.Contains("REBOOT", StringComparison.OrdinalIgnoreCase))
+            // Match the action ("REBOOT -- Delay = ..."), not the 'REBOOT_MESSAGE :' line sc always prints.
+            if (Regex.IsMatch(qf, @"\bREBOOT\s+--", RegexOptions.IgnoreCase))
                 r.Warn("Failure recovery includes REBOOT — a 3rd crash within a day restarts this server.",
                        "Run this installer: Upgrade / Repair (sets restart / restart / restart), or: " + recoveryCmd);
             else if (qf.Contains("RESTART", StringComparison.OrdinalIgnoreCase))
@@ -682,7 +693,7 @@ namespace DbxInstaller
         {
             var c = s.C;
             if (s.Gmsa) { r.Skip("gMSA — no password to log on with (the service itself shows whether it can run)."); return; }
-            if (!s.ServiceLogonOk || s.Password == null) { r.Skip("The service logon with the stored password did not work, or the password could not be read (check A)."); return; }
+            if (!s.ServiceLogonOk || s.Password == null) { r.Skip("No working password for the service logon (see check A)."); return; }
 
             var dirs = new (string Name, string Path)[]
             {

@@ -137,8 +137,9 @@ namespace DbxInstaller
         // Reads the plaintext password Windows Service Control Manager stored for a service's
         // logon account. ChangeServiceConfig (or "sc config <svc> obj= ... password= ...") saves it as an LSA secret named
         // "_SC_<ServiceName>" (HKLM\SECURITY\Policy\Secrets\_SC_<ServiceName>), which SCM itself
-        // decrypts every time the service starts. Any admin-elevated process can read it the same
-        // way — this lets the Upgrade wizard flow avoid re-prompting for a password it already has.
+        // decrypts every time the service starts. NOTE: Windows normally lets only SYSTEM read the
+        // value — an elevated (Administrator) installer usually gets access denied here, so callers
+        // must treat null as "unknown", not as "no password" (seen: health check at install, 2026-12-06).
         // Returns null if the secret doesn't exist or can't be read (e.g. gMSA-managed accounts,
         // which have no stored password here).
         public static string? GetServicePassword(string serviceName)
