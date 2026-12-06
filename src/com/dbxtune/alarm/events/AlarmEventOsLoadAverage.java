@@ -43,7 +43,7 @@ extends AlarmEvent
 				AlarmEvent.Category.CPU,
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
-				"Exhausting CPU Scheduling resources at OperatingSystem level on hostname '" + hostname + "'. adjLoadAverage: 1min=" + avg_1min + ", 5min=" + avg_5min + ", 15min=" + avg_15min + ". (threshold=" + threshold + ")",
+				"High OS load average on hostname '" + hostname + "' (processes waiting for a CPU, on Linux also processes blocked on I/O). adjLoadAverage: 1min=" + avg_1min + ", 5min=" + avg_5min + ", 15min=" + avg_15min + ". (threshold=" + threshold + ")",
 				threshold);
 
 		// Set: Time To Live if postpone is enabled
@@ -66,7 +66,7 @@ extends AlarmEvent
 				AlarmEvent.Category.CPU,
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
-				"Exhausting CPU Scheduling resources at OperatingSystem level on hostname '" + hostname + "'. adjLoadAverage: 1min=" + avg_1min + ", 5min=" + avg_5min + ", 15min=" + avg_15min + ", 30min=" + avg_30min + ", 60min=" + avg_60min + ". (threshold=" + threshold + ")",
+				"High OS load average on hostname '" + hostname + "' (processes waiting for a CPU, on Linux also processes blocked on I/O). adjLoadAverage: 1min=" + avg_1min + ", 5min=" + avg_5min + ", 15min=" + avg_15min + ", 30min=" + avg_30min + ", 60min=" + avg_60min + ". (threshold=" + threshold + ")",
 				threshold);
 
 		// Set the raw data carier: run queue length average 1 minute

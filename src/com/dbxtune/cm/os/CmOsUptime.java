@@ -380,7 +380,39 @@ extends CounterModelHostMonitor
 						MovingAverageCounterManager.getInstance(groupName, "1Min",  60),
 						MovingAverageCounterManager.getInstance(groupName, "5Min",  60),
 						MovingAverageCounterManager.getInstance(groupName, "15Min", 60));
-				alarmEvent.setExtendedDescription(null, htmlChartImage);
+
+				// CPU or I/O?
+				String hint = null;
+				if (isConnectedToVendor(OsVendor.Windows))
+				{
+					// Windows: 'Processor Queue Length' only counts threads waiting for a CPU
+					hint = "Windows: the load average is calculated from 'Processor Queue Length' (threads waiting for a CPU), so this is CPU.";
+					String mpSum = CmOsMpstat.getGraphDataHistoryAsHtmlImage(CmOsMpstat.GRAPH_NAME_MpSum, getCounterController());
+					if (mpSum != null) // null = no history (yet)
+						htmlChartImage += "<br>" + mpSum;
+				}
+				else
+				{
+					// Linux/Unix: vmstat 'r' (runnable) vs 'b' (blocked on I/O) and iowait
+					CountersModel cmVmstat = getCounterController().getCmByName(CmOsVmstat.CM_NAME);
+					if (cmVmstat instanceof CmOsVmstat)
+					{
+						Integer nproc = cm.getAbsValueAsInteger(0, "nproc");
+						hint = ((CmOsVmstat) cmVmstat).getLoadAverageCpuOrIoHint(nproc == null ? 0 : nproc);
+
+						for (String graphName : new String[] { CmOsVmstat.GRAPH_NAME_PROCS_USAGE, CmOsVmstat.GRAPH_NAME_CPU_USAGE })
+						{
+							String chart = cmVmstat.getGraphDataHistoryAsHtmlImage(graphName);
+							if (chart != null) // null = no history (yet)
+								htmlChartImage += "<br>" + chart;
+						}
+					}
+				}
+
+				if (hint != null)
+					htmlChartImage = "<p><b>" + hint + "</b></p>" + htmlChartImage;
+
+				alarmEvent.setExtendedDescription(hint, htmlChartImage);
 
 				// Set CANCEL message (values that was found AFTER last raise/re-raise event)
 				if (AlarmPhase.CANCEL.equals(phase))
@@ -396,16 +428,16 @@ extends CounterModelHostMonitor
 	@Override
 	public void sendAlarmRequest()
 	{
-		// Windows do NOT (for the moment) have any localCalculations
-		if (isConnectedToVendor(OsVendor.Windows))
-		{
-			return;
-		}
-
+		// NOTE: Windows is also checked: MonitorUpTimeWindows calculates the load average from 'Processor Queue Length' (threads waiting for a CPU)
 		CountersModel cm = this;
 		String groupName = this.getName();
 
 		if ( ! cm.hasAbsData() )
+			return;
+
+		// No CPU count = no adjusted load average (Windows divides by it without a check, which would give 'Infinity')
+		Integer nproc = cm.getAbsValueAsInteger(0, "nproc");
+		if (nproc == null || nproc <= 0)
 			return;
 
 		if ( ! cm.getCounterController().isHostMonConnected() )

@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -403,6 +404,60 @@ extends CounterModelHostMonitor
 	}
 
 	
+	@Override
+	public boolean isGraphDataHistoryEnabled(String name)
+	{
+		// ENABLED for the following graphs (used in the 'AlarmEventOsLoadAverage' alarm from CmOsUptime: CPU or I/O?)
+		if (GRAPH_NAME_PROCS_USAGE.equals(name)) return true;
+		if (GRAPH_NAME_CPU_USAGE  .equals(name)) return true;
+
+		// default: DISABLED
+		return false;
+	}
+
+	/**
+	 * Used by the 'AlarmEventOsLoadAverage' alarm (CmOsUptime): is the high load average from CPU or from I/O?<br>
+	 * On Linux the load average also counts processes blocked on I/O (disk, NFS), so a storage stall can look like a CPU problem.
+	 *
+	 * @param nproc  Number of CPUs (to show the runnable processes per CPU), 0 or less = not shown
+	 * @return One line from the latest vmstat sample, null if there is no vmstat data
+	 */
+	public String getLoadAverageCpuOrIoHint(int nproc)
+	{
+		if ( ! hasAbsData() )
+			return null;
+
+		// Get column name based on what OS we are connected to
+		String procs_r = null;
+		String procs_b = null;
+		if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { procs_r = "procs_r"; procs_b = "procs_b"; }
+		else if (isConnectedToVendor(OsVendor.Solaris)) { procs_r = "kthr_r";  procs_b = "kthr_b";  }
+		else if (isConnectedToVendor(OsVendor.Aix))     { procs_r = "kthr_r";  procs_b = "kthr_b";  }
+		else if (isConnectedToVendor(OsVendor.Hp))      { procs_r = "procs_r"; procs_b = "procs_b"; }
+
+		if (procs_r == null)
+			return null;
+
+		Double runnable = this.getAbsValueAvg(procs_r);
+		Double blocked  = this.getAbsValueAvg(procs_b);
+		Double ioWait   = this.findColumn("cpu_wa") >= 0 ? this.getAbsValueAvg("cpu_wa") : null;
+
+		if (runnable == null || blocked == null)
+			return null;
+
+		String values = String.format(Locale.US, "%.1f runnable processes", runnable)
+				+ (nproc > 0 ? String.format(Locale.US, " (%.2f per CPU)", runnable / nproc) : "")
+				+ String.format(Locale.US, ", %.1f blocked on I/O", blocked)
+				+ (ioWait != null ? String.format(Locale.US, ", iowait %.0f%%", ioWait) : "")
+				+ " (latest vmstat sample)";
+
+		boolean looksLikeIo = blocked > runnable || (ioWait != null && ioWait >= 20.0);
+		if (looksLikeIo)
+			return "Looks like I/O, not CPU: " + values + ". Check disk/NFS/storage latency.";
+		else
+			return "Looks like CPU: " + values + ".";
+	}
+
 	/** How many minutes the Moving Average should be calculated on*/
 	private static final int MOVING_AVG_TIME_IN_MINUTES = 15;
 

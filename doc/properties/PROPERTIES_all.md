@@ -729,10 +729,10 @@ ${activeAlarmsSummaryHtml}
 | `CmOsMeminfo.alarm.system.commitCharge.avgMinutes`<br>**ADVANCED** | `30` | Parameter to 'CommitCharge': Number of minutes the moving average is calculated over (the value must be above/below the threshold for about this long).<br>*since 2026-10-08* |
 | `CmOsMeminfo.alarm.system.if.commitCharge.headroomMb.lt`<br>**ADVANCED** | `1024` | Parameter to 'CommitCharge': Also send 'AlarmEventOsCommitChargeHigh' if 'Commit Limit' - 'Committed Bytes' is less than ## MB ('CommitCharge AvgMinutes' minute average). Both checks are OR:ed, the first one reached raises the alarm, so this check can only make the alarm fire EARLIER. Mostly useful on smaller machines, where the 'CommitCharge' percent leaves very little headroom (98% of 20 GB = 0.4 GB). To alarm on headroom only (for example on very large machines), set 'CommitCharge' to 0. 0 = disabled.<br>*since 2026-10-08* |
 | `CmOsMeminfo.alarm.system.if.commitCharge.pct.gt`<br>**ADVANCED** | `98.0` | If '% Committed Bytes In Use' is greater than ## ('CommitCharge AvgMinutes' minute average), then send 'AlarmEventOsCommitChargeHigh'. When 'Committed Bytes' reaches 'Commit Limit' (RAM + Page Files) memory allocations FAIL. This check is OR:ed with 'CommitCharge HeadroomMb'. 0 = disable this check (use only 'CommitCharge HeadroomMb'). NOTE: This Alarm is only on Windows.<br>*since 2026-10-08* |
-| `CmOsMeminfo.alarm.system.if.swap.gt`<br>**ADVANCED** | `1000` | If 'Pages Input/sec' or 'Pages Output/sec' is greater than ## (15 minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Windows. (for Unix/Linux see 'CmOsVmstat')<br>*since 2026-06-20* |
-| `CmOsMeminfo.alarm.system.if.swap.thrashing.gt`<br>**ADVANCED** | `150` | If 'Pages Input/sec' AND 'Pages Output/sec' is greater than ## (15 minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Windows. (for Unix/Linux see 'CmOsVmstat')<br>*since 2026-06-20* |
-| `CmOsMeminfo.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 1000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 1500...<br>*since 2026-06-20* |
-| `CmOsMeminfo.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 150 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 300...<br>*since 2026-06-20* |
+| `CmOsMeminfo.alarm.system.if.swap.gt`<br>**ADVANCED** | `5000` | If 'Pages Input/sec' or 'Pages Output/sec' is greater than ## (15 minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Windows. (for Unix/Linux see 'CmOsVmstat')<br>*since 2026-06-20* |
+| `CmOsMeminfo.alarm.system.if.swap.thrashing.gt`<br>**ADVANCED** | `500` | If 'Pages Input/sec' AND 'Pages Output/sec' is greater than ## (15 minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Windows. (for Unix/Linux see 'CmOsVmstat')<br>*since 2026-06-20* |
+| `CmOsMeminfo.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500...<br>*since 2026-06-20* |
+| `CmOsMeminfo.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000...<br>*since 2026-06-20* |
 
 ### CmOsMpstat
 
@@ -757,18 +757,18 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `CmOsUptime.alarm.system.if.adjLoadAverage_15Min.gt`<br>**ADVANCED** | `1.5` | If 'adjLoadAverage_15Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
-| `CmOsUptime.alarm.system.if.adjLoadAverage_1Min.gt`<br>**ADVANCED** | `3.0` | If 'adjLoadAverage_1Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
-| `CmOsUptime.alarm.system.if.adjLoadAverage_5Min.gt`<br>**ADVANCED** | `2.0` | If 'adjLoadAverage_5Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
+| `CmOsUptime.alarm.system.if.adjLoadAverage_15Min.gt`<br>**ADVANCED** | `2.0` | If 'adjLoadAverage_15Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
+| `CmOsUptime.alarm.system.if.adjLoadAverage_1Min.gt`<br>**ADVANCED** | `99.0` | If 'adjLoadAverage_1Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
+| `CmOsUptime.alarm.system.if.adjLoadAverage_5Min.gt`<br>**ADVANCED** | `99.0` | If 'adjLoadAverage_5Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
 
 ### CmOsVmstat
 
 | Property | Default | Description |
 |---|---|---|
-| `CmOsVmstat.alarm.system.if.swap.gt`<br>**ADVANCED** | `1000` | If 'swap-in' or 'swap-out' is greater than ## (15 minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')<br>*since 2026-06-20* |
-| `CmOsVmstat.alarm.system.if.swap.thrashing.gt`<br>**ADVANCED** | `150` | If 'swap-in' AND 'swap-out' is greater than ## (15 minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')<br>*since 2026-06-20* |
-| `CmOsVmstat.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 1000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 1500...<br>*since 2026-06-20* |
-| `CmOsVmstat.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 150 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 300...<br>*since 2026-06-20* |
+| `CmOsVmstat.alarm.system.if.swap.gt`<br>**ADVANCED** | `5000` | If 'swap-in' or 'swap-out' is greater than ## (15 minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')<br>*since 2026-06-20* |
+| `CmOsVmstat.alarm.system.if.swap.thrashing.gt`<br>**ADVANCED** | `500` | If 'swap-in' AND 'swap-out' is greater than ## (15 minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')<br>*since 2026-06-20* |
+| `CmOsVmstat.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500...<br>*since 2026-06-20* |
+| `CmOsVmstat.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000...<br>*since 2026-06-20* |
 
 ### conn
 
