@@ -65,6 +65,7 @@ namespace DbxInstaller
             public bool Gmsa;
             public HashSet<string> Sids = new(StringComparer.OrdinalIgnoreCase);  // from the service logon token
             public bool ServiceLogonOk;
+            public bool LogonUntested;                // no password to test with (--diagnose: the service's copy is unreadable)
             public string? Password;                 // the stored service password, when it works — never logged
             public string? ProfileDir;
             public Dictionary<string, string> UserEnv = new(StringComparer.OrdinalIgnoreCase);  // the account's, unexpanded
@@ -215,10 +216,7 @@ namespace DbxInstaller
                     try { password = LsaPrivileges.GetServicePassword(SvcName); } catch { /* reported below */ }
                 }
                 if (string.IsNullOrEmpty(password))
-                    r.Warn("Service logon not tested: Windows does not let this check read the password stored in DbxStarterService " +
-                           "(a protected LSA secret) — the logon test and check 4 are skipped.",
-                           "Nothing to fix when the service runs (check 1). For the full test, run the health check from the installer " +
-                           "after Install or Upgrade / Repair: it then uses the password entered there.");
+                    s.LogonUntested = true;   // nothing to report here: only matters when the service doesn't run (check 1 says so)
                 else
                 {
                     int err = InstallActions.LogonAs(account, password, InstallActions.LOGON32_LOGON_SERVICE, s.Sids);
@@ -563,6 +561,9 @@ namespace DbxInstaller
             }
             DateTime since2 = s.Mode == HealthCheckMode.Diagnose ? DateTime.Now.AddHours(-24) : DateTime.Now.AddMinutes(-15);
             InstallActions.DiagnoseServiceStartFailure(s.C, since2, 0, line => r.Info(line));
+            if (s.LogonUntested)
+                r.Info($"The password of '{s.Account}' could not be tested here (Windows keeps the service's copy unreadable). " +
+                       "If it was changed (in AD, or with 'net user'): run Upgrade / Repair and enter the current one.");
             r.Fail($"DbxStarterService is {InstallActions.ServiceStateName(v.dwCurrentState)}.",
                    "Fix the cause in the diagnosis above, then start it: sc start DbxStarterService (or services.msc).");
         }
@@ -693,7 +694,9 @@ namespace DbxInstaller
         {
             var c = s.C;
             if (s.Gmsa) { r.Skip("gMSA — no password to log on with (the service itself shows whether it can run)."); return; }
-            if (!s.ServiceLogonOk || s.Password == null) { r.Skip("No working password for the service logon (see check A)."); return; }
+            if (!s.ServiceLogonOk || s.Password == null) { r.Skip(s.LogonUntested
+                ? "Needs the account's password — runs when the health check is started from Install or Upgrade / Repair."
+                : "No working password for the service logon (see check A)."); return; }
 
             var dirs = new (string Name, string Path)[]
             {
