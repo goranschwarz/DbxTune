@@ -29,7 +29,9 @@ namespace DbxInstaller.Pages
                 lines.AppendLine("DbxStarterService: running.");
             else if (ctx.ServiceRunning == false)
                 lines.AppendLine("DbxStarterService: NOT running — the reason is in the log file below.");
-            if (ctx.ServiceRunning != null)
+            if (ctx.HealthSummary != null)
+                lines.AppendLine(ctx.HealthSummary + (ctx.HealthSummary.EndsWith("all OK.") ? "" : " See the Health Check page / the log file below."));
+            if (ctx.ServiceRunning != null || ctx.HealthSummary != null)
                 lines.AppendLine();
 
             if (ctx.Config.WebPort >= 0)

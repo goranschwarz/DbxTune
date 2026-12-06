@@ -88,19 +88,9 @@ namespace DbxInstaller.Pages
 
         public override void OnEnter(WizardContext ctx)
         {
-            string account = ctx.DetectedServiceAccount ?? "dbxtune";
+            FillConfigFromDetected(ctx, ctx.Config);
+            string account = ctx.Config.ServiceAccount;
             _account = account;
-            ctx.Config.ServiceAccount = account;
-            ctx.Config.InstallDir     = ctx.DetectedInstallDir ?? Path.Combine(InstallActions.AccountHome(account), "dbxtune_sw");
-            ctx.Config.InitCommand    = $"\"{Path.Combine(ctx.Config.InstallDir, "0", "bin", "dbxcentral.bat")}\" --createAppDir";
-
-            var env = ctx.DetectedEnvVars;
-            ctx.Config.DbxUserHome   = env.GetValueOrDefault("DBXTUNE_USER_HOME", "");
-            ctx.Config.DbxSaveDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_SAVE_DIR", "");
-            ctx.Config.DbxReportsDir = env.GetValueOrDefault("DBXTUNE_CENTRAL_REPORTS_DIR", "");
-            ctx.Config.DbxLogDir     = env.GetValueOrDefault("DBXTUNE_CENTRAL_LOG_DIR", "");
-            ctx.Config.DbxConfDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_CONF_DIR", "");
-            ctx.Config.DbxInfoDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_INFO_DIR", "");
 
             _summary.Text =
                 $"Service account   : {ctx.Config.ServiceAccount}\n" +
@@ -139,6 +129,24 @@ namespace DbxInstaller.Pages
                 _lblPasswordStatus.Text = "Could not auto-detect the password from the service configuration — enter it manually.";
                 _lblPasswordStatus.SetResourceReference(TextBlock.ForegroundProperty, "OrangeBrush");
             }
+        }
+
+        // The config of the installation the Welcome page detected (account, folders from its DBXTUNE_*
+        // variables) — for Upgrade / Repair, and for the health check's Diagnose mode.
+        internal static void FillConfigFromDetected(WizardContext ctx, InstallConfig c)
+        {
+            string account = ctx.DetectedServiceAccount ?? "dbxtune";
+            c.ServiceAccount = account;
+            c.InstallDir     = ctx.DetectedInstallDir ?? Path.Combine(InstallActions.AccountHome(account), "dbxtune_sw");
+            c.InitCommand    = $"\"{Path.Combine(c.InstallDir, "0", "bin", "dbxcentral.bat")}\" --createAppDir";
+
+            var env = ctx.DetectedEnvVars;
+            c.DbxUserHome   = env.GetValueOrDefault("DBXTUNE_USER_HOME", "");
+            c.DbxSaveDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_SAVE_DIR", "");
+            c.DbxReportsDir = env.GetValueOrDefault("DBXTUNE_CENTRAL_REPORTS_DIR", "");
+            c.DbxLogDir     = env.GetValueOrDefault("DBXTUNE_CENTRAL_LOG_DIR", "");
+            c.DbxConfDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_CONF_DIR", "");
+            c.DbxInfoDir    = env.GetValueOrDefault("DBXTUNE_CENTRAL_INFO_DIR", "");
         }
 
         public override void OnLeave(WizardContext ctx)

@@ -57,6 +57,7 @@ namespace DbxInstaller
             new OsMonitoringPage(),
             new DbxCentralWebConfigPage(),
             new FirewallStartServicePage(),
+            new HealthCheckPage(),
             new FinishPage(),
         };
 
@@ -66,6 +67,7 @@ namespace DbxInstaller
             new PackageSourcePage(),
             new ReadyToUpgradePage(),
             new UpgradeProgressPage(),
+            new HealthCheckPage(),
             new FinishPage(),
         };
 

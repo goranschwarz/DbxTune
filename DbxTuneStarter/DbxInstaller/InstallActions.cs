@@ -20,7 +20,7 @@ using Microsoft.Win32;
 
 namespace DbxInstaller
 {
-    internal enum InstallMode { Install, Upgrade, Remove }
+    internal enum InstallMode { Install, Upgrade, Remove, Diagnose }
 
     internal class InstallConfig
     {
@@ -410,7 +410,7 @@ namespace DbxInstaller
         }
 
         // Identify the process listening on a given TCP port using netstat -ano.
-        private static string? FindPortOwner(int port)
+        internal static string? FindPortOwner(int port)
         {
             try
             {
@@ -709,7 +709,7 @@ namespace DbxInstaller
         }
 
         // gMSA accounts end with '$' (e.g. CORP\svc_dbx$). AD manages their password automatically.
-        private static bool IsGmsa(string account) => account.TrimEnd().EndsWith('$');
+        internal static bool IsGmsa(string account) => account.TrimEnd().EndsWith('$');
 
         private static bool IsDomain(string account) =>
             account.Contains('\\') || account.Contains('@') || IsGmsa(account);
@@ -884,7 +884,7 @@ namespace DbxInstaller
         // What the installer sets up for the service account, and what breaks when a domain Group
         // Policy takes it away again — used by "Check logon rights" (CheckLogonRights, BuildPolicyWarning).
         // NotForGmsa: a gMSA can't log on interactively or with Remote Desktop, so those don't apply to it.
-        private static readonly (string Right, string Name, string Consequence, bool NotForGmsa)[] PolicyAllowRights =
+        internal static readonly (string Right, string Name, string Consequence, bool NotForGmsa)[] PolicyAllowRights =
         {
             (LsaPrivileges.SeServiceLogonRight,           "Log on as a service",   "DbxStarterService fails to start (error 1069)", false),
             (LsaPrivileges.SeInteractiveLogonRight,       "Allow log on locally",  "the account can no longer log on to this machine (error 1385), e.g. to run DbxStarterClient as the account", true),
@@ -900,7 +900,7 @@ namespace DbxInstaller
         };
         // The local groups AddPerformanceGroups puts the account in — by well-known SID, so the check
         // doesn't depend on the OS language.
-        private static readonly (string Sid, string Name, string Consequence, bool NotForGmsa)[] PolicyLocalGroups =
+        internal static readonly (string Sid, string Name, string Consequence, bool NotForGmsa)[] PolicyLocalGroups =
         {
             ("S-1-5-32-559", "Performance Log Users",     "typeperf / performance counter logging may fail", false),
             ("S-1-5-32-558", "Performance Monitor Users", "real-time WMI / PerfMon counter queries may fail", false),
@@ -1745,7 +1745,8 @@ namespace DbxInstaller
         // Read DBXTUNE_* environment variables from the service account's user hive.
         // Returns an empty dictionary if the account doesn't exist, has no profile, or any error occurs.
         // Never touches the current user's environment — always reads from HKU\<SID>\Environment.
-        public static Dictionary<string, string> ReadUserEnvVars(string accountName)
+        // allVars: every variable (PATH, JAVA_HOME, … — for the health check), else only DBXTUNE_*.
+        public static Dictionary<string, string> ReadUserEnvVars(string accountName, bool allVars = false)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -1787,8 +1788,9 @@ namespace DbxInstaller
                     if (env != null)
                     {
                         foreach (string name in env.GetValueNames())
-                            if (name.StartsWith("DBXTUNE_", StringComparison.OrdinalIgnoreCase))
-                                result[name] = env.GetValue(name)?.ToString() ?? "";
+                            if (allVars || name.StartsWith("DBXTUNE_", StringComparison.OrdinalIgnoreCase))
+                                result[name] = (allVars ? env.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames) // expanded later with the ACCOUNT's values
+                                                       : env.GetValue(name))?.ToString() ?? "";
                     }
                 }
                 finally
@@ -2551,7 +2553,7 @@ namespace DbxInstaller
             return result;
         }
 
-        private static bool IsPortAnswering(int port)
+        internal static bool IsPortAnswering(int port)
         {
             try
             {
@@ -2575,7 +2577,7 @@ namespace DbxInstaller
         private const int  ERROR_SERVICE_SPECIFIC_ERROR  = 1066;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct SERVICE_STATUS_PROCESS
+        internal struct SERVICE_STATUS_PROCESS
         {
             public int dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode,
                        dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint, dwProcessId, dwServiceFlags;
@@ -2616,7 +2618,7 @@ namespace DbxInstaller
             finally { CloseServiceHandle(scm); }
         }
 
-        private static SERVICE_STATUS_PROCESS? QueryServiceStatus()
+        internal static SERVICE_STATUS_PROCESS? QueryServiceStatus()
         {
             SERVICE_STATUS_PROCESS st = default;
             int err = WithService(SERVICE_QUERY_STATUS, h =>
@@ -2624,7 +2626,7 @@ namespace DbxInstaller
             return err == 0 ? st : null;
         }
 
-        private static string ServiceStateName(int state) => state switch
+        internal static string ServiceStateName(int state) => state switch
         {
             1 => "STOPPED",
             2 => "START_PENDING",
@@ -3169,7 +3171,7 @@ namespace DbxInstaller
         // success, else the Win32 error. When sids isn't null, the account's SID and every group SID
         // in the logon token are added to it — the token holds the membership Windows itself uses
         // for user rights: nested domain groups, local groups, and well-known ones (Authenticated Users).
-        private static int LogonAs(string account, string password, int logonType, HashSet<string>? sids)
+        internal static int LogonAs(string account, string password, int logonType, HashSet<string>? sids)
         {
             var (domain, username) = SplitAccount(account);
             if (!LogonUser(username, domain, password, logonType, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
@@ -3255,7 +3257,7 @@ namespace DbxInstaller
         }
 
         private const int LOGON32_LOGON_INTERACTIVE    = 2;
-        private const int LOGON32_LOGON_SERVICE        = 5;
+        internal const int LOGON32_LOGON_SERVICE       = 5;
         private const int LOGON32_PROVIDER_DEFAULT     = 0;
         private const int ERROR_LOGON_FAILURE          = 1326;
         private const int ERROR_NO_SUCH_USER           = 1317;
@@ -3351,6 +3353,7 @@ namespace DbxInstaller
                 InstallMode.Install => "install",
                 InstallMode.Upgrade => "upgrade",
                 InstallMode.Remove  => "remove",
+                InstallMode.Diagnose => "diagnose",
                 _ => "install",
             };
             string ts = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
