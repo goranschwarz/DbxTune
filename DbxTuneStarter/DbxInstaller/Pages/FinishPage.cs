@@ -25,6 +25,13 @@ namespace DbxInstaller.Pages
             string exePath = Environment.ProcessPath ?? "DbxInstaller.exe";
             var lines = new System.Text.StringBuilder();
 
+            if (ctx.ServiceRunning == true)
+                lines.AppendLine("DbxStarterService: running.");
+            else if (ctx.ServiceRunning == false)
+                lines.AppendLine("DbxStarterService: NOT running — the reason is in the log file below.");
+            if (ctx.ServiceRunning != null)
+                lines.AppendLine();
+
             if (ctx.Config.WebPort >= 0)
             {
                 bool anyNet = ctx.Config.WebBind.Equals("*", StringComparison.OrdinalIgnoreCase);

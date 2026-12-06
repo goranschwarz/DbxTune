@@ -138,9 +138,19 @@ namespace DbxInstaller.Pages
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 try
                 {
-                    await InstallActions.StartServiceCore(ctx.Config, msg => AppendLog("  " + msg, "FgBrush"), startService: true, launchClient: false);
-                    row.SetDone();
-                    AppendLog("  Done", "GreenBrush");
+                    bool running = await InstallActions.StartServiceCore(ctx.Config, msg => AppendLog("  " + msg, "FgBrush"), startService: true, launchClient: false);
+                    ctx.ServiceRunning = running;
+                    if (running)
+                    {
+                        row.SetDone();
+                        AppendLog("  Done", "GreenBrush");
+                    }
+                    else
+                    {
+                        row.SetFailed();
+                        AppendLog("  Failed — DbxStarterService is not running, see the diagnosis above.", "RedBrush");
+                        allOk = false;
+                    }
                 }
                 catch (Exception ex) { AppendLog("  ERROR: " + ex.Message, "RedBrush"); row.SetFailed(); allOk = false; }
             }

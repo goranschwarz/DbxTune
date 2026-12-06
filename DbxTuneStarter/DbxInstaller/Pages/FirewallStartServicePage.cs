@@ -67,25 +67,58 @@ namespace DbxInstaller.Pages
 
             var step = InstallActions.Steps.First(s => s.Name == "Configure firewall");
             var lines = new System.Text.StringBuilder();
+            string? logFile = ctx.LogFilePath;
             _ = step.Run!(ctx.Config, msg => lines.AppendLine(msg)).ContinueWith(t =>
             {
+                bool ok = t.Status == TaskStatus.RanToCompletion && t.Result;
+                if (t.Exception != null) lines.AppendLine("ERROR: " + t.Exception.GetBaseException().Message);
+                // The install progress page has closed its log file — append this page's output to it.
+                InstallActions.AppendToLogFile(logFile, "\n> Configure firewall\n" + IndentLines(lines.ToString()));
                 Dispatcher.Invoke(() =>
                 {
-                    _firewallStatus.Text = t.Result ? "Firewall rules configured — see below for what was added or skipped." : "Firewall configuration reported a problem — see below.";
-                    _firewallStatus.SetResourceReference(TextBlock.ForegroundProperty, t.Result ? "GreenBrush" : "OrangeBrush");
+                    _firewallStatus.Text = ok ? "Firewall rules configured — see below for what was added or skipped." : "Firewall configuration reported a problem — see below.";
+                    _firewallStatus.SetResourceReference(TextBlock.ForegroundProperty, ok ? "GreenBrush" : "OrangeBrush");
                     _firewallLog.Text = lines.ToString().TrimEnd();
                 });
             });
         }
 
+        // Set when the service did not start and the diagnosis is shown: the next click on Next
+        // continues to the Finish page instead of trying to start it again.
+        private bool _startFailedShown;
+
         public override async Task<WizardValidationResult> ValidateBeforeNextAsync(WizardContext ctx)
         {
+            if (_startFailedShown) return WizardValidationResult.Ok();
+
+            bool startService = _chkStart.IsChecked == true;
+            if (startService)
+            {
+                _resultLog.Text = "Starting DbxStarterService and checking that it runs (can take up to a minute)…";
+                _resultLog.SetResourceReference(TextBox.ForegroundProperty, "FgBrush");
+            }
+
             var lines = new System.Text.StringBuilder();
-            await InstallActions.StartServiceCore(ctx.Config, msg => lines.AppendLine(msg),
-                _chkStart.IsChecked == true, _chkLaunch.IsChecked == true,
+            bool running = await InstallActions.StartServiceCore(ctx.Config, msg => lines.AppendLine(msg),
+                startService, _chkLaunch.IsChecked == true,
                 _chkLaunchWeb.IsChecked == true, _chkLaunchCentral.IsChecked == true);
+            ctx.ServiceRunning = startService ? running : null;
+
+            InstallActions.AppendToLogFile(ctx.LogFilePath, "\n> Start service\n" + IndentLines(lines.ToString()));
             _resultLog.Text = lines.ToString();
-            return WizardValidationResult.Ok();
+
+            if (running) return WizardValidationResult.Ok();
+
+            // Stay on this page so the diagnosis can be read; Next again continues.
+            _startFailedShown = true;
+            _resultLog.SetResourceReference(TextBox.ForegroundProperty, "RedBrush");
+            _resultLog.Focus();
+            return WizardValidationResult.Fail(
+                "DbxStarterService did not start — the reason is shown below (and in the install log file). " +
+                "Click Next to continue anyway.");
         }
+
+        private static string IndentLines(string text) =>
+            string.Join("\n", text.TrimEnd().Replace("\r\n", "\n").Split('\n').Select(l => "  " + l)) + "\n";
     }
 }
