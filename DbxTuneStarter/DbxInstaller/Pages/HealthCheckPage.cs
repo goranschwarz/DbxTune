@@ -26,7 +26,10 @@ namespace DbxInstaller.Pages
         private readonly bool _diagnose;
         private readonly TextBlock _progress = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         private readonly Button _btnSkip = new() { Content = "Skip waiting", Visibility = Visibility.Collapsed, Margin = new Thickness(8, 0, 0, 0) };
-        private readonly StackPanel _resultList = new() { Margin = new Thickness(0, 6, 0, 8) };
+        // SSMS-like summary: icon | Check | Result | Message — every check listed before it runs.
+        private readonly Grid _resultGrid = new() { Margin = new Thickness(0, 6, 0, 8) };
+        private readonly Dictionary<string, ResultRow> _rows = new();
+        private sealed record ResultRow(Border Back, TextBlock Glyph, TextBlock Result, TextBlock Message);
         private readonly LogBox _log = new();
         private readonly Button _btnRunAgain = new() { Content = "Run again", IsEnabled = false };
         private readonly Button _btnSave = new() { Content = "Save report…", IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
@@ -66,7 +69,9 @@ namespace DbxInstaller.Pages
                     : "Checks that everything the install set up works, and waits for the first data. Click a line to see its details."));
             Grid.SetRow(head, 0); grid.Children.Add(head);
             Grid.SetRow(top, 1); grid.Children.Add(top);
-            var listScroll = new ScrollViewer { Content = _resultList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 260 };
+            foreach (var w in new[] { new GridLength(26), GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+                _resultGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            var listScroll = new ScrollViewer { Content = _resultGrid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300 };
             Grid.SetRow(listScroll, 2); grid.Children.Add(listScroll);
             Grid.SetRow(_log.Control, 3); grid.Children.Add(_log.Control);
             Grid.SetRow(buttons, 4); grid.Children.Add(buttons);
@@ -126,7 +131,7 @@ namespace DbxInstaller.Pages
             IsRunning = true;
             SetNextEnabled(false, "Wait for the health check to finish (or click Skip waiting).");
             _btnRunAgain.IsEnabled = _btnSave.IsEnabled = _btnCopy.IsEnabled = false;
-            _resultList.Children.Clear();
+            BuildResultGrid();
             _log.Clear();
             _skip = new CancellationTokenSource();
             _btnSkip.Visibility = _diagnose ? Visibility.Collapsed : Visibility.Visible;
@@ -201,17 +206,79 @@ namespace DbxInstaller.Pages
             for (int i = 1; i < lines.Count; i++) _log.AppendLine(lines[i].Text, lines[i].Brush);
             _log.AppendLine("");
 
-            var row = new TextBlock
+            if (!_rows.TryGetValue(r.Title, out var row)) return;
+            string brush = HealthCheck.Brush(r.Status);
+            row.Glyph.Text = HealthCheck.Glyph(r.Status);
+            row.Glyph.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            row.Result.Text = HealthCheck.ResultText(r.Status);
+            row.Result.TextDecorations = TextDecorations.Underline;
+            row.Result.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            string msg = HealthCheck.Message(r).Replace("\r", "").Split('\n')[0];
+            row.Message.Text = msg;
+            row.Back.ToolTip = HealthCheck.Message(r) + "\n\n(click: show the details)";
+            row.Back.Cursor = Cursors.Hand;
+            row.Back.MouseLeftButtonUp += (_, _) => _log.ScrollTo(para);
+
+            // The next check that has not run yet is the one running now.
+            int next = Array.IndexOf(HealthCheck.CheckTitles, r.Title) + 1;
+            if (next > 0 && next < HealthCheck.CheckTitles.Length) SetRunning(_rows[HealthCheck.CheckTitles[next]]);
+        }
+
+        // Header + one "Pending" row per check (HealthCheck.CheckTitles); the first one "In progress…".
+        private void BuildResultGrid()
+        {
+            _resultGrid.Children.Clear();
+            _resultGrid.RowDefinitions.Clear();
+            _rows.Clear();
+
+            TextBlock Cell(string text, int col, int rowIdx, string brush = "FgBrush")
             {
-                Text = $"{HealthCheck.Tag(r.Status)}  {r.Title}",
-                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-                Cursor = Cursors.Hand,
-                ToolTip = "Show the details",
-                Margin = new Thickness(0, 1, 0, 1),
-            };
-            row.SetResourceReference(TextBlock.ForegroundProperty, HealthCheck.Brush(r.Status));
-            row.MouseLeftButtonUp += (_, _) => _log.ScrollTo(para);
-            _resultList.Children.Add(row);
+                var tb = new TextBlock { Text = text, Margin = new Thickness(6, 3, 10, 3), IsHitTestVisible = false,
+                                         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                tb.SetResourceReference(TextBlock.ForegroundProperty, brush);
+                Grid.SetColumn(tb, col); Grid.SetRow(tb, rowIdx);
+                _resultGrid.Children.Add(tb);
+                return tb;
+            }
+            Border Back(int rowIdx)
+            {
+                var b = new Border { Background = System.Windows.Media.Brushes.Transparent };
+                b.SetResourceReference(Border.BorderBrushProperty, "Bg3Brush");
+                b.BorderThickness = new Thickness(0, 0, 0, 1);
+                Grid.SetRow(b, rowIdx); Grid.SetColumnSpan(b, 4);
+                _resultGrid.Children.Add(b);
+                return b;
+            }
+
+            _resultGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Back(0).SetResourceReference(Border.BackgroundProperty, "Bg2Brush");
+            foreach (var (h, col) in new[] { ("Check", 1), ("Result", 2), ("Message", 3) })
+                Cell(h, col, 0, "FgDimBrush").FontWeight = FontWeights.SemiBold;
+
+            for (int i = 0; i < HealthCheck.CheckTitles.Length; i++)
+            {
+                int rowIdx = i + 1;
+                _resultGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var back = Back(rowIdx);
+                back.MouseEnter += (_, _) => back.SetResourceReference(Border.BackgroundProperty, "Bg2Brush");
+                back.MouseLeave += (_, _) => back.Background = System.Windows.Media.Brushes.Transparent;
+                var glyph = Cell("○", 0, rowIdx, "FgDimBrush");
+                glyph.HorizontalAlignment = HorizontalAlignment.Center;
+                glyph.Margin = new Thickness(0, 3, 0, 3);
+                Cell(HealthCheck.CheckTitles[i], 1, rowIdx);
+                var result = Cell("Pending", 2, rowIdx, "FgDimBrush");
+                var message = Cell("", 3, rowIdx, "FgDimBrush");
+                _rows[HealthCheck.CheckTitles[i]] = new ResultRow(back, glyph, result, message);
+            }
+            SetRunning(_rows[HealthCheck.CheckTitles[0]]);
+        }
+
+        private static void SetRunning(ResultRow row)
+        {
+            row.Glyph.Text = "◉";
+            row.Glyph.SetResourceReference(TextBlock.ForegroundProperty, "YellowBrush");
+            row.Result.Text = "In progress…";
+            row.Result.SetResourceReference(TextBlock.ForegroundProperty, "YellowBrush");
         }
 
         private void SaveReport()

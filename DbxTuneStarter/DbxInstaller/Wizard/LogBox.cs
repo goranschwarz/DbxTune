@@ -26,6 +26,7 @@ namespace DbxInstaller.Wizard
                 FontFamily = new System.Windows.Media.FontFamily("Consolas"),
                 Document = _doc,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility   = ScrollBarVisibility.Auto,   // TextBoxBase default is Hidden: no bar at all
             };
         }
 

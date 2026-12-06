@@ -92,6 +92,15 @@ namespace DbxInstaller
 
         // ── Run all checks, in this order ───────────────────────────────────────
 
+        // The checks in the order RunAllAsync runs them — the page lists them all before they run.
+        internal static readonly string[] CheckTitles =
+        {
+            "A. Service account", "B. Service configuration", "C. Software and files",
+            "1. DbxStarterService running", "2. Java for the service account", "3. The account's DBXTUNE_* variables",
+            "4. Test run as the service account", "5. Processes started by DbxStarterService", "6. DbxTune Central answers",
+            "7. Data from the collectors", "8. Disk, memory, anti-virus, mail",
+        };
+
         internal static async Task<List<HealthResult>> RunAllAsync(InstallConfig c, HealthCheckMode mode, bool serviceExpected,
             Action<HealthResult> onResult, Action<string> progress, CancellationToken skipWait)
         {
@@ -105,25 +114,25 @@ namespace DbxInstaller
             void Done(string what, HealthResult r) { results.Add(r); onResult(r); }
 
             progress("Checking the service account…");
-            await Add("A", () => Guard("A. Service account", r => CheckAccount(s, r)));
+            await Add("A", () => Guard(CheckTitles[0], r => CheckAccount(s, r)));
             FillDefaultDirs(s);
             progress("Checking the service configuration…");
-            await Add("B", () => Guard("B. Service configuration", r => CheckServiceConfig(s, r)));
+            await Add("B", () => Guard(CheckTitles[1], r => CheckServiceConfig(s, r)));
             progress("Checking the software and files…");
-            await Add("C", () => Guard("C. Software and files", r => CheckSoftware(s, r)));
+            await Add("C", () => Guard(CheckTitles[2], r => CheckSoftware(s, r)));
             progress("Checking that DbxStarterService runs…");
-            await Add("1", () => Guard("1. DbxStarterService running", r => CheckServiceRunning(s, r)));
+            await Add("1", () => Guard(CheckTitles[3], r => CheckServiceRunning(s, r)));
             progress("Checking Java for the service account…");
-            await Add("2", () => Guard("2. Java for the service account", r => CheckJava(s, r)));
+            await Add("2", () => Guard(CheckTitles[4], r => CheckJava(s, r)));
             progress("Checking the service account's environment variables…");
-            await Add("3", () => Guard("3. The account's DBXTUNE_* variables", r => CheckEnvVars(s, r)));
+            await Add("3", () => Guard(CheckTitles[5], r => CheckEnvVars(s, r)));
             progress("Running a test as the service account (folders, SERVER_LIST, java)…");
-            await Add("4", () => Guard("4. Test run as the service account", r => CheckAsAccount(s, r)));
-            await AddAsync("5", () => GuardAsync("5. Processes started by DbxStarterService", r => CheckProcessesAsync(s, r, progress, skipWait)));
-            await AddAsync("6", () => GuardAsync("6. DbxTune Central answers", r => CheckCentralAsync(s, r, progress, skipWait)));
-            await AddAsync("7", () => GuardAsync("7. Data from the collectors", r => CheckFirstDataAsync(s, r, progress, skipWait)));
+            await Add("4", () => Guard(CheckTitles[6], r => CheckAsAccount(s, r)));
+            await AddAsync("5", () => GuardAsync(CheckTitles[7], r => CheckProcessesAsync(s, r, progress, skipWait)));
+            await AddAsync("6", () => GuardAsync(CheckTitles[8], r => CheckCentralAsync(s, r, progress, skipWait)));
+            await AddAsync("7", () => GuardAsync(CheckTitles[9], r => CheckFirstDataAsync(s, r, progress, skipWait)));
             progress("Checking disk, memory, Defender and mail…");
-            await Add("8", () => Guard("8. Disk, memory, anti-virus, mail", r => CheckSanity(s, r)));
+            await Add("8", () => Guard(CheckTitles[10], r => CheckSanity(s, r)));
             progress("");
             return results;
         }
@@ -1241,6 +1250,40 @@ namespace DbxInstaller
             HealthStatus.Skipped => "[SKIP]",
             _                    => "[INFO]",
         };
+
+        // The summary grid (SSMS-like): icon | Check | Result | Message.
+        internal static string Glyph(HealthStatus st) => st switch
+        {
+            HealthStatus.Ok      => "✔",
+            HealthStatus.Warn    => "⚠",
+            HealthStatus.Fail    => "✖",
+            HealthStatus.Skipped => "–",
+            _                    => "ℹ",
+        };
+
+        internal static string ResultText(HealthStatus st) => st switch
+        {
+            HealthStatus.Ok      => "Success",
+            HealthStatus.Warn    => "Warning",
+            HealthStatus.Fail    => "Failed",
+            HealthStatus.Skipped => "Skipped",
+            _                    => "Info",
+        };
+
+        // The one line that says most: the first FAIL, else the first WARN (+ how many more), else
+        // the skip reason, else how many things were OK.
+        internal static string Message(HealthResult r)
+        {
+            foreach (var st in new[] { HealthStatus.Fail, HealthStatus.Warn })
+            {
+                var hits = r.Items.Where(i => i.Status == st).ToList();
+                if (hits.Count > 0) return hits[0].Text + (hits.Count > 1 ? $"  (+{hits.Count - 1} more)" : "");
+            }
+            var skip = r.Items.FirstOrDefault(i => i.Status == HealthStatus.Skipped);
+            if (skip != null && r.Status == HealthStatus.Skipped) return skip.Text;
+            int ok = r.Items.Count(i => i.Status == HealthStatus.Ok);
+            return ok == 1 ? r.Items.First(i => i.Status == HealthStatus.Ok).Text : $"All {ok} checks OK";
+        }
 
         internal static string Brush(HealthStatus st) => st switch
         {
