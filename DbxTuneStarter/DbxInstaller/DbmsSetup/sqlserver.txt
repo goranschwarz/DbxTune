@@ -8,6 +8,24 @@
 ** Create a SQL Server login. (either a local SQL Server account or use an Windows AD Account)
 **--------------------------------------------------------------------------------------------
 */
+-- Examples (for reference -- the statement for THIS installation is generated below them):
+--
+-- a) SQL Server login (password); the collector start script then has 'set dbmsUser=dbxtune'
+--    and the password is stored with: dbxPassword.bat set -Udbxtune -S<srvName> -P<password>
+--CREATE LOGIN [dbxtune] WITH PASSWORD         = 'the_long_and_arbitrary_password', 
+--                            DEFAULT_DATABASE = master, 
+--                            CHECK_POLICY     = OFF, 
+--                            CHECK_EXPIRATION = OFF;
+--
+-- b) Windows / AD account (integrated security: 'set dbmsUser=integratedSecurity', the collector
+--    connects as the DbxTune service account); a gMSA ends with '$', for example [DOMAIN\svc_dbx$]
+--CREATE LOGIN [DOMAIN\dbxtune] FROM WINDOWS;
+--
+-- NOTE: The database users below (CREATE USER ... FOR LOGIN) get the same name as the login,
+--       for example [DOMAIN\dbxtune] -- the same as SSMS 'User Mapping' does. The server level
+--       GRANTs (VIEW SERVER STATE, ...) are given to the login itself.
+
+-- The login for this installation:
 {{CREATE_LOGIN}}
 
 

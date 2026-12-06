@@ -2771,13 +2771,11 @@ namespace DbxInstaller
             if (!string.IsNullOrWhiteSpace(loginComment))
                 foreach (string line in loginComment.Split('\n'))
                     sb.Append("-- ").Append(line.TrimEnd('\r')).Append("\r\n");
+            // The template itself holds both variants as commented examples; here only the active one.
             if (windowsLogin)
             {
                 sb.Append($"-- as any SQL Server login with 'sysadmin' create the Windows login {q}\r\n");
-                sb.Append($"CREATE LOGIN {q} FROM WINDOWS;\r\n");
-                sb.Append("\r\n");
-                sb.Append("-- Or, with a SQL Server login (then set 'dbmsUser=<login>' in the start script and store the password with dbxPassword.bat)\r\n");
-                sb.Append("--CREATE LOGIN [dbxtune] WITH PASSWORD = 'the_long_and_arbitrary_password', DEFAULT_DATABASE = master, CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF;");
+                sb.Append($"CREATE LOGIN {q} FROM WINDOWS;");
             }
             else
             {
@@ -2785,10 +2783,7 @@ namespace DbxInstaller
                 sb.Append($"CREATE LOGIN {q} WITH PASSWORD         = 'the_long_and_arbitrary_password', \r\n");
                 sb.Append("                            DEFAULT_DATABASE = master, \r\n");
                 sb.Append("                            CHECK_POLICY     = OFF, \r\n");
-                sb.Append("                            CHECK_EXPIRATION = OFF;\r\n");
-                sb.Append("\r\n");
-                sb.Append("-- Or, with a Windows account (then set 'dbmsUser=integratedSecurity' in the start script; the collector connects as the service account)\r\n");
-                sb.Append("--CREATE LOGIN [DOMAIN\\dbxtune] FROM WINDOWS;");
+                sb.Append("                            CHECK_EXPIRATION = OFF;");
             }
             return text.Replace("{{CREATE_LOGIN}}", sb.ToString()).Replace("{{LOGIN}}", q);
         }
