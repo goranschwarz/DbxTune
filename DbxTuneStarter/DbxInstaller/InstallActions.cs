@@ -3190,6 +3190,84 @@ namespace DbxInstaller
             finally { CloseHandle(token); }
         }
 
+        // Runs a command line AS the account, through a service logon (LOGON32_LOGON_SERVICE) — the same
+        // kind of logon DbxStarterService gets, so it works also when 'Deny log on locally' applies.
+        // CreateProcessWithTokenW with LOGON_WITH_PROFILE: the account's profile and environment (its
+        // DBXTUNE_* variables, its PATH) like the service's processes. Needs SeImpersonatePrivilege (an
+        // elevated admin has it) and the 'Secondary Logon' service. The output is not piped: the command
+        // writes it to a file itself (that it can write there is part of what callers test).
+        // Returns Err: 0 = it ran (ExitCode = its exit code), else the Win32 error of the logon / start,
+        // with Step = "logon" or "start"; -1 = timeout (the process is killed).
+        internal static (int Err, string Step, int ExitCode) RunAsServiceLogon(string account, string password, string cmdLine,
+                                                                              string workDir, int timeoutMs)
+        {
+            var (domain, username) = SplitAccount(account);
+            if (!LogonUser(username, domain, password, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
+                return (Marshal.GetLastWin32Error(), "logon", 0);
+            try
+            {
+                // A desktop of the caller's window station may refuse the account (the new process then dies
+                // with 0xC0000142 STATUS_DLL_INIT_FAILED) — the second try lets Windows give it a window
+                // station of its own logon session ("" = not the caller's).
+                foreach (string? desktop in new[] { null, "" })
+                {
+                    var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = desktop };
+                    if (!CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, null, cmdLine,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, workDir, ref si, out PROCESS_INFORMATION pi))
+                        return (Marshal.GetLastWin32Error(), "start", 0);
+                    try
+                    {
+                        if (WaitForSingleObject(pi.hProcess, (uint)timeoutMs) != 0)
+                        {
+                            TerminateProcess(pi.hProcess, 1);
+                            return (-1, "run", 0);
+                        }
+                        GetExitCodeProcess(pi.hProcess, out uint exit);
+                        if (exit == 0xC0000142 && desktop == null) continue;
+                        return (0, "run", unchecked((int)exit));
+                    }
+                    finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+                }
+                return (0, "run", unchecked((int)0xC0000142));
+            }
+            finally { CloseHandle(token); }
+        }
+
+        private const int  LOGON_WITH_PROFILE         = 0x00000001;
+        private const uint CREATE_NO_WINDOW           = 0x08000000;
+        private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO
+        {
+            public int cb;
+            public string? lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION
+        {
+            public IntPtr hProcess, hThread;
+            public int dwProcessId, dwThreadId;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CreateProcessWithTokenW(IntPtr hToken, int dwLogonFlags, string? lpApplicationName,
+            string lpCommandLine, uint dwCreationFlags, IntPtr lpEnvironment, string? lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
         // LogonUser's (domain, username): "DOMAIN\user" → ("DOMAIN", "user"), UPN "user@domain" →
         // ("", "user@domain") — the full UPN as username, empty domain —, plain "user" → (".", "user").
         private static (string Domain, string Username) SplitAccount(string account)

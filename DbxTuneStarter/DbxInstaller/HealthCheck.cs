@@ -65,6 +65,7 @@ namespace DbxInstaller
             public bool Gmsa;
             public HashSet<string> Sids = new(StringComparer.OrdinalIgnoreCase);  // from the service logon token
             public bool ServiceLogonOk;
+            public string? Password;                 // the stored service password, when it works — never logged
             public string? ProfileDir;
             public Dictionary<string, string> UserEnv = new(StringComparer.OrdinalIgnoreCase);  // the account's, unexpanded
             public Dictionary<string, string> Vars = new(StringComparer.OrdinalIgnoreCase);     // system + account, for %X%
@@ -115,6 +116,8 @@ namespace DbxInstaller
             await Add("2", () => Guard("2. Java for the service account", r => CheckJava(s, r)));
             progress("Checking the service account's environment variables…");
             await Add("3", () => Guard("3. The account's DBXTUNE_* variables", r => CheckEnvVars(s, r)));
+            progress("Running a test as the service account (folders, SERVER_LIST, java)…");
+            await Add("4", () => Guard("4. Test run as the service account", r => CheckAsAccount(s, r)));
             await AddAsync("5", () => GuardAsync("5. Processes started by DbxStarterService", r => CheckProcessesAsync(s, r, progress, skipWait)));
             await AddAsync("6", () => GuardAsync("6. DbxTune Central answers", r => CheckCentralAsync(s, r, progress, skipWait)));
             await AddAsync("7", () => GuardAsync("7. Data from the collectors", r => CheckFirstDataAsync(s, r, progress, skipWait)));
@@ -212,6 +215,7 @@ namespace DbxInstaller
                     if (err == 0)
                     {
                         s.ServiceLogonOk = true;
+                        s.Password = password;
                         r.Ok("The password stored in DbxStarterService works (service logon test).");
                     }
                     else
@@ -665,6 +669,113 @@ namespace DbxInstaller
                     r.Fail($"{name} = {value} — the folder does not exist.", "Run this installer: Upgrade / Repair (step 'Verify DbxTune directories').");
                 else
                     r.Ok($"{name} = {value}");
+            }
+        }
+
+        // ── 4. A test run AS the service account ────────────────────────────────
+
+        // Through a service logon (like DbxStarterService, so also when 'Deny log on locally' applies), with the
+        // account's profile and environment: write + delete a file in its folders, read SERVER_LIST, run java
+        // -version the way bin\dbxtune.bat finds java. The script and its output live in a temporary folder
+        // under ProgramData that only the account (and admins) may use; it is deleted afterwards.
+        private static void CheckAsAccount(State s, HealthResult r)
+        {
+            var c = s.C;
+            if (s.Gmsa) { r.Skip("gMSA — no password to log on with (the service itself shows whether it can run)."); return; }
+            if (!s.ServiceLogonOk || s.Password == null) { r.Skip("The service logon with the stored password did not work, or the password could not be read (check A)."); return; }
+
+            var dirs = new (string Name, string Path)[]
+            {
+                ("DBXTUNE_USER_HOME", c.DbxUserHome), ("DBXTUNE_CENTRAL_LOG_DIR", c.DbxLogDir), ("DBXTUNE_CENTRAL_SAVE_DIR", c.DbxSaveDir),
+                ("DBXTUNE_CENTRAL_CONF_DIR", c.DbxConfDir), ("DBXTUNE_CENTRAL_INFO_DIR", c.DbxInfoDir),
+            }.Where(d => d.Path.Length > 0 && Directory.Exists(d.Path)).ToArray();
+            string serverList = InstallActions.GetServerListPath(c);
+
+            var script = new StringBuilder();
+            script.AppendLine("@echo off");
+            script.AppendLine("echo USER=%USERDOMAIN%\\%USERNAME%");
+            script.AppendLine("echo USERPROFILE=%USERPROFILE%");
+            script.AppendLine("set DBXTUNE_ 2>nul");
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                string f = Path.Combine(dirs[i].Path, "dbxinstaller_check.tmp");
+                script.AppendLine($"echo x> \"{f}\" 2>nul");
+                script.AppendLine($"if exist \"{f}\" (echo WRITE_OK {i}) else (echo WRITE_FAIL {i})");
+                script.AppendLine($"del \"{f}\" 2>nul");
+            }
+            if (File.Exists(serverList))
+                script.AppendLine($"type \"{serverList}\" >nul 2>&1 && echo READ_OK || echo READ_FAIL");
+            // Like bin\dbxtune.bat: DBXTUNE.env.bat first, then DBXTUNE_JAVA_HOME\bin;JAVA_HOME\bin;%PATH%
+            script.AppendLine("IF NOT DEFINED DBXTUNE_USER_ENV_FILE set \"DBXTUNE_USER_ENV_FILE=%USERPROFILE%\\.dbxtune\\DBXTUNE.env.bat\"");
+            script.AppendLine("if exist \"%DBXTUNE_USER_ENV_FILE%\" call \"%DBXTUNE_USER_ENV_FILE%\" >nul 2>&1");
+            script.AppendLine("set \"PATH=%DBXTUNE_JAVA_HOME%\\bin;%JAVA_HOME%\\bin;%PATH%\"");
+            script.AppendLine("echo JAVA_BEGIN");
+            script.AppendLine("java -version 2>&1");
+            script.AppendLine("echo JAVA_EXIT=%ERRORLEVEL%");
+
+            string tmp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DbxInstaller", "check_" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                Directory.CreateDirectory(tmp);
+                string sid = LsaPrivileges.GetSidString(s.Account);
+                InstallActions.Run("icacls", $"\"{tmp}\" /inheritance:r /grant *S-1-5-32-544:(OI)(CI)F /grant *S-1-5-18:(OI)(CI)F /grant *{sid}:(OI)(CI)M");
+                string bat = Path.Combine(tmp, "check.cmd"), outFile = Path.Combine(tmp, "out.txt");
+                File.WriteAllText(bat, script.ToString(), Encoding.ASCII);
+
+                var (err, step, exit) = InstallActions.RunAsServiceLogon(s.Account, s.Password,
+                    $"cmd.exe /d /c \"\"{bat}\" > \"{outFile}\" 2>&1\"", tmp, 60_000);
+                if (err == -1) { r.Warn("The test run as the account did not finish within 60 s (killed)."); return; }
+                if (err != 0)
+                {
+                    string msg = new System.ComponentModel.Win32Exception(err).Message;
+                    if (step == "logon") r.Fail($"Service logon as '{s.Account}' failed: {InstallActions.DescribeLogonError(err)}");
+                    else if (err == 1058) r.Skip("Can't run a test as the account: the 'Secondary Logon' service (seclogon) is disabled. " +
+                                                 "(Not needed by DbxTune; to run this check: sc config seclogon start= demand)");
+                    else if (err == 1314) r.Skip("Can't run a test as the account: needs an elevated Administrator (SeImpersonatePrivilege).");
+                    else r.Warn($"Can't run a test as the account: {msg} (Win32 error {err}, {step}).");
+                    return;
+                }
+                if (exit == unchecked((int)0xC0000142))
+                {
+                    r.Warn("Windows refused the test process a desktop (0xC0000142) — the check could not run as the account.");
+                    return;
+                }
+                if (!File.Exists(outFile))
+                {
+                    r.Fail($"The test ran as '{s.Account}' but could not write its output in {tmp} (exit code {exit}).");
+                    return;
+                }
+
+                var lines = File.ReadAllText(outFile, Encoding.Latin1).Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd()).ToList();
+                r.Ok($"Ran a test as '{s.Account}' through a service logon (the way the service runs).");
+                foreach (var l in lines.Where(l => l.StartsWith("USER") || l.StartsWith("DBXTUNE_", StringComparison.OrdinalIgnoreCase)))
+                    r.Info("As the account: " + l);
+
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    if (lines.Contains($"WRITE_OK {i}")) r.Ok($"The account can write to {dirs[i].Path}");
+                    else r.Fail($"The account can NOT write to {dirs[i].Path} ({dirs[i].Name}) — DbxTune can't write its logs / recordings / config there.",
+                                $"icacls \"{dirs[i].Path}\" /grant \"{s.Account}\":(OI)(CI)M   (or: Upgrade / Repair)");
+                }
+                if (lines.Contains("READ_OK")) r.Ok($"The account can read {serverList}");
+                else if (lines.Contains("READ_FAIL")) r.Fail($"The account can NOT read {serverList} — the service can't start the collectors.",
+                                                            $"icacls \"{serverList}\" /grant \"{s.Account}\":R");
+
+                int jb = lines.IndexOf("JAVA_BEGIN");
+                var javaOut = jb >= 0 ? lines.Skip(jb + 1).TakeWhile(l => !l.StartsWith("JAVA_EXIT=")).Where(l => l.Length > 0).ToList() : new List<string>();
+                string javaExit = lines.FirstOrDefault(l => l.StartsWith("JAVA_EXIT=")) ?? "JAVA_EXIT=?";
+                var m = Regex.Match(string.Join("\n", javaOut), @"version ""(?:1\.)?(\d+)");
+                if (javaExit == "JAVA_EXIT=0" && m.Success && int.Parse(m.Groups[1].Value) >= 17)
+                    r.Ok($"As the account, java -version: Java {m.Groups[1].Value}  ({javaOut.FirstOrDefault()})");
+                else
+                {
+                    r.Fail($"As the account, java -version fails or is too old ({javaExit}): {string.Join(" | ", javaOut.Take(4))}",
+                           "See check 2: set JAVA_HOME to a Java 17+ folder in the account's DBXTUNE.env.bat, then restart DbxStarterService.");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
             }
         }
 
