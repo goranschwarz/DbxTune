@@ -10,6 +10,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -3088,7 +3089,8 @@ namespace DbxInstaller
                 lines.Insert(0, $"{key} = {value}");
             }
 
-            File.WriteAllLines(path, lines, System.Text.Encoding.UTF8);
+            // No BOM: Java reads .properties as ISO-8859-1, a BOM would end up in the first line.
+            File.WriteAllLines(path, lines, new UTF8Encoding(false));
         }
 
         // Searches one or more DBMS collector .properties files (as reported by
@@ -3190,6 +3192,79 @@ namespace DbxInstaller
                 if (pattern.IsMatch(key) && !keys.Contains(key, StringComparer.OrdinalIgnoreCase)) keys.Add(key);
             }
             return keys;
+        }
+
+        // The active value of a key in a Java .properties file; null when the file is missing or the key absent/commented.
+        public static string? ReadJavaProp(string path, string key)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                foreach (var rawLine in File.ReadLines(path))
+                {
+                    var line = rawLine.Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == '!') continue;
+                    int eq = line.IndexOf('=');
+                    if (eq >= 0 && line[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) return line[(eq + 1)..].Trim();
+                }
+            }
+            catch { /* unreadable file — treat as absent */ }
+            return null;
+        }
+
+        // Mail from DbxCentral (DBX_CENTRAL.conf): the Daily Summary Report sender (default: ReportSenderToMail)
+        // and, if configured, AlarmWriterToMail in AlarmHandler.WriterClass. "Off" = the report sender is
+        // ReportSenderNoOp (reports are still created and saved, just not mailed) and no alarm mail writer.
+        public const string DsrSenderKey       = "DailySummaryReport.sender.classname";
+        public const string DsrSenderToMail    = "com.dbxtune.pcs.report.senders.ReportSenderToMail";
+        public const string DsrSenderNoOp      = "com.dbxtune.pcs.report.senders.ReportSenderNoOp";
+        public const string AlarmWriterClassKey = "AlarmHandler.WriterClass";
+
+        public static bool IsCentralMailEnabled(string confPath)
+        {
+            string sender = ReadJavaProp(confPath, DsrSenderKey) ?? DsrSenderToMail;
+            bool alarmMail = (ReadJavaProp(confPath, AlarmWriterClassKey) ?? "").Contains("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase);
+            return alarmMail || !sender.EndsWith("ReportSenderNoOp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Off: the active mail lines (mail.* and *ToMail.*) are commented out with a marker, so On can
+        // bring back exactly those lines (not the template's always-commented examples).
+        private const string MailOffMarker = "#MAIL-OFF# ";
+
+        public static void SetCentralMailEnabled(string confPath, bool enabled)
+        {
+            var mailKey = new Regex(@"^(?:mail|\w*ToMail)\.", RegexOptions.IgnoreCase);
+            static string KeyOf(string t) => t.Contains('=') ? t[..t.IndexOf('=')].Trim() : "";
+            static bool Active(string t) => t.Length > 0 && t[0] != '#' && t[0] != '!';
+            static bool IsWriterLine(string t) => KeyOf(t).Equals(AlarmWriterClassKey, StringComparison.OrdinalIgnoreCase);
+
+            var lines = File.ReadAllLines(confPath).ToList();
+            bool writerRestored = enabled && lines.Any(l => l.TrimStart().StartsWith(MailOffMarker) && IsWriterLine(l.TrimStart()[MailOffMarker.Length..]));
+            var result = new List<string>();
+            foreach (string line in lines)
+            {
+                string t = line.TrimStart();
+                if (enabled)
+                {
+                    if (t.StartsWith(MailOffMarker)) result.Add(t[MailOffMarker.Length..]);
+                    else if (writerRestored && Active(t) && IsWriterLine(t)) { /* the stripped copy: replaced by the restored one */ }
+                    else result.Add(line);
+                }
+                else if (Active(t) && mailKey.IsMatch(KeyOf(t)))
+                    result.Add(MailOffMarker + t);
+                else if (Active(t) && IsWriterLine(t) && t.Contains("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Keep the original (marked) for "on", and an active copy without the mail writer.
+                    string rest = string.Join(", ", t[(t.IndexOf('=') + 1)..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                                    .Where(w => !w.EndsWith("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase)));
+                    result.Add(MailOffMarker + t);
+                    result.Add($"{AlarmWriterClassKey} = {rest}");
+                }
+                else result.Add(line);
+            }
+            File.WriteAllLines(confPath, result, new UTF8Encoding(false));
+
+            WriteJavaProp(confPath, DsrSenderKey, enabled ? DsrSenderToMail : DsrSenderNoOp);
         }
 
         // Returns null when the file is missing or the key is absent (as opposed to set to 0).
@@ -3385,33 +3460,139 @@ namespace DbxInstaller
             var (domain, username) = SplitAccount(account);
             if (!LogonUser(username, domain, password, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
                 return (Marshal.GetLastWin32Error(), "logon", 0);
+            // The process runs on the caller's desktop (WinSta0\Default), which the account may not use:
+            // then any program that loads user32 (java.exe does, cmd.exe does not) dies with 0xC0000142
+            // STATUS_DLL_INIT_FAILED and an "unable to start correctly" box on the admin's screen, while
+            // cmd itself exits 0. CreateProcessWithTokenW (unlike CreateProcessWithLogonW) does not grant
+            // that access — so grant it here, to this logon session's own logon SID only, while the process
+            // runs (as Microsoft's "Starting an Interactive Client Process" sample does), and remove it after.
+            var grant = WindowStationGrant.TryCreate(token);
             try
             {
-                // A desktop of the caller's window station may refuse the account (the new process then dies
-                // with 0xC0000142 STATUS_DLL_INIT_FAILED) — the second try lets Windows give it a window
-                // station of its own logon session ("" = not the caller's).
-                foreach (string? desktop in new[] { null, "" })
+                var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = @"WinSta0\Default" };
+                if (!CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, null, cmdLine,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, workDir, ref si, out PROCESS_INFORMATION pi))
+                    return (Marshal.GetLastWin32Error(), "start", 0);
+                try
                 {
-                    var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = desktop };
-                    if (!CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, null, cmdLine,
-                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, workDir, ref si, out PROCESS_INFORMATION pi))
-                        return (Marshal.GetLastWin32Error(), "start", 0);
-                    try
+                    if (WaitForSingleObject(pi.hProcess, (uint)timeoutMs) != 0)
                     {
-                        if (WaitForSingleObject(pi.hProcess, (uint)timeoutMs) != 0)
-                        {
-                            TerminateProcess(pi.hProcess, 1);
-                            return (-1, "run", 0);
-                        }
-                        GetExitCodeProcess(pi.hProcess, out uint exit);
-                        if (exit == 0xC0000142 && desktop == null) continue;
-                        return (0, "run", unchecked((int)exit));
+                        TerminateProcess(pi.hProcess, 1);
+                        return (-1, "run", 0);
                     }
-                    finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+                    GetExitCodeProcess(pi.hProcess, out uint exit);
+                    return (0, "run", unchecked((int)exit));
                 }
-                return (0, "run", unchecked((int)0xC0000142));
+                finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
             }
-            finally { CloseHandle(token); }
+            finally { grant?.Dispose(); CloseHandle(token); }
+        }
+
+        // Access for one logon session (its logon SID, from the token) to WinSta0 and WinSta0\Default, removed
+        // again on Dispose. Null when it can't be set (then the process may still fail with 0xC0000142).
+        private sealed class WindowStationGrant : IDisposable
+        {
+            private const int WINSTA_ALL_ACCESS  = 0x37F;
+            private const int DESKTOP_ALL_ACCESS = 0x1FF;
+            private const int READ_CONTROL = 0x20000, WRITE_DAC = 0x40000, STANDARD_RIGHTS_REQUIRED = 0xF0000;
+            private readonly SecurityIdentifier _sid;
+
+            private WindowStationGrant(SecurityIdentifier sid) => _sid = sid;
+
+            public static WindowStationGrant? TryCreate(IntPtr token)
+            {
+                try
+                {
+                    var sid = LogonSid(token);
+                    if (sid == null) return null;
+                    var g = new WindowStationGrant(sid);
+                    g.Change(add: true);
+                    return g;
+                }
+                catch { return null; }
+            }
+
+            public void Dispose() { try { Change(add: false); } catch { /* best effort */ } }
+
+            private void Change(bool add)
+            {
+                IntPtr ws = OpenWindowStation("WinSta0", false, READ_CONTROL | WRITE_DAC);
+                if (ws == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                try { Apply(ws, WINSTA_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED, add); }
+                finally { CloseWindowStation(ws); }
+
+                IntPtr desk = OpenDesktop("Default", 0, false, READ_CONTROL | WRITE_DAC);
+                if (desk == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                try { Apply(desk, DESKTOP_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED, add); }
+                finally { CloseDesktop(desk); }
+            }
+
+            private void Apply(IntPtr handle, int mask, bool add)
+            {
+                using var h = new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle, ownsHandle: false);
+                var sec = new WindowObjectSecurity(h);
+                var rule = new WindowObjectAccessRule(_sid, mask, AccessControlType.Allow);
+                if (add) sec.AddRule(rule); else sec.RemoveRule(rule);
+                sec.Save(h);
+            }
+
+            // The token's logon SID (S-1-5-5-x-y): the group with SE_GROUP_LOGON_ID.
+            private static SecurityIdentifier? LogonSid(IntPtr token)
+            {
+                const int TokenGroups = 2;
+                const uint SE_GROUP_LOGON_ID = 0xC0000000;
+                GetTokenInformation(token, TokenGroups, IntPtr.Zero, 0, out int len);
+                IntPtr buf = Marshal.AllocHGlobal(len);
+                try
+                {
+                    if (!GetTokenInformation(token, TokenGroups, buf, len, out len)) return null;
+                    int count = Marshal.ReadInt32(buf);
+                    int size = Marshal.SizeOf<SID_AND_ATTRIBUTES>();
+                    IntPtr first = buf + IntPtr.Size;   // DWORD GroupCount, padded to pointer size
+                    for (int i = 0; i < count; i++)
+                    {
+                        var g = Marshal.PtrToStructure<SID_AND_ATTRIBUTES>(first + i * size);
+                        if ((g.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID) return new SecurityIdentifier(g.Sid);
+                    }
+                    return null;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+
+            [StructLayout(LayoutKind.Sequential)] private struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }
+
+            [DllImport("advapi32.dll", SetLastError = true)]
+            private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int infoLength, out int returnLength);
+            [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            private static extern IntPtr OpenWindowStation(string name, bool inherit, int access);
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool CloseWindowStation(IntPtr h);
+            [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            private static extern IntPtr OpenDesktop(string name, int flags, bool inherit, int access);
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool CloseDesktop(IntPtr h);
+        }
+
+        // .NET has no security class for window stations / desktops: NativeObjectSecurity with ResourceType.WindowObject.
+        private sealed class WindowObjectSecurity : NativeObjectSecurity
+        {
+            public WindowObjectSecurity(SafeHandle h) : base(false, ResourceType.WindowObject, h, AccessControlSections.Access) { }
+            public void AddRule(AccessRule r) => AddAccessRule(r);
+            public void RemoveRule(AccessRule r) => RemoveAccessRuleSpecific(r);
+            public void Save(SafeHandle h) => Persist(h, AccessControlSections.Access);
+            public override Type AccessRightType => typeof(int);
+            public override Type AccessRuleType  => typeof(WindowObjectAccessRule);
+            public override Type AuditRuleType   => typeof(AuditRule);
+            public override AccessRule AccessRuleFactory(IdentityReference id, int mask, bool isInherited, InheritanceFlags inh,
+                                                         PropagationFlags prop, AccessControlType type) => new WindowObjectAccessRule(id, mask, type);
+            public override AuditRule AuditRuleFactory(IdentityReference id, int mask, bool isInherited, InheritanceFlags inh,
+                                                       PropagationFlags prop, AuditFlags flags) => throw new NotSupportedException();
+        }
+
+        private sealed class WindowObjectAccessRule : AccessRule
+        {
+            public WindowObjectAccessRule(IdentityReference id, int mask, AccessControlType type)
+                : base(id, mask, false, InheritanceFlags.None, PropagationFlags.None, type) { }
         }
 
         private const int  LOGON_WITH_PROFILE         = 0x00000001;

@@ -285,10 +285,41 @@ namespace DbxInstaller.Pages
 
             var stack = new StackPanel();
             stack.Children.Add(PageHelpers.SectionHeader("Mail Settings"));
-            stack.Children.Add(BuildDbmsSourceNote(ctx));
-            stack.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail hostname", MailHostnameSuffix, detectedHost));
-            stack.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail to", MailToSuffix, detectedTo));
-            stack.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail from", MailFromSuffix, detectedFrom));
+
+            // Unchecked = no mail from DbxCentral: the mail lines in DBX_CENTRAL.conf are commented
+            // out and the Daily Summary Report sender becomes ReportSenderNoOp (reports are still
+            // saved). Written right away, like the "Manage DbxCentral" checkbox above.
+            bool mailOn = InstallActions.IsCentralMailEnabled(confPath);
+            var chkMail = new CheckBox
+            {
+                Content = "Mail settings  (uncheck if DbxCentral should not send mail: alarms, Daily Summary Reports)",
+                IsChecked = mailOn,
+                Margin = new Thickness(0, 0, 0, 8),
+            };
+            stack.Children.Add(chkMail);
+
+            var fields = new StackPanel { Visibility = mailOn ? Visibility.Visible : Visibility.Collapsed };
+            fields.Children.Add(BuildDbmsSourceNote(ctx));
+            // Auto-fill from DBMS Configuration only while mail is on (it saves into the file).
+            fields.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail hostname", MailHostnameSuffix, mailOn ? detectedHost : null));
+            fields.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail to", MailToSuffix, mailOn ? detectedTo : null));
+            fields.Children.Add(BuildTextFieldRow(ctx, confPath, "Mail from", MailFromSuffix, mailOn ? detectedFrom : null));
+            stack.Children.Add(fields);
+
+            var offNote = PageHelpers.Dim("No mail: the mail lines in DBX_CENTRAL.conf are commented out (marked '#MAIL-OFF#'), and " +
+                                          "Daily Summary Reports are only saved, not mailed. Check the box again to bring them back.");
+            offNote.Visibility = mailOn ? Visibility.Collapsed : Visibility.Visible;
+            stack.Children.Add(offNote);
+
+            void Apply(bool on)
+            {
+                InstallActions.SetCentralMailEnabled(confPath, on);
+                RefreshEditorFromDisk(confPath);
+                fields.Visibility  = on ? Visibility.Visible : Visibility.Collapsed;
+                offNote.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            }
+            chkMail.Checked   += (_, _) => Apply(true);
+            chkMail.Unchecked += (_, _) => Apply(false);
             return stack;
         }
 

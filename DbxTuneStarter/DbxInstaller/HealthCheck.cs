@@ -788,6 +788,9 @@ namespace DbxInstaller
                 var m = Regex.Match(string.Join("\n", javaOut), @"version ""(?:1\.)?(\d+)");
                 if (javaExit == "JAVA_EXIT=0" && m.Success && int.Parse(m.Groups[1].Value) >= 17)
                     r.Ok($"As the account, java -version: Java {m.Groups[1].Value}  ({javaOut.FirstOrDefault()})");
+                else if (javaExit == "JAVA_EXIT=-1073741502")   // 0xC0000142: java was found but Windows refused it a desktop
+                    r.Warn("As the account, java could not start in this test: Windows refused it a desktop (0xC0000142) — " +
+                           "a limit of the test, not of the service (check 2 and 5 show whether Java runs for the service).");
                 else
                 {
                     r.Fail($"As the account, java -version fails or is too old ({javaExit}): {string.Join(" | ", javaOut.Take(4))}",
