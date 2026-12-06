@@ -713,12 +713,10 @@ namespace DbxInstaller
             script.AppendLine("java -version 2>&1");
             script.AppendLine("echo JAVA_EXIT=%ERRORLEVEL%");
 
-            string tmp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DbxInstaller", "check_" + Guid.NewGuid().ToString("N")[..8]);
+            string tmp = "";
             try
             {
-                Directory.CreateDirectory(tmp);
-                string sid = LsaPrivileges.GetSidString(s.Account);
-                InstallActions.Run("icacls", $"\"{tmp}\" /inheritance:r /grant *S-1-5-32-544:(OI)(CI)F /grant *S-1-5-18:(OI)(CI)F /grant *{sid}:(OI)(CI)M");
+                tmp = InstallActions.CreateTempDirFor(s.Account);
                 string bat = Path.Combine(tmp, "check.cmd"), outFile = Path.Combine(tmp, "out.txt");
                 File.WriteAllText(bat, script.ToString(), Encoding.ASCII);
 
@@ -775,7 +773,7 @@ namespace DbxInstaller
             }
             finally
             {
-                try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
+                if (tmp.Length > 0) try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
             }
         }
 

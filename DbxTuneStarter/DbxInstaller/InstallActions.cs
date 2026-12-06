@@ -1572,6 +1572,14 @@ namespace DbxInstaller
         // can't log on interactively (RunAsAdmin), as the admin with the account's folders.
         private static (bool ok, string output) RunAs(string exe, string args, InstallConfig c, InstallLog log)
         {
+            // 'Deny log on locally': run it as the account through a service logon (like the service itself);
+            // only when that can't be done either, as the admin with the account's folders (below).
+            if (c.NoInteractiveLogon && !IsGmsa(c.ServiceAccount))
+            {
+                var (ran, ok, output) = RunAsViaServiceLogon(exe, args, c, log);
+                if (ran) return (ok, output);
+            }
+
             if (RunAsAdmin(c))
             {
                 log($"  ({RunAsAdminReason(c)}: running as you, {Environment.UserDomainName}\\{Environment.UserName}, with the account's folders)");
@@ -1633,6 +1641,55 @@ namespace DbxInstaller
             {
                 return (false, ex.Message);
             }
+        }
+
+        // RunAs for an account that may not log on locally: RunAsServiceLogon with the output into a file of a
+        // temporary folder only the account and admins may use. ran = false: it could not be started that way
+        // (Secondary Logon service disabled, logon failed, …) — the caller falls back to running as the admin.
+        private static (bool Ran, bool Ok, string Output) RunAsViaServiceLogon(string exe, string args, InstallConfig c, InstallLog log)
+        {
+            string tmp = "";
+            try
+            {
+                tmp = CreateTempDirFor(c.ServiceAccount);
+                string outFile = Path.Combine(tmp, "out.txt");
+                log($"  ('{c.ServiceAccount}' may not log on locally: running it as the account through a service logon)");
+                var (err, step, exit) = RunAsServiceLogon(c.ServiceAccount, c.Password,
+                    $"cmd.exe /d /c \"\"{exe}\" {args} > \"{outFile}\" 2>&1\"", tmp, 15 * 60_000);
+                if (err != 0)
+                {
+                    log(err == -1 ? "  Warning: it did not finish within 15 minutes (stopped)."
+                                  : $"  Warning: could not run it through a service logon ({step}: {Win32Message(err).TrimEnd('.')}, Win32 error {err}" +
+                                    (err == 1058 ? " — the 'Secondary Logon' service is disabled" : "") + ").");
+                    if (err == -1) return (true, false, "");
+                    log("  Falling back to running it as you, with the account's folders.");
+                    return (false, false, "");
+                }
+                string output = File.Exists(outFile) ? File.ReadAllText(outFile, Encoding.Latin1).Trim() : "";
+                return (true, exit == 0, output);
+            }
+            catch (Exception ex)
+            {
+                log($"  Warning: could not run it through a service logon: {ex.Message} — falling back to running it as you.");
+                return (false, false, "");
+            }
+            finally
+            {
+                if (tmp.Length > 0) try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // A new folder under %ProgramData%\DbxInstaller that only Administrators, SYSTEM and the account may
+        // use — for a script / output file of a process run as the account (RunAsServiceLogon). Caller deletes it.
+        internal static string CreateTempDirFor(string account)
+        {
+            string tmp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                                      "DbxInstaller", "run_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(tmp);
+            string sid = LsaPrivileges.GetSidString(account);
+            var (ok, output) = Run("icacls", $"\"{tmp}\" /inheritance:r /grant *S-1-5-32-544:(OI)(CI)F /grant *S-1-5-18:(OI)(CI)F /grant *{sid}:(OI)(CI)M");
+            if (!ok) throw new Exception($"icacls on {tmp} failed: {output.Trim()}");
+            return tmp;
         }
 
         private static Task<bool> SetDbxEnvVars(InstallConfig c, InstallLog log)
@@ -3385,15 +3442,17 @@ namespace DbxInstaller
 
             public static UserImpersonation? TryCreate(InstallConfig c, InstallLog log)
             {
-                if (RunAsAdmin(c))
+                if (IsGmsa(c.ServiceAccount))
                 {
                     log($"  ({RunAsAdminReason(c)}: impersonation not possible; files owned by admin, icacls will grant access)");
                     return null;
                 }
 
+                // 'Deny log on locally' (c.NoInteractiveLogon): a service logon still works — the files are
+                // owned by the account just the same.
                 var (domain, username) = SplitAccount(c.ServiceAccount);
                 bool ok = LogonUser(username, domain, c.Password,
-                    LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token);
+                    c.NoInteractiveLogon ? LOGON32_LOGON_SERVICE : LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token);
                 if (!ok)
                 {
                     int err = Marshal.GetLastWin32Error();
@@ -3409,7 +3468,7 @@ namespace DbxInstaller
                     return null;
                 }
 
-                log($"  Impersonating '{c.ServiceAccount}' — files will be owned by the service account.");
+                log($"  Impersonating '{c.ServiceAccount}'{(c.NoInteractiveLogon ? " (service logon)" : "")} — files will be owned by the service account.");
                 return new UserImpersonation(token);
             }
 
