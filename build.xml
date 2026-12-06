@@ -440,6 +440,9 @@
 	<!-- - - - - - - - - - - - - - -->
 	<!--  target: starter           -->
 	<!-- - - - - - - - - - - - - - -->
+	<!-- What is NOT DbxTuneStarter source (build output, IDE files, packages, the push marker) -->
+	<property name="starter.src.excludes" value="**/bin/**,**/obj/**,**/.vs/**,stage/**,*.zip,.last_push,**/*.user"/>
+
 	<target name="starter" depends="init" description="build the DbxTuneStarter (.NET) package">
 		<exec executable="powershell" dir="${basedir}" failonerror="true">
 			<arg value="-NoProfile"/>
@@ -473,8 +476,11 @@
 		<scp file="dbxtune_${DSTAMP}.zip" todir="${scp.user}@${scp.host}:${scp.path}" port="${scp.port}" trust="true"
 		     keyfile="${scp.keyfile}" passphrase="${scp.passphrase}" password="${scp.password}" />
 
-		<!-- If a DbxTuneStarter package was built TODAY (via 'ant starter'), push it too -->
-		<available file="DbxTuneStarter/DbxTuneStarter_${DSTAMP}.zip" property="starter.zip.exists"/>
+		<!-- DbxTuneStarter (.NET): build + push only if a source file changed since the last push -->
+		<!-- (DbxTuneStarter/.last_push is touched after each successful push of the starter)    -->
+		<uptodate property="starter.unchanged" targetfile="DbxTuneStarter/.last_push">
+			<srcfiles dir="DbxTuneStarter" includes="**/*" excludes="${starter.src.excludes}"/>
+		</uptodate>
 		<antcall target="push-starter"/>
 		<antcall target="push-starter-skip-msg"/>
 
@@ -500,20 +506,32 @@
 	<!-- - - - - - - - - - - - - - -->
 	<!--  target: push-starter      -->
 	<!-- - - - - - - - - - - - - - -->
-	<!-- Not meant to be run directly - called from 'push' only if a same-day -->
-	<!-- DbxTuneStarter_${DSTAMP}.zip exists (see 'starter.zip.exists' above)  -->
-	<target name="push-starter" if="starter.zip.exists">
-		<echo>Found DbxTuneStarter_${DSTAMP}.zip - pushing it along with dbxtune_${DSTAMP}.zip</echo>
+	<!-- Not meant to be run directly - called from 'push' when a DbxTuneStarter source file   -->
+	<!-- changed since the last push (see 'starter.unchanged' above). Builds the package unless -->
+	<!-- today's DbxTuneStarter_${DSTAMP}.zip is already newer than every source file.         -->
+	<target name="push-starter" unless="starter.unchanged">
+		<uptodate property="starter.zip.fresh" targetfile="DbxTuneStarter/DbxTuneStarter_${DSTAMP}.zip">
+			<srcfiles dir="DbxTuneStarter" includes="**/*" excludes="${starter.src.excludes}"/>
+		</uptodate>
+		<antcall target="push-starter-build"/>
+
+		<echo>DbxTuneStarter changed since the last push - pushing DbxTuneStarter_${DSTAMP}.zip along with dbxtune_${DSTAMP}.zip</echo>
 		<scp file="DbxTuneStarter/DbxTuneStarter_${DSTAMP}.zip" todir="${scp.user}@${scp.host}:${scp.path}" port="${scp.port}" trust="true"
 		     keyfile="${scp.keyfile}" passphrase="${scp.passphrase}" password="${scp.password}" />
+		<touch file="DbxTuneStarter/.last_push"/>
+	</target>
+
+	<!-- Not meant to be run directly - builds the starter package for 'push-starter' -->
+	<target name="push-starter-build" unless="starter.zip.fresh">
+		<antcall target="starter"/>
 	</target>
 
 	<!-- - - - - - - - - - - - - - - - - - -->
 	<!--  target: push-starter-skip-msg     -->
 	<!-- - - - - - - - - - - - - - - - - - -->
 	<!-- Not meant to be run directly - the "else" branch of push-starter -->
-	<target name="push-starter-skip-msg" unless="starter.zip.exists">
-		<echo>No DbxTuneStarter_${DSTAMP}.zip file was found - skipping push of the starter</echo>
+	<target name="push-starter-skip-msg" if="starter.unchanged">
+		<echo>No DbxTuneStarter changes since the last push (DbxTuneStarter/.last_push) - skipping build + push of the starter</echo>
 	</target>
 
 
