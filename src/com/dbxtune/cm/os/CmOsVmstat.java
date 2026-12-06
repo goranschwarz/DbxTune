@@ -453,7 +453,7 @@ extends CounterModelHostMonitor
 
 			int    threshold        = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_swap, DEFAULT_alarm_swap);
 			double maxCapMultiplier = Configuration.getCombinedConfiguration().getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier, DEFAULT_alarm_swap_maxCap_multiplier);
-			double maxCap = threshold * maxCapMultiplier; // default: 1000 * 1.5
+			double maxCap = threshold * maxCapMultiplier; // default: 5000 * 1.5
 
 			// Get data
 			Double swapIn_tmp  = this.getAbsValueAvg(swap_si);
@@ -540,7 +540,7 @@ extends CounterModelHostMonitor
 
 			int    threshold        = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_swap_thrashing, DEFAULT_alarm_swap_thrashing);
 			double maxCapMultiplier = Configuration.getCombinedConfiguration().getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier, DEFAULT_alarm_swap_thrashing_maxCap_multiplier);
-			double maxCap = threshold * maxCapMultiplier; // default: 150 * 2.0
+			double maxCap = threshold * maxCapMultiplier; // default: 500 * 2.0
 
 			// Get data
 			Double swapIn_tmp  = this.getAbsValueAvg(swap_si);
@@ -617,13 +617,13 @@ extends CounterModelHostMonitor
 	}
 
 	public static final String  PROPKEY_alarm_swap                             = CM_NAME + ".alarm.system.if.swap.gt";  // Pages in OR out
-	public static final int     DEFAULT_alarm_swap                             = 1000;
+	public static final int     DEFAULT_alarm_swap                             = 5000;
                                                                                
 	public static final String  PROPKEY_alarm_swap_maxCap_multiplier           = CM_NAME + ".alarm.system.swap.maxCap.multiplier";
 	public static final double  DEFAULT_alarm_swap_maxCap_multiplier           = 1.5d;
 
 	public static final String  PROPKEY_alarm_swap_thrashing                   = CM_NAME + ".alarm.system.if.swap.thrashing.gt"; // Pages in AND out
-	public static final int     DEFAULT_alarm_swap_thrashing                   = 150;
+	public static final int     DEFAULT_alarm_swap_thrashing                   = 500;
                                                                                
 	public static final String  PROPKEY_alarm_swap_thrashing_maxCap_multiplier = CM_NAME + ".alarm.system.swap.thrashing.maxCap.multiplier";
 	public static final double  DEFAULT_alarm_swap_thrashing_maxCap_multiplier = 2.0d;
@@ -641,10 +641,10 @@ extends CounterModelHostMonitor
 		CmSettingsHelper.Type isAlarmSwitch = CmSettingsHelper.Type.IS_ALARM_SWITCH;
 
 		list.add(new CmSettingsHelper("Swapping"     , isAlarmSwitch  , PROPKEY_alarm_swap                             , Integer.class, conf.getIntProperty   (PROPKEY_alarm_swap                             , DEFAULT_alarm_swap                            ), DEFAULT_alarm_swap                            , "If 'swap-in' or 'swap-out' is greater than ## (" + MOVING_AVG_TIME_IN_MINUTES + " minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')" ));
-		list.add(new CmSettingsHelper("Swapping MaxCapMultiplier"     , PROPKEY_alarm_swap_maxCap_multiplier           , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier           , DEFAULT_alarm_swap_maxCap_multiplier          ), DEFAULT_alarm_swap_maxCap_multiplier          , "Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 1000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 1500..." ));
+		list.add(new CmSettingsHelper("Swapping MaxCapMultiplier"     , PROPKEY_alarm_swap_maxCap_multiplier           , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier           , DEFAULT_alarm_swap_maxCap_multiplier          ), DEFAULT_alarm_swap_maxCap_multiplier          , "Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500..." ));
 
 		list.add(new CmSettingsHelper("SwapThrashing", isAlarmSwitch  , PROPKEY_alarm_swap_thrashing                   , Integer.class, conf.getIntProperty   (PROPKEY_alarm_swap_thrashing                   , DEFAULT_alarm_swap_thrashing)                  , DEFAULT_alarm_swap_thrashing                  , "If 'swap-in' AND 'swap-out' is greater than ## (" + MOVING_AVG_TIME_IN_MINUTES + " minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')" ));
-		list.add(new CmSettingsHelper("SwapThrashing MaxCapMultiplier", PROPKEY_alarm_swap_thrashing_maxCap_multiplier , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier , DEFAULT_alarm_swap_thrashing_maxCap_multiplier), DEFAULT_alarm_swap_thrashing_maxCap_multiplier, "Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 150 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 300..." ));
+		list.add(new CmSettingsHelper("SwapThrashing MaxCapMultiplier", PROPKEY_alarm_swap_thrashing_maxCap_multiplier , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier , DEFAULT_alarm_swap_thrashing_maxCap_multiplier), DEFAULT_alarm_swap_thrashing_maxCap_multiplier, "Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000..." ));
 
 		return list;
 	}
