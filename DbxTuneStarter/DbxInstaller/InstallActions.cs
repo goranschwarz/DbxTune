@@ -2743,19 +2743,99 @@ namespace DbxInstaller
         }
 
         // Reads the embedded DB-user setup-instructions resource for a DBMS profile as plain text
-        // for inline (read-only) display in the wizard.
-        public static string GetDbSetupInstructionsText(DbmsProfile profile)
+        // for inline (read-only) display in the wizard. A template with {{LOGIN}} / {{CREATE_LOGIN}}
+        // (sqlserver.txt) gets the monitoring login filled in: a name with '\' is a Windows login
+        // (CREATE LOGIN ... FROM WINDOWS), anything else a SQL Server login with a password.
+        // 'loginComment' (where the name came from, caveats) is written above the CREATE LOGIN.
+        public static string GetDbSetupInstructionsText(DbmsProfile profile, string? login = null, string? loginComment = null)
         {
             string resName = $"DbxInstaller.DbmsSetup.{profile.SetupFile}";
+            string text;
             try
             {
                 var asm = Assembly.GetExecutingAssembly();
                 using var src = asm.GetManifestResourceStream(resName);
                 if (src == null) return $"(Embedded setup file not found: {resName})";
                 using var reader = new StreamReader(src, System.Text.Encoding.UTF8);
-                return reader.ReadToEnd();
+                text = reader.ReadToEnd();
             }
             catch (Exception ex) { return $"(Could not read setup instructions: {ex.Message})"; }
+
+            if (!text.Contains("{{LOGIN}}")) return text;
+
+            login = string.IsNullOrWhiteSpace(login) ? "dbxtune" : login.Trim();
+            string q = "[" + login.Replace("]", "]]") + "]";   // quoted identifier
+            bool windowsLogin = login.Contains('\\');
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(loginComment))
+                foreach (string line in loginComment.Split('\n'))
+                    sb.Append("-- ").Append(line.TrimEnd('\r')).Append("\r\n");
+            if (windowsLogin)
+            {
+                sb.Append($"-- as any SQL Server login with 'sysadmin' create the Windows login {q}\r\n");
+                sb.Append($"CREATE LOGIN {q} FROM WINDOWS;\r\n");
+                sb.Append("\r\n");
+                sb.Append("-- Or, with a SQL Server login (then set 'dbmsUser=<login>' in the start script and store the password with dbxPassword.bat)\r\n");
+                sb.Append("--CREATE LOGIN [dbxtune] WITH PASSWORD = 'the_long_and_arbitrary_password', DEFAULT_DATABASE = master, CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF;");
+            }
+            else
+            {
+                sb.Append($"-- as any SQL Server login with 'sysadmin' create the login {q}\r\n");
+                sb.Append($"CREATE LOGIN {q} WITH PASSWORD         = 'the_long_and_arbitrary_password', \r\n");
+                sb.Append("                            DEFAULT_DATABASE = master, \r\n");
+                sb.Append("                            CHECK_POLICY     = OFF, \r\n");
+                sb.Append("                            CHECK_EXPIRATION = OFF;\r\n");
+                sb.Append("\r\n");
+                sb.Append("-- Or, with a Windows account (then set 'dbmsUser=integratedSecurity' in the start script; the collector connects as the service account)\r\n");
+                sb.Append("--CREATE LOGIN [DOMAIN\\dbxtune] FROM WINDOWS;");
+            }
+            return text.Replace("{{CREATE_LOGIN}}", sb.ToString()).Replace("{{LOGIN}}", q);
+        }
+
+        // The login the SQL Server collector will connect with, read from the start script edited in
+        // the previous sub-step: the last effective 'set dbmsUser=X' (not 'rem', not an 'IF ... set').
+        // X = integratedSecurity -> the service account as a Windows login (DOMAIN\user; a local
+        // account as MACHINE\user). Returns the login and a comment saying where it came from.
+        public static (string Login, string Comment) GetSqlServerMonitorLogin(DbmsProfile profile, InstallConfig c)
+        {
+            string script = GetStartScriptPath(profile, c);
+            string? dbmsUser = null;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(script))
+                {
+                    var m = Regex.Match(raw, @"^\s*set\s+""?dbmsUser\s*=\s*([^""]*?)""?\s*$", RegexOptions.IgnoreCase);
+                    if (m.Success && m.Groups[1].Value.Length > 0) dbmsUser = m.Groups[1].Value;
+                }
+            }
+            catch { /* no script: fall back below */ }
+
+            string scriptName = Path.GetFileName(script);
+            if (dbmsUser == null)
+                return ("dbxtune", $"Login: 'dbxtune' (no 'set dbmsUser=...' found in {scriptName}) -- change it in the Login field above if needed");
+
+            if (!dbmsUser.Equals("integratedSecurity", StringComparison.OrdinalIgnoreCase))
+                return (dbmsUser, $"Login: '{dbmsUser}' (from {scriptName}: dbmsUser={dbmsUser})\n" +
+                                  $"Remember to store its password for the service account: dbxPassword.bat set -U{dbmsUser} -S<srvName> -P<password>");
+
+            string acct = c.ServiceAccount.Trim();
+            string from = $"from {scriptName}: dbmsUser=integratedSecurity -> the service account '{acct}'";
+            string? note = null;
+            if (acct.StartsWith(".\\")) acct = Environment.MachineName + acct[1..];
+            if (acct.Contains('@'))
+            {
+                // SQL Server wants DOMAIN\user, not a UPN — ask Windows for the down-level name.
+                try { acct = new NTAccount(acct).Translate(typeof(SecurityIdentifier)).Translate(typeof(NTAccount)).Value; }
+                catch { note = "Could not translate the UPN to DOMAIN\\user -- SQL Server needs the DOMAIN\\user form."; }
+            }
+            else if (!acct.Contains('\\'))
+                acct = Environment.MachineName + "\\" + acct;
+
+            if (!ProfileCheck.IsDomainName(acct))
+                note = $"'{acct}' is a LOCAL Windows account: it only works when SQL Server runs on this machine ({Environment.MachineName}).\n" +
+                       "For a remote SQL Server use a domain account (or gMSA) as service account, or a SQL Server login.";
+            return (acct, $"Login: '{acct}' ({from})" + (note == null ? "" : "\nNOTE: " + note));
         }
 
         // Run an interactive/GUI process as service user, wait for it to exit, and return its stdout+stderr.

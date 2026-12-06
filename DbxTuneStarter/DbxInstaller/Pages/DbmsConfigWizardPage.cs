@@ -21,7 +21,21 @@ namespace DbxInstaller.Pages
         private int _profileIndex;
         private int _subStep; // 1..4
         private readonly ContentControl _stepHost = new();
-        private readonly TextBlock _progressLabel = new() { Margin = new Thickness(0, 0, 0, 12) };
+        private readonly TextBlock _progressLabel = new() { Margin = new Thickness(0, 0, 0, 4) };
+
+        // This page is a small wizard of its own: the sub-step strip and the note make clear that
+        // the Back/Next under the editor drive it, and the wizard's "Next >" waits until all done.
+        private static readonly string[] SubStepNames = { "Config wizard", "Start script", "SERVER_LIST", "Create login (SQL)" };
+        private readonly TextBlock _subStepStrip = new() { Margin = new Thickness(0, 0, 0, 4), TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _subWizardNote = new()
+        {
+            Text = "This page has its own steps: do the action for each step, then press the Next below the editor " +
+                   "(not the wizard's \"Next >\" in the bottom right; it is enabled once all selected servers are done).",
+            FontWeight = FontWeights.Bold,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 4),
+        };
+        private readonly TextBlock _actionLabel = new() { Margin = new Thickness(0, 0, 0, 12), TextWrapping = TextWrapping.Wrap };
 
         public DbmsConfigWizardPage()
         {
@@ -29,10 +43,14 @@ namespace DbxInstaller.Pages
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
+            _subWizardNote.SetResourceReference(TextBlock.ForegroundProperty, "OrangeBrush");
             var header = PageHelpers.Stack(
                 PageHelpers.Title("DBMS Configuration"),
                 PageHelpers.Subtitle("Configure a connection for each selected database server."),
-                _progressLabel);
+                _subWizardNote,
+                _progressLabel,
+                _subStepStrip,
+                _actionLabel);
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
@@ -77,6 +95,10 @@ namespace DbxInstaller.Pages
 
         private void RenderStep()
         {
+            bool inSubWizard = _profiles.Count > 0 && !AllDone;
+            var subWizardVis = inSubWizard ? Visibility.Visible : Visibility.Collapsed;
+            _subWizardNote.Visibility = _subStepStrip.Visibility = _actionLabel.Visibility = subWizardVis;
+
             if (_profiles.Count == 0)
             {
                 _progressLabel.Text = "No DBMS servers were selected — nothing to configure.";
@@ -87,15 +109,32 @@ namespace DbxInstaller.Pages
 
             if (AllDone)
             {
-                _progressLabel.Text = $"All {_profiles.Count} selected server(s) configured.";
+                _progressLabel.Text = $"All {_profiles.Count} selected server(s) configured. Press \"Next >\" to continue.";
                 _stepHost.Content = null;
                 SetNextEnabled(true);
                 return;
             }
 
-            SetNextEnabled(false);
+            SetNextEnabled(false, "Finish this page's own steps first (the Next below the editor)");
             var profile = _profiles[_profileIndex];
             _progressLabel.Text = $"[{_profileIndex + 1}/{_profiles.Count}] {profile.DisplayName} — step {_subStep}/4";
+
+            _subStepStrip.Inlines.Clear();
+            for (int i = 0; i < SubStepNames.Length; i++)
+            {
+                if (i > 0) _subStepStrip.Inlines.Add(new System.Windows.Documents.Run("  ›  "));
+                var run = new System.Windows.Documents.Run($"{i + 1} {SubStepNames[i]}");
+                if (i + 1 == _subStep) { run.FontWeight = FontWeights.Bold; run.TextDecorations = TextDecorations.Underline; }
+                else if (i + 1 < _subStep) run.Text = "✓ " + run.Text;
+                _subStepStrip.Inlines.Add(run);
+            }
+            _actionLabel.Text = "Action: " + _subStep switch
+            {
+                1 => "Click \"Run Configuration Wizard\", finish it, then check (and Save) the config file it created.",
+                2 => "Check/adapt the start script (e.g. which DBMS user to connect with) and Save it.",
+                3 => "Add/check the server entry in SERVER_LIST and Save it.",
+                _ => $"Connect to {profile.DisplayName} (as an admin) and run the statements below yourself.",
+            } + " Then press Next below.";
 
             _stepHost.Content = _subStep switch
             {
@@ -286,11 +325,47 @@ namespace DbxInstaller.Pages
             Grid.SetRow(top, 0);
             grid.Children.Add(top);
 
-            string instructions = InstallActions.GetDbSetupInstructionsText(profile);
-            var (viewerElement, _) = ScintillaHost.Create(instructions, filePath: null, readOnly: true, lexerOverride: "sql");
+            // SQL Server: the template gets the login the collector really connects with (from the
+            // start script of sub-step 2); the Login field lets the user correct it, the SQL follows.
+            bool sqlServer = profile.TuneExe == "sqlservertune";
+            var (login, loginComment) = sqlServer ? InstallActions.GetSqlServerMonitorLogin(profile, _config!) : ("", "");
+            string instructions = sqlServer
+                ? InstallActions.GetDbSetupInstructionsText(profile, login, loginComment)
+                : InstallActions.GetDbSetupInstructionsText(profile);
+            var (viewerElement, sci) = ScintillaHost.Create(instructions, filePath: null, readOnly: true, lexerOverride: "sql");
             viewerElement.Margin = new Thickness(0, 8, 0, 8);
             Grid.SetRow(viewerElement, 1);
             grid.Children.Add(viewerElement);
+
+            var btnCopy = new Button { Content = "Copy SQL", Margin = new Thickness(8, 0, 0, 0) };
+            btnCopy.Click += (_, _) => Clipboard.SetText(sci.Text);
+            if (sqlServer)
+            {
+                var txtLogin = PageHelpers.TextBox(login);
+                txtLogin.MinWidth = 260;
+                txtLogin.ToolTip = "DOMAIN\\user (or MACHINE\\user) = Windows login (CREATE LOGIN ... FROM WINDOWS); anything else = SQL Server login";
+                txtLogin.TextChanged += (_, _) =>
+                {
+                    string typed = txtLogin.Text.Trim();
+                    string comment = typed.Equals(login, StringComparison.OrdinalIgnoreCase) ? loginComment : $"Login: '{typed}' (entered in the wizard)";
+                    sci.ReadOnly = false;
+                    sci.Text = InstallActions.GetDbSetupInstructionsText(profile, typed, comment);
+                    sci.ReadOnly = true;
+                };
+                var loginRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+                loginRow.Children.Add(new TextBlock { Text = "Monitoring login:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+                loginRow.Children.Add(txtLogin);
+                loginRow.Children.Add(btnCopy);
+                top.Children.Add(loginRow);
+                top.Children.Add(PageHelpers.Dim($"Taken from {Path.GetFileName(InstallActions.GetStartScriptPath(profile, _config!))} (step 2). " +
+                                                 "DOMAIN\\user = Windows login, otherwise a SQL Server login. Change it here and the SQL below follows."));
+            }
+            else
+            {
+                btnCopy.Margin = new Thickness(0, 4, 0, 0);
+                btnCopy.HorizontalAlignment = HorizontalAlignment.Left;
+                top.Children.Add(btnCopy);
+            }
 
             var bottomRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             var btnBack = new Button { Content = "< Back", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !AtVeryFirstSubStep };
