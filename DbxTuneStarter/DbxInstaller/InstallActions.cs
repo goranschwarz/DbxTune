@@ -55,6 +55,10 @@ namespace DbxInstaller
         // DBMS servers the user wants to configure
         public List<string> SelectedDbms { get; set; } = new();
 
+        // Exclude the recordings folder (DbxSaveDir, H2 databases) from Microsoft Defender scanning.
+        // Checkbox on Ready to Install / Ready to Upgrade; ON by default (every H2 write is scanned otherwise).
+        public bool DefenderExclusion { get; set; } = true;
+
         // DbxStarterService web UI settings (written to appsettings.json next to the service exe)
         // WebPort < 0  →  HTTP server is not started at all
         // WebBind      →  "localhost" (loopback only) or "*" (all network interfaces)
@@ -264,6 +268,13 @@ namespace DbxInstaller
                 "Also reads  <DbxUserHome>\\DBXTUNE.env.bat  and verifies that the\n" +
                 "built-in DBXTUNE_HOME default matches  <InstallDir>\\0.",
                 VerifyDbxDirs),
+            new("Defender exclusion for recordings",   StepKind.Action,
+                "Add-MpPreference -ExclusionPath \"<DbxSaveDir>\"\n\n" +
+                "Microsoft Defender then no longer scans the H2 recording databases on every write.\n" +
+                "Only when 'Exclude the recordings folder from Microsoft Defender' is ticked (default),\n" +
+                "and only when Defender is the active anti-virus. Read back afterwards: when Group Policy /\n" +
+                "Intune manages the exclusions, a local one may not apply — then it says so (no failure).",
+                AddDefenderExclusion),
 
             new("DbxStarter Companion",                StepKind.Header),
             new("Copy DbxStarter executables",         StepKind.Action,
@@ -1899,6 +1910,44 @@ namespace DbxInstaller
 
         [DllImport("advapi32.dll", SetLastError = false)]
         private static extern int RegCloseKey(IntPtr hKey);
+
+        // Excludes the recordings folder from Microsoft Defender (opt-out checkbox, default on). Never
+        // fails the install: Defender not active, or the exclusion not taking effect (managed by GPO /
+        // Intune), is logged with what to do — the health check (8.) shows the same afterwards.
+        private static Task<bool> AddDefenderExclusion(InstallConfig c, InstallLog log)
+        {
+            string dir = c.DbxSaveDir.Length > 0 ? c.DbxSaveDir : Path.Combine(c.DbxUserHome, "dbxc", "data");
+            if (!c.DefenderExclusion)
+            {
+                log($"Not selected — skipped. Defender keeps scanning {dir} (the health check reminds you).");
+                return Task.FromResult(true);
+            }
+
+            string ps(string cmd) => Run("powershell", $"-NoProfile -NonInteractive -Command \"{cmd}\"").output.Trim();
+            string q = "'" + dir.Replace("'", "''") + "'";
+            bool Excluded() => ps("(Get-MpPreference).ExclusionPath -join ';'")
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(p => (Path.GetFullPath(dir).TrimEnd('\\') + "\\").StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+
+            if (!ps("(Get-MpComputerStatus).AntivirusEnabled").Equals("True", StringComparison.OrdinalIgnoreCase))
+            {
+                log($"Microsoft Defender is not the active anti-virus here — skipped. Exclude {dir} in your anti-virus instead.");
+                return Task.FromResult(true);
+            }
+            if (Excluded())
+            {
+                log($"Already excluded from Microsoft Defender: {dir}");
+                return Task.FromResult(true);
+            }
+
+            string err = ps($"Add-MpPreference -ExclusionPath {q}");
+            if (Excluded())
+                log($"Excluded from Microsoft Defender scanning: {dir}");
+            else
+                log($"WARNING: the Defender exclusion for {dir} did not take effect" + (err.Length > 0 ? $" ({err.Split('\n')[0].Trim()})" : "") +
+                    ". Defender is probably managed centrally (Group Policy / Intune) — ask your security team to exclude this folder.");
+            return Task.FromResult(true);
+        }
 
         private static Task<bool> CopyExecutables(InstallConfig c, InstallLog log)
         {

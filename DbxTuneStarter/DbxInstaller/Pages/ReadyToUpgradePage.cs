@@ -27,6 +27,13 @@ namespace DbxInstaller.Pages
         // The profile folder of the account (checked when the page opens, and by Check), with "Clean up…".
         private readonly ProfileCheckPanel _profile = new("upgrade / repair");
 
+        private readonly CheckBox _chkDefender = new()
+        {
+            Content = "Exclude the recordings folder from Microsoft Defender scanning (recommended for performance)",
+            Margin = new Thickness(0, 0, 0, 2),
+        };
+        private readonly TextBlock _defenderNote = PageHelpers.Dim("");
+
         private bool _isGmsa;
         private string _account = "dbxtune";
 
@@ -62,7 +69,8 @@ namespace DbxInstaller.Pages
                                 "the local groups Performance Log Users, Performance Monitor Users and Remote Desktop Users — then a logon " +
                                 "test and the Group Policy check. A problem stops it here, before the service is stopped."),
                 PageHelpers.Dim("2.  The software: stop the service, install the package from the previous page (a newer version, or the " +
-                                "same one to repair the files), the DBXTUNE_* variables, initialize the DbxTune home."),
+                                "same one to repair the files), the DBXTUNE_* variables, initialize the DbxTune home, and (if ticked " +
+                                "below) the Microsoft Defender exclusion for the recordings folder."),
                 PageHelpers.Dim("3.  The service: its account and password set again (sc config), start/stop rights, then restart."),
                 PageHelpers.Dim("Kept as they are: your configuration and recordings, the service's web settings, the firewall rules, " +
                                 "the DBMS configuration."));
@@ -82,7 +90,10 @@ namespace DbxInstaller.Pages
                     PageHelpers.Row("Password", _txtPassword, _btnCheck),
                     _lblPasswordStatus,
                     PageHelpers.SectionHeader("Service Account Profile"),
-                    _profile),
+                    _profile,
+                    PageHelpers.SectionHeader("Microsoft Defender"),
+                    _chkDefender,
+                    _defenderNote),
             };
         }
 
@@ -91,6 +102,12 @@ namespace DbxInstaller.Pages
             FillConfigFromDetected(ctx, ctx.Config);
             string account = ctx.Config.ServiceAccount;
             _account = account;
+
+            var c = ctx.Config;
+            string saveDir = c.DbxSaveDir.Length > 0 ? c.DbxSaveDir : Path.Combine(c.DbxUserHome, "dbxc", "data");
+            _chkDefender.IsChecked = c.DefenderExclusion;
+            _defenderNote.Text = $"Folder: {saveDir} (the H2 recording databases — otherwise every write is scanned). Nothing changes " +
+                                 "when it is already excluded. Untick if your security team manages anti-virus exclusions.";
 
             _summary.Text =
                 $"Service account   : {ctx.Config.ServiceAccount}\n" +
@@ -152,6 +169,7 @@ namespace DbxInstaller.Pages
         public override void OnLeave(WizardContext ctx)
         {
             ctx.Config.Password = _txtPassword.Password;
+            ctx.Config.DefenderExclusion = _chkDefender.IsChecked == true;
         }
 
         public override Task<WizardValidationResult> ValidateBeforeNextAsync(WizardContext ctx) =>
