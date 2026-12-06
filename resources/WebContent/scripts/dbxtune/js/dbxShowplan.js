@@ -351,9 +351,10 @@
 			"						<button type='button' id='dbx-view-pgShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
 			"						<button type='button' id='dbx-view-pgShowplan-rendererBtn' class='btn btn-outline-secondary btn-sm' title='Switch between the built-in DbxTune plan diagram and the vendored Dalibo PEV2 renderer' onclick='pgShowplanToggleRenderer();'>&#8646; Use PEV2</button>",
 			"						</div>",
+			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
+			"						<div id='dbx-view-pgShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
 			"						</div>",
 			"						<div id='dbx-view-pgShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
-			"							<div id='dbx-view-pgShowplan-summaryBar' style='display:none;'></div>",
 			"							<div id='dbx-view-pgShowplan-content' class='dbx-view-pgShowplan-content' style='overflow:auto;'>",
 			"								<div id='dbx-view-pgShowplan-zoomTarget' style='width:max-content;min-width:100%;'></div>",
 			"							</div>",
@@ -526,12 +527,13 @@
 			"						<button type='button' id='dbx-view-ssShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='ssShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
 			"						<button type='button' id='dbx-view-ssShowplan-rendererBtn' class='btn btn-outline-secondary btn-sm' title='Switch between the built-in DbxTune plan diagram and the vendored html-query-plan renderer' onclick='ssShowplanToggleRenderer();'>&#8646; Use html-query-plan</button>",
 			"						</div>",
+			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
+			"						<div id='dbx-view-ssShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
 			"						</div>",
 			// The diagram and the SSMS-style Properties pane sit side by side. #dbx-view-ssShowplan-content
 			// graphWrap now holds only the diagram - the Properties pane moved out to the dialog-level
 			// column (see .scroll-tree above).
 			"						<div id='dbx-view-ssShowplan-graphWrap' style='margin-top:6px;min-height:200px;width:100%;'>",
-			"							<div id='dbx-view-ssShowplan-summaryBar' style='display:none;'></div>",
 			// #dbx-view-ssShowplan-content is the fixed-size SCROLL VIEWPORT; the inner zoomTarget is
 			// what both renderers draw into and what Panzoom scales. Zooming the viewport itself
 			// scales its own clipping box and leaves its scrollbars in play, which clipped the plan
@@ -716,6 +718,8 @@
 			"						<button type='button' id='dbx-view-aseShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='aseShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-aseShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='aseShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
 			"						</div>",
+			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
+			"						<div id='dbx-view-aseShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
 			"						</div>",
 			"						<div id='dbx-view-aseShowplan-planSelectRow' style='display:none;margin-top:6px;font-size:0.85em;align-items:center;flex-wrap:wrap;gap:6px;'>",
 			"							<label for='dbx-view-aseShowplan-planSelect' style='margin:0;' title='ASE cached several distinct compiled plans for this statement (e.g. one per differing parameter values) - pick which one to view.'>&#128203; Cached plan:</label>",
@@ -724,7 +728,6 @@
 			"							<button type='button' id='dbx-view-aseShowplan-compareBtn' class='btn btn-outline-secondary btn-sm' style='display:none;padding:1px 8px;font-size:0.9em;' onclick='aseShowplanComparePlans();' title='Compare two cached execution plans side-by-side (structure, PreQueryTime/ExecTime, table/index access, operator tree, compile parameters, and LLM compare)'>&#8644; Compare Plans</button>",
 			"						</div>",
 			"						<div id='dbx-view-aseShowplan-graphFallback' class='ase-plan-fallback' style='display:none;'>Could not parse this plan into a diagram &mdash; see \"Raw Plan Text\" below.</div>",
-			"						<div id='dbx-view-aseShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			// #dbx-view-aseShowplan-graphViewport is the SCROLL VIEWPORT; the inner -graphContent is
 			// what the renderer draws into and what Panzoom transforms - the same split the SQL Server
 			// dialog uses, and for two reasons. Without a viewport a wide plan (an 83-operator one was
@@ -866,9 +869,10 @@
 			"						<button type='button' id='dbx-view-oraShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='oraShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-oraShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='oraShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
 			"						</div>",
+			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
+			"						<div id='dbx-view-oraShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
 			"						</div>",
 			"						<div id='dbx-view-oraShowplan-graphFallback' style='display:none;color:var(--sp-text-5);font-size:0.85em;font-style:italic;padding:6px 0;'></div>",
-			"						<div id='dbx-view-oraShowplan-summaryBar' style='display:none;margin-top:6px;'></div>",
 			"						<div id='dbx-view-oraShowplan-graphViewport' style='margin-top:6px;overflow:auto;max-width:100%;'>",
 			"							<div id='dbx-view-oraShowplan-graphContent' style='width:max-content;min-width:100%;'></div>",
 			"						</div>",

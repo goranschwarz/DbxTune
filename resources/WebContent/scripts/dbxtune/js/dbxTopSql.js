@@ -4783,12 +4783,29 @@ var DbxTopSql = (function () {
 			var obsPlans     = Array.isArray(sel.plans) ? sel.plans : [];
 			var canShowplanPage = ['sqlserver', 'postgres', 'ase', 'oracle', 'mysql', 'db2'].indexOf(vendorKey) >= 0;
 
+			// SQL Server: the QueryPlanHash values inside each stored plan XML. A recompile inside a procedure
+			// keeps the plan_handle but gets a new query_plan_hash, and MonDdlStorage holds only one XML per
+			// plan_handle - so an observed plan whose hash is not in that XML has no stored plan text.
+			var storedPlanHashes = storedPlans.map(function (sp) {
+				var set = {};
+				if (vendorKey === 'sqlserver' && sp && typeof sp.planText === 'string') {
+					var re = /QueryPlanHash="(0x[0-9a-f]+)"/gi, m;
+					while ((m = re.exec(sp.planText)) !== null) set[m[1].toLowerCase()] = true;
+				}
+				return set;
+			});
+
 			function matchStoredPlanIdx(obsP) {
 				if (!obsP || !storedPlans.length) return -1;
 				var pid = obsP.planId     ? String(obsP.planId).trim().toLowerCase()     : '';
 				var ph  = obsP.planHandle ? String(obsP.planHandle).trim().toLowerCase() : '';
 				var pidPad10 = /^\d+$/.test(pid) ? ('0000000000' + pid).slice(-10) : '';
+				var pidIsHash = /^0x[0-9a-f]+$/.test(pid);
 				for (var i = 0; i < storedPlans.length; i++) {
+					if (pidIsHash && Object.keys(storedPlanHashes[i]).length > 0) {
+						if (storedPlanHashes[i][pid]) return i;
+						continue; // same plan_handle is not enough: this XML is another plan (hash)
+					}
 					var sp = storedPlans[i] || {};
 					var spId   = sp.planId         ? String(sp.planId).trim().toLowerCase()         : '';
 					var spKey  = sp.planKey        ? String(sp.planKey).trim().toLowerCase()        : '';
@@ -4933,7 +4950,7 @@ var DbxTopSql = (function () {
 										? '<td style="text-align:right;">'
 											+ (mIdx >= 0
 												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab so you can compare plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
-												: '<span style="color:var(--tsq-muted);font-size:10.5px;">-</span>')
+												: '<span style="color:var(--tsq-muted);font-size:10.5px;" title="No execution plan text was captured for this plan">-</span>')
 											+ '</td>'
 										: '')
 									+ '</tr>';
@@ -4981,6 +4998,22 @@ var DbxTopSql = (function () {
 						? 'No execution plan was found for this statement: no cached XML plan in MonDdlStorage, no SQL Capture plan text (monSysPlanText), and no sp_showplan/XML plan in Active Statements while it ran'
 						: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
 				planActionsHtml = '<span class="tsq-badge" title="' + esc(noPlanTip) + '">No Stored Plan</span>';
+			}
+
+			// SQL Server: more plans observed than captured (e.g. a recompile inside a procedure keeps the plan_handle,
+			// and only one plan XML per plan_handle is stored) -> say so, otherwise a missing Compare looks like a bug
+			if (vendorKey === 'sqlserver' && canShowplanPage && storedPlans.length > 0 && obsPlans.length > 1) {
+				var capturedObsCnt = obsPlans.filter(function (p) { return matchStoredPlanIdx(p) >= 0; }).length;
+				if (capturedObsCnt < obsPlans.length) {
+					var hasQsSrc = !isQueryStoreSrc && state.data && Array.isArray(state.data.availableSources)
+						&& state.data.availableSources.some(function (s) { return s && s.id === 'querystore'; });
+					var notCapTip = 'Only ' + capturedObsCnt + ' of the ' + obsPlans.length + ' plans seen in this window have a captured execution plan (XML), so not all of them can be viewed or compared.'
+						+ ' The plan list comes from the counters (query_plan_hash); the plan XML is captured separately, only for the top statements at sample time,'
+						+ ' and only one per plan_handle (a recompile inside a procedure keeps the plan_handle).'
+						+ (hasQsSrc ? ' Query Store keeps every plan: switch Source to Query Store to view and compare them.' : '');
+					planActionsHtml += '<span class="tsq-badge tsq-badge-warn" title="' + esc(notCapTip) + '">'
+						+ capturedObsCnt + ' of ' + obsPlans.length + ' plans captured' + (hasQsSrc ? ' &middot; see Query Store' : '') + '</span>';
+				}
 			}
 
 			var llmBtnsHtml = ''
