@@ -294,11 +294,14 @@ public class CmSettingsHelper
 		// returns false on "xxx <xxxxx> xxx" 
 //		return _stringValue.matches("<.+>");
 
+		// FreeMarker tags (<#list ...>, </#list>, <#if ...>, <@macro ...>) are template syntax, not "<placeholder>" values: remove them before the check
+		String value = _stringValue.replaceAll("</?[#@][^>]*>", "");
+
 		// find()
-		// returns true on "<xxxxx>" 
-		// returns true on "xxx <xxxxx> xxx" 
+		// returns true on "<xxxxx>"
+		// returns true on "xxx <xxxxx> xxx"
 		Pattern p = Pattern.compile("<.+>");
-        Matcher m = p.matcher(_stringValue);
+        Matcher m = p.matcher(value);
         if (m.find())
         	return false;
         
