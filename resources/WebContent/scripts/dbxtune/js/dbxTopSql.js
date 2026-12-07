@@ -352,6 +352,7 @@ var DbxTopSql = (function () {
 	 * The Server Load metrics to show for a vendor: the remembered choice (localStorage, per vendor),
 	 * else the default items; OS CPU is swapped for the vendor's DBMS CPU when the server has no OS CPU.
 	 * Returns { ids: [...], fallback: item|null } - fallback = the DBMS CPU item shown instead of OS CPU.
+	 * ids are in the Metrics menu's order (not the order they were picked in).
 	 */
 	function serverLoadSelection(vendor, items) {
 		var byId = {};
@@ -367,7 +368,7 @@ var DbxTopSql = (function () {
 			if (fallback && ids.indexOf(fallback.id) < 0) ids.unshift(fallback.id);
 		}
 		return {
-			ids:      ids.filter(function (id) { return byId[id].recorded; }),
+			ids:      items.filter(function (it) { return it.recorded && ids.indexOf(it.id) >= 0; }).map(function (it) { return it.id; }),
 			fallback: fallback
 		};
 	}
