@@ -284,10 +284,12 @@
 					<div class="col-lg-6">
 						<h6>1. Turn it on (admin, DbxCentral)</h6>
 						<p class="small mb-1">In <span class="dbx-ep-path">DBX_CENTRAL.conf</span>, then restart DbxCentral:</p>
-<pre class="small border rounded p-2 bg-body-tertiary mb-1">DbxTuneCentral.login.mandatory  = true  # users log in (also from their AI assistant)
-DbxTuneCentral.mcp.enabled      = true
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">DbxTuneCentral.mcp.enabled      = true
 DbxTuneCentral.mcp.allowedHosts = *     # or: 127.0.0.1, 10.0.0.15, 10.105.0.0/16, ...
-DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for scripts and clients without OAuth</pre>
+DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for scripts and clients without OAuth
+DbxCentral.public.base.url      = https://dbxtune.acme.com   # behind a load balancer / proxy that ends TLS</pre>
+						<p class="small mb-1">Users log in from their AI assistant with their DbxCentral user (OAuth), also when
+							<code>DbxTuneCentral.login.mandatory</code> is <code>false</code>: without a token or login nobody gets in.</p>
 						<table class="table table-sm table-bordered small mb-1" style="width:auto;">
 							<thead class="table-light"><tr><th>Property</th><th>Default</th><th>What it does</th></tr></thead>
 							<tbody>
@@ -297,6 +299,8 @@ DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for script
 								<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>The IP addresses that may call it, comma separated, also ranges like <code>10.105.0.0/16</code> (<code>*</code> = any)</td></tr>
 								<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>The longest time range one call may ask for</td></tr>
 								<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a client's login is valid, then the user logs in again</td></tr>
+								<tr><td>DbxCentral.public.base.url</td><td>(none)</td><td>The address users open DbxCentral with. Set it when DbxCentral runs behind a load balancer or proxy
+									that ends TLS (https outside, http inside), else the OAuth login fails with <i>"Protected resource ... does not match"</i></td></tr>
 								<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Allow the <code>get_dbms_config</code> tool (the full DBMS configuration)</td></tr>
 							</tbody>
 						</table>
@@ -308,8 +312,11 @@ DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for script
 <pre class="small border rounded p-2 bg-body-tertiary mb-1">claude mcp add --transport http dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span></pre>
 						<p class="small mb-2">The client then opens your browser: log in to DbxCentral (if you are not already), press <b>Allow</b>, done.
 							In Claude Code: type <code>/mcp</code>, pick <b>dbxtune</b>, <b>Authenticate</b>.
-							The login is valid 90 days; an admin sees and can revoke it in <span class="dbx-ep-path">Admin &rarr; Users &rarr; MCP Clients</span>.
-							It needs a callback to <code>localhost</code>, so Claude Desktop / claude.ai / ChatGPT connectors can't log in this way.</p>
+							The login is valid <code>mcp.oauth.tokenDays</code> (90) days. It is kept in the DbxCentral database (table <code>DbxCentralMcpTokens</code>,
+							only a hash of the token), so it survives a restart. An admin sees it in <span class="dbx-ep-path">Admin &rarr; Users &rarr; MCP Clients</span>
+							(the tooltip shows each client: created, expires in N days, last used and from which IP) and can revoke it there.
+							Deleting or locking the user stops its logins at once.
+							It needs a callback to <code>localhost</code>, so Claude Desktop / claude.ai / ChatGPT connectors and Antigravity can't log in this way: use the shared token.</p>
 						<p class="small mb-1"><b>Or with the shared token</b> (<code>mcp.apiToken</code>), in Claude Code:</p>
 <pre class="small border rounded p-2 bg-body-tertiary mb-2">claude mcp add --transport http dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span> --header "Authorization: Bearer &lt;token&gt;"</pre>
 						<p class="small mb-1"><b>Cursor, Claude Code <code>.mcp.json</code></b> and other clients that read an <code>mcpServers</code> JSON file:</p>
@@ -323,6 +330,22 @@ DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for script
   }
 }</pre>
 						<div class="small text-body-secondary mb-2">VS Code (<code>.vscode/mcp.json</code>): the same, but the top key is <code>"servers"</code>.</div>
+						<p class="small mb-1"><b>Antigravity</b> (Google) uses the shared token: its OAuth login returns to <code>https://antigravity.google/oauth-callback</code>,
+							which DbxCentral does not accept (only <code>localhost</code> callbacks).
+							Edit <code>~/.gemini/config/mcp_config.json</code> (all projects) or <code>&lt;workspace&gt;/.agents/mcp_config.json</code> (one workspace);
+							in the IDE: <b>&hellip;</b> at the top of the agent panel &rarr; <b>MCP Servers</b> &rarr; <b>Manage MCP Servers</b> &rarr; <b>View raw config</b>.
+							Note the key <code>serverUrl</code> (not <code>url</code> + <code>type</code>):</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">{
+  "mcpServers": {
+    "dbxtune": {
+      "serverUrl": "<span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span>",
+      "headers": { "Authorization": "Bearer &lt;token&gt;" }
+    }
+  }
+}</pre>
+						<p class="small mb-1">Or with the Antigravity CLI:</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">agy mcp add --type http -H "Authorization: Bearer &lt;token&gt;" dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span></pre>
+						<div class="small text-body-secondary mb-2">If the server does not show up after a change: <b>Restart</b> it in the MCP Servers list.</div>
 						<p class="small mb-0">Then ask your assistant something like <i>"list the DbxCentral servers"</i> to check that it works.</p>
 					</div>
 				</div>
@@ -346,7 +369,8 @@ DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for script
 						<h6>Good to know</h6>
 						<ul class="small mb-0">
 							<li>The data (SQL text included) goes to <b>the AI provider your assistant uses</b>, not to the LLM configured in DbxCentral - check that this is allowed for your data</li>
-							<li>Keep the token secret, and limit <code>allowedHosts</code> where you can</li>
+							<li>Keep the token secret, and limit <code>allowedHosts</code> where you can (IP addresses or ranges)</li>
+							<li>Only for a closed test network: <code>DbxTuneCentral.mcp.allow.anonymous = true</code> lets anyone in without a token or login</li>
 							<li>The LLM settings of DbxCentral (<span class="dbx-ep-path">DbxCentral.llm.*</span>) are not needed for the MCP server</li>
 						</ul>
 					</div>
