@@ -149,6 +149,15 @@ public class LlmClientRegistry
 	@PropDoc(tools = "central", desc = "LLM Optimization Advice: the provider used by default (claude, openai, gemini, vertex, bedrock, foundry, ollama, or a name from `DbxCentral.llm.extraProviders`). Empty = the first one that is configured.")
 	public static final String  PROPKEY_DEFAULT_PROVIDER = "DbxCentral.llm.provider";
 
+	@PropDoc(tools = "central", desc = "LLM Optimization Advice: the model used by default, a name or model id from a `DbxCentral.llm.<PROVIDER>.model` list. The first configured provider that has it becomes the default provider (`DbxCentral.llm.provider` still chooses when several have it). Empty = the first model of the default provider.")
+	public static final String  PROPKEY_DEFAULT_MODEL = "DbxCentral.llm.model.default";
+
+	/** The value of {@link #PROPKEY_DEFAULT_MODEL}, trimmed ("" when not set). */
+	public static String getDefaultModelName()
+	{
+		return Configuration.getCombinedConfiguration().getProperty(PROPKEY_DEFAULT_MODEL, "").trim();
+	}
+
 	/** If true, the LLM endpoints can be used by non-logged-in callers. Defaults to false (login required). */
 	@PropDoc(tools = "central", desc = "LLM Optimization Advice: allow users that are not logged in to ask (the AI provider may cost money per request).")
 	public static final String  PROPKEY_ALLOW_ANONYMOUS = "DbxCentral.llm.allowAnonymous";
@@ -223,6 +232,8 @@ public class LlmClientRegistry
 	 *       list in order of preference)</li>
 	 *   <li>otherwise the first enabled client (has its API key / URL / ... configured), in dropdown order</li>
 	 * </ol>
+	 * When {@link #PROPKEY_DEFAULT_MODEL} is set, both steps only look at the enabled clients that have that model
+	 * (at all enabled clients when none has it).
 	 * A name that is not a provider, or a list where none is configured, is logged as a warning (once per value).
 	 * Returns {@code null} if unknown, or if no provider is enabled.
 	 */
@@ -232,6 +243,22 @@ public class LlmClientRegistry
 			return getAll().get(providerId);
 
 		List<LlmClient> enabled = getEnabledClients();
+
+		// A default model: only the providers that have it are candidates (when none has it: say so, and ignore it)
+		String defaultModel = getDefaultModelName();
+		if (StringUtil.hasValue(defaultModel))
+		{
+			List<LlmClient> withModel = new ArrayList<>();
+			for (LlmClient c : enabled)
+			{
+				if (LlmClientAbstract.findModelEntry(c.getModels(), defaultModel) != null)
+					withModel.add(c);
+			}
+			if ( ! withModel.isEmpty() )
+				enabled = withModel;
+			else if (_warnedDefaultModels.add(defaultModel))
+				_logger.warn("'{}={}': no configured provider has that model (a name or model id in a 'DbxCentral.llm.<provider>.model' list). Using the first model of the default provider instead.", PROPKEY_DEFAULT_MODEL, defaultModel);
+		}
 		LlmClient firstEnabled = enabled.isEmpty() ? null : enabled.get(0);
 
 		String defaultIds = Configuration.getCombinedConfiguration().getProperty(PROPKEY_DEFAULT_PROVIDER, "").trim();
@@ -240,19 +267,24 @@ public class LlmClientRegistry
 
 		List<String> unknown = new ArrayList<>();
 		LlmClient    chosen  = null;
+		boolean      anyConfigured = false;
 		for (String id : StringUtil.commaStrToList(defaultIds))
 		{
 			LlmClient c = getAll().get(id);
 			if (c == null && ! id.isEmpty())
 				unknown.add(id);
-			else if (c != null && c.isEnabled() && chosen == null)
-				chosen = c;
+			else if (c != null && c.isEnabled())
+			{
+				anyConfigured = true;
+				if (chosen == null && enabled.contains(c)) // not 'enabled' = does not have the default model
+					chosen = c;
+			}
 		}
 
 		// A typo, or none of them configured: say so in the log (once per value, this is called on every page load)
 		LlmClient result = chosen != null ? chosen : firstEnabled;
 		String    using  = result == null ? "none" : result.getProviderId();
-		if (( ! unknown.isEmpty() || chosen == null ) && _warnedDefaultProviders.add(defaultIds))
+		if (( ! unknown.isEmpty() || ! anyConfigured ) && _warnedDefaultProviders.add(defaultIds))
 		{
 			if ( ! unknown.isEmpty() )
 				_logger.warn("'{}={}': {} is not an LLM provider (known: {}). Using: {}.", PROPKEY_DEFAULT_PROVIDER, defaultIds, unknown, getAll().keySet(), using);
@@ -264,6 +296,9 @@ public class LlmClientRegistry
 
 	/** Values of PROPKEY_DEFAULT_PROVIDER already warned about in getProvider() */
 	private static final Set<String> _warnedDefaultProviders = ConcurrentHashMap.newKeySet();
+
+	/** Values of PROPKEY_DEFAULT_MODEL already warned about in getProvider() */
+	private static final Set<String> _warnedDefaultModels = ConcurrentHashMap.newKeySet();
 
 	// -----------------------------------------------------------------------
 	// Client registration

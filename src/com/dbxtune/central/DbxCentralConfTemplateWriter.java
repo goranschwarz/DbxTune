@@ -304,13 +304,15 @@ public class DbxCentralConfTemplateWriter
 				"  resulting \"encrypted:...\" string as the property value.");
 		example(LlmClientRegistry.PROPKEY_ENABLED,          "false");
 		example(LlmClientRegistry.PROPKEY_DEFAULT_PROVIDER, "claude");
+		example(LlmClientRegistry.PROPKEY_DEFAULT_MODEL,    "claude-opus-5-5");
 		example(LlmClientRegistry.PROPKEY_ALLOW_ANONYMOUS,  "false");
 		example(LlmServerContextBuilder.PROPKEY_ENABLED,    "true");
 		example(LlmAdviceLog.PROPKEY_save,                  "true");
 		example(LlmAdviceLog.PROPKEY_keepDays,              "90");
 
 		sub("Models and model settings - the same for every provider",
-				"'model' is a comma separated list: all are offered in the dropdown, the first is the provider's default.",
+				"'model' is a comma separated list: all are offered in the dropdown, the first is the provider's default",
+				"(unless 'DbxCentral.llm.model.default' names another one).",
 				"    DbxCentral.llm.claude.model=claude-opus-5-5, claude-sonnet-5-5",
 				"",
 				"A name in the list is the model id, unless '<provider>.<name>.model' is set: then the name is your own",

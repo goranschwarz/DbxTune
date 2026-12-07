@@ -93,10 +93,10 @@ extends HttpServlet
 
 			// The model dropdown: every model entry of every enabled provider, in dropdown order. Read from the
 			// configuration only (no network call). Never the extraBody/extraHeaders settings - they may hold secrets.
+			String defaultName = client.getDefaultModelEntry().getName();
 			List<Map<String, Object>> models = new ArrayList<>();
 			for (LlmClient c : LlmClientRegistry.getInstance().getEnabledClients())
 			{
-				boolean first = true;
 				for (LlmModelEntry entry : c.getModels())
 				{
 					Map<String, Object> m = new LinkedHashMap<>();
@@ -105,9 +105,8 @@ extends HttpServlet
 					m.put("model",        entry.getName());
 					m.put("modelId",      entry.getModelId());
 					m.put("label",        entry.getLabel());
-					m.put("isDefault",    first && c == client);
+					m.put("isDefault",    c == client && entry.getName().equals(defaultName));
 					models.add(m);
-					first = false;
 				}
 			}
 			result.put("models", models);
