@@ -22,6 +22,7 @@ package com.dbxtune.central.mcp;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -67,8 +68,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * Enable via {@code DBX_CENTRAL.conf}:
  * <pre>
  *   DbxTuneCentral.mcp.enabled      = true
- *   DbxTuneCentral.mcp.apiToken     = your-secret-token
+ *   DbxTuneCentral.mcp.apiToken     = your-secret-token     (or none: clients log in with a DbxCentral user, OAuth)
  *   DbxTuneCentral.mcp.allowedHosts = 127.0.0.1
+ *   DbxTuneCentral.mcp.allow.anonymous = false             (true: no token/login needed, only allowedHosts)
  * </pre>
  */
 public class McpController
@@ -90,11 +92,15 @@ extends HttpServlet
 	public static final String  PROPKEY_enabled            = "DbxTuneCentral.mcp.enabled";
 	public static final boolean DEFAULT_enabled            = false;
 
-	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: a shared token clients can send (`Authorization: Bearer <token>`), for scripts and clients without OAuth. Clients with OAuth can instead log in with a DbxCentral user (they get a token of their own). Empty = only logged-in users (or open to all when login.mandatory=false).")
+	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: a shared token clients can send (`Authorization: Bearer <token>`), for scripts and clients without OAuth. Clients with OAuth can instead log in with a DbxCentral user (they get a token of their own). Empty = only logged-in users (see `DbxTuneCentral.mcp.allow.anonymous`).")
 	public static final String  PROPKEY_apiToken           = "DbxTuneCentral.mcp.apiToken";
 	public static final String  DEFAULT_apiToken           = "";
 
-	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: IP addresses that may call /mcp (comma separated). `*` or empty = any.")
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow calls WITHOUT a token or login (anyone who can reach /mcp and passes `allowedHosts`). Only when no `apiToken` is set and `DbxTuneCentral.login.mandatory=false`. false = a client without a token is asked to log in with a DbxCentral user (OAuth); a client that can't do that is not let in.")
+	public static final String  PROPKEY_allowAnonymous     = "DbxTuneCentral.mcp.allow.anonymous";
+	public static final boolean DEFAULT_allowAnonymous     = false;
+
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: IP addresses that may call /mcp (comma separated), also ranges like `10.105.0.0/16` or `fd00::/8`. `*` or empty = any.")
 	public static final String  PROPKEY_allowedHosts       = "DbxTuneCentral.mcp.allowedHosts";
 //	public static final String  DEFAULT_allowedHosts       = "127.0.0.1";
 	public static final String  DEFAULT_allowedHosts       = "*";
@@ -120,6 +126,7 @@ extends HttpServlet
 	// -------------------------------------------------------------------------
 	private boolean      _enabled;
 	private String       _apiToken;
+	private boolean      _allowAnonymous;
 	private Set<String>  _allowedHosts;
 	private int          _maxTimeRangeHours;
 	private boolean      _exposeDbmsConfig;
@@ -138,6 +145,7 @@ extends HttpServlet
 
 		_enabled           = conf.getBooleanProperty(PROPKEY_enabled,            DEFAULT_enabled);
 		_apiToken          = conf.getProperty       (PROPKEY_apiToken,           DEFAULT_apiToken);
+		_allowAnonymous    = conf.getBooleanProperty(PROPKEY_allowAnonymous,     DEFAULT_allowAnonymous);
 		_maxTimeRangeHours = conf.getIntProperty    (PROPKEY_maxTimeRangeHours,  DEFAULT_maxTimeRangeHours);
 		_exposeDbmsConfig  = conf.getBooleanProperty(PROPKEY_exposeDbmsConfig,   DEFAULT_exposeDbmsConfig);
 		_sseNotifications  = conf.getBooleanProperty(PROPKEY_sseNotifications,   DEFAULT_sseNotifications);
@@ -147,8 +155,11 @@ extends HttpServlet
 
 		_handler = new McpHandler(_maxTimeRangeHours, _exposeDbmsConfig);
 
-		_logger.info("McpController initialized: protocolVersions={}, enabled={}, apiTokenConfigured={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
-				McpHandler.SUPPORTED_VERSIONS, _enabled, StringUtil.hasValue(_apiToken), _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
+		_logger.info("McpController initialized: protocolVersions={}, enabled={}, apiTokenConfigured={}, anonymousAllowed={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
+				McpHandler.SUPPORTED_VERSIONS, _enabled, StringUtil.hasValue(_apiToken), !isAuthProtected(), _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
+		if (_enabled && !isAuthProtected())
+			_logger.warn("MCP: '" + PROPKEY_allowAnonymous + "=true': /mcp can be used WITHOUT a token or login by anyone who can reach it"
+					+ (_allowedHosts.isEmpty() || _allowedHosts.contains("*") ? " (allowedHosts=* : from any address)." : " from " + _allowedHosts + "."));
 	}
 
 	// -------------------------------------------------------------------------
@@ -503,7 +514,7 @@ extends HttpServlet
 		if (token != null && McpTokenStore.getInstance().validate(token, getEffectiveClientIp(req)) != null)
 			return true;
 
-		// Not protected: no apiToken and no mandatory login (as before: open, the IP allowlist only)
+		// Not protected: 'allow.anonymous=true', no apiToken and no mandatory login (open, the IP allowlist only)
 		if (!isAuthProtected())
 			return true;
 
@@ -521,10 +532,11 @@ extends HttpServlet
 		return false;
 	}
 
-	/** True when /mcp needs a token or a login: an apiToken is configured, or 'login.mandatory=true' */
+	/** True when /mcp needs a token or a login: anonymous calls are not allowed (the default), an apiToken is configured, or 'login.mandatory=true' */
 	private boolean isAuthProtected()
 	{
-		return StringUtil.hasValue(_apiToken)
+		return !_allowAnonymous
+				|| StringUtil.hasValue(_apiToken)
 				|| Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
 	}
 
@@ -590,10 +602,69 @@ extends HttpServlet
 	{
 		if (csv == null || csv.trim().isEmpty())
 			return new HashSet<>();
-		return Arrays.stream(csv.split(","))
+		Set<String> set = Arrays.stream(csv.split(","))
 				.map(String::trim)
 				.filter(s -> !s.isEmpty())
 				.collect(Collectors.toSet());
+		for (String h : set)
+			if (h.contains("/") && parseCidr(h) == null)
+				_logger.warn("MCP: '" + PROPKEY_allowedHosts + "': '" + h + "' is not a valid range (like 10.1.0.0/16 or fd00::/8), it matches nothing.");
+		return set;
+	}
+
+	/**
+	 * A range "address/prefixBits" (IPv4 or IPv6), as {address bytes, prefixBits}, or null when it isn't valid.
+	 * Only IP literals are parsed (never a DNS lookup).
+	 */
+	private static Object[] parseCidr(String cidr)
+	{
+		int slash = cidr.indexOf('/');
+		if (slash <= 0)
+			return null;
+		InetAddress addr = parseIpLiteral(cidr.substring(0, slash));
+		if (addr == null)
+			return null;
+		int bits;
+		try { bits = Integer.parseInt(cidr.substring(slash + 1).trim()); }
+		catch (NumberFormatException ex) { return null; }
+		if (bits < 0 || bits > addr.getAddress().length * 8)
+			return null;
+		return new Object[] { addr.getAddress(), bits };
+	}
+
+	/** An IPv4 or IPv6 literal (an IPv4-mapped IPv6 address becomes IPv4), or null: no DNS lookup for host names */
+	private static InetAddress parseIpLiteral(String ip)
+	{
+		if (ip == null)
+			return null;
+		String s = ip.trim();
+		if (s.startsWith("[") && s.endsWith("]"))
+			s = s.substring(1, s.length() - 1);
+		if (s.isEmpty() || !s.matches("[0-9a-fA-F:.]+") || !(s.contains(":") || s.matches("\\d{1,3}(\\.\\d{1,3}){3}")))
+			return null;
+		try { return InetAddress.getByName(s); }
+		catch (Exception ex) { return null; }
+	}
+
+	/** The IP is in the range "address/prefixBits" */
+	public static boolean isIpInCidr(String ip, String cidr)
+	{
+		Object[] range = parseCidr(cidr);
+		InetAddress addr = parseIpLiteral(ip);
+		if (range == null || addr == null)
+			return false;
+		byte[] net  = (byte[]) range[0];
+		int    bits = (Integer) range[1];
+		byte[] a    = addr.getAddress();
+		if (a.length != net.length) // IPv4 vs IPv6
+			return false;
+		for (int i = 0; i < bits; i++)
+		{
+			int mask = 0x80 >> (i % 8);
+			if ((a[i / 8] & mask) != (net[i / 8] & mask))
+				return false;
+		}
+		return true;
 	}
 
 	public static boolean isLoopbackAddress(String ip)
@@ -629,6 +700,11 @@ extends HttpServlet
 		String effectiveIp = getEffectiveClientIp(req);
 		if (allowedHosts.contains(effectiveIp))
 			return true;
+
+		// Ranges: "10.1.0.0/16", "fd00::/8"
+		for (String h : allowedHosts)
+			if (h.contains("/") && isIpInCidr(effectiveIp, h))
+				return true;
 
 		// Treat IPv4 and IPv6 loopback equivalently if any loopback address is allowlisted
 		if (isLoopbackAddress(effectiveIp))

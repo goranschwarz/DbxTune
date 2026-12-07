@@ -286,14 +286,15 @@
 						<p class="small mb-1">In <span class="dbx-ep-path">DBX_CENTRAL.conf</span>, then restart DbxCentral:</p>
 <pre class="small border rounded p-2 bg-body-tertiary mb-1">DbxTuneCentral.login.mandatory  = true  # users log in (also from their AI assistant)
 DbxTuneCentral.mcp.enabled      = true
-DbxTuneCentral.mcp.allowedHosts = *     # or: 127.0.0.1, 10.0.0.15, ...
+DbxTuneCentral.mcp.allowedHosts = *     # or: 127.0.0.1, 10.0.0.15, 10.105.0.0/16, ...
 DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for scripts and clients without OAuth</pre>
 						<table class="table table-sm table-bordered small mb-1" style="width:auto;">
 							<thead class="table-light"><tr><th>Property</th><th>Default</th><th>What it does</th></tr></thead>
 							<tbody>
 								<tr><td>DbxTuneCentral.mcp.enabled</td><td>false</td><td>Turn on the <code>/mcp</code> endpoint</td></tr>
-								<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>A shared token clients can send as <code>Authorization: Bearer &lt;token&gt;</code> (instead of logging in). Empty = only logged-in users (or open to all when <code>login.mandatory=false</code>)</td></tr>
-								<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>The IP addresses that may call it, comma separated (<code>*</code> = any)</td></tr>
+								<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>A shared token clients can send as <code>Authorization: Bearer &lt;token&gt;</code> (instead of logging in). Empty = only logged-in users</td></tr>
+								<tr><td>DbxTuneCentral.mcp.allow.anonymous</td><td>false</td><td><code>true</code> = anyone who can reach it may use it, without a token or login (only <code>allowedHosts</code> limits it)</td></tr>
+								<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>The IP addresses that may call it, comma separated, also ranges like <code>10.105.0.0/16</code> (<code>*</code> = any)</td></tr>
 								<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>The longest time range one call may ask for</td></tr>
 								<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a client's login is valid, then the user logs in again</td></tr>
 								<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Allow the <code>get_dbms_config</code> tool (the full DBMS configuration)</td></tr>

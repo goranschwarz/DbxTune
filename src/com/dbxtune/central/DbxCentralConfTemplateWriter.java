@@ -286,6 +286,7 @@ public class DbxCentralConfTemplateWriter
 				"    get_active_alarms, get_alarm_history, get_dbms_config (if enabled below)");
 		set    (McpController.PROPKEY_enabled,           "false");
 		example(McpController.PROPKEY_apiToken,          "your-secret-token-here");
+		set    (McpController.PROPKEY_allowAnonymous,    "false");
 		set    (McpController.PROPKEY_allowedHosts,      "127.0.0.1");
 		set    (McpController.PROPKEY_maxTimeRangeHours, "168");
 		set    (McpController.PROPKEY_exposeDbmsConfig,  "false");
