@@ -19,3 +19,6 @@
 
 ## DbxTuneStarter: marker of the last starter push (ant push builds + pushes the starter only on changes)
 /DbxTuneStarter/.last_push
+
+## mcp setting
+.mcp.json
