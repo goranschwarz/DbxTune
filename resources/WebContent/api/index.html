@@ -128,7 +128,9 @@
 			<tr><td>get_performance_summary</td><td>CPU, I/O, memory, connections overview (CmSummary): min/avg/max/last per series, raw=true for the time series</td></tr>
 			<tr><td>get_wait_stats</td><td>Top wait types ranked by total time (CmWaitStats / vendor equivalents)</td></tr>
 			<tr><td>get_blocking_info</td><td>Current and historical blocking chains</td></tr>
-			<tr><td>get_top_queries</td><td>Most expensive queries ranked by share, elapsed, cpu, wait, lio, pio, write, sort, compile, or execs (sparklines/plans with includeDetails=true)</td></tr>
+			<tr><td>get_top_queries</td><td>Most expensive queries ranked by share, elapsed, cpu, wait, lio, pio, write, sort, compile, or execs (sparklines/plans with includeDetails=true); compare='1d'/'7d'/'custom' with rankBy regressed/new; DbxTune's own SQL left out (excludeOwnSql)</td></tr>
+			<tr><td>get_top_query_detail</td><td>One statement: figures, time line, plans and plan changes, plan texts, tables and indexes</td></tr>
+			<tr><td>get_chatty_statements</td><td>Cheap statements that run very often, with their N+1 parent</td></tr>
 			<tr><td>get_active_statements</td><td>Live active SQL statements with session context, referenced tables, and execution plans</td></tr>
 			<tr><td>get_spid_waits</td><td>Per-session wait breakdown from the collector</td></tr>
 			<tr><td>get_memory_analysis</td><td>Memory clerk allocations and grant wait analysis</td></tr>

@@ -389,19 +389,61 @@ public class McpHandler
 		// -- Query performance ------------------------------------------------
 		tools.add(buildReadOnlyTool("get_top_queries", "Get Top SQL Queries",
 				"Get the most expensive SQL statements across any DBMS vendor over a time window (including across midnight), "
-				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions). "
+				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions); "
+				+ "with compare='1d'/'7d'/'custom' also by 'regressed' (slower per execution than in the compare period) or 'new' (not seen then; the 'gone' list = seen then, not now); "
+				+ "'planchange' = statements whose plan changed. DbxTune's own monitoring SQL is left out (excludeOwnSql=false to see it). "
+				+ "For one statement: get_top_query_detail. "
 				+ "Queries the collector's /api/mgt/top-sql endpoint when online (returning full SQL text, shares, per-exec averages, and plan counts), "
 				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series. "
 				+ "Without the per-bucket series (sparklines, timeline) and the plan list unless includeDetails=true.",
-				addEnum(buildSchema(
+				addEnum(addEnum(addEnum(buildSchema(
 					"serverName",  "string",  "Name of the monitored server",                                                          true,
 					"startTime",   "string",  "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
 					"endTime",     "string",  "End of time range. Default: 'now'",                                                     false,
 					"rankBy",      "string",  "Ranking angle. Default: elapsed",                                                       false,
 					"dbname",      "string",  "Optional database/schema filter",                                                       false,
 					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false,
+					"aggMode",     "string",  "Rank by the total (default), the average per execution ('avg') or the share of the server ('share')", false,
+					"search",      "string",  "Only statements whose SQL text, statement id, database or object name contains this", false,
+					"minExecs",    "integer", "Only statements executed at least this many times. Default: 0", false,
+					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true", false,
+					"compare",     "string",  "Compare with: '1d' = the same window a day earlier, '7d' = a week earlier, 'custom' = cmpStartTime/cmpEndTime. Default: none", false,
+					"cmpStartTime", "string", "With compare='custom': the start of the compare period (a timestamp, or relative to endTime like '-2d')", false,
+					"cmpEndTime",  "string",  "With compare='custom': the end of the compare period. Default: as long as the main period", false,
+					"minExecsCmp", "integer", "With compare: the executions a statement needs in both periods to be compared. Default: 10", false,
+					"maxSqlChars", "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all (get_top_query_detail has the whole text)", false,
 					"includeDetails", "boolean", "Also the sparklines per statement, the timeline and the plan list. Default: false", false
-				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs")));
+				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs", "regressed", "new", "planchange"), "compare", "none", "1d", "7d", "custom"), "aggMode", "total", "avg", "share")));
+
+		tools.add(buildReadOnlyTool("get_top_query_detail", "Get One SQL Statement",
+				"One statement from get_top_queries (by its statementId): its figures in the period, the time line (per bucket: execs, elapsed, cpu, wait, reads...), "
+				+ "its plans and plan changes, the plan texts, the tables and indexes it uses (DDL, sizes), and for ASE the wait stats. "
+				+ "Uses the collector's Top SQL Explorer (the collector must be online).",
+				buildSchema(
+					"serverName",   "string",  "Name of the monitored server",                                                     true,
+					"statementId",  "string",  "The statementId from get_top_queries (query hash / sql_id / queryid...)",            true,
+					"startTime",    "string",  "Start of time range. Default: '-1h'",                                               false,
+					"endTime",      "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"dbname",       "string",  "The statement's database (from get_top_queries), helps to find its plans and tables", false,
+					"planHandle",   "string",  "Only this plan (SQL Server plan_handle, from the statement's plans)",               false,
+					"maxPlanChars", "integer", "Cut each plan text after this many characters. Default: 20000, 0 = all",            false,
+					"includeTableDdl", "boolean", "Also the full DDL text of each table (can be 100s of KB; 'ddlContext' has the columns, indexes and sizes). Default: false", false
+				)));
+
+		tools.add(buildReadOnlyTool("get_chatty_statements", "Get Chatty Statements (N+1)",
+				"Cheap statements that run very often (ranked by executions), and for each one the N+1 parent when found: "
+				+ "a statement whose rows per sample follow the child's executions (an application looping over a result). "
+				+ "Uses the collector's Top SQL Explorer (the collector must be online).",
+				buildSchema(
+					"serverName",    "string",  "Name of the monitored server",                                    true,
+					"startTime",     "string",  "Start of time range. Default: '-1h'",                             false,
+					"endTime",       "string",  "End of time range. Default: 'now'",                               false,
+					"dbname",        "string",  "Optional database/schema filter",                                 false,
+					"search",        "string",  "Only statements whose SQL text or id contains this",              false,
+					"topN",          "integer", "Max statements. Default: 25",                                     false,
+					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true",           false,
+					"maxSqlChars",   "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all", false
+				)));
 
 		tools.add(buildReadOnlyTool("get_active_statements", "Get Active SQL Statements",
 				"Get active SQL statements with full session context, referenced tables, and execution plans.\n"
@@ -794,6 +836,8 @@ public class McpHandler
 				case "get_wait_stats":               resultText = toolGetWaitStats(args);             break;
 				case "get_blocking_info":            resultText = toolGetBlockingInfo(args);          break;
 				case "get_top_queries":              resultText = toolGetTopQueries(args);            break;
+				case "get_top_query_detail":         resultText = toolGetTopQueryDetail(args);        break;
+				case "get_chatty_statements":        resultText = toolGetChattyStatements(args);      break;
 				case "get_active_statements":        resultText = toolGetActiveStatements(args);      break;
 				case "get_memory_analysis":          resultText = toolGetMemoryAnalysis(args);        break;
 				case "get_io_analysis":              resultText = toolGetIoAnalysis(args);            break;
@@ -844,6 +888,8 @@ public class McpHandler
 			case "get_wait_stats":
 			case "get_blocking_info":
 			case "get_top_queries":
+			case "get_top_query_detail":
+			case "get_chatty_statements":
 			case "get_active_statements":
 			case "get_memory_analysis":
 			case "get_io_analysis":
@@ -1076,13 +1122,22 @@ public class McpHandler
 	private String toolGetTopQueries(JsonNode args)
 	throws Exception
 	{
-		String serverName = getRequiredString(args, "serverName");
-		String startTime  = getOptionalString(args, "startTime", "-1h");
-		String endTime    = getOptionalString(args, "endTime",   "now");
-		String rankBy     = getOptionalString(args, "rankBy",    "elapsed");
-		String dbname     = getOptionalString(args, "dbname",    "");
-		int    topN       = getOptionalInt   (args, "topN",      25);
+		String serverName      = getRequiredString (args, "serverName");
+		String startTime       = getOptionalString (args, "startTime", "-1h");
+		String endTime         = getOptionalString (args, "endTime",   "now");
+		String rankBy          = getOptionalString (args, "rankBy",    "elapsed");
+		String dbname          = getOptionalString (args, "dbname",    "");
+		int    topN            = getOptionalInt    (args, "topN",      25);
 		boolean includeDetails = getOptionalBoolean(args, "includeDetails", false);
+		boolean excludeOwnSql  = getOptionalBoolean(args, "excludeOwnSql",  true);  // DbxTune's own monitoring SQL is often the top CPU on a quiet server
+		String  aggMode        = getOptionalString (args, "aggMode",        "");
+		String  search         = getOptionalString (args, "search",         "");
+		int     minExecs       = getOptionalInt    (args, "minExecs",       0);
+		String  compare        = getOptionalString (args, "compare",        "");
+		String  cmpStartTime   = getOptionalString (args, "cmpStartTime",   "");
+		String  cmpEndTime     = getOptionalString (args, "cmpEndTime",     "");
+		int     minExecsCmp    = getOptionalInt    (args, "minExecsCmp",    0);
+		int     maxSqlChars    = getOptionalInt    (args, "maxSqlChars",    1000);
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1104,33 +1159,47 @@ public class McpHandler
 			try
 			{
 				String ccJson = proxyCollector(serverName, "/api/mgt/top-sql",
-						"action",      "topSql",
-						"startTime",   startTime,
-						"endTime",     endTime,
-						"rankBy",      mappedRank,
-						"dbname",      dbname,
-						"topN",        String.valueOf(topN),
-						"confirmLong", "true");
+						"action",        "topSql",
+						"startTime",     startTime,
+						"endTime",       endTime,
+						"rankBy",        mappedRank,
+						"aggMode",       aggMode,
+						"dbname",        dbname,
+						"search",        search,
+						"topN",          String.valueOf(topN),
+						"minExecs",      minExecs     > 0 ? String.valueOf(minExecs)    : "",
+						"excludeOwnSql", String.valueOf(excludeOwnSql),
+						"compare",       compare,
+						"cmpStartTime",  cmpStartTime,
+						"cmpEndTime",    cmpEndTime,
+						"minExecsCmp",   minExecsCmp  > 0 ? String.valueOf(minExecsCmp) : "",
+						"confirmLong",   "true");
 				JsonNode parsed = _om.readTree(ccJson);
+				throwOnTopSqlError(parsed);
 				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
 				{
 					if (includeDetails)
 						return ccJson;
 					// Without the per-bucket series (the Explorer's charts): sparklines, the timeline and the plan list (planCount stays)
-					((ObjectNode) parsed).remove("timeline");
+					compactTopSqlAnswer((ObjectNode) parsed);
 					for (JsonNode st : parsed.get("statements"))
 					{
 						ObjectNode so = (ObjectNode) st;
-						List<String> drop = new ArrayList<>();
-						so.fieldNames().forEachRemaining(f -> { if (f.startsWith("spark") || f.startsWith("cmpSpark")) drop.add(f); });
-						so.remove(drop);
+						removeSparkFields(so);
 						so.remove("plans");
 						JsonNode pc = so.get("planChanges");
 						if (pc != null && pc.isArray())
 							so.put("planChanges", pc.size());
+						cutSqlText(so, maxSqlChars);
 					}
+					for (JsonNode st : parsed.path("gone")) // with compare: seen then, not now
+						cutSqlText((ObjectNode) st, maxSqlChars);
 					return _om.writeValueAsString(parsed);
 				}
+			}
+			catch (McpInvalidParamsException ex)
+			{
+				throw ex;
 			}
 			catch (Exception ex)
 			{
@@ -1176,6 +1245,192 @@ public class McpHandler
 		result.set("meta", meta);
 		result.set("data", combined);
 		return _om.writeValueAsString(result);
+	}
+
+	/**
+	 * The collector's Top SQL answered, but with an error for the request (bad parameter, busy, query error): tell the
+	 * caller instead of falling back to the graph series. Only 'no recording' (503) and an offline collector fall back.
+	 */
+	private void throwOnTopSqlError(JsonNode parsed)
+	{
+		if (parsed == null || !"collector-http-error".equals(parsed.path("error").asText()))
+			return;
+		int status = parsed.path("httpStatus").asInt();
+		if (status == 503)
+			return;
+		String msg = parsed.path("body").asText();
+		try { msg = _om.readTree(msg).path("message").asText(msg); } catch (Exception ignored) {}
+		throw new McpInvalidParamsException("The collector's Top SQL answered HTTP " + status + ": " + msg);
+	}
+
+	/** Top-level fields of a Top SQL answer the Explorer uses for its charts and menus (not for reading the result) */
+	private static void compactTopSqlAnswer(ObjectNode answer)
+	{
+		answer.remove(Arrays.asList("timeline", "angleLabels", "angleNotes", "supportedAngles", "availableSources"));
+	}
+
+	/** The SQL text (most of the answer's size): cut after maxChars (0 = all); 'sqlTextPreview' (its start) goes */
+	private static void cutSqlText(ObjectNode statement, int maxChars)
+	{
+		statement.remove("sqlTextPreview");
+		String text = statement.path("sqlText").asText("");
+		if (maxChars > 0 && text.length() > maxChars)
+		{
+			statement.put("sqlText", text.substring(0, maxChars));
+			statement.put("sqlTextCut", "first " + maxChars + " of " + text.length() + " chars; all: get_top_query_detail");
+		}
+	}
+
+	private static void removeSparkFields(ObjectNode statement)
+	{
+		List<String> drop = new ArrayList<>();
+		statement.fieldNames().forEachRemaining(f -> { if (f.startsWith("spark") || f.startsWith("cmpSpark")) drop.add(f); });
+		statement.remove(drop);
+	}
+
+	// -- get_top_query_detail --------------------------------------------------
+
+	/**
+	 * One statement: its figures in the period (Top SQL action 'topSql', the statement found by its id) with the time line,
+	 * the plans and plan changes, plus action 'detail': the plan texts, the tables / indexes, wait stats (ASE).
+	 */
+	private String toolGetTopQueryDetail(JsonNode args)
+	throws Exception
+	{
+		String  serverName   = getRequiredString (args, "serverName");
+		String  statementId  = getRequiredString (args, "statementId");
+		String  startTime    = getOptionalString (args, "startTime",    "-1h");
+		String  endTime      = getOptionalString (args, "endTime",      "now");
+		String  dbname       = getOptionalString (args, "dbname",       "");
+		String  planHandle   = getOptionalString (args, "planHandle",   "");
+		int     maxPlanChars = getOptionalInt    (args, "maxPlanChars", 20000);
+		boolean includeTableDdl = getOptionalBoolean(args, "includeTableDdl", false);
+
+		requireServerSession(serverName);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
+
+		ObjectNode result = _om.createObjectNode();
+
+		// 1: the statement's figures, time line, plans and plan changes (the same row as in get_top_queries)
+		JsonNode top = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",        "topSql",
+				"startTime",     startTime,
+				"endTime",       endTime,
+				"dbname",        dbname,
+				"search",        statementId,
+				"topN",          "100",
+				"excludeOwnSql", "false",
+				"confirmLong",   "true"));
+		throwOnTopSqlError(top);
+		if (top.has("error"))
+			return _om.writeValueAsString(top);
+		ObjectNode stmt = null;
+		for (JsonNode st : top.path("statements"))
+			if (statementId.equals(st.path("statementId").asText()))
+			{
+				stmt = (ObjectNode) st;
+				break;
+			}
+		result.put("startTime", top.path("startTime").asText());
+		result.put("endTime",   top.path("endTime").asText());
+		result.put("bucketSec", top.path("bucketSec").asInt());
+		if (stmt == null)
+			result.put("note", "Statement '" + statementId + "' did not run in this period (only its plans/tables below, if any were stored). Widen startTime/endTime, or check the id with get_top_queries.");
+		else
+		{
+			// the time line: one value per bucket (bucketSec) from startTime; the Explorer's duplicates of it go
+			stmt.remove(Arrays.asList("sparkElapsedMs", "sparkExecs", "sparkAvgMs", "cmpSparkAvgMs", "cmpSparkExecs"));
+			JsonNode series = stmt.remove("sparkSeries");
+			if (series != null)
+			{
+				ObjectNode timeline = result.putObject("timeline");
+				timeline.put("note", "One value per " + top.path("bucketSec").asInt() + " s bucket from startTime; all-zero series left out.");
+				series.fields().forEachRemaining(e -> {
+					boolean any = false;
+					for (JsonNode v : e.getValue())
+						if (v.asDouble() != 0d) { any = true; break; }
+					if (any)
+						timeline.set(e.getKey(), e.getValue());
+				});
+			}
+			result.set("statement", stmt);
+		}
+
+		// 2: the plan texts, the tables and indexes it uses (from what the collector stored)
+		// The SQL text helps it find the tables; only a short one (it goes in the URL)
+		String sqlTextHint = stmt == null ? "" : stmt.path("sqlText").asText("");
+		if (sqlTextHint.length() > 2000)
+			sqlTextHint = "";
+		JsonNode detail = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",      "detail",
+				"startTime",   startTime,
+				"endTime",     endTime,
+				"dbname",      dbname,
+				"statementId", statementId,
+				"planHandle",  planHandle,
+				"sqlText",     sqlTextHint));
+		throwOnTopSqlError(detail);
+		if (detail instanceof ObjectNode)
+		{
+			ObjectNode d = (ObjectNode) detail;
+			d.remove(Arrays.asList("tableInfoHtml", "vendor", "dbVendor", "statementId", "dbname")); // HTML of the 'tables' and 'ddlContext' / known already
+			// 'ddlContext' = the tables' DDL, indexes and sizes, made for an LLM; the full DDL text per table (ASE: 250 KB for one table) only when asked for
+			if (!includeTableDdl)
+				for (JsonNode t : d.path("tables"))
+					((ObjectNode) t).remove("objectText");
+			for (JsonNode plan : d.path("plans"))
+			{
+				String text = plan.path("planText").asText("");
+				if (maxPlanChars > 0 && text.length() > maxPlanChars)
+				{
+					((ObjectNode) plan).put("planText", text.substring(0, maxPlanChars));
+					((ObjectNode) plan).put("planTextCut", "first " + maxPlanChars + " of " + text.length() + " chars (maxPlanChars=0 for all)");
+				}
+			}
+			result.set("detail", d);
+		}
+		return _om.writeValueAsString(result);
+	}
+
+	// -- get_chatty_statements -------------------------------------------------
+
+	/** Cheap statements that run very often, with the N+1 parent of each (Top SQL action 'chatty', as the DSR). */
+	private String toolGetChattyStatements(JsonNode args)
+	throws Exception
+	{
+		String  serverName    = getRequiredString (args, "serverName");
+		String  startTime     = getOptionalString (args, "startTime",     "-1h");
+		String  endTime       = getOptionalString (args, "endTime",       "now");
+		String  dbname        = getOptionalString (args, "dbname",        "");
+		String  search        = getOptionalString (args, "search",        "");
+		int     topN          = getOptionalInt    (args, "topN",          25);
+		boolean excludeOwnSql = getOptionalBoolean(args, "excludeOwnSql", true);
+		int     maxSqlChars   = getOptionalInt    (args, "maxSqlChars",   1000);
+
+		requireServerSession(serverName);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
+
+		JsonNode parsed = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",        "chatty",
+				"startTime",     startTime,
+				"endTime",       endTime,
+				"dbname",        dbname,
+				"search",        search,
+				"topN",          String.valueOf(topN),
+				"excludeOwnSql", String.valueOf(excludeOwnSql),
+				"confirmLong",   "true"));
+		throwOnTopSqlError(parsed);
+		if (parsed instanceof ObjectNode)
+		{
+			compactTopSqlAnswer((ObjectNode) parsed);
+			for (JsonNode st : parsed.path("statements"))
+				cutSqlText((ObjectNode) st, maxSqlChars);
+		}
+		return _om.writeValueAsString(parsed);
 	}
 
 	// -- get_active_statements -------------------------------------------------
@@ -3882,7 +4137,10 @@ public class McpHandler
 			+ "For a whole day (or 'yesterday'), also call `get_daily_report_digest` (date = that day): the Daily Summary Report's "
 			+ "findings per section, ERROR first, in one small answer.\n\n"
 			+ "## Step 3 — DBMS-specific deep dive\n"
-			+ "Proceed with the vendor-specific workflow above based on the DBMS type found in Step 1.\n\n"
+			+ "Proceed with the vendor-specific workflow above based on the DBMS type found in Step 1.\n"
+			+ "For the SQL (all DBMS types with an online collector): `get_top_queries` for the expensive statements; "
+			+ "'it was faster yesterday' = `get_top_queries` compare='1d' rankBy='regressed' (or 'new'); "
+			+ "one statement's time line, plans and tables = `get_top_query_detail`; many tiny statements = `get_chatty_statements` (N+1).\n\n"
 			+ "## Final output\n"
 			+ "Synthesize findings into:\n"
 			+ "  (a) What the problem is and which metric confirms it\n"
