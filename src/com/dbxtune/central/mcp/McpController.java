@@ -117,6 +117,12 @@ extends HttpServlet
 	public static final String  PROPKEY_oauthTokenDays     = "DbxTuneCentral.mcp.oauth.tokenDays";
 	public static final int     DEFAULT_oauthTokenDays     = 90;
 
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: OAuth callback addresses (`redirect_uri`) that are allowed besides the user's own computer (`localhost`, `127.0.0.1`, `[::1]`), comma separated, exact match. "
+	                                                       + "For MCP clients whose login returns to a web page, for example Antigravity: `https://antigravity.google/oauth-callback`. "
+	                                                       + "Only add addresses of clients you trust: the login code is sent there.")
+	public static final String  PROPKEY_oauthAllowedRedirectUris = "DbxTuneCentral.mcp.oauth.allowedRedirectUris";
+	public static final String  DEFAULT_oauthAllowedRedirectUris = "";
+
 	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow clients to subscribe to alarm events (server sent events at GET /mcp).")
 	public static final String  PROPKEY_sseNotifications   = "DbxTuneCentral.mcp.sseNotificationsEnabled";
 	public static final boolean DEFAULT_sseNotifications   = false;

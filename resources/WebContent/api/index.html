@@ -93,7 +93,9 @@
 				(password, AD, Google, ...), the user presses <b>Allow</b> on a consent page, and the client gets a token for that user.
 				Valid <code>DbxTuneCentral.mcp.oauth.tokenDays</code> (90) days; only a SHA-256 hash is kept (DbxCentral database, table <code>DbxCentralMcpTokens</code>).
 				A locked, rejected or deleted user's tokens stop working at once. Admins see and revoke them in <b>Admin &rarr; Users &rarr; MCP Clients</b>.
-				The callback must be a <code>localhost</code> / <code>127.0.0.1</code> address (local clients only).</li>
+				The callback must be a <code>localhost</code> / <code>127.0.0.1</code> address (local clients), or one of the exact addresses
+				in <code>DbxTuneCentral.mcp.oauth.allowedRedirectUris</code> (clients whose login returns to a web page, like Antigravity:
+				<code>https://antigravity.google/oauth-callback</code>).</li>
 			<li><b>The shared token</b> &mdash; <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code>, sent as <code>Authorization: Bearer &lt;token&gt;</code>
 				(scripts, clients without OAuth)</li>
 			<li><b>A DbxCentral login session</b> (the browser)</li>

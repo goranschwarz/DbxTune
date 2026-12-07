@@ -299,6 +299,8 @@ DbxCentral.public.base.url      = https://dbxtune.acme.com   # behind a load bal
 								<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>The IP addresses that may call it, comma separated, also ranges like <code>10.105.0.0/16</code> (<code>*</code> = any)</td></tr>
 								<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>The longest time range one call may ask for</td></tr>
 								<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a client's login is valid, then the user logs in again</td></tr>
+								<tr><td>DbxTuneCentral.mcp.oauth.allowedRedirectUris</td><td>(none)</td><td>Login callbacks allowed besides the user's own computer (<code>localhost</code>), comma separated, exact match.
+									For clients whose login returns to a web page, like Antigravity: <code>https://antigravity.google/oauth-callback</code>. Only add clients you trust: the login code is sent there</td></tr>
 								<tr><td>DbxCentral.public.base.url</td><td>(none)</td><td>The address users open DbxCentral with. Set it when DbxCentral runs behind a load balancer or proxy
 									that ends TLS (https outside, http inside), else the OAuth login fails with <i>"Protected resource ... does not match"</i></td></tr>
 								<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Allow the <code>get_dbms_config</code> tool (the full DBMS configuration)</td></tr>
@@ -316,7 +318,8 @@ DbxCentral.public.base.url      = https://dbxtune.acme.com   # behind a load bal
 							only a hash of the token), so it survives a restart. An admin sees it in <span class="dbx-ep-path">Admin &rarr; Users &rarr; MCP Clients</span>
 							(the tooltip shows each client: created, expires in N days, last used and from which IP) and can revoke it there.
 							Deleting or locking the user stops its logins at once.
-							It needs a callback to <code>localhost</code>, so Claude Desktop / claude.ai / ChatGPT connectors and Antigravity can't log in this way: use the shared token.</p>
+							It needs a callback to <code>localhost</code> (or an address the admin allows in <code>mcp.oauth.allowedRedirectUris</code>, see Antigravity below),
+							so Claude Desktop / claude.ai / ChatGPT connectors can't log in this way: use the shared token.</p>
 						<p class="small mb-1"><b>Or with the shared token</b> (<code>mcp.apiToken</code>), in Claude Code:</p>
 <pre class="small border rounded p-2 bg-body-tertiary mb-2">claude mcp add --transport http dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span> --header "Authorization: Bearer &lt;token&gt;"</pre>
 						<p class="small mb-1"><b>Cursor, Claude Code <code>.mcp.json</code></b> and other clients that read an <code>mcpServers</code> JSON file:</p>
@@ -330,22 +333,25 @@ DbxCentral.public.base.url      = https://dbxtune.acme.com   # behind a load bal
   }
 }</pre>
 						<div class="small text-body-secondary mb-2">VS Code (<code>.vscode/mcp.json</code>): the same, but the top key is <code>"servers"</code>.</div>
-						<p class="small mb-1"><b>Antigravity</b> (Google) uses the shared token: its OAuth login returns to <code>https://antigravity.google/oauth-callback</code>,
-							which DbxCentral does not accept (only <code>localhost</code> callbacks).
-							Edit <code>~/.gemini/config/mcp_config.json</code> (all projects) or <code>&lt;workspace&gt;/.agents/mcp_config.json</code> (one workspace);
+						<p class="small mb-1"><b>Antigravity</b> (Google): its login returns to a Google web page, not to <code>localhost</code>.
+							To log in with your DbxCentral user, the admin first allows that page in <span class="dbx-ep-path">DBX_CENTRAL.conf</span> (then restart DbxCentral):</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">DbxTuneCentral.mcp.oauth.allowedRedirectUris = https://antigravity.google/oauth-callback</pre>
+						<p class="small mb-1">Then add the server <i>without</i> a token. Edit <code>~/.gemini/config/mcp_config.json</code> (all projects) or <code>&lt;workspace&gt;/.agents/mcp_config.json</code> (one workspace);
 							in the IDE: <b>&hellip;</b> at the top of the agent panel &rarr; <b>MCP Servers</b> &rarr; <b>Manage MCP Servers</b> &rarr; <b>View raw config</b>.
 							Note the key <code>serverUrl</code> (not <code>url</code> + <code>type</code>):</p>
 <pre class="small border rounded p-2 bg-body-tertiary mb-1">{
   "mcpServers": {
     "dbxtune": {
-      "serverUrl": "<span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span>",
-      "headers": { "Authorization": "Bearer &lt;token&gt;" }
+      "serverUrl": "<span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span>"
     }
   }
 }</pre>
-						<p class="small mb-1">Or with the Antigravity CLI:</p>
+						<p class="small mb-1">Antigravity opens your browser: log in to DbxCentral, press <b>Allow</b>, and Google's page shows a code:
+							copy it into Antigravity's <i>Enter authorization code</i> field. Without the setting above, use the shared token instead:
+							add <code>"headers": { "Authorization": "Bearer &lt;token&gt;" }</code> next to <code>serverUrl</code>, or with the Antigravity CLI:</p>
 <pre class="small border rounded p-2 bg-body-tertiary mb-1">agy mcp add --type http -H "Authorization: Bearer &lt;token&gt;" dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span></pre>
-						<div class="small text-body-secondary mb-2">If the server does not show up after a change: <b>Restart</b> it in the MCP Servers list.</div>
+						<div class="small text-body-secondary mb-2">If the server does not show up after a change: <b>Restart</b> it in the MCP Servers list.
+							Antigravity's remote agents use another callback (<code>https://antigravity.google.com/oauth/callback</code>): add it too if you use them.</div>
 						<p class="small mb-0">Then ask your assistant something like <i>"list the DbxCentral servers"</i> to check that it works.</p>
 					</div>
 				</div>

@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -51,7 +52,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * Endpoints:
  * <pre>
  *   GET  /.well-known/oauth-authorization-server  - AS discovery metadata (RFC 8414 + RFC 9207 + CIMD)
- *   POST /register                                - dynamic client registration (RFC 7591, loopback only)
+ *   POST /register                                - dynamic client registration (RFC 7591, loopback or allowed redirect_uris only)
  *   GET  /oauth/authorize                         - login (if needed) + the consent page
  *   POST /oauth/authorize                         - the consent page's Allow / Deny: redirects with a code (+ RFC 9207 iss)
  *   POST /oauth/token                             - verifies PKCE S256 + RFC 8707 resource; returns the user's token
@@ -64,7 +65,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>Authorize needs a DbxCentral login session ({@code req.getRemoteUser() != null}): not logged in = the
  *       login page, which returns to the authorize request afterwards.</li>
  *   <li>The consent is a POST with a one-time value kept in the user's HTTP session (no CSRF), the page can't be framed.</li>
- *   <li>Restricts {@code redirect_uri} strictly to loopback callbacks ({@code localhost}/{@code 127.0.0.1}/{@code [::1]}).</li>
+ *   <li>Restricts {@code redirect_uri} to loopback callbacks ({@code localhost}/{@code 127.0.0.1}/{@code [::1]}), plus the exact
+ *       addresses an admin allows in {@code DbxTuneCentral.mcp.oauth.allowedRedirectUris} (clients whose login returns to a web page).</li>
  *   <li>Requires mandatory PKCE {@code S256} verification on every token exchange.</li>
  * </ul>
  */
@@ -132,6 +134,7 @@ extends HttpServlet
 	// Servlet state
 	private boolean      _mcpEnabled;
 	private Set<String>  _allowedHosts;
+	private Set<String>  _allowedRedirectUris = new LinkedHashSet<>(); // besides loopback, exact match
 	private ObjectMapper _om = new ObjectMapper();
 
 	// -------------------------------------------------------------------------
@@ -146,7 +149,17 @@ extends HttpServlet
 		_mcpEnabled   = conf.getBooleanProperty(McpController.PROPKEY_enabled,  McpController.DEFAULT_enabled);
 		_allowedHosts = McpController.parseHostList(conf.getProperty(McpController.PROPKEY_allowedHosts, McpController.DEFAULT_allowedHosts));
 
-		_logger.info("OAuthStubServlet initialized: mcpEnabled={}, allowedHosts={}", _mcpEnabled, _allowedHosts);
+		for (String uri : StringUtil.commaStrToList(conf.getProperty(McpController.PROPKEY_oauthAllowedRedirectUris, McpController.DEFAULT_oauthAllowedRedirectUris)))
+		{
+			uri = uri.trim();
+			if (uri.isEmpty())
+				continue;
+			if (!uri.toLowerCase().startsWith("https://"))
+				_logger.warn("OAuthStubServlet: '" + McpController.PROPKEY_oauthAllowedRedirectUris + "': '" + uri + "' is not https, the login code would be sent unencrypted.");
+			_allowedRedirectUris.add(uri);
+		}
+
+		_logger.info("OAuthStubServlet initialized: mcpEnabled={}, allowedHosts={}, allowedRedirectUris={}", _mcpEnabled, _allowedHosts, _allowedRedirectUris);
 	}
 
 	// -------------------------------------------------------------------------
@@ -272,10 +285,11 @@ extends HttpServlet
 			return;
 		}
 
-		if (!redirectUri.isEmpty() && !isLoopbackRedirectUri(redirectUri))
+		if (!redirectUri.isEmpty() && !isRedirectUriAllowed(redirectUri))
 		{
+			_logger.info("OAuthStubServlet: refused client registration of '{}', redirect_uri '{}' is not loopback and not in '{}'.", clientName, redirectUri, McpController.PROPKEY_oauthAllowedRedirectUris);
 			writeJson(resp, HttpServletResponse.SC_BAD_REQUEST,
-					Map.of("error", "invalid_redirect_uri", "error_description", "Only loopback redirect_uris (localhost / 127.0.0.1 / [::1]) are permitted."));
+					Map.of("error", "invalid_redirect_uri", "error_description", "Only loopback redirect_uris (localhost / 127.0.0.1 / [::1]) are permitted, or the ones an admin allows in '" + McpController.PROPKEY_oauthAllowedRedirectUris + "'."));
 			return;
 		}
 
@@ -329,10 +343,11 @@ extends HttpServlet
 		String resource            = req.getParameter("resource");
 		String clientId            = req.getParameter("client_id");
 
-		if (!isLoopbackRedirectUri(redirectUri))
+		if (!isRedirectUriAllowed(redirectUri))
 		{
+			_logger.info("OAuthStubServlet: refused login for client '{}', redirect_uri '{}' is not loopback and not in '{}'.", clientId, redirectUri, McpController.PROPKEY_oauthAllowedRedirectUris);
 			writeJson(resp, HttpServletResponse.SC_BAD_REQUEST,
-					Map.of("error", "invalid_request", "error_description", "redirect_uri is required and must be a loopback URI (localhost, 127.0.0.1, or [::1])."));
+					Map.of("error", "invalid_request", "error_description", "redirect_uri is required and must be a loopback URI (localhost, 127.0.0.1, or [::1]), or one an admin allows in '" + McpController.PROPKEY_oauthAllowedRedirectUris + "'."));
 			return;
 		}
 
@@ -358,7 +373,7 @@ extends HttpServlet
 		String key = UUID.randomUUID().toString().replace("-", "");
 		getPendingMap(req.getSession(true)).put(key, new PendingAuth(redirectUri, state, codeChallenge, resource, issuer, user, client));
 
-		writeConsentPage(req, resp, key, user, client);
+		writeConsentPage(req, resp, key, user, client, redirectUri);
 	}
 
 	/**
@@ -496,7 +511,7 @@ extends HttpServlet
 	// -------------------------------------------------------------------------
 
 	/** The consent page: "Allow <client> to read DbxCentral data as <user>?" */
-	private void writeConsentPage(HttpServletRequest req, HttpServletResponse resp, String key, String user, String client)
+	private void writeConsentPage(HttpServletRequest req, HttpServletResponse resp, String key, String user, String client, String redirectUri)
 	throws IOException
 	{
 		String c = StringEscapeUtils.escapeHtml4(client);
@@ -525,6 +540,8 @@ extends HttpServlet
 		out.println("<li>Read only: nothing is changed or executed in your databases</li>");
 		out.println("<li>What it reads (SQL text included) goes to the AI provider that client uses</li>");
 		out.println("<li>The access is valid " + McpTokenStore.getTokenDays() + " days. An admin can take it back: Admin &rarr; Users</li>");
+		if (!isLoopbackRedirectUri(redirectUri))
+			out.println("<li>After Allow, the login code is sent to <b>" + StringEscapeUtils.escapeHtml4(URI.create(redirectUri).getHost()) + "</b> (allowed by your admin)</li>");
 		out.println("</ul>");
 		out.println("<p class='small'>Only allow it if you just started the login from your AI assistant (Claude Code, Cursor, VS Code, ...).</p>");
 		out.println("<form method='post' action='" + req.getContextPath() + "/oauth/authorize' class='d-flex gap-2 justify-content-end'>");
@@ -586,6 +603,12 @@ extends HttpServlet
 		resp.setCharacterEncoding("UTF-8");
 		resp.setHeader("Access-Control-Allow-Origin", "*");
 		_om.writeValue(resp.getOutputStream(), body);
+	}
+
+	/** A loopback callback (the user's own computer), or one of the exact addresses in DbxTuneCentral.mcp.oauth.allowedRedirectUris */
+	private boolean isRedirectUriAllowed(String redirectUri)
+	{
+		return isLoopbackRedirectUri(redirectUri) || (redirectUri != null && _allowedRedirectUris.contains(redirectUri));
 	}
 
 	private static boolean isLoopbackRedirectUri(String redirectUri)

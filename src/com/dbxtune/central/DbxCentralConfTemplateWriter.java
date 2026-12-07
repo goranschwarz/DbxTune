@@ -291,6 +291,7 @@ public class DbxCentralConfTemplateWriter
 		set    (McpController.PROPKEY_maxTimeRangeHours, "168");
 		set    (McpController.PROPKEY_exposeDbmsConfig,  "false");
 		set    (McpController.PROPKEY_oauthTokenDays,    "90");
+		example(McpController.PROPKEY_oauthAllowedRedirectUris, "https://antigravity.google/oauth-callback");
 		set    (McpController.PROPKEY_sseNotifications,  "false");
 		end("MCP - Model Context Protocol Server");
 	}
