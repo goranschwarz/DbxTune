@@ -3022,7 +3022,7 @@ var DbxTopSql = (function () {
 		/** Size the standalone page table container to fit up to 25 rows without internal vertical scrolling */
 		var MAX_VISIBLE_TABLE_ROWS = 25;
 		function applyTableWrapMaxHeight(tbodyEl) {
-			if (isPanel || !tbodyEl) return;
+			if (!tbodyEl) return;
 			var table = tbodyEl.parentNode;
 			var wrap  = table ? table.parentNode : null;
 			if (!wrap || !wrap.classList || !wrap.classList.contains('tsq-table-wrap')) return;

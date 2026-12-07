@@ -625,10 +625,6 @@
 	overflow-y: auto;
 }
 
-.tsq-panel-mode .tsq-table-wrap {
-	max-height: 440px;
-}
-
 .tsq-table {
 	width: 100%;
 	border-collapse: collapse;
