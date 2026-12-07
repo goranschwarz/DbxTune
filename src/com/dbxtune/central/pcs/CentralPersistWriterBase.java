@@ -84,6 +84,7 @@ implements ICentralPersistWriter
 		CENTRAL_SESSIONS,
 		CENTRAL_GRAPH_PROFILES,
 		CENTRAL_USERS,
+		CENTRAL_MCP_TOKENS,
 		DSR_SKIP_ENTRIES,
 		SESSION_SAMPLES,
 		SESSION_SAMPLE_SUM,
@@ -391,6 +392,7 @@ implements ICentralPersistWriter
 		case CENTRAL_SESSIONS:         return          lq + "DbxCentralSessions"          + rq;
 		case CENTRAL_GRAPH_PROFILES:   return          lq + "DbxCentralGraphProfiles"     + rq;
 		case CENTRAL_USERS:            return          lq + "DbxCentralUsers"             + rq;
+		case CENTRAL_MCP_TOKENS:       return          lq + "DbxCentralMcpTokens"         + rq;
 		case DSR_SKIP_ENTRIES:         return          lq + "DbxDsrSkipEntries"           + rq;
 		case SESSION_SAMPLES:          return prefix + lq + "DbxSessionSamples"           + rq;
 		case SESSION_SAMPLE_SUM:       return prefix + lq + "DbxSessionSampleSum"         + rq;
@@ -525,6 +527,22 @@ implements ICentralPersistWriter
 				sbSql.append("   ," + fill(lq + "ApproveDate"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(true ) + "\n");
 				sbSql.append("\n");
 				sbSql.append("   ,PRIMARY KEY (" + lq + "UserName" + rq + ")\n");
+				sbSql.append(") \n");
+			}
+			else if (Table.CENTRAL_MCP_TOKENS.equals(type))
+			{
+				// The personal MCP tokens from the OAuth login (McpTokenStore). Only a SHA-256 hash of a token is stored, never the token.
+				sbSql.append("create table " + tabName + "\n");
+				sbSql.append("( \n");
+				sbSql.append("    " + fill(lq + "TokenHash"          + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   64),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "UserName"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  128),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "ClientName"         + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  255),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "CreatedTime"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "ExpiresTime"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "LastUsedTime"       + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "LastUsedIp"         + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   64),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("\n");
+				sbSql.append("   ,PRIMARY KEY (" + lq + "TokenHash" + rq + ")\n");
 				sbSql.append(") \n");
 			}
 			else if (Table.DSR_SKIP_ENTRIES.equals(type))

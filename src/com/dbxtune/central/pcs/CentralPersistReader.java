@@ -56,6 +56,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.Version;
 import com.dbxtune.central.check.ReceiverAlarmCheck;
 import com.dbxtune.central.lmetrics.LocalMetricsPersistWriterJdbc;
+import com.dbxtune.central.mcp.McpTokenStore;
 import com.dbxtune.central.pcs.CentralPersistWriterBase.Table;
 import com.dbxtune.central.pcs.objects.DbxAlarmActive;
 import com.dbxtune.central.pcs.objects.DbxAlarmHistory;
@@ -3284,6 +3285,55 @@ public class CentralPersistReader
 
 
 
+
+	/** All personal MCP tokens (read once at start by McpTokenStore, which keeps them in memory) */
+	public List<McpTokenStore.Entry> getMcpTokens()
+	throws SQLException
+	{
+		List<McpTokenStore.Entry> list = new ArrayList<>();
+
+		DbxConnection conn = getConnection();
+		try
+		{
+			String lq      = conn.getLeftQuote();
+			String rq      = conn.getRightQuote();
+			String tabName = CentralPersistWriterBase.getTableName(conn, null, Table.CENTRAL_MCP_TOKENS, null, true);
+
+			String sql = "SELECT "
+					+        lq + "TokenHash"    + rq
+					+ ", " + lq + "UserName"     + rq
+					+ ", " + lq + "ClientName"   + rq
+					+ ", " + lq + "CreatedTime"  + rq
+					+ ", " + lq + "ExpiresTime"  + rq
+					+ ", " + lq + "LastUsedTime" + rq
+					+ ", " + lq + "LastUsedIp"   + rq
+					+ " FROM " + tabName;
+
+			try (PreparedStatement pstmt = conn.prepareStatement(sql);
+			     ResultSet rs = pstmt.executeQuery())
+			{
+				while (rs.next())
+				{
+					McpTokenStore.Entry e = new McpTokenStore.Entry();
+					e.hash       = rs.getString(1);
+					e.user       = rs.getString(2);
+					e.client     = rs.getString(3);
+					e.created    = toMs(rs.getTimestamp(4));
+					e.expires    = toMs(rs.getTimestamp(5));
+					e.lastUsed   = toMs(rs.getTimestamp(6));
+					e.lastUsedIp = rs.getString(7);
+					list.add(e);
+				}
+			}
+		}
+		finally
+		{
+			releaseConnection(conn);
+		}
+
+		return list;
+	}
+	private static long toMs(Timestamp ts) { return ts == null ? 0 : ts.getTime(); }
 
 	public List<DsrSkipEntry> getDsrSkipEntries(String srvName, String className, String entryType)
 	throws SQLException

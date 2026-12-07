@@ -1800,6 +1800,7 @@ extends CentralPersistWriterBase
 		checkAndCreateTable(conn, null,       Table.CENTRAL_SESSIONS);
 		checkAndCreateTable(conn, null,       Table.CENTRAL_GRAPH_PROFILES);
 		checkAndCreateTable(conn, null,       Table.CENTRAL_USERS);
+		checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_TOKENS);
 		checkAndCreateTable(conn, null,       Table.DSR_SKIP_ENTRIES);
 		
 		// Close connection to db
@@ -2616,6 +2617,7 @@ extends CentralPersistWriterBase
 			checkAndCreateTable(conn, null,       Table.CENTRAL_SESSIONS);
 			checkAndCreateTable(conn, null,       Table.CENTRAL_GRAPH_PROFILES);
 			checkAndCreateTable(conn, null,       Table.CENTRAL_USERS);
+			checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_TOKENS);
 			checkAndCreateTable(conn, null,       Table.DSR_SKIP_ENTRIES);
 //			checkAndCreateTable(conn, schemaName, Table.SESSION_PARAMS);
 			checkAndCreateTable(conn, schemaName, Table.SESSION_SAMPLES);
@@ -4879,6 +4881,84 @@ return -1;
 		try (PreparedStatement pstmt = conn.prepareStatement(sql))
 		{
 			pstmt.setString(1, username);
+			pstmt.executeUpdate();
+		}
+	}
+
+
+	//--------------------------------------------------------------------------
+	// DbxCentralMcpTokens — the personal MCP tokens (McpTokenStore keeps them in memory, this is where they are saved)
+	//--------------------------------------------------------------------------
+
+	/** Save one MCP token: update the row, or insert it when it isn't there (works the same on all DBMS) */
+	public void saveMcpToken(String tokenHash, String username, String clientName, long created, long expires, long lastUsed, String lastUsedIp)
+	throws SQLException
+	{
+		DbxConnection conn = _mainConn;
+
+		String tabName = getTableName(conn, null, Table.CENTRAL_MCP_TOKENS, null, true);
+		String lq = conn.getLeftQuote();
+		String rq = conn.getRightQuote();
+
+		Timestamp lastUsedTs = lastUsed > 0 ? new Timestamp(lastUsed) : null;
+
+		String sql = "UPDATE " + tabName
+				+ " SET "   + lq + "LastUsedTime" + rq + " = ?"
+				+ ", "      + lq + "LastUsedIp"   + rq + " = ?"
+				+ ", "      + lq + "ExpiresTime"  + rq + " = ?"
+				+ " WHERE " + lq + "TokenHash"    + rq + " = ?";
+
+		try (PreparedStatement pstmt = conn.prepareStatement(sql))
+		{
+			pstmt.setTimestamp(1, lastUsedTs);
+			pstmt.setString   (2, lastUsedIp);
+			pstmt.setTimestamp(3, new Timestamp(expires));
+			pstmt.setString   (4, tokenHash);
+			if (pstmt.executeUpdate() > 0)
+				return;
+		}
+
+		sql = "INSERT INTO " + tabName
+				+ " ("
+				+        lq + "TokenHash"    + rq
+				+ ", " + lq + "UserName"     + rq
+				+ ", " + lq + "ClientName"   + rq
+				+ ", " + lq + "CreatedTime"  + rq
+				+ ", " + lq + "ExpiresTime"  + rq
+				+ ", " + lq + "LastUsedTime" + rq
+				+ ", " + lq + "LastUsedIp"   + rq
+				+ ")"
+				+ " VALUES (?, ?, ?, ?, ?, ?, ?)";
+
+		try (PreparedStatement pstmt = conn.prepareStatement(sql))
+		{
+			pstmt.setString   (1, tokenHash);
+			pstmt.setString   (2, username);
+			pstmt.setString   (3, clientName);
+			pstmt.setTimestamp(4, new Timestamp(created));
+			pstmt.setTimestamp(5, new Timestamp(expires));
+			pstmt.setTimestamp(6, lastUsedTs);
+			pstmt.setString   (7, lastUsedIp);
+			pstmt.executeUpdate();
+		}
+	}
+
+	/** Remove one MCP token (revoked or expired) */
+	public void deleteMcpToken(String tokenHash)
+	throws SQLException
+	{
+		DbxConnection conn = _mainConn;
+
+		String tabName = getTableName(conn, null, Table.CENTRAL_MCP_TOKENS, null, true);
+		String lq = conn.getLeftQuote();
+		String rq = conn.getRightQuote();
+
+		String sql = "DELETE FROM " + tabName
+				+ " WHERE " + lq + "TokenHash" + rq + " = ?";
+
+		try (PreparedStatement pstmt = conn.prepareStatement(sql))
+		{
+			pstmt.setString(1, tokenHash);
 			pstmt.executeUpdate();
 		}
 	}

@@ -8,50 +8,51 @@
  ******************************************************************************/
 package com.dbxtune.central.mcp;
 
-import java.io.File;
-import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistReader;
+import com.dbxtune.central.pcs.CentralPersistWriterJdbc;
 import com.dbxtune.central.pcs.objects.DbxCentralUser;
 import com.dbxtune.central.pcs.objects.DbxCentralUser.UserStatus;
 import com.dbxtune.utils.Configuration;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
 
 /**
  * The per-user MCP access tokens, handed out by the OAuth login ({@code OAuthStubServlet}).
  * <p>
- * Only a SHA-256 hash of each token is kept, in {@code <DBXTUNE_SAVE_DIR>/mcp-tokens.json}.
+ * Only a SHA-256 hash of each token is kept, in the DbxCentral database table {@code DbxCentralMcpTokens}.
  * A token is valid while it has not expired and its user may still log in
  * (deleted, locked or not yet approved users: the token stops working at once).
+ * <p>
+ * The tokens are kept in memory and checked there, so MCP clients keep working while the database is busy
+ * (for example the nightly H2 compaction). Changes are written to the database right away (new, revoked and
+ * expired tokens) or at most once a minute ('last used'). A write that fails is tried again later.
  */
 public class McpTokenStore
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	public  static final String TOKEN_PREFIX = "dbxmcp_";
-	private static final String FILE_NAME    = "mcp-tokens.json";
 
 	private static final long   USER_CHECK_CACHE_MS = 60_000;     // re-read the user's status at most once a minute
 	private static final long   SAVE_LAST_USED_MS   = 60_000;     // write 'lastUsed' changes at most once a minute
 	private static final long   PURGE_INTERVAL_MS   = 3_600_000;  // remove expired tokens at most once an hour
+	private static final long   LOAD_RETRY_MS       = 30_000;     // database not ready at start: try to read the tokens again after this
 
 	/** One token (as stored: the hash, never the token itself) */
 	public static class Entry
@@ -69,11 +70,12 @@ public class McpTokenStore
 	public static McpTokenStore getInstance() { return _instance; }
 
 	private final SecureRandom             _random   = new SecureRandom();
-	private final ObjectMapper             _om       = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
 	private final Map<String, Entry>       _byHash   = new ConcurrentHashMap<>();
 	private final Map<String, long[]>      _userOk   = new ConcurrentHashMap<>(); // user -> [checkedAt, ok?1:0]
+	private final Set<String>              _toSave   = new LinkedHashSet<>();     // hashes to insert/update in the database
+	private final Set<String>              _toDelete = new LinkedHashSet<>();     // hashes to delete from the database
 	private boolean _loaded;
-	private boolean _dirty;
+	private long    _lastLoadTry;
 	private long    _lastSave;
 	private long    _lastPurge;
 
@@ -112,7 +114,8 @@ public class McpTokenStore
 		e.expires = now + getTokenDays() * 24L * 3600L * 1000L;
 
 		_byHash.put(e.hash, e);
-		save();
+		_toSave.add(e.hash);
+		save(true);
 
 		_logger.info("MCP: issued a token for user '{}', client '{}', valid {} days.", user, client, getTokenDays());
 		return token;
@@ -142,10 +145,9 @@ public class McpTokenStore
 		{
 			e.lastUsed   = now;
 			e.lastUsedIp = clientIp;
-			_dirty = true;
+			_toSave.add(e.hash);
 		}
-		if (_dirty && now - _lastSave > SAVE_LAST_USED_MS)
-			save();
+		save(false);
 
 		return e.user;
 	}
@@ -168,13 +170,11 @@ public class McpTokenStore
 	public synchronized int revokeUser(String user)
 	{
 		load();
-		int before = _byHash.size();
-		_byHash.values().removeIf(e -> e.user != null && e.user.equals(user));
-		int removed = before - _byHash.size();
+		int removed = remove(e -> e.user != null && e.user.equals(user));
 		_userOk.remove(user);
 		if (removed > 0)
 		{
-			save();
+			save(true);
 			_logger.info("MCP: revoked {} token(s) of user '{}'.", removed, user);
 		}
 		return removed;
@@ -218,58 +218,98 @@ public class McpTokenStore
 			return;
 		_lastPurge = now;
 
-		int before = _byHash.size();
-		_byHash.values().removeIf(e -> e.expires < now);
-		if (_byHash.size() != before)
+		int removed = remove(e -> e.expires < now);
+		if (removed > 0)
 		{
-			_logger.info("MCP: removed {} expired token(s).", before - _byHash.size());
-			save();
+			_logger.info("MCP: removed {} expired token(s).", removed);
+			save(true);
 		}
 	}
 
-	private static File getFile()
+	/** Remove tokens from memory, and remember to delete them in the database */
+	private int remove(Predicate<Entry> filter)
 	{
-		return new File(DbxTuneCentral.getAppDataDir(), FILE_NAME);
+		int removed = 0;
+		for (Entry e : new ArrayList<>(_byHash.values()))
+		{
+			if (filter.test(e))
+			{
+				_byHash.remove(e.hash);
+				_toSave.remove(e.hash);
+				_toDelete.add(e.hash);
+				removed++;
+			}
+		}
+		return removed;
 	}
 
+	/** Read the tokens from the database (once; if the database isn't ready yet, try again a bit later) */
 	private void load()
 	{
 		if (_loaded)
 			return;
-		_loaded = true;
 
-		File f = getFile();
-		if (!f.exists())
+		long now = System.currentTimeMillis();
+		if (now - _lastLoadTry < LOAD_RETRY_MS)
+			return;
+		_lastLoadTry = now;
+
+		if ( ! CentralPersistReader.hasInstance() )
 			return;
 		try
 		{
-			List<Entry> list = _om.readValue(f, new TypeReference<List<Entry>>() {});
-			for (Entry e : list)
-				if (e.hash != null && e.user != null)
-					_byHash.put(e.hash, e);
-			_logger.info("MCP: read {} token(s) from '{}'.", _byHash.size(), f);
+			int count = 0;
+			for (Entry e : CentralPersistReader.getInstance().getMcpTokens())
+			{
+				// A token issued before the read (database not ready at start) is already in memory: keep that one
+				if (e.hash != null && e.user != null && _byHash.putIfAbsent(e.hash, e) == null)
+					count++;
+			}
+			_loaded = true;
+			_logger.info("MCP: read {} token(s) from the database.", count);
 			purgeExpired(true);
 		}
-		catch (IOException ex)
+		catch (Exception ex)
 		{
-			_logger.error("MCP: could not read '" + f + "'. Users have to log in again from their MCP clients.", ex);
+			_logger.warn("MCP: could not read the tokens from the database, trying again in {} seconds. Caught: {}", LOAD_RETRY_MS / 1000, ex.toString());
 		}
 	}
 
-	private void save()
+	/**
+	 * Write the changes to the database.
+	 * @param now  true: write now (new/removed tokens), false: only if the last write was more than a minute ago ('last used')
+	 */
+	private void save(boolean now)
 	{
-		File f   = getFile();
-		File tmp = new File(f.getPath() + ".tmp");
+		if (_toSave.isEmpty() && _toDelete.isEmpty())
+			return;
+		long time = System.currentTimeMillis();
+		if (!now && time - _lastSave < SAVE_LAST_USED_MS)
+			return;
+		_lastSave = time;
+
+		CentralPersistWriterJdbc writer = CentralPcsWriterHandler.hasInstance() ? CentralPcsWriterHandler.getInstance().getJdbcWriter() : null;
+		if (writer == null)
+			return;
 		try
 		{
-			_om.writeValue(tmp, new ArrayList<>(_byHash.values()));
-			Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-			_dirty    = false;
-			_lastSave = System.currentTimeMillis();
+			for (String hash : new ArrayList<>(_toDelete))
+			{
+				writer.deleteMcpToken(hash);
+				_toDelete.remove(hash);
+			}
+			for (String hash : new ArrayList<>(_toSave))
+			{
+				Entry e = _byHash.get(hash);
+				if (e != null)
+					writer.saveMcpToken(e.hash, e.user, e.client, e.created, e.expires, e.lastUsed, e.lastUsedIp);
+				_toSave.remove(hash);
+			}
 		}
-		catch (IOException ex)
+		catch (Exception ex)
 		{
-			_logger.error("MCP: could not write '" + f + "'.", ex);
+			// Database busy (the nightly compaction?) or gone: the tokens still work from memory, write them later
+			_logger.warn("MCP: could not write {} token change(s) to the database, trying again in a minute. Caught: {}", _toSave.size() + _toDelete.size(), ex.toString());
 		}
 	}
 

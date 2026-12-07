@@ -194,6 +194,7 @@ public class UsersAdminServlet extends HttpServlet
 			node.put("mcpTokenCount",  tokens.size());
 			node.put("mcpClients",     String.join(", ", mcpClients));
 			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			addMcpTokens(node, tokens);
 			arr.add(node);
 		}
 
@@ -232,9 +233,25 @@ public class UsersAdminServlet extends HttpServlet
 			node.put("mcpTokenCount",  me.getValue().size());
 			node.put("mcpClients",     String.join(", ", mcpClients));
 			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			addMcpTokens(node, me.getValue());
 			arr.add(node);
 		}
 		om.writeValue(resp.getWriter(), arr);
+	}
+
+	/** One entry per MCP token (times in ms), for the tooltip of the 'MCP Clients' column */
+	private static void addMcpTokens(ObjectNode node, List<Entry> tokens)
+	{
+		ArrayNode list = node.putArray("mcpTokens");
+		for (Entry e : tokens)
+		{
+			ObjectNode t = list.addObject();
+			t.put("client",     e.client != null ? e.client : "");
+			t.put("created",    e.created);
+			t.put("expires",    e.expires);
+			t.put("lastUsed",   e.lastUsed);
+			t.put("lastUsedIp", e.lastUsedIp != null ? e.lastUsedIp : "");
+		}
 	}
 
 	private void handleRevokeMcp(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om)

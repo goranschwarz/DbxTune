@@ -2468,7 +2468,18 @@
 		if (n === 0)
 			return '<span class="text-body-secondary">0</span>';
 
-		var tip = 'Clients: ' + (u.mcpClients || '-') + (u.mcpLastUsed ? '\nLast used: ' + u.mcpLastUsed.substring(0, 16) : '');
+		// One block per token: client, created, expires (and in how many days), last used (and from which IP)
+		var fmt  = function(ms) { var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+		var now  = Date.now();
+		var tip  = n + ' MCP client login' + (n > 1 ? 's' : '');
+		(u.mcpTokens || []).slice().sort(function(a, b) { return a.expires - b.expires; }).forEach(function(t)
+		{
+			var days = Math.floor((t.expires - now) / 86400000);
+			tip += '\n\nClient:    ' + (t.client || '-')
+			     + '\nCreated:   ' + fmt(t.created)
+			     + '\nExpires:   ' + fmt(t.expires) + '  (' + (days < 1 ? 'within a day' : 'in ' + days + ' day' + (days > 1 ? 's' : '')) + ')'
+			     + '\nLast used: ' + (t.lastUsed > 0 ? fmt(t.lastUsed) + (t.lastUsedIp ? '  from ' + t.lastUsedIp : '') : 'never');
+		});
 		return '<span title="' + $('<span>').text(tip).html().replace(/"/g, '&quot;') + '">' + n
 		     + (u.mcpLastUsed ? ' <small class="text-body-secondary">(' + u.mcpLastUsed.substring(0, 16) + ')</small>' : '')
 		     + '</span> <button class="btn btn-xs btn-outline-danger ms-1" onclick=\'dbxRevokeMcp("' + un + '")\'>Revoke</button>';
