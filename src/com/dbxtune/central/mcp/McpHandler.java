@@ -142,7 +142,8 @@ public class McpHandler
 
 	private static final String SERVER_INSTRUCTIONS =
 			"DbxCentral monitors database performance across multiple servers (SQL Server, PostgreSQL, MySQL, Oracle, Sybase ASE, Db2, and more). "
-			+ "Use list_servers to discover monitored servers, list_metrics to see available performance counters, "
+			+ "Start with get_servers_overview (all servers: collector status, active alarms, alarm counts, the latest daily report), "
+			+ "use list_servers to discover monitored servers, list_metrics to see available performance counters, "
 			+ "and the analysis tools to investigate performance issues. "
 			+ "Time ranges use relative syntax like '-2h' (last 2 hours), '-30m' (last 30 minutes), '-7d' (last 7 days), "
 			+ "or absolute ISO-8601 timestamps.";
@@ -325,6 +326,16 @@ public class McpHandler
 		ArrayNode tools = _om.createArrayNode();
 
 		// -- Discovery --------------------------------------------------------
+		tools.add(buildReadOnlyTool("get_servers_overview", "Get Servers Overview",
+				"Start here for 'how are my servers?': one call, all monitored servers (or one). Per server: is the collector sampling "
+				+ "(age of the last sample), the active alarms (one line each), the alarms raised in the last 'hours' per alarm class, "
+				+ "and the latest Daily Summary Report's level with its ERROR/WARNING sections. Servers that need attention come first.",
+				buildSchema(
+					"hours",           "integer", "The period for the alarm counts. Default: 24",         false,
+					"serverName",      "string",  "Only this server (optional)",                          false,
+					"includeDisabled", "boolean", "Also servers disabled in DbxCentral. Default: false",  false
+				)));
+
 		tools.add(buildReadOnlyTool("list_servers", "List Monitored Servers",
 				"List all monitored database servers with their current status, DBMS type, version, and last sample time.",
 				buildSchema()));
@@ -858,6 +869,7 @@ public class McpHandler
 				case "get_deadlocks":                resultText = toolGetDeadlocks(args);             break;
 				case "get_job_history":              resultText = toolGetJobHistory(args);            break;
 				case "get_active_alarms":            resultText = toolGetActiveAlarms(args);          break;
+			case "get_servers_overview":         resultText = toolGetServersOverview(args);       break;
 				case "get_alarm_history":            resultText = toolGetAlarmHistory(args);          break;
 				case "get_dbms_config":              resultText = toolGetDbmsConfig(args);            break;
 				default:
@@ -910,6 +922,7 @@ public class McpHandler
 			case "get_deadlocks":
 			case "get_job_history":
 			case "get_active_alarms":
+		case "get_servers_overview":
 			case "get_alarm_history":
 			case "get_dbms_config":
 				return true;
@@ -3522,6 +3535,208 @@ public class McpHandler
 		}
 	}
 
+	// -- get_servers_overview -------------------------------------------------
+
+	/**
+	 * One call for "how are my servers?": per server the collector status (age of the last sample), the active alarms
+	 * (one line each), the alarm events of the period counted per alarm class, and the latest Daily Summary Report's level
+	 * with its ERROR/WARNING sections (from its digest). Only what DbxCentral has: no collector is called.
+	 */
+	private String toolGetServersOverview(JsonNode args)
+	throws Exception
+	{
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		int     hours           = getOptionalInt    (args, "hours",           24);
+		boolean includeDisabled = getOptionalBoolean(args, "includeDisabled", false);
+
+		requireReader();
+		if (serverName != null)
+			requireServerSession(serverName);
+		if (hours < 1 || hours > _maxTimeRangeHours)
+			throw new McpInvalidParamsException("'hours' must be 1 - " + _maxTimeRangeHours + " (DbxTuneCentral.mcp.maxTimeRangeHours).");
+
+		CentralPersistReader reader = CentralPersistReader.getInstance();
+		long      nowMs = System.currentTimeMillis();
+		Timestamp since = new Timestamp(nowMs - hours * 3_600_000L);
+		SimpleDateFormat hm = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+
+		// The alarm events of the period: per server, per alarm class (counted in the DB, no descriptions read)
+		Map<String, Map<String, ObjectNode>> alarmsBySrv = new HashMap<>();
+		for (Map<String, Object> row : reader.getAlarmHistoryCounts(serverName, since))
+		{
+			String srv = (String) row.get("srvName");
+			String cls = (String) row.get("alarmClass");
+			ObjectNode c = alarmsBySrv.computeIfAbsent(srv, k -> new LinkedHashMap<>()).computeIfAbsent(cls, k -> {
+				ObjectNode n = _om.createObjectNode();
+				n.put("alarmClass", k);
+				n.put("raise", 0);
+				n.put("cancel", 0);
+				return n;
+			});
+			String action   = (String) row.get("action");
+			String severity = (String) row.get("severity");
+			int    count    = (Integer) row.get("count");
+			if ("RAISE".equals(action) || "RE-RAISE".equals(action))
+				c.put("raise", c.get("raise").asInt() + count);
+			else if ("CANCEL".equals(action))
+				c.put("cancel", c.get("cancel").asInt() + count);
+			String worst = c.path("severity").asText("");
+			if (!"ERROR".equals(worst) && ("ERROR".equals(severity) || "WARNING".equals(severity) || worst.isEmpty()))
+				c.put("severity", severity);
+			Timestamp last = (Timestamp) row.get("lastEventTime");
+			if (last != null && (!c.has("lastEvent") || hm.format(last).compareTo(c.get("lastEvent").asText()) > 0))
+				c.put("lastEvent", hm.format(last));
+		}
+
+		// The active alarms, per server
+		Map<String, List<DbxAlarmActive>> activeBySrv = new HashMap<>();
+		for (DbxAlarmActive a : reader.getAlarmActive(serverName))
+			activeBySrv.computeIfAbsent(a.getSrvName(), k -> new ArrayList<>()).add(a);
+		AlarmMuteManager muteMgr = AlarmMuteManager.getInstance();
+
+		// The Daily Summary Reports: the folder is listed once; the newest report per server
+		Map<String, File>   latestDsr     = new HashMap<>();
+		Map<String, String> latestDsrTime = new HashMap<>();
+		File[] reports = new File(DbxTuneCentral.getAppReportsDir()).listFiles(f -> f.getName().endsWith(".html"));
+		Pattern dsrName = Pattern.compile("^(.+?)\\.(\\d{4}-\\d{2}-\\d{2}_\\d{4})(\\.[^.]+)?\\.html$"); // {srv}.{saved yyyy-MM-dd_HHmm}[.-NTR-|.-FYI-|.-WARN-].html
+		if (reports != null)
+			for (File f : reports)
+			{
+				Matcher m = dsrName.matcher(f.getName());
+				if (!m.matches())
+					continue;
+				String srv   = m.group(1);
+				String saved = m.group(2);
+				if (saved.compareTo(latestDsrTime.getOrDefault(srv, "")) > 0)
+				{
+					latestDsr    .put(srv, f);
+					latestDsrTime.put(srv, saved);
+				}
+			}
+
+		ArrayNode servers = _om.createArrayNode();
+		int attentionCount = 0;
+		List<DbxCentralSessions> sessions = reader.getSessions(true, -1);
+		for (DbxCentralSessions sess : sessions)
+		{
+			String srv = sess.getServerName();
+			if (serverName != null && !serverName.equals(srv))
+				continue;
+			boolean disabled = sess.hasStatus(DbxCentralSessions.ST_DISABLED);
+			if (disabled && !includeDisabled)
+				continue;
+
+			ObjectNode so = _om.createObjectNode();
+			List<String> attention = new ArrayList<>();
+			so.put("serverName", srv);
+			so.put("dbxApp",     sess.getProductString());
+			if (disabled)
+				so.put("disabled", true);
+
+			// Collector status: no sample for 3 sample intervals (min 10 minutes) = not collecting
+			long ageSec   = sess.getLastSampleAgeInSec();
+			int  interval = sess.getCollectorSampleInterval();
+			so.put("lastSample",       sess.getLastSampleTime() == null ? "" : hm.format(sess.getLastSampleTime()));
+			so.put("lastSampleAgeMin", Math.round(ageSec / 6.0) / 10.0);
+			if (!disabled && ageSec > Math.max(600, 3L * interval))
+				attention.add("no samples for " + (ageSec >= 7200 ? (ageSec / 3600) + " hours" : (ageSec / 60) + " minutes"));
+
+			// Active alarms: one line each
+			ArrayNode act = _om.createArrayNode();
+			for (DbxAlarmActive a : activeBySrv.getOrDefault(srv, Collections.emptyList()))
+			{
+				String desc = StringUtil.hasValue(a.getLastDescription()) ? a.getLastDescription() : a.getDescription();
+				desc = desc == null ? "" : desc.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+				if (desc.length() > 200)
+					desc = desc.substring(0, 200) + "...";
+				boolean muted = a.getAlarmId() != null && muteMgr.isMuted(a.getAlarmId());
+				act.add(a.getSeverity() + " " + a.getAlarmClass()
+						+ (StringUtil.hasValue(a.getExtraInfo()) ? " [" + a.getExtraInfo() + "]" : "")
+						+ (a.getCreateTime() != null ? " since " + hm.format(a.getCreateTime()) : "")
+						+ (muted ? " (MUTED)" : "")
+						+ (desc.isEmpty() ? "" : ": " + desc));
+				if (!muted && ("ERROR".equals(a.getSeverity()) || "WARNING".equals(a.getSeverity())))
+					attention.add("active " + a.getSeverity() + " alarm " + a.getAlarmClass());
+			}
+			so.set("activeAlarms", act);
+
+			// The alarm events of the period: most raised first, at most 10 classes
+			List<ObjectNode> classes = new ArrayList<>(alarmsBySrv.getOrDefault(srv, Collections.emptyMap()).values());
+			classes.sort(Comparator.comparingInt((ObjectNode c) -> c.get("raise").asInt()).reversed());
+			int raised = 0;
+			for (ObjectNode c : classes)
+				raised += c.get("raise").asInt();
+			ObjectNode per = so.putObject("alarmsInPeriod");
+			per.put("raised", raised);
+			ArrayNode byClass = per.putArray("byClass");
+			classes.stream().limit(10).forEach(byClass::add);
+			if (classes.size() > 10)
+				per.put("more", (classes.size() - 10) + " more alarm classes: get_alarm_history serverName='" + srv + "'");
+
+			// The latest Daily Summary Report: its level and the ERROR/WARNING sections (from the digest)
+			File dsr = latestDsr.get(srv);
+			if (dsr != null)
+			{
+				ObjectNode dr = so.putObject("latestDailyReport");
+				dr.put("filename", dsr.getName());
+				try
+				{
+					String digest = LlmDsrAnalysisServlet.readDigest(dsr);
+					if (digest == null)
+						dr.put("note", "made by an older DbxTune: no digest, read it with get_daily_report_section");
+					else
+					{
+						JsonNode d = _om.readTree(digest);
+						String begin = d.path("periodBegin").asText("");
+						dr.put("reportDay", begin.length() >= 10 ? begin.substring(0, 10) : begin);
+						dr.put("level",     d.path("reportLevel").asText(""));
+						ArrayNode issues = dr.putArray("issues");
+						for (JsonNode sec : d.path("sections"))
+						{
+							String lvl = sec.path("level").asText("");
+							if (("ERROR".equals(lvl) || "WARNING".equals(lvl)) && issues.size() < 8)
+								issues.add(lvl + ": " + sec.path("subject").asText("") + (sec.hasNonNull("reason") ? " - " + sec.get("reason").asText() : ""));
+						}
+						if ("ERROR".equals(d.path("reportLevel").asText()))
+							attention.add("latest daily report has ERROR sections");
+					}
+				}
+				catch (Exception ex)
+				{
+					dr.put("note", "could not read its digest: " + ex.getMessage());
+				}
+				long dsrAgeDays = (nowMs - dsr.lastModified()) / 86_400_000L;
+				if (dsrAgeDays >= 2 && !disabled)
+					dr.put("age", "saved " + dsrAgeDays + " days ago: no newer report");
+			}
+
+			if (!attention.isEmpty())
+			{
+				attentionCount++;
+				ArrayNode att = _om.createArrayNode();
+				attention.forEach(att::add);
+				so.set("needsAttention", att);
+			}
+			servers.add(so);
+		}
+
+		// Servers that need attention first, then by name
+		List<JsonNode> sorted = new ArrayList<>();
+		servers.forEach(sorted::add);
+		sorted.sort(Comparator.comparing((JsonNode n) -> !n.has("needsAttention")).thenComparing(n -> n.path("serverName").asText()));
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("generatedAt", hm.format(new Timestamp(nowMs)));
+		result.put("periodHours", hours);
+		result.put("serverCount", sorted.size());
+		result.put("needAttention", attentionCount);
+		result.put("hint", "Servers that need attention come first. Next: get_daily_report_digest (a day), get_alarm_history (alarms of one server), "
+				+ "get_performance_summary / get_wait_stats / get_top_queries (now).");
+		ArrayNode out = result.putArray("servers");
+		sorted.forEach(out::add);
+		return _om.writeValueAsString(result);
+	}
+
 	// -- get_active_alarms -----------------------------------------------------
 
 	private String toolGetActiveAlarms(JsonNode args)
@@ -3594,7 +3809,7 @@ public class McpHandler
 		endTime   = "now".equalsIgnoreCase(timeRange[1]) ? null : timeRange[1];
 
 		List<DbxAlarmHistory> history = CentralPersistReader.getInstance()
-				.getAlarmHistory(serverName, startTime, endTime, type, category);
+				.getAlarmHistory(serverName, startTime, endTime, type, category, includeDetails && includeExtended);
 		if (alarmClass != null)
 		{
 			String cls = alarmClass.replaceFirst("^AlarmEvent", ""); // stored without the 'AlarmEvent' prefix
@@ -4124,7 +4339,8 @@ public class McpHandler
 			+ "## Step 1 — Identify the server and its DBMS type\n"
 			+ (hasSrv
 				? "Server is already specified: **" + serverName + "**.\n"
-				: "Call `list_servers` to see all monitored servers. Pick the one to investigate.\n")
+				: "Call `get_servers_overview` (all servers: collector status, active alarms, alarm counts, the latest daily report) "
+				+ "and pick the server(s) listed under 'needsAttention'.\n")
 			+ "Check the `productString` field to determine the DBMS type, then follow the matching workflow:\n\n"
 			+ "  - **SqlServerTune** → follow the `diagnose_sqlserver` prompt workflow\n"
 			+ "  - **AseTune**       → follow the `diagnose_ase` prompt workflow\n"

@@ -443,6 +443,87 @@ public class CentralPersistReader
 	 * @param servername name of server (if null all schemas will be fetched)
 	 * @return
 	 */
+	/**
+	 * The alarm events since a time, counted per server, alarm class, action and severity: no descriptions are read.
+	 * @param servername  one server (its schema), or null for all
+	 * @param since       eventTime &gt;= this
+	 * @return one row per (srvName, alarmClass, action, severity): {srvName, alarmClass, action, severity, count, lastEventTime}
+	 */
+	public List<Map<String, Object>> getAlarmHistoryCounts(String servername, Timestamp since)
+	throws SQLException
+	{
+		DbxConnection conn = getConnection(); // Get connection from a ConnectionPool
+		try // block with: finally at end to return the connection to the ConnectionPool
+		{
+			List<String> schemas = new ArrayList<>();
+			if (StringUtil.hasValue(servername))
+			{
+				schemas.add(servername);
+			}
+			else
+			{
+				String onlyTabName = CentralPersistWriterBase.getTableName(conn, null, Table.ALARM_HISTORY, null, false);
+				DatabaseMetaData dbmd = conn.getMetaData();
+				Set<String> schemaSet = new LinkedHashSet<>();
+				try (ResultSet rs = dbmd.getSchemas())
+				{
+					while (rs.next())
+						schemaSet.add(rs.getString(1));
+				}
+				for (String schemaName : schemaSet)
+				{
+					try (ResultSet rs = dbmd.getColumns(null, schemaName, onlyTabName, "%"))
+					{
+						if (rs.next())
+							schemas.add(schemaName);
+					}
+				}
+			}
+
+			String lq = conn.getLeftQuote();
+			String rq = conn.getRightQuote();
+			List<Map<String, Object>> list = new ArrayList<>();
+			for (String schema : schemas)
+			{
+				String tabName = CentralPersistWriterBase.getTableName(conn, schema, Table.ALARM_HISTORY, null, true);
+				String sql = "select " + lq + "alarmClass" + rq + ", " + lq + "action" + rq + ", " + lq + "severity" + rq + ", count(*), max(" + lq + "eventTime" + rq + ") \n"
+						+ "from " + tabName + " \n"
+						+ "where " + lq + "eventTime" + rq + " >= ? \n"
+						+ "group by " + lq + "alarmClass" + rq + ", " + lq + "action" + rq + ", " + lq + "severity" + rq;
+				try (PreparedStatement ps = conn.prepareStatement(sql))
+				{
+					ps.setQueryTimeout(_defaultQueryTimeout);
+					ps.setTimestamp(1, since);
+					try (ResultSet rs = ps.executeQuery())
+					{
+						while (rs.next())
+						{
+							Map<String, Object> row = new LinkedHashMap<>();
+							row.put("srvName",       schema);
+							row.put("alarmClass",    rs.getString(1));
+							row.put("action",        rs.getString(2));
+							row.put("severity",      rs.getString(3));
+							row.put("count",         rs.getInt(4));
+							row.put("lastEventTime", rs.getTimestamp(5));
+							list.add(row);
+						}
+					}
+				}
+				catch (SQLException ex)
+				{
+					if (StringUtil.hasValue(servername))
+						throw ex;
+					_logger.info("getAlarmHistoryCounts(): skipping schema '" + schema + "': " + ex.getMessage());
+				}
+			}
+			return list;
+		}
+		finally
+		{
+			releaseConnection(conn);
+		}
+	}
+
 	public List<DbxAlarmActive> getAlarmActive(String servername)
 	throws SQLException
 	{
@@ -621,6 +702,15 @@ public class CentralPersistReader
 	public List<DbxAlarmHistory> getAlarmHistory(String servername, String age, String endTime, String type, String category)
 	throws SQLException
 	{
+		return getAlarmHistory(servername, age, endTime, type, category, true);
+	}
+
+	/**
+	 * @param withExtendedDescription false: the columns 'extendedDescription' and 'lastExtendedDescription' (HTML with graphs/tables, often 50-300 KB per event) are not read (null)
+	 */
+	public List<DbxAlarmHistory> getAlarmHistory(String servername, String age, String endTime, String type, String category, boolean withExtendedDescription)
+	throws SQLException
+	{
 		DbxConnection conn = getConnection(); // Get connection from a ConnectionPool
 		try // block with: finally at end to return the connection to the ConnectionPool
 		{
@@ -628,7 +718,7 @@ public class CentralPersistReader
 
 			if (StringUtil.hasValue(servername))
 			{
-				getAlarmHistory(conn, list, servername, age, endTime, type, category);
+				getAlarmHistory(conn, list, servername, age, endTime, type, category, withExtendedDescription);
 			}
 			else // for ALL SCHEMAS
 			{
@@ -653,7 +743,7 @@ public class CentralPersistReader
 			
 					if( tabExists )
 					{
-						getAlarmHistory(conn, list, schemaName, age, endTime, type, category);
+						getAlarmHistory(conn, list, schemaName, age, endTime, type, category, withExtendedDescription);
 					}
 				}
 			}
@@ -665,7 +755,7 @@ public class CentralPersistReader
 			releaseConnection(conn);
 		}
 	}
-	private void getAlarmHistory(DbxConnection conn, List<DbxAlarmHistory> list, String schema, String age, String endTime, String type, String category)
+	private void getAlarmHistory(DbxConnection conn, List<DbxAlarmHistory> list, String schema, String age, String endTime, String type, String category, boolean withExtendedDescription)
 	throws SQLException
 	{
 //System.out.println("----- getAlarmHistory(conn, list='" + list + "', schema='" + schema + "', age='" + age + "', type='" + type + "', category='" + category + "')");
@@ -769,8 +859,8 @@ public class CentralPersistReader
 					+ " ," + lq + "lastData"                    + rq
 					+ " ," + lq + "description"                 + rq
 					+ " ," + lq + "lastDescription"             + rq
-					+ " ," + lq + "extendedDescription"         + rq
-					+ " ," + lq + "lastExtendedDescription"     + rq
+					+ (withExtendedDescription ? " ," + lq + "extendedDescription"     + rq : " ,null")
+					+ (withExtendedDescription ? " ," + lq + "lastExtendedDescription" + rq : " ,null")
 					+ " ," + lq + "alarmOptions"                + rq
 					+ " ," + lq + "cancelDescription"           + rq
 					+ " ," + lq + "alarmAction"                 + rq
