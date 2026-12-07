@@ -85,16 +85,34 @@
 
 		<h6>Authentication</h6>
 		<p>
-			Set <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code> and pass it as:<br>
-			<code>Authorization: Bearer &lt;token&gt;</code><br>
-			Protected Resource Metadata (RFC 9728) is served at <code>/.well-known/oauth-protected-resource/mcp</code> (and <code>/.well-known/oauth-protected-resource</code>).
+			<code>/mcp</code> accepts any of these (it is open to all only when there is no <code>apiToken</code> and <code>DbxTuneCentral.login.mandatory=false</code>):
+		</p>
+		<ul>
+			<li><b>A user's own token (OAuth login)</b> &mdash; clients with OAuth (Claude Code, Cursor, VS Code, Codex, Gemini CLI, ...) get
+				<code>401</code> + <code>WWW-Authenticate: Bearer resource_metadata="..."</code>, then log in in the browser with a DbxCentral user
+				(password, AD, Google, ...), the user presses <b>Allow</b> on a consent page, and the client gets a token for that user.
+				Valid <code>DbxTuneCentral.mcp.oauth.tokenDays</code> (90) days; only a SHA-256 hash is kept (<code>&lt;DBXTUNE_SAVE_DIR&gt;/mcp-tokens.json</code>).
+				A locked, rejected or deleted user's tokens stop working at once. Admins see and revoke them in <b>Admin &rarr; Users &rarr; MCP Clients</b>.
+				The callback must be a <code>localhost</code> / <code>127.0.0.1</code> address (local clients only).</li>
+			<li><b>The shared token</b> &mdash; <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code>, sent as <code>Authorization: Bearer &lt;token&gt;</code>
+				(scripts, clients without OAuth)</li>
+			<li><b>A DbxCentral login session</b> (the browser)</li>
+		</ul>
+		<p>
+			OAuth endpoints: Protected Resource Metadata (RFC 9728) <code>/.well-known/oauth-protected-resource/mcp</code>,
+			Authorization Server Metadata (RFC 8414) <code>/.well-known/oauth-authorization-server</code>,
+			<code>POST /register</code> (RFC 7591), <code>/oauth/authorize</code> (login + consent, PKCE S256 required), <code>POST /oauth/token</code>.
 		</p>
 
-		<h6>MCP Client Configuration (Claude Desktop example)</h6>
+		<h6>MCP Client Configuration</h6>
+		<p>Log in with a DbxCentral user (Claude Code: then <code>/mcp</code> &rarr; <b>Authenticate</b>):</p>
+		<pre>claude mcp add --transport http dbxtune https://dbxtune.acme.com/mcp</pre>
+		<p>Or with the shared token (<code>.mcp.json</code>, Cursor, ...; VS Code uses <code>"servers"</code> as the top key):</p>
 		<pre>{
   "mcpServers": {
-    "dbxcentral": {
-      "url": "http://your-host:8080/mcp",
+    "dbxtune": {
+      "type": "http",
+      "url": "https://dbxtune.acme.com/mcp",
       "headers": { "Authorization": "Bearer your-secret-token-here" }
     }
   }
@@ -146,9 +164,10 @@
 		<table>
 			<tr><th>Property</th><th>Default</th><th>Description</th></tr>
 			<tr><td>DbxTuneCentral.mcp.enabled</td><td>false</td><td>Enable the /mcp endpoint</td></tr>
-			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Bearer token for authentication (empty = DbxCentral login session when login.mandatory=true)</td></tr>
+			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Shared Bearer token (scripts, clients without OAuth). Empty = only logged-in users / OAuth tokens (or open when login.mandatory=false)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>Comma-separated IP allowlist (recommended: 127.0.0.1 or specific client IPs)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>Max query window (hours)</td></tr>
+			<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a token from the OAuth login is valid (days)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Enable get_dbms_config tool</td></tr>
 			<tr><td>DbxTuneCentral.mcp.sseNotificationsEnabled</td><td>false</td><td>Legacy v1 only: enable SSE GET /mcp (unused in MCP v2)</td></tr>
 		</table>

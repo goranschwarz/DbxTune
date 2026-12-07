@@ -89,6 +89,7 @@
 		<div class="px-4 py-4 mb-3 bg-body-secondary rounded-2">
 			<h1 class="h2 mb-1">&#129302; LLM/AI Advice</h1>
 			<div class="text-body-secondary">Ask an LLM (Claude, Gemini, ChatGPT, Ollama, ...) how to make a slow SQL statement faster: query rewrites and index changes, based on the statement, its execution plan and the tables it uses.</div>
+			<div class="mt-1 small text-body-secondary">Or use your own AI assistant (Claude, Cursor, Copilot, ...) on DbxCentral's data: see <a href="#dbx-mcp">the MCP server</a> below.</div>
 			<div class="mt-2 small" id="dbx-llm-status">&nbsp;</div>
 		</div>
 
@@ -121,7 +122,23 @@
 					</div></div>
 
 					<div class="col"><div class="card h-100 dbx-ep-card">
-						<div class="card-header">&#128202; 2. Execution Plan (Showplan) <span class="badge text-bg-secondary">SQL Server, ASE, Oracle, MySQL, Db2</span></div>
+						<div class="card-header">&#128293; 2. Top SQL Explorer <span class="badge text-bg-secondary">all DBMS types</span></div>
+						<div class="card-body small">
+							<ol class="dbx-ep-steps">
+								<li>Open <span class="dbx-ep-path">Tools &rarr; Top SQL Explorer</span>, pick a server and a period</li>
+								<li>Click a statement in the ranked list: the <b>Statement Inspector</b> opens on the right</li>
+								<li>Press <b>LLM Advice</b> (or <b>Prompt</b> to see and copy the prompt)</li>
+							</ol>
+							The statement's plan, its tables' DDL and the workload over the whole period (executions, CPU, waits, server load) are sent along.
+							<div class="mt-2">
+								<b>Chatty / N+1:</b> rank by <b>Chatty / N+1</b>, click a statement, press <b>LLM Advice</b>: it asks how to remove the N+1 pattern (batching, JOIN, IN (...)), the parent statement is sent too.
+								<b>Two plans</b> (SAP ASE, SQL Server): when a statement has more than one plan, <b>Compare</b> &rarr; <b>Compare with LLM</b> asks why the plans differ.
+							</div>
+						</div>
+					</div></div>
+
+					<div class="col"><div class="card h-100 dbx-ep-card">
+						<div class="card-header">&#128202; 3. Execution Plan (Showplan) <span class="badge text-bg-secondary">SQL Server, ASE, Oracle, MySQL, Db2</span></div>
 						<div class="card-body small">
 							<ol class="dbx-ep-steps">
 								<li>Open a plan: click a plan in a report or in Active Statements, or <span class="dbx-ep-path">Tools &rarr; Showplan &rarr; (DBMS)</span> and paste one</li>
@@ -134,12 +151,12 @@
 					</div></div>
 
 					<div class="col"><div class="card h-100 dbx-ep-card">
-						<div class="card-header">&#9889; 3. Active Statements <span class="badge text-bg-secondary">live and history</span></div>
+						<div class="card-header">&#9889; 4. Active Statements <span class="badge text-bg-secondary">live and history</span></div>
 						<div class="card-body small">
 							<span class="dbx-ep-path">Landing Page &rarr; (server)</span>, open the <b>Active Statements</b> panel (the <i class="fa fa-bolt"></i> button). Then, on a statement's row:
 							<ul class="dbx-ep-steps mt-1">
 								<li><b>Its plan</b> (best): click the checked <b>plan column</b> of the row (for example <b>HasLiveQueryplan</b> on SQL Server)
-									&rarr; the Execution Plan dialog opens &rarr; expand <b>LLM Optimization Advice</b> (see 2).
+									&rarr; the Execution Plan dialog opens &rarr; expand <b>LLM Optimization Advice</b> (see 3).
 									The column's name depends on the DBMS: see <a href="#dbx-plan-cols">the table below</a>.</li>
 								<li><b>The row</b>: click anywhere else on the row &rarr; the row's details &rarr; <b>Get LLM Optimization Advice</b></li>
 							</ul>
@@ -148,7 +165,7 @@
 					</div></div>
 
 					<div class="col"><div class="card h-100 dbx-ep-card">
-						<div class="card-header">&#128200; 4. Counter Details <span class="badge text-bg-secondary">live and history</span></div>
+						<div class="card-header">&#128200; 5. Counter Details <span class="badge text-bg-secondary">live and history</span></div>
 						<div class="card-body small">
 							<ol class="dbx-ep-steps">
 								<li><span class="dbx-ep-path">Landing Page &rarr; (server)</span>, open the Counter Details of a counter (for example Top SQL, Statement Cache)</li>
@@ -160,7 +177,7 @@
 					</div></div>
 
 					<div class="col"><div class="card h-100 dbx-ep-card">
-						<div class="card-header">&#128203; 5. LLM Prompt Preview <span class="badge text-bg-info">no LLM needed</span></div>
+						<div class="card-header">&#128203; 6. LLM Prompt Preview <span class="badge text-bg-info">no LLM needed</span></div>
 						<div class="card-body small">
 							Next to each <b>LLM Optimization Advice</b> section there is an <b>LLM Prompt Preview</b>: the exact prompt DbxCentral would send.
 							<ul class="dbx-ep-steps mt-1">
@@ -171,7 +188,7 @@
 					</div></div>
 
 					<div class="col"><div class="card h-100 dbx-ep-card">
-						<div class="card-header">&#128279; 6. Share or look again</div>
+						<div class="card-header">&#128279; 7. Share or look again</div>
 						<div class="card-body small">
 							Every answer is saved. The link under an answer opens it again: send it to a colleague.
 							Your own saved advice is listed below, under <a href="#dbx-my-saved"><b>My Saved Advice</b></a>.
@@ -250,6 +267,92 @@
 			</div>
 		</div>
 
+		<!-- ============ MCP Server ============ -->
+		<div class="card border-dark mb-3" id="dbx-mcp">
+			<h5 class="card-header">&#128268; Use your own AI assistant: the MCP server</h5>
+			<div class="card-body">
+				<p class="mb-2">The other way around: instead of DbxCentral asking an LLM, <b>your AI assistant asks DbxCentral</b>.
+					DbxCentral has an <a href="https://modelcontextprotocol.io" target="_blank">MCP</a> (Model Context Protocol) server at <code class="dbx-mcp-url">/mcp</code>.
+					Connect Claude Code, Claude Desktop, Cursor, VS Code Copilot, ... to it and ask in plain words, for example:</p>
+				<ul class="small mb-3">
+					<li><i>"Why was PROD1 slow yesterday between 14:00 and 15:00?"</i></li>
+					<li><i>"What were the top 10 queries by CPU on PROD1 the last 2 hours, and how can they be made faster?"</i></li>
+					<li><i>"Compare the wait statistics of today with the same time last week."</i></li>
+				</ul>
+
+				<div class="row g-3">
+					<div class="col-lg-6">
+						<h6>1. Turn it on (admin, DbxCentral)</h6>
+						<p class="small mb-1">In <span class="dbx-ep-path">DBX_CENTRAL.conf</span>, then restart DbxCentral:</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">DbxTuneCentral.login.mandatory  = true  # users log in (also from their AI assistant)
+DbxTuneCentral.mcp.enabled      = true
+DbxTuneCentral.mcp.allowedHosts = *     # or: 127.0.0.1, 10.0.0.15, ...
+DbxTuneCentral.mcp.apiToken     = &lt;a long secret&gt;   # optional: for scripts and clients without OAuth</pre>
+						<table class="table table-sm table-bordered small mb-1" style="width:auto;">
+							<thead class="table-light"><tr><th>Property</th><th>Default</th><th>What it does</th></tr></thead>
+							<tbody>
+								<tr><td>DbxTuneCentral.mcp.enabled</td><td>false</td><td>Turn on the <code>/mcp</code> endpoint</td></tr>
+								<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>A shared token clients can send as <code>Authorization: Bearer &lt;token&gt;</code> (instead of logging in). Empty = only logged-in users (or open to all when <code>login.mandatory=false</code>)</td></tr>
+								<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>The IP addresses that may call it, comma separated (<code>*</code> = any)</td></tr>
+								<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>The longest time range one call may ask for</td></tr>
+								<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a client's login is valid, then the user logs in again</td></tr>
+								<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Allow the <code>get_dbms_config</code> tool (the full DBMS configuration)</td></tr>
+							</tbody>
+						</table>
+					</div>
+					<div class="col-lg-6">
+						<h6>2. Add it to your AI assistant</h6>
+						<p class="small mb-1"><b>Log in with your DbxCentral user</b> (no token needed): Claude Code, Cursor, VS Code, Codex, Gemini CLI, ...
+							Add the server <i>without</i> a token, for example in Claude Code (in a terminal):</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">claude mcp add --transport http dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span></pre>
+						<p class="small mb-2">The client then opens your browser: log in to DbxCentral (if you are not already), press <b>Allow</b>, done.
+							In Claude Code: type <code>/mcp</code>, pick <b>dbxtune</b>, <b>Authenticate</b>.
+							The login is valid 90 days; an admin sees and can revoke it in <span class="dbx-ep-path">Admin &rarr; Users &rarr; MCP Clients</span>.
+							It needs a callback to <code>localhost</code>, so Claude Desktop / claude.ai / ChatGPT connectors can't log in this way.</p>
+						<p class="small mb-1"><b>Or with the shared token</b> (<code>mcp.apiToken</code>), in Claude Code:</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-2">claude mcp add --transport http dbxtune <span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span> --header "Authorization: Bearer &lt;token&gt;"</pre>
+						<p class="small mb-1"><b>Cursor, Claude Code <code>.mcp.json</code></b> and other clients that read an <code>mcpServers</code> JSON file:</p>
+<pre class="small border rounded p-2 bg-body-tertiary mb-1">{
+  "mcpServers": {
+    "dbxtune": {
+      "type": "http",
+      "url": "<span class="dbx-mcp-url">https://dbxtune.acme.com/mcp</span>",
+      "headers": { "Authorization": "Bearer &lt;token&gt;" }
+    }
+  }
+}</pre>
+						<div class="small text-body-secondary mb-2">VS Code (<code>.vscode/mcp.json</code>): the same, but the top key is <code>"servers"</code>.</div>
+						<p class="small mb-0">Then ask your assistant something like <i>"list the DbxCentral servers"</i> to check that it works.</p>
+					</div>
+				</div>
+
+				<div class="row g-3 mt-1">
+					<div class="col-lg-6">
+						<h6>What the AI assistant can do</h6>
+						<ul class="small mb-0">
+							<li><b>Read only</b>: nothing is changed in your databases</li>
+							<li><b>No load on your DBMS</b>: it never connects to a database server. It only reads what is already collected:
+								DbxCentral's data and the recordings of the DbxTune Collectors. The only exception is <code>trigger_query_store_extract</code>
+								(SQL Server): it asks the Collector to read Query Store / deadlocks / SQL Agent jobs now, instead of at the nightly run</li>
+							<li>List servers and metrics, read graphs, the performance summary, waits, blocking, top queries, active statements, alarms</li>
+							<li>Table DDL and statistics, Daily Summary Reports (or one section of a report), compare two time periods</li>
+							<li>SQL Server: Query Store, deadlocks, SQL Agent jobs</li>
+							<li>Ready made prompts: <i>Diagnose Performance</i>, <i>Analyze Wait Statistics</i>, <i>Find Top Queries</i>, ...</li>
+						</ul>
+						<div class="small text-body-secondary mt-1">All tools, and the protocol details: <a href="/api/index.html#mcp">API &rarr; MCP Server</a>.</div>
+					</div>
+					<div class="col-lg-6">
+						<h6>Good to know</h6>
+						<ul class="small mb-0">
+							<li>The data (SQL text included) goes to <b>the AI provider your assistant uses</b>, not to the LLM configured in DbxCentral - check that this is allowed for your data</li>
+							<li>Keep the token secret, and limit <code>allowedHosts</code> where you can</li>
+							<li>The LLM settings of DbxCentral (<span class="dbx-ep-path">DbxCentral.llm.*</span>) are not needed for the MCP server</li>
+						</ul>
+					</div>
+				</div>
+			</div>
+		</div>
+
 		<!-- ============ My Saved Advice ============ -->
 		<div class="card border-dark mb-3" id="dbx-my-saved">
 			<h5 class="card-header">My Saved Advice <small class="text-body-secondary fw-normal">- the LLM requests you made (admins see everyone's on the Admin page)</small></h5>
@@ -288,6 +391,9 @@
 
 		$(function()
 		{
+			// The MCP examples: this DbxCentral's own /mcp URL
+			$('.dbx-mcp-url').text(location.origin + '/mcp');
+
 			isLoggedIn(function(loggedIn, userName)
 			{
 				$.ajax({ url: '/api/llm/config', dataType: 'json', cache: false })

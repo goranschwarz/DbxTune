@@ -90,7 +90,7 @@ extends HttpServlet
 	public static final String  PROPKEY_enabled            = "DbxTuneCentral.mcp.enabled";
 	public static final boolean DEFAULT_enabled            = false;
 
-	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: the token a client must send (`Authorization: Bearer <token>`). Empty = a DbxCentral login (session cookie) is needed instead.")
+	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: a shared token clients can send (`Authorization: Bearer <token>`), for scripts and clients without OAuth. Clients with OAuth can instead log in with a DbxCentral user (they get a token of their own). Empty = only logged-in users (or open to all when login.mandatory=false).")
 	public static final String  PROPKEY_apiToken           = "DbxTuneCentral.mcp.apiToken";
 	public static final String  DEFAULT_apiToken           = "";
 
@@ -106,6 +106,10 @@ extends HttpServlet
 	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow the `get_dbms_config` tool (the DBMS configuration can hold sensitive settings).")
 	public static final String  PROPKEY_exposeDbmsConfig   = "DbxTuneCentral.mcp.exposeDbmsConfig";
 	public static final boolean DEFAULT_exposeDbmsConfig   = true;
+
+	@PropDoc(tools = "central", unit = "days", desc = "MCP: how long the token an MCP client gets from the OAuth login (with a DbxCentral user) is valid. Then the client asks the user to log in again.")
+	public static final String  PROPKEY_oauthTokenDays     = "DbxTuneCentral.mcp.oauth.tokenDays";
+	public static final int     DEFAULT_oauthTokenDays     = 90;
 
 	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow clients to subscribe to alarm events (server sent events at GET /mcp).")
 	public static final String  PROPKEY_sseNotifications   = "DbxTuneCentral.mcp.sseNotificationsEnabled";
@@ -337,9 +341,7 @@ extends HttpServlet
 			return;
 		}
 
-		boolean isAuthProtected = StringUtil.hasValue(_apiToken)
-				|| Configuration.getCombinedConfiguration().getBooleanProperty(
-						DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
+		boolean isAuthProtected = isAuthProtected();
 
 		try
 		{
@@ -491,28 +493,39 @@ extends HttpServlet
 	private boolean checkAuth(HttpServletRequest req, HttpServletResponse resp) 
 	throws IOException
 	{
-		if (StringUtil.isNullOrBlank(_apiToken))
-			return true; // no token configured: rely on IP allowlist and/or MandatoryLoginFilter
-
-		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
-		String challenge           = "Bearer realm=\"DbxCentral MCP\", resource_metadata=\"" + resourceMetadataUrl + "\"";
-
+		// Accepted: the shared apiToken, a user's token (from the OAuth login), or a DbxCentral login session (browser)
 		String authHeader = req.getHeader("Authorization");
-		if (authHeader == null || !authHeader.startsWith("Bearer "))
-		{
-			resp.setHeader("WWW-Authenticate", challenge);
-			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid Authorization header. Expected: Bearer <token>");
-			return false;
-		}
+		String token      = (authHeader != null && authHeader.startsWith("Bearer ")) ? authHeader.substring("Bearer ".length()).trim() : null;
 
-		String token = authHeader.substring("Bearer ".length()).trim();
-		if (!constantTimeEquals(_apiToken, token))
-		{
-			resp.setHeader("WWW-Authenticate", challenge);
-			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid API token.");
-			return false;
-		}
-		return true;
+		if (token != null && StringUtil.hasValue(_apiToken) && constantTimeEquals(_apiToken, token))
+			return true;
+
+		if (token != null && McpTokenStore.getInstance().validate(token, getEffectiveClientIp(req)) != null)
+			return true;
+
+		// Not protected: no apiToken and no mandatory login (as before: open, the IP allowlist only)
+		if (!isAuthProtected())
+			return true;
+
+		if (req.getRemoteUser() != null)
+			return true;
+
+		// 401 + where to log in: this is what starts the OAuth login in an MCP client
+		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
+		String challenge           = "Bearer realm=\"DbxCentral MCP\", resource_metadata=\"" + resourceMetadataUrl + "\""
+		                           + (token != null ? ", error=\"invalid_token\"" : "");
+		resp.setHeader("WWW-Authenticate", challenge);
+		resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, token == null
+				? "Missing Authorization header. Expected: Bearer <token> (or log in with OAuth)"
+				: "Invalid or expired token.");
+		return false;
+	}
+
+	/** True when /mcp needs a token or a login: an apiToken is configured, or 'login.mandatory=true' */
+	private boolean isAuthProtected()
+	{
+		return StringUtil.hasValue(_apiToken)
+				|| Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
 	}
 
 	private boolean checkIp(HttpServletRequest req, HttpServletResponse resp) 

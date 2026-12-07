@@ -276,6 +276,9 @@ public class DbxCentralConfTemplateWriter
 				"    }",
 				"  }",
 				"",
+				"  Or without a token in the client: clients with OAuth (Claude Code, Cursor, VS Code, Codex, ...)",
+				"  log in with a DbxCentral user in the browser, and get a token of their own (Admin -> Users: revoke).",
+				"",
 				"  Available MCP tools:",
 				"    list_servers, list_metrics, get_metric_data, get_performance_summary,",
 				"    get_wait_stats, get_blocking_info, get_top_queries, get_active_statements,",
@@ -286,6 +289,7 @@ public class DbxCentralConfTemplateWriter
 		set    (McpController.PROPKEY_allowedHosts,      "127.0.0.1");
 		set    (McpController.PROPKEY_maxTimeRangeHours, "168");
 		set    (McpController.PROPKEY_exposeDbmsConfig,  "false");
+		set    (McpController.PROPKEY_oauthTokenDays,    "90");
 		set    (McpController.PROPKEY_sseNotifications,  "false");
 		end("MCP - Model Context Protocol Server");
 	}

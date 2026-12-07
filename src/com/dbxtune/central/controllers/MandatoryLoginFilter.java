@@ -148,10 +148,10 @@ public class MandatoryLoginFilter implements Filter
 			return;
 		}
 
-		// When an MCP Bearer apiToken is configured, delegate /mcp auth to McpController so it can
-		// validate the Bearer token and emit MCP v2 compliant 401 WWW-Authenticate challenges.
-		// When apiToken is blank, MandatoryLoginFilter continues to require a DbxCentral login session.
-		if ("/mcp".equals(path) && isMcpTokenAuthConfigured())
+		// MCP: McpController does its own auth (apiToken, a user's OAuth token or a login session), and its
+		// 401 + 'WWW-Authenticate' is what starts the OAuth login in an MCP client.
+		// '/register' is the OAuth client registration (OAuthStubServlet), done before the user has logged in.
+		if (("/mcp".equals(path) || "/register".equals(path)) && isMcpEnabled())
 		{
 			chain.doFilter(request, response);
 			return;
@@ -229,11 +229,10 @@ public class MandatoryLoginFilter implements Filter
 				expectedToken .getBytes(StandardCharsets.UTF_8));
 	}
 
-	private boolean isMcpTokenAuthConfigured()
+	private boolean isMcpEnabled()
 	{
-		String mcpToken = Configuration.getCombinedConfiguration()
-				.getProperty(McpController.PROPKEY_apiToken, McpController.DEFAULT_apiToken);
-		return StringUtil.hasValue(mcpToken);
+		return Configuration.getCombinedConfiguration()
+				.getBooleanProperty(McpController.PROPKEY_enabled, McpController.DEFAULT_enabled);
 	}
 
 	private boolean isWhitelisted(String path)
