@@ -70,6 +70,7 @@ import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.central.pcs.objects.DbxGraphData;
 import com.dbxtune.central.pcs.objects.DbxGraphProperties;
 import com.dbxtune.sql.SqlParserUtils;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -329,29 +330,37 @@ public class McpHandler
 				buildSchema()));
 
 		tools.add(buildReadOnlyTool("list_metrics", "List Server Metrics",
-				"List all available performance counter graphs for a specific server. Returns counter model names, graph names, labels, and categories.",
+				"List the performance counter graphs of a server: one row per graph (cmName, graphName, graphLabel, category). "
+				+ "Filter with cmName / category. Read one with get_metric_data.",
 				buildSchema(
-					"serverName", "string", "Name of the monitored database server (as returned by list_servers)", true
+					"serverName", "string",  "Name of the monitored database server (as returned by list_servers)", true,
+					"cmName",     "string",  "Only the graphs of this counter model (e.g. CmSummary)",               false,
+					"category",   "string",  "Only the graphs of this category (e.g. CPU, WAITS, DISK, SRV_CONFIG)",  false,
+					"full",       "boolean", "All the stored graph properties (server, session, table name...). Default: false", false
 				)));
 
 		// -- Performance data -------------------------------------------------
 		tools.add(buildReadOnlyTool("get_metric_data", "Get Metric Time-Series Data",
-				"Fetch time-series performance data for a specific metric graph. Use list_metrics to discover available cmName/graphName combinations.",
+				"Read one metric graph. Default: a summary per series (min, avg, max, the time of the max, last) for the time range; "
+				+ "raw=true = the time series itself (can be large). Use list_metrics to find the cmName/graphName.",
 				addEnum(buildSchema(
 					"serverName",   "string", "Name of the monitored server",                                            true,
 					"cmName",       "string", "Counter model name (e.g. CmWaitStats, CmExecQueryStats, CmSummary)",      true,
 					"graphName",    "string", "Graph name within the counter model (e.g. aaCpuGraph, aaWaitGraph)",      true,
 					"startTime",    "string", "Start of time range. Relative: '-2h', '-30m', '-7d'. Default: '-2h'",     false,
-					"endTime",      "string", "End of time range. Default: 'now'",                                        false,
-					"aggregation",  "string", "Aggregation mode. Default: AUTO",                                          false
+					"endTime",      "string", "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"aggregation",  "string", "Aggregation mode. Default: AUTO",                                          false,
+					"raw",          "boolean", "The time series instead of the summary. Default: false",                  false
 				), "aggregation", "ALL", "AUTO", "AVG_OVER_MINUTES", "MAX_OVER_MINUTES", "SUM_OVER_MINUTES")));
 
 		tools.add(buildReadOnlyTool("get_performance_summary", "Get Performance Summary",
-				"Get a high-level performance overview for a server: CPU, active sessions, memory, and I/O from the CmSummary counter.",
+				"Get a high-level performance overview for a server (CPU, sessions, transactions, I/O...: the CmSummary graphs). "
+				+ "Per graph and series: min, avg, max, the time of the max, last. raw=true = the time series (large).",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                         true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                  false,
-					"endTime",     "string", "End of time range. Default: 'now'",                    false
+					"serverName",  "string",  "Name of the monitored server",                         true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                  false,
+					"endTime",     "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"raw",         "boolean", "The time series instead of the summary. Default: false", false
 				)));
 
 		// -- Wait & Blocking --------------------------------------------------
@@ -382,14 +391,16 @@ public class McpHandler
 				"Get the most expensive SQL statements across any DBMS vendor over a time window (including across midnight), "
 				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions). "
 				+ "Queries the collector's /api/mgt/top-sql endpoint when online (returning full SQL text, shares, per-exec averages, and plan counts), "
-				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series.",
+				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series. "
+				+ "Without the per-bucket series (sparklines, timeline) and the plan list unless includeDetails=true.",
 				addEnum(buildSchema(
 					"serverName",  "string",  "Name of the monitored server",                                                          true,
 					"startTime",   "string",  "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
 					"endTime",     "string",  "End of time range. Default: 'now'",                                                     false,
 					"rankBy",      "string",  "Ranking angle. Default: elapsed",                                                       false,
 					"dbname",      "string",  "Optional database/schema filter",                                                       false,
-					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false
+					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false,
+					"includeDetails", "boolean", "Also the sparklines per statement, the timeline and the plan list. Default: false", false
 				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs")));
 
 		tools.add(buildReadOnlyTool("get_active_statements", "Get Active SQL Statements",
@@ -703,17 +714,23 @@ public class McpHandler
 		tools.add(buildReadOnlyTool("get_active_alarms", "Get Active Alarms",
 				"Get currently active performance alarms. Alarms are triggered when metrics exceed configured thresholds.",
 				buildSchema(
-					"serverName",  "string", "Filter by server name (optional - omit to get alarms from all servers)", false
+					"serverName",      "string",  "Filter by server name (optional - omit to get alarms from all servers)", false,
+					"includeExtended", "boolean", "Also the extended descriptions (HTML with graphs/tables, 50-300 KB per alarm). Default: false", false
 				)));
 
 		tools.add(buildReadOnlyTool("get_alarm_history", "Get Alarm History",
-				"Get historical alarm events in a time range. Shows when alarms were raised and cancelled.",
+				"Get the alarms in a time range. Default: one row per alarm (server, alarmClass, serviceInfo, extraInfo) with the "
+				+ "number of RAISE / RE-RAISE / CANCEL events, the first and last time, the worst severity and the last description. "
+				+ "includeDetails=true = the single events.",
 				buildSchema(
-					"serverName",  "string", "Filter by server name (optional)", false,
-					"startTime",   "string", "Start of time range. Default: '-24h'",   false,
-					"endTime",     "string", "End of time range. Default: 'now'",       false,
-					"type",        "string", "Filter by alarm type/class (optional)",   false,
-					"category",    "string", "Filter by alarm category (optional)",     false
+					"serverName",      "string",  "Filter by server name (optional)", false,
+					"startTime",       "string",  "Start of time range. Default: '-24h'",   false,
+					"endTime",         "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"alarmClass",      "string",  "Filter by alarm class, e.g. HighCpuUtilization (optional)", false,
+					"type",            "string",  "Filter by action: RAISE, RE-RAISE or CANCEL (optional)", false,
+					"category",        "string",  "Filter by alarm category, e.g. CPU, SPACE, LOCK (optional)", false,
+					"includeDetails",  "boolean", "The single events instead of one row per alarm. Default: false", false,
+					"includeExtended", "boolean", "With includeDetails: also the extended descriptions (HTML, 50-300 KB per event). Default: false", false
 				)));
 
 		// -- Config (gated by exposeDbmsConfig) --------------------------------
@@ -874,10 +891,34 @@ public class McpHandler
 	private String toolListMetrics(JsonNode args) 
 	throws Exception
 	{
-		String serverName = getRequiredString(args, "serverName");
+		String  serverName = getRequiredString (args, "serverName");
+		String  cmFilter   = getOptionalString (args, "cmName",   null);
+		String  catFilter  = getOptionalString (args, "category", null);
+		boolean full       = getOptionalBoolean(args, "full",     false);
 		requireServerSession(serverName);
 		List<DbxGraphProperties> props = CentralPersistReader.getInstance().getGraphProperties(serverName, null);
-		return _om.writeValueAsString(props);
+		if (full)
+			return _om.writeValueAsString(props);
+
+		// One small row per graph (the full rows repeat the server name, session start, table name, graph props...)
+		ArrayNode rows = _om.createArrayNode();
+		for (DbxGraphProperties p : props)
+		{
+			if (cmFilter  != null && !cmFilter .equalsIgnoreCase(p.getCmName()))        continue;
+			if (catFilter != null && !catFilter.equalsIgnoreCase(p.getGraphCategory())) continue;
+			ObjectNode r = rows.addObject();
+			r.put("cmName",     p.getCmName());
+			r.put("graphName",  p.getGraphName());
+			r.put("graphLabel", p.getGraphLabel());
+			r.put("category",   p.getGraphCategory());
+			if (p.isPercentGraph())
+				r.put("percent", true);
+		}
+		ObjectNode result = _om.createObjectNode();
+		result.put("count", rows.size());
+		result.put("hint",  "Read a graph with get_metric_data (cmName + graphName); it returns min/avg/max/last per series by default.");
+		result.set("metrics", rows);
+		return _om.writeValueAsString(result);
 	}
 
 	// -- get_metric_data -------------------------------------------------------
@@ -891,9 +932,12 @@ public class McpHandler
 		String startTime   = getOptionalString(args, "startTime",   "-2h");
 		String endTime     = getOptionalString(args, "endTime",     "now");
 		String aggStr      = getOptionalString(args, "aggregation", "AUTO");
+		boolean raw        = getOptionalBoolean(args, "raw",        false);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		SampleType sampleType;
 		try { sampleType = SampleType.fromString(aggStr); }
@@ -901,7 +945,10 @@ public class McpHandler
 
 		List<DbxGraphData> data = CentralPersistReader.getInstance()
 				.getGraphData(serverName, cmName, graphName, startTime, endTime, sampleType, -1, null);
-		return _om.writeValueAsString(data);
+		if (raw)
+			return _om.writeValueAsString(data);
+		ObjectNode summary = summarizeGraphData(data);
+		return summary == null ? "{\"message\":\"No data for " + cmName + "/" + graphName + " in the time range.\"}" : _om.writeValueAsString(summary);
 	}
 
 	// -- get_performance_summary -----------------------------------------------
@@ -912,19 +959,45 @@ public class McpHandler
 		String serverName = getRequiredString(args, "serverName");
 		String startTime  = getOptionalString(args, "startTime", "-1h");
 		String endTime    = getOptionalString(args, "endTime",   "now");
+		boolean raw       = getOptionalBoolean(args, "raw",      false);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 
-		// Look up which CmSummary graphs exist for this server (names are DBMS-specific)
+		// Look up which CmSummary graphs exist for this server (names are DBMS-specific): the ones shown at startup,
+		// or all of them when none is (Sybase ASE has no CmSummary graph visible at startup)
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
-		ArrayNode combined = _om.createArrayNode();
+		List<String> graphNames = new ArrayList<>();
 		for (DbxGraphProperties p : props)
-		{
 			if ("CmSummary".equals(p.getCmName()) && p.isVisibleAtStartup())
-				appendGraphData(combined, reader, serverName, "CmSummary", p.getGraphName(), startTime, endTime);
+				graphNames.add(p.getGraphName());
+		if (graphNames.isEmpty())
+			for (DbxGraphProperties p : props)
+				if ("CmSummary".equals(p.getCmName()))
+					graphNames.add(p.getGraphName());
+
+		ArrayNode combined = _om.createArrayNode();
+		for (String graphName : graphNames)
+		{
+			if (raw)
+			{
+				appendGraphData(combined, reader, serverName, "CmSummary", graphName, startTime, endTime);
+				continue;
+			}
+			try
+			{
+				ObjectNode summary = summarizeGraphData(reader.getGraphData(serverName, "CmSummary", graphName, startTime, endTime, SampleType.AUTO, -1, null));
+				if (summary != null)
+					combined.add(summary);
+			}
+			catch (Exception e)
+			{
+				_logger.debug("MCP get_performance_summary: no data for CmSummary/{} on {}: {}", graphName, serverName, e.getMessage());
+			}
 		}
 		return _om.writeValueAsString(combined);
 	}
@@ -940,7 +1013,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -982,7 +1057,9 @@ public class McpHandler
 		String endTime    = getOptionalString(args, "endTime",   "now");
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1005,9 +1082,12 @@ public class McpHandler
 		String rankBy     = getOptionalString(args, "rankBy",    "elapsed");
 		String dbname     = getOptionalString(args, "dbname",    "");
 		int    topN       = getOptionalInt   (args, "topN",      25);
+		boolean includeDetails = getOptionalBoolean(args, "includeDetails", false);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		// Prefer the collector's cross-vendor /api/mgt/top-sql endpoint when topN > 0 and collector is online
 		if (topN > 0)
@@ -1033,7 +1113,24 @@ public class McpHandler
 						"confirmLong", "true");
 				JsonNode parsed = _om.readTree(ccJson);
 				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
-					return ccJson;
+				{
+					if (includeDetails)
+						return ccJson;
+					// Without the per-bucket series (the Explorer's charts): sparklines, the timeline and the plan list (planCount stays)
+					((ObjectNode) parsed).remove("timeline");
+					for (JsonNode st : parsed.get("statements"))
+					{
+						ObjectNode so = (ObjectNode) st;
+						List<String> drop = new ArrayList<>();
+						so.fieldNames().forEachRemaining(f -> { if (f.startsWith("spark") || f.startsWith("cmpSpark")) drop.add(f); });
+						so.remove(drop);
+						so.remove("plans");
+						JsonNode pc = so.get("planChanges");
+						if (pc != null && pc.isArray())
+							so.put("planChanges", pc.size());
+					}
+					return _om.writeValueAsString(parsed);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -1117,7 +1214,12 @@ public class McpHandler
 		boolean includePlan = getOptionalBoolean(args, "includePlan", true);
 
 		requireServerSession(serverName);
-		if (startTime != null) validateTimeRange(startTime, endTime);
+		if (startTime != null)
+		{
+			String[] timeRange = validateTimeRange(startTime, endTime);
+			startTime = timeRange[0];
+			endTime   = timeRange[1];
+		}
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 
@@ -1334,7 +1436,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1367,7 +1471,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1398,7 +1504,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1488,7 +1596,7 @@ public class McpHandler
 			result.put("serverName",  serverName);
 			result.put("sampleTime",  root.has("resolvedTime") ? root.get("resolvedTime").asText() : timeNow);
 			result.put("cmCount",     flat.size());
-			result.put("hint",        "Use cmName with get_metric_data to fetch time-series, or /api/mgt/cm/data for the live snapshot.");
+			result.put("hint",        "Use cmName with get_metric_data for its graphs (a summary; raw=true for the time series), or /api/mgt/cm/data for the live snapshot.");
 			result.set("cms",         flat);
 			return _om.writeValueAsString(result);
 		}
@@ -3164,7 +3272,8 @@ public class McpHandler
 	private String toolGetActiveAlarms(JsonNode args)
 	throws Exception
 	{
-		String serverName = getOptionalString(args, "serverName", null);
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		boolean includeExtended = getOptionalBoolean(args, "includeExtended", false);
 
 		requireReader();
 
@@ -3192,28 +3301,110 @@ public class McpHandler
 			}
 		}
 
-		return _om.writeValueAsString(alarms);
+		ArrayNode out = _om.valueToTree(alarms);
+		if (!includeExtended)
+			for (JsonNode a : out)
+				((ObjectNode) a).remove(ALARM_EXTENDED_FIELDS);
+		return _om.writeValueAsString(out);
 	}
+
+	/** The HTML of an alarm (graphs, tables): ~50-300 KB per alarm. Left out of the alarm tools unless includeExtended=true. */
+	private static final List<String> ALARM_EXTENDED_FIELDS = Arrays.asList("extendedDescription", "lastExtendedDescription");
 
 	// -- get_alarm_history -----------------------------------------------------
 
 	private String toolGetAlarmHistory(JsonNode args)
 	throws Exception
 	{
-		String serverName = getOptionalString(args, "serverName", null);
-		String startTime  = getOptionalString(args, "startTime",  "-24h");
-		String endTime    = getOptionalString(args, "endTime",    null);
-		String type       = getOptionalString(args, "type",       null);
-		String category   = getOptionalString(args, "category",   null);
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		String  startTime       = getOptionalString (args, "startTime",       "-24h");
+		String  endTime         = getOptionalString (args, "endTime",         null);
+		String  type            = getOptionalString (args, "type",            null);
+		String  category        = getOptionalString (args, "category",        null);
+		String  alarmClass      = getOptionalString (args, "alarmClass",      null);
+		boolean includeDetails  = getOptionalBoolean(args, "includeDetails",  false);
+		boolean includeExtended = getOptionalBoolean(args, "includeExtended", false);
 
 		requireReader();
 
 		if (serverName != null && !serverName.isEmpty())
 			requireServerSession(serverName);
 
+		// 'type' and 'category' go as text into the SQL: only names
+		if ((type != null && !type.matches("[A-Za-z_-]+")) || (category != null && !category.matches("[A-Za-z_-]+")))
+			throw new McpInvalidParamsException("'type' is an action (RAISE, RE-RAISE, CANCEL) and 'category' a category name (for example CPU, SPACE, LOCK): letters, '_' and '-' only.");
+
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = "now".equalsIgnoreCase(timeRange[1]) ? null : timeRange[1];
+
 		List<DbxAlarmHistory> history = CentralPersistReader.getInstance()
 				.getAlarmHistory(serverName, startTime, endTime, type, category);
-		return _om.writeValueAsString(history);
+		if (alarmClass != null)
+		{
+			String cls = alarmClass.replaceFirst("^AlarmEvent", ""); // stored without the 'AlarmEvent' prefix
+			history.removeIf(h -> !cls.equalsIgnoreCase(String.valueOf(h.getAlarmClass()).replaceFirst("^AlarmEvent", "")));
+		}
+
+		if (includeDetails)
+		{
+			ArrayNode out = _om.valueToTree(history);
+			if (!includeExtended)
+				for (JsonNode h : out)
+					((ObjectNode) h).remove(ALARM_EXTENDED_FIELDS);
+			return _om.writeValueAsString(out);
+		}
+
+		// The default: one row per alarm (server + class + serviceInfo + extraInfo), the events counted
+		Map<String, ObjectNode> groups = new LinkedHashMap<>();
+		for (DbxAlarmHistory h : history)
+		{
+			String key = h.getSrvName() + "|" + h.getAlarmClass() + "|" + h.getServiceInfo() + "|" + h.getExtraInfo();
+			ObjectNode g = groups.get(key);
+			if (g == null)
+			{
+				g = _om.createObjectNode();
+				g.put("srvName",    h.getSrvName());
+				g.put("alarmClass", h.getAlarmClass());
+				g.put("serviceInfo", h.getServiceInfo());
+				g.put("extraInfo",  h.getExtraInfo());
+				g.put("category",   h.getCategory());
+				g.put("severity",   h.getSeverity());
+				g.put("events", 0);
+				g.put("raise", 0);
+				g.put("reRaise", 0);
+				g.put("cancel", 0);
+				g.put("firstTime", String.valueOf(h.getEventTime()));
+				groups.put(key, g);
+			}
+			g.put("events", g.get("events").asInt() + 1);
+			String action = h.getAction();
+			String cntField = "RAISE".equals(action) ? "raise" : "RE-RAISE".equals(action) ? "reRaise" : "CANCEL".equals(action) ? "cancel" : null;
+			if (cntField != null)
+				g.put(cntField, g.get(cntField).asInt() + 1);
+			if ("ERROR".equals(h.getSeverity()) || ("WARNING".equals(h.getSeverity()) && !"ERROR".equals(g.get("severity").asText())))
+				g.put("severity", h.getSeverity()); // the worst seen
+			g.put("lastTime",   String.valueOf(h.getEventTime()));
+			g.put("lastAction", action);
+			String desc = StringUtil.hasValue(h.getLastDescription()) ? h.getLastDescription() : h.getDescription();
+			if (StringUtil.hasValue(desc))
+				g.put("lastDescription", desc);
+			if (h.getThreshold() != null)
+				g.put("threshold", h.getThreshold());
+		}
+		List<ObjectNode> sorted = new ArrayList<>(groups.values());
+		sorted.sort(Comparator.comparingInt((ObjectNode g) -> g.get("events").asInt()).reversed());
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("startTime",   startTime);
+		result.put("endTime",     endTime == null ? "now" : endTime);
+		result.put("eventCount",  history.size());
+		result.put("alarmCount",  sorted.size());
+		result.put("hint", "One row per alarm (server + alarmClass + serviceInfo + extraInfo), most events first; times are the first and last event. "
+				+ "The single events: includeDetails=true (with alarmClass / type / category to narrow it).");
+		ArrayNode alarms = result.putArray("alarms");
+		sorted.forEach(alarms::add);
+		return _om.writeValueAsString(result);
 	}
 
 	// -- get_dbms_config -------------------------------------------------------
@@ -3910,8 +4101,31 @@ public class McpHandler
 			throw new McpInvalidParamsException("Server '" + serverName + "' not found. Use list_servers to see available servers.");
 	}
 
-	private void validateTimeRange(String startTime, String endTime)
+	/**
+	 * Checks the max time range, and returns {startTime, endTime} to use.<br>
+	 * When there is an end (not 'now'), relative times are resolved to timestamps, relative to now: the readers take only
+	 * 'now' or a timestamp as the end (H2 "Cannot parse TIMESTAMP" otherwise), and they ignore the end when the start is
+	 * relative. '-24h' to '-18h' = from 24 hours ago to 18 hours ago.
+	 */
+	private String[] validateTimeRange(String startTime, String endTime)
 	{
+		if (endTime != null && !endTime.isBlank() && !"now".equalsIgnoreCase(endTime.trim()))
+		{
+			long nowMs = System.currentTimeMillis();
+			SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+			try
+			{
+				if (endTime.trim().startsWith("-"))
+					endTime = sdf.format(TopSqlServlet.parseTimestampExpr(endTime, nowMs));
+				if (startTime != null && startTime.trim().startsWith("-"))
+					startTime = sdf.format(TopSqlServlet.parseTimestampExpr(startTime, nowMs));
+			}
+			catch (IllegalArgumentException ex)
+			{
+				throw new McpInvalidParamsException("Use 'now', a relative time like '-18h' / '-30m' / '-2d', or a timestamp 'YYYY-MM-DD HH:mm[:ss]'. " + ex.getMessage());
+			}
+		}
+
 		// Enforce max time range
 		// We do a rough check: if relative (starts with '-'), parse the hours
 		if (startTime != null && startTime.matches("-\\d+[hH]"))
@@ -3943,6 +4157,7 @@ public class McpHandler
 		{
 			// a form parseTimestampExpr does not know: the tool reading the data validates it
 		}
+		return new String[] { startTime, endTime };
 	}
 
 	private void appendGraphData(ArrayNode target, CentralPersistReader reader,
@@ -3999,6 +4214,72 @@ public class McpHandler
 				_logger.debug("MCP aggregated: no data for {}/{} on {}: {}", cmName, p.getGraphName(), serverName, e.getMessage());
 			}
 		}
+	}
+
+	/**
+	 * One graph's time series as a summary: per series min/avg/max/last and the time of the max, in the graph's own series order.
+	 * <pre>
+	 * { cmName, graphName, graphLabel, percent, samples, fromTime, toTime,
+	 *   series: [ {name, min, avg, max, maxTime, last}, ... ] }
+	 * </pre>
+	 * @return null when there are no rows
+	 */
+	private ObjectNode summarizeGraphData(List<DbxGraphData> rows)
+	{
+		if (rows == null || rows.isEmpty()) return null;
+
+		DbxGraphData first = rows.get(0);
+		Map<String, double[]>  acc     = new LinkedHashMap<>(); // series -> [min, max, sum, count, last]
+		Map<String, Timestamp> maxTime = new HashMap<>();
+		Timestamp minTs = null, maxTs = null;
+
+		for (DbxGraphData row : rows)
+		{
+			Timestamp ts = row.getSessionSampleTime();
+			if (ts != null)
+			{
+				if (minTs == null || ts.before(minTs)) minTs = ts;
+				if (maxTs == null || ts.after(maxTs))  maxTs = ts;
+			}
+			if (row.getData() == null) continue;
+			for (Map.Entry<String, Double> e : row.getData().entrySet())
+			{
+				if (e.getValue() == null) continue;
+				double v = e.getValue();
+				double[] a = acc.computeIfAbsent(e.getKey(), k -> new double[] { Double.MAX_VALUE, -Double.MAX_VALUE, 0, 0, 0 });
+				if (v < a[0]) a[0] = v;
+				if (v > a[1]) { a[1] = v; maxTime.put(e.getKey(), ts); }
+				a[2] += v;
+				a[3]++;
+				a[4] = v; // rows are in time order
+			}
+		}
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("cmName",     first.getCmName());
+		result.put("graphName",  first.getGraphName());
+		result.put("graphLabel", first.getGraphLabel() != null ? first.getGraphLabel() : "");
+		if (first.isPercentGraph())
+			result.put("percent", true);
+		result.put("samples",    rows.size());
+		if (minTs != null) result.put("fromTime", minTs.toString());
+		if (maxTs != null) result.put("toTime",   maxTs.toString());
+
+		ArrayNode series = result.putArray("series");
+		for (Map.Entry<String, double[]> e : acc.entrySet())
+		{
+			double[] a = e.getValue();
+			ObjectNode sn = series.addObject();
+			sn.put("name", e.getKey());
+			sn.put("min",  round2(a[0]));
+			sn.put("avg",  round2(a[2] / a[3]));
+			sn.put("max",  round2(a[1]));
+			Timestamp mt = maxTime.get(e.getKey());
+			if (mt != null)
+				sn.put("maxTime", mt.toString());
+			sn.put("last", round2(a[4]));
+		}
+		return result;
 	}
 
 	/**
