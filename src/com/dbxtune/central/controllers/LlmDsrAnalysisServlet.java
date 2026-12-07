@@ -386,12 +386,20 @@ extends HttpServlet
 	}
 
 	/**
-	 * The digest (JSON text) of a report file, or null when it has none. It is the last element of the report (just before
-	 * {@code </body>}), written by DailySummaryReportDefault.createLlmDigestScript().
+	 * The digest (JSON text) of a report file, or null when it has none. Also used by the MCP (McpHandler).
+	 * <p>
+	 * From the digest file next to the report ({@code <report>.html.digest.json}, written when the report is saved), else from
+	 * the report itself: the last element of the report (just before {@code </body>}), written by
+	 * DailySummaryReportDefault.createLlmDigestScript(). A report in the reports dir itself (not 'tmp-dsr', whose cleanup only
+	 * removes .html files) then gets its digest file, so the whole report (often 10-50 MB) is read only once.
 	 */
-	private static String readDigest(File reportFile)
+	public static String readDigest(File reportFile)
 	throws IOException
 	{
+		File digestFile = DailySummaryReportDefault.getLlmDigestFile(reportFile);
+		if (digestFile.isFile())
+			return Files.readString(digestFile.toPath(), StandardCharsets.UTF_8);
+
 		String html  = Files.readString(reportFile.toPath(), StandardCharsets.UTF_8);
 		String start = "id='" + DailySummaryReportDefault.LLM_DIGEST_ELEMENT_ID + "'>";
 		int s = html.lastIndexOf(start);
@@ -399,7 +407,24 @@ extends HttpServlet
 			return null;
 		s += start.length();
 		int e = html.indexOf("</script>", s);
-		return e < 0 ? null : html.substring(s, e);
+		if (e < 0)
+			return null;
+		String digestJson = html.substring(s, e);
+
+		File reportsDir = new File(DbxTuneCentral.getAppReportsDir());
+		if (reportsDir.getCanonicalFile().equals(reportFile.getCanonicalFile().getParentFile()))
+		{
+			try
+			{
+				Files.writeString(digestFile.toPath(), digestJson, StandardCharsets.UTF_8);
+				digestFile.setLastModified(reportFile.lastModified()); // removed by DailySummaryReport.remove.after.days with the report
+			}
+			catch (IOException ex)
+			{
+				_logger.info("Could not write the AI digest file '" + digestFile + "'. It is read from the report next time too. Caught: " + ex);
+			}
+		}
+		return digestJson;
 	}
 
 	/**

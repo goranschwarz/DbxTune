@@ -36,6 +36,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.utils.StringUtil;
 
 public class DbxTuneReportsServlet extends HttpServlet
@@ -161,7 +162,10 @@ public class DbxTuneReportsServlet extends HttpServlet
 			if (f.exists())
 			{
 				if (f.delete())
+				{
 					out.println("Removed report named '" + inputName + "' with user '" + userName + "'.");
+					DailySummaryReportDefault.getLlmDigestFile(f).delete(); // its AI digest, if any
+				}
 				else
 					out.println("Problems removing report named '" + inputName + "' with user '" + userName + "'.");
 			}
@@ -198,6 +202,8 @@ public class DbxTuneReportsServlet extends HttpServlet
 			
 			String filename   = f.getName();
 			if ( ! filename.startsWith(forSrvName + ".") )
+				continue;
+			if ( ! filename.endsWith(".html") ) // not the AI digest file '<report>.html.digest.json' (it sorts after its report)
 				continue;
 			
 			retFile = f;

@@ -1891,12 +1891,12 @@ extends HttpServlet
 			}
 
 			case "dsrFiles":
-				// <name>.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-|.-WARN-].html
+				// <name>.YYYY-MM-DD_HHMM[.-NTR-|.-FYI-|.-WARN-].html, and its AI digest: <report>.html.digest.json
 				return removeFiles(name, _reportsDir, "DSR", f ->
 				{
 					String fn = f.getName();
 					return fn.startsWith(name + ".")
-						&& fn.substring(name.length() + 1).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(\\.-NTR-|\\.-FYI-|\\.-WARN-)?\\.html");
+						&& fn.substring(name.length() + 1).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(\\.-NTR-|\\.-FYI-|\\.-WARN-)?\\.html(\\.digest\\.json)?");
 				}, actor);
 
 			default:
