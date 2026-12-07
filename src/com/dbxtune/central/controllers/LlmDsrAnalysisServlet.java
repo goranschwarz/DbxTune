@@ -431,11 +431,11 @@ extends HttpServlet
 	 * The report of a server for a day, when only those are known (the DSR's button: the file name is given when the report is
 	 * saved, after it was written). The file name holds the time the report was SAVED ({srv}.{yyyy-MM-dd_HHmm}[.-NTR-|.-FYI-|.-WARN-].html),
 	 * normally just after midnight of the next day: so the files saved on the day or up to 2 days after are read, newest first,
-	 * and the first one whose digest says the period begins on that day is it.
+	 * and the first one whose digest says the period begins on that day is it. Also used by the MCP (McpHandler).
 	 *
 	 * @return {File, digest JSON}, or null when there is none
 	 */
-	private static Object[] findReportForPeriod(String srv, LocalDate day, ObjectMapper om)
+	public static Object[] findReportForPeriod(String srv, LocalDate day, ObjectMapper om)
 	throws IOException
 	{
 		File dir = new File(DbxTuneCentral.getAppReportsDir());

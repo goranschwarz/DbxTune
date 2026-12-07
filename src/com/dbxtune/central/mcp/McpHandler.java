@@ -24,6 +24,9 @@ import java.io.File;
 import java.lang.invoke.MethodHandles;
 import java.net.ConnectException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -53,9 +56,11 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.Version;
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.alarm.AlarmMuteManager;
+import com.dbxtune.central.controllers.LlmDsrAnalysisServlet;
 import com.dbxtune.central.controllers.OverviewServlet;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.mgt.controllers.TopSqlServlet;
+import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlQueryString;
 import com.dbxtune.central.pcs.CentralPersistReader.SampleType;
@@ -514,16 +519,33 @@ public class McpHandler
 				)));
 
 		tools.add(buildReadOnlyTool("list_daily_reports", "List Daily Summary Reports",
-				"List available Daily Summary Report (DSR) files for a server. "
-				+ "DSRs are generated once per day and contain a rich pre-computed snapshot: "
+				"List available Daily Summary Report (DSR) files, newest first. "
+				+ "DSRs are generated once per day (just after midnight, for the day before) and contain a rich pre-computed snapshot: "
 				+ "top SQL, wait stats, blocking, I/O, configuration issues, alarms, database sizes, and more. "
-				+ "Reports are kept for ~60 days. Use get_daily_report_section to read specific sections.",
+				+ "Each entry has 'reportDay' (the day the report covers) and 'issueLevel' (ERROR, WARNING, FYI, NTR = nothing to report). "
+				+ "Reports are kept for ~60 days. Read a day with get_daily_report_digest first (small), "
+				+ "then get_daily_report_section for the details of one section.",
 				buildSchema(
-					"serverName", "string", "Filter by server name (optional - omit to list reports for all servers)", false
+					"serverName", "string",  "Filter by server name (optional - omit to list reports for all servers)", false,
+					"startDate",  "string",  "Only reports covering this day or later: 'YYYY-MM-DD' (optional)",          false,
+					"endDate",    "string",  "Only reports covering this day or earlier: 'YYYY-MM-DD' (optional)",        false,
+					"limit",      "integer", "Max reports per server, newest first. Default: 14. 0 = all",               false
+				)));
+
+		tools.add(buildReadOnlyTool("get_daily_report_digest", "Get Daily Summary Report Digest",
+				"The digest of a Daily Summary Report (DSR): the best first look at a whole day of a server (small, at most ~40 KB). "
+				+ "JSON with the report level, the period, and per section: subject, level (ERROR, WARNING, FYI, NONE), the reason, "
+				+ "key facts and a few numbers (top rows of the main table, or a chart's min/avg/max). Sections with ERROR come first. "
+				+ "Numbers and names only, no SQL text: use get_daily_report_section with a section's 'subject' for the full section, "
+				+ "get_top_queries / get_query_context for the SQL.",
+				buildSchema(
+					"serverName", "string", "Name of the monitored server",                                                                 true,
+					"date",       "string", "The day the report covers: 'YYYY-MM-DD' (yesterday's report is created just after midnight), or 'latest'. Default: 'latest'", false
 				)));
 
 		tools.add(buildReadOnlyTool("get_daily_report_section", "Get Daily Summary Report Section",
 				"Extract and read a section from a Daily Summary Report (DSR) as plain text. "
+				+ "Start with get_daily_report_digest (much smaller: every section's level, reason and key numbers), then read the sections it points at here. "
 				+ "Call with section=null (or omit section) to get the Table of Contents showing all available sections. "
 				+ "Then call again with a specific section name to read that section's data.\n\n"
 				+ "Key sections for performance analysis:\n"
@@ -542,7 +564,7 @@ public class McpHandler
 				+ "  'DBMS Configuration' / 'Config Issues' - settings and issues",
 				buildSchema(
 					"serverName", "string", "Name of the monitored server",                                  true,
-					"date",       "string", "Report date: 'latest' or 'YYYY-MM-DD'. Default: 'latest'",      false,
+					"date",       "string", "When the report was SAVED (the 'date' of list_daily_reports, just after midnight of the day after the one it covers): 'latest', 'YYYY-MM-DD' or 'YYYY-MM-DD_HHmm'. Default: 'latest'", false,
 					"section",    "string", "Section subject to extract (from Table of Contents). Omit to get the TOC.", false
 				)));
 
@@ -766,6 +788,7 @@ public class McpHandler
 				case "get_object_ddl":               resultText = toolGetObjectDdl(args);             break;
 				case "list_daily_reports":           resultText = toolListDailyReports(args);         break;
 				case "get_daily_report_section":     resultText = toolGetDailyReportSection(args);    break;
+				case "get_daily_report_digest":      resultText = toolGetDailyReportDigest(args);     break;
 				case "compare_baseline":             resultText = toolCompareBaseline(args);          break;
 				case "trigger_query_store_extract":  resultText = toolTriggerQueryStoreExtract(args); break;
 				case "get_query_store_databases":    resultText = toolGetQueryStoreDatabases(args);   break;
@@ -815,6 +838,7 @@ public class McpHandler
 			case "get_object_ddl":
 			case "list_daily_reports":
 			case "get_daily_report_section":
+			case "get_daily_report_digest":
 			case "compare_baseline":
 			case "trigger_query_store_extract":
 			case "get_query_store_databases":
@@ -2287,6 +2311,21 @@ public class McpHandler
 	throws Exception
 	{
 		String serverNameFilter = getOptionalString(args, "serverName", null);
+		String startDate        = getOptionalString(args, "startDate",  null);
+		String endDate          = getOptionalString(args, "endDate",    null);
+		int    limitPerServer   = getOptionalInt   (args, "limit",      14);
+
+		LocalDate startDay = null;
+		LocalDate endDay   = null;
+		try
+		{
+			if (startDate != null && !startDate.isBlank()) startDay = LocalDate.parse(startDate.trim());
+			if (endDate   != null && !endDate  .isBlank()) endDay   = LocalDate.parse(endDate  .trim());
+		}
+		catch (DateTimeParseException ex)
+		{
+			throw new McpInvalidParamsException("'startDate' and 'endDate' must be dates as 'YYYY-MM-DD'. " + ex.getMessage());
+		}
 
 		String reportsDir = DbxTuneCentral.getAppReportsDir();
 		if (reportsDir == null || reportsDir.isEmpty())
@@ -2312,6 +2351,8 @@ public class McpHandler
 
 		ArrayNode reports = _om.createArrayNode();
 		SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd_HHmm");
+		Map<String, Integer> countPerServer = new HashMap<>();
+		int skippedByLimit = 0;
 
 		for (File f : files)
 		{
@@ -2345,13 +2386,28 @@ public class McpHandler
 			Date reportDate = null;
 			try { reportDate = sdf.parse(dateStr); } catch (ParseException ignored) {}
 
+			// The day the report covers: it is saved just after midnight, for the day before (as the Overview page shows it)
+			LocalDate reportDay = reportDate == null ? null : reportDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().minusDays(1);
+			if (startDay != null && (reportDay == null || reportDay.isBefore(startDay))) continue;
+			if (endDay   != null && (reportDay == null || reportDay.isAfter (endDay  ))) continue;
+
+			int cnt = countPerServer.merge(srvName, 1, Integer::sum);
+			if (limitPerServer > 0 && cnt > limitPerServer)
+			{
+				skippedByLimit++;
+				continue;
+			}
+
 			ObjectNode entry = _om.createObjectNode();
 			entry.put("filename",        name);
 			entry.put("serverName",      srvName);
+			if (reportDay != null)
+				entry.put("reportDay",   reportDay.toString());
 			entry.put("date",            dateStr);
 			entry.put("nothingToReport", nothingToReport);
 			entry.put("issueLevel",      issueLevel);
 			entry.put("sizeKB",          f.length() / 1024);
+			entry.put("hasDigestFile",   DailySummaryReportDefault.getLlmDigestFile(f).isFile());
 			if (reportDate != null)
 				entry.put("reportDateIso", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm").format(reportDate));
 			reports.add(entry);
@@ -2360,7 +2416,65 @@ public class McpHandler
 		ObjectNode result = _om.createObjectNode();
 		result.put("reportsDir", reportsDir);
 		result.put("count",      reports.size());
+		if (skippedByLimit > 0)
+			result.put("note", skippedByLimit + " older report(s) not listed: more than limit=" + limitPerServer + " per server. Use 'limit' (0 = all) or 'startDate'/'endDate'.");
+		result.put("hint", "'reportDay' is the day a report covers ('date' is when it was saved). "
+				+ "Read one with get_daily_report_digest (date=reportDay). 'hasDigestFile'=false: the digest is read from the report itself "
+				+ "(works for reports made by a recent DbxTune; older ones have none, then use get_daily_report_section).");
 		result.set("reports",    reports);
+		return _om.writeValueAsString(result);
+	}
+
+	// -- get_daily_report_digest -----------------------------------------------
+
+	private String toolGetDailyReportDigest(JsonNode args)
+	throws Exception
+	{
+		String serverName = getRequiredString(args, "serverName");
+		String date       = getOptionalString(args, "date", "latest").trim();
+
+		String reportsDir = DbxTuneCentral.getAppReportsDir();
+		if (reportsDir == null || reportsDir.isEmpty())
+			throw new McpInvalidParamsException("DbxCentral reports directory is not configured.");
+
+		// 'latest': the newest report of the server. A day: the report whose period begins on that day (as the AI Analysis page finds it)
+		File   reportFile;
+		String digestJson;
+		if (date.isEmpty() || "latest".equalsIgnoreCase(date))
+		{
+			reportFile = resolveDsrFile(new File(reportsDir), serverName, "latest");
+			if (reportFile == null)
+				throw new McpInvalidParamsException("No Daily Summary Report found for server '" + serverName + "'. Use list_daily_reports to see available reports.");
+			digestJson = LlmDsrAnalysisServlet.readDigest(reportFile);
+		}
+		else
+		{
+			LocalDate day;
+			try { day = LocalDate.parse(date.length() > 10 ? date.substring(0, 10) : date); }
+			catch (DateTimeParseException ex) { throw new McpInvalidParamsException("'date' must be 'latest' or the day the report covers as 'YYYY-MM-DD', not '" + date + "'."); }
+
+			Object[] found = LlmDsrAnalysisServlet.findReportForPeriod(serverName, day, _om);
+			if (found == null)
+				throw new McpInvalidParamsException("No Daily Summary Report with a digest found for server '" + serverName + "' covering the day " + day + ". "
+						+ "Use list_daily_reports (field 'reportDay'); a report without a digest (made by an older DbxTune) can still be read with get_daily_report_section.");
+			reportFile = (File)   found[0];
+			digestJson = (String) found[1];
+		}
+
+		if (digestJson == null)
+			throw new McpInvalidParamsException("The report '" + reportFile.getName() + "' has no digest: it was made by an older DbxTune, or with '"
+					+ DailySummaryReportDefault.PROPKEY_llmDigestEnabled + "=false'. Use get_daily_report_section (no section = the table of contents) instead.");
+
+		// get_daily_report_section takes the SAVE time of the file name ({srv}.{yyyy-MM-dd_HHmm}...html), not the day the report covers
+		Matcher savedM = Pattern.compile("\\.(\\d{4}-\\d{2}-\\d{2}_\\d{4})\\.").matcher(reportFile.getName());
+		String  saved  = savedM.find() ? savedM.group(1) : "latest";
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("filename", reportFile.getName());
+		result.put("hint", "Sections are sorted: ERROR, WARNING, FYI, then the rest. 'namesOnly' = sections with nothing to say, "
+				+ "'dropped' = sections left out for size. For the full data of a section: get_daily_report_section serverName='" + serverName
+				+ "' date='" + saved + "' section=<subject>.");
+		result.set("digest", _om.readTree(digestJson));
 		return _om.writeValueAsString(result);
 	}
 
@@ -3573,7 +3687,9 @@ public class McpHandler
 			+ "  - **Db2Tune**       → use get_wait_stats (CmTimeSpent) + get_top_queries (CmStatements, totals) + get_active_statements (blocking, long statements, idle transactions with locks) + get_active_alarms + get_dbms_config (its config issues), and the Daily Summary Report section 'Top SQL Statements' for the single statements\n\n"
 			+ "## Step 2 — Always start with alarms\n"
 			+ "Call `get_active_alarms` (and `get_alarm_history` startTime='" + timeRange + "') "
-			+ "to see what thresholds have been breached — this often points directly to the problem area.\n\n"
+			+ "to see what thresholds have been breached — this often points directly to the problem area.\n"
+			+ "For a whole day (or 'yesterday'), also call `get_daily_report_digest` (date = that day): the Daily Summary Report's "
+			+ "findings per section, ERROR first, in one small answer.\n\n"
 			+ "## Step 3 — DBMS-specific deep dive\n"
 			+ "Proceed with the vendor-specific workflow above based on the DBMS type found in Step 1.\n\n"
 			+ "## Final output\n"
