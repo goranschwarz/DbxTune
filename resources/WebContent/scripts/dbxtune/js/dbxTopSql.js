@@ -1690,6 +1690,7 @@ var DbxTopSql = (function () {
 			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core; without it the CPU count the DBMS reports: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count, also on the SQL Server CPU chart), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn paler, as a <b>relative shape, not %</b>, on all CPU charts: the busiest bucket at 80 % of the chart height, so only <i>when</i> they go up and down can be compared with the CPU line, not their height (the tooltip then shows CPU seconds). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
 			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
 			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
+			+       '<li><b>Resolution</b>: <i>Avg</i> (one value per bucket, as above: on long periods a short spike is evened out, a 1-minute 100 % CPU spike in a 30-minute bucket shows as a few %), <i>Peaks</i> (the average line plus a light band up to the highest sample in each bucket: a spike is seen at any period length, but not exactly when in the bucket) or <i>Full</i> (every recorded sample on the time axis, as in graph.html: the exact time and shape of each spike; on periods over about 33 hours the highest sample per few minutes). Peaks and Full show <i>avg &uarr;peak</i> in the chart and both in the tooltip; Full also the sample at the mouse (dashed line). The SQL timeline stays per bucket: to see which statements ran in a spike, drag across it to zoom in. In Full the Statement CPU lines are not shown (they are per bucket). One spike can raise the scale of a count graph.</li>'
 			+     '</ul>'
 			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
 			+     '<ul>'
@@ -1813,7 +1814,7 @@ var DbxTopSql = (function () {
 			brushDrag:         null,
 			// Server Load card: graphs = Set of "CmName/graphName" the server records (/api/graphs);
 			// data[itemId] = { loading } | { error } | { lines: [{ label, values per timeline bucket }] } for the window winKey
-			srvLoad:           { srv: '', graphs: null, winKey: '', data: {}, fetches: {} }
+			srvLoad:           { srv: '', graphs: null, winKey: '', data: {}, peak: {}, full: {}, fetches: {}, hoverT: null }
 		};
 
 		if (typeof dbxLlmAdvice !== 'undefined' && typeof dbxLlmAdvice.isEnabled === 'function') {
@@ -1903,6 +1904,12 @@ var DbxTopSql = (function () {
 			+         '<div class="tsq-seg">'
 			+           '<button type="button" id="' + uid + '_slLyStack" class="tsq-seg-btn" title="One small chart per metric">Stacked</button>'
 			+           '<button type="button" id="' + uid + '_slLyOver"  class="tsq-seg-btn" title="All metrics in one chart: % graphs on 0-100 %, the others each on 0 to its own maximum">Overlay</button>'
+			+         '</div>'
+			+         '<span class="tsq-label">Resolution:</span>'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" id="' + uid + '_slResAvg"  class="tsq-seg-btn" title="One value per time bucket: the average (the maximum for count and peak graphs). Short spikes are evened out.">Avg</button>'
+			+           '<button type="button" id="' + uid + '_slResPeak" class="tsq-seg-btn" title="The bucket average as a line, plus a light band up to the highest sample in each bucket: shows that a bucket had a spike, at any period length">Peaks</button>'
+			+           '<button type="button" id="' + uid + '_slResFull" class="tsq-seg-btn" title="Every recorded sample on the time axis, like graph.html: the exact time and shape of each spike (on long periods: the highest sample per few minutes). Hover and tooltip stay per bucket; the Statement CPU lines are per bucket and not shown here.">Full</button>'
 			+         '</div>'
 			+         '<label id="' + uid + '_slSqlCpuLbl" class="tsq-btn tsq-sl-cpubtn"><input type="checkbox" id="' + uid + '_slSqlCpu"> Statement CPU</label>'
 			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
@@ -2177,7 +2184,7 @@ var DbxTopSql = (function () {
 		function loadServerLoadGraphs() {
 			if (!state.srv || state.srvLoad.srv === state.srv) return;
 			var srv = state.srv;
-			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, fetches: {}, cores: undefined };
+			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, peak: {}, full: {}, fetches: {}, hoverT: null, cores: undefined };
 			fetch('/api/graphs?sessionName=' + encodeURIComponent(srv), { credentials: 'same-origin' })
 				.then(function (r) { return r.ok ? r.json() : []; })
 				.then(function (list) {
@@ -2213,6 +2220,12 @@ var DbxTopSql = (function () {
 			el('slLyStack').classList.toggle('active', !overlay);
 			el('slLyOver').classList.toggle('active', overlay);
 			el('slSqlCpu').checked = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true';
+			var res = serverLoadRes();
+			el('slResAvg').classList.toggle('active', res === 'avg');
+			el('slResPeak').classList.toggle('active', res === 'peaks');
+			el('slResFull').classList.toggle('active', res === 'full');
+			el('slSqlCpu').disabled = res === 'full'; // per bucket: not next to the raw samples
+			el('slSqlCpuLbl').classList.toggle('tsq-sl-off', res === 'full');
 
 			var graphs = state.srvLoad.graphs;
 			var items  = serverLoadItems(vendor, graphs);
@@ -2231,6 +2244,11 @@ var DbxTopSql = (function () {
 				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> No OS counters recorded for this server: showing <b>' + esc(sel.fallback.label) + '</b> instead of OS CPU</span>';
 			else
 				sub = 'same time axis as the SQL Activity Timeline below';
+			if (graphs && graphs.size && !folded && res !== 'avg' && state.data.timeline && state.data.timeline.length) {
+				var fullStep = serverLoadFullStep();
+				sub += ' &middot; ' + (res === 'peaks' ? 'line = bucket average, band = up to the highest sample'
+					: fullStep ? 'highest sample per ' + fullStep + ' min (long period)' : 'every recorded sample');
+			}
 			el('slSub').innerHTML = sub;
 
 			var url = graphsUrl(state.data.startTime, state.data.endTime);
@@ -2245,7 +2263,7 @@ var DbxTopSql = (function () {
 				body.innerHTML = '<div class="tsq-sl-empty">No metrics chosen: pick some with <b>Metrics</b>.</div>';
 			} else {
 				if (!folded && Array.isArray(state.data.timeline) && state.data.timeline.length) fetchServerLoad(shown);
-				var sqlLine = el('slSqlCpu').checked;
+				var sqlLine = el('slSqlCpu').checked && res !== 'full';
 				var colCpu  = getComputedStyle(mountEl).getPropertyValue('--tsq-cpu').trim() || '#198754';
 				var rows = overlay ? [shown] : shown.map(function (it) { return [it]; });
 				var anySqlLine = !overlay && sqlLine && shown.some(serverLoadSqlCpuOn);
@@ -2473,6 +2491,8 @@ var DbxTopSql = (function () {
 			if (state.srvLoad.winKey !== winKey) {
 				state.srvLoad.winKey  = winKey;
 				state.srvLoad.data    = {};
+				state.srvLoad.peak    = {};
+				state.srvLoad.full    = {};
 				state.srvLoad.fetches = {};
 			}
 			var minutes = Math.max(1, Math.floor(bucketMs / 60000 / 4));
@@ -2501,16 +2521,17 @@ var DbxTopSql = (function () {
 				}
 			}
 
-			shown.forEach(function (it) {
-				if (state.srvLoad.data[it.id]) return; // read (or being read)
-				state.srvLoad.data[it.id] = { loading: true };
+			// one read into one of the caches (data = bucket average, peak = bucket max, full = the samples); same URL = one request
+			function read(cache, it, sampleType, sampleValue, toEntry) {
+				if (cache[it.id]) return; // read (or being read)
+				cache[it.id] = { loading: true };
 				var url = '/api/graph/data?sessionName=' + encodeURIComponent(state.srv)
 					+ '&cmName='      + encodeURIComponent(it.cm)
 					+ '&graphName='   + encodeURIComponent(it.graphName)
 					+ '&startTime='   + encodeURIComponent(start)
 					+ '&endTime='     + encodeURIComponent(end)
-					+ '&sampleType='  + (it.agg === 'max' ? 'MAX_OVER_MINUTES' : 'AVG_OVER_MINUTES')
-					+ '&sampleValue=' + minutes;
+					+ '&sampleType='  + sampleType
+					+ (sampleValue ? '&sampleValue=' + sampleValue : '');
 				if (!state.srvLoad.fetches[url]) {
 					state.srvLoad.fetches[url] = fetch(url, { credentials: 'same-origin' })
 						.then(function (r) {
@@ -2521,15 +2542,107 @@ var DbxTopSql = (function () {
 				state.srvLoad.fetches[url]
 					.then(function (list) {
 						if (state.srvLoad.winKey !== winKey) return; // another window meanwhile
-						state.srvLoad.data[it.id] = { lines: foldServerLoad(it, Array.isArray(list) ? list : [], buckets, bucketMs) };
+						cache[it.id] = toEntry(Array.isArray(list) ? list : []);
 						renderServerLoad();
 					})
 					.catch(function (err) {
 						if (state.srvLoad.winKey !== winKey) return;
-						state.srvLoad.data[it.id] = { error: err.message || String(err) };
+						cache[it.id] = { error: err.message || String(err) };
 						renderServerLoad();
 					});
+			}
+
+			var res      = serverLoadRes();
+			var fullStep = serverLoadFullStep();
+			shown.forEach(function (it) {
+				read(state.srvLoad.data, it, it.agg === 'max' ? 'MAX_OVER_MINUTES' : 'AVG_OVER_MINUTES', minutes, function (list) {
+					return { lines: foldServerLoad(it, list, buckets, bucketMs) };
+				});
+				if (res === 'peaks') // the highest sample per bucket: MAX over the same spans
+					read(state.srvLoad.peak, it, 'MAX_OVER_MINUTES', minutes, function (list) {
+						return { lines: serverLoadBucketMax(serverLoadSeries(it, list), buckets, bucketMs) };
+					});
+				if (res === 'full') { // every sample; on long periods MAX per few minutes (about 2000 points)
+					read(state.srvLoad.full, it, fullStep ? 'MAX_OVER_MINUTES' : 'ALL', fullStep, function (list) {
+						var series = serverLoadSeries(it, list);
+						return { series: series, peak: serverLoadBucketMax(series, buckets, bucketMs), stepMs: serverLoadMedianStep(series) };
+					});
+				}
 			});
+		}
+
+		/** The Server Load resolution: 'avg' (one value per bucket) | 'peaks' (+ band up to the bucket max) | 'full' (the samples) */
+		function serverLoadRes() {
+			var r = loadPref('tsq.srvLoad.res', 'avg');
+			return r === 'peaks' || r === 'full' ? r : 'avg';
+		}
+
+		/** Full resolution: 0 = read every sample (periods up to about 33 hours), else MAX over this many minutes (about 2000 points) */
+		function serverLoadFullStep() {
+			var tl = state.data && state.data.timeline;
+			if (!Array.isArray(tl) || !tl.length) return 0;
+			var spanMin = tl.length * (Number(state.data.bucketSec) || 300) / 60;
+			return spanMin <= 2000 ? 0 : Math.ceil(spanMin / 2000);
+		}
+
+		/** The series names of an item that the graph data has: the item's series that exist, else all */
+		function serverLoadLabels(it, list) {
+			var have = {};
+			list.forEach(function (d) { Object.keys(d.data || {}).forEach(function (l) { have[l] = true; }); });
+			var labels = (it.series || []).filter(function (l) { return have[l]; });
+			return labels.length ? labels : Object.keys(have);
+		}
+
+		/**
+		 * Graph samples -> the drawn series as points [[epochMs, value], ...]: the same series (and names) as
+		 * foldServerLoad(), folded into one per sample when the item says combine 'max' | 'sum'. At most 6.
+		 */
+		function serverLoadSeries(it, list) {
+			var labels = serverLoadLabels(it, list);
+			var lines  = labels.map(function (label) { return { label: label, pts: [] }; });
+			var folded = (it.combine && labels.length > 1) ? { label: (it.combine === 'max' ? 'busiest of ' : 'sum of ') + labels.length, pts: [] } : null;
+			list.forEach(function (d) {
+				var t = Date.parse(d.sessionSampleTime);
+				if (!isFinite(t)) return;
+				var acc = null;
+				labels.forEach(function (label, li) {
+					var v = d.data ? d.data[label] : null;
+					if (v === null || v === undefined || !isFinite(v)) return;
+					if (folded) acc = (acc === null) ? v : (it.combine === 'max' ? Math.max(acc, v) : acc + v);
+					else lines[li].pts.push([t, v]);
+				});
+				if (folded && acc !== null) folded.pts.push([t, acc]);
+			});
+			return (folded ? [folded] : lines).slice(0, 6);
+		}
+
+		/** Sample series -> the highest value per timeline bucket (null = no sample), as foldServerLoad() lines */
+		function serverLoadBucketMax(series, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs;
+			return series.map(function (s) {
+				var max = new Array(n).fill(null);
+				s.pts.forEach(function (p) {
+					var i = Math.floor((p[0] - t0) / bucketMs);
+					if (i >= 0 && i < n && (max[i] === null || p[1] > max[i])) max[i] = p[1];
+				});
+				return { label: s.label, values: max };
+			});
+		}
+
+		/** The usual time between two samples (median), to see gaps (a stopped collector) in the Full resolution line */
+		function serverLoadMedianStep(series) {
+			var pts = series.length ? series[0].pts : [];
+			var d = [];
+			for (var i = 1; i < pts.length; i++) d.push(pts[i][0] - pts[i - 1][0]);
+			d.sort(function (a, b) { return a - b; });
+			return d.length ? d[Math.floor(d.length / 2)] : 60000;
+		}
+
+		/** The bucket maxima of an item for the current resolution (null = Avg, or not read yet) */
+		function serverLoadPeak(id) {
+			var res = serverLoadRes();
+			var d = res === 'peaks' ? state.srvLoad.peak[id] : res === 'full' ? state.srvLoad.full[id] : null;
+			return d ? (d.lines || d.peak || null) : null;
 		}
 
 		/**
@@ -2539,10 +2652,7 @@ var DbxTopSql = (function () {
 		 */
 		function foldServerLoad(it, list, buckets, bucketMs) {
 			var n = buckets.length, t0 = buckets[0].epochMs;
-			var have = {};
-			list.forEach(function (d) { Object.keys(d.data || {}).forEach(function (l) { have[l] = true; }); });
-			var labels = (it.series || []).filter(function (l) { return have[l]; });
-			if (!labels.length) labels = Object.keys(have);
+			var labels = serverLoadLabels(it, list);
 
 			var lines = labels.map(function (label) {
 				var sum = new Array(n).fill(0), cnt = new Array(n).fill(0), max = new Array(n).fill(null);
@@ -2581,7 +2691,15 @@ var DbxTopSql = (function () {
 			if (d.error)
 				return ' <span class="tsq-sl-status tsq-sl-warn" title="' + esc(d.error) + '"><i class="fa fa-exclamation-triangle"></i> could not read the graph data</span>';
 			var any = d.lines.some(function (ln) { return ln.values.some(function (v) { return v !== null; }); });
-			return any ? '' : ' <span class="tsq-sl-status">no data in DbxCentral for this period</span>';
+			if (!any) return ' <span class="tsq-sl-status">no data in DbxCentral for this period</span>';
+			// Peaks / Full: their own read (until then the bucket average is drawn)
+			var res = serverLoadRes();
+			var x = res === 'peaks' ? state.srvLoad.peak[it.id] : res === 'full' ? state.srvLoad.full[it.id] : null;
+			if (x && x.loading)
+				return ' <span class="tsq-sl-status"><i class="fa fa-spinner fa-spin"></i> reading ' + (res === 'full' ? 'the samples' : 'the peaks') + '...</span>';
+			if (x && x.error)
+				return ' <span class="tsq-sl-status tsq-sl-warn" title="' + esc(x.error) + '"><i class="fa fa-exclamation-triangle"></i> could not read ' + (res === 'full' ? 'the samples' : 'the peaks') + ': showing the average</span>';
+			return '';
 		}
 
 		/** A Server Load value: 2 decimals under 1, 1 under 100, then compact counts ("12.3K") */
@@ -2598,6 +2716,8 @@ var DbxTopSql = (function () {
 		 * are dashed; empty buckets break the line. % items are scaled 0..100, the others 0..their max rounded up.
 		 * Stacked: one canvas per item, with the SQL CPU (timeline) as a dotted line on CPU items when switched on.
 		 * Overlay: one canvas, every item on its own scale. hoverIdx: the bucket under the mouse (-1 = none).
+		 * Resolution Peaks: + a band from the first series up to the highest sample of each bucket. Full: the samples
+		 * on the time axis instead of the bucket line (until they are read: the bucket line), no SQL CPU lines.
 		 */
 		function drawServerLoad(hoverIdx) {
 			var body = el('slBody');
@@ -2612,7 +2732,8 @@ var DbxTopSql = (function () {
 			var colCpu  = cs.getPropertyValue('--tsq-cpu').trim()     || '#198754';
 			var colFg   = cs.getPropertyValue('--tsq-fg').trim()      || '#1f2328';
 			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
-			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true';
+			var res     = serverLoadRes();
+			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true' && res !== 'full';
 			var byId = {};
 			serverLoadItems(state.data.vendor, state.srvLoad.graphs).forEach(function (it) { byId[it.id] = it; });
 
@@ -2670,7 +2791,7 @@ var DbxTopSql = (function () {
 
 				function scaleOf(it) {
 					var mx = 0;
-					state.srvLoad.data[it.id].lines.forEach(function (ln) {
+					state.srvLoad.data[it.id].lines.concat(serverLoadPeak(it.id) || []).forEach(function (ln) {
 						ln.values.forEach(function (v) { if (v !== null && v > mx) mx = v; });
 					});
 					if (it.unit === '%' && mx <= 100) return 100;
@@ -2709,14 +2830,66 @@ var DbxTopSql = (function () {
 					}
 					ctx.restore();
 				}
+				// Peaks: a light band from the bucket average (lo) up to the bucket's highest sample (hi), hi as a thin dotted line
+				function band(lo, hi, scale, color) {
+					var y = function (v) { return padT + plotH - (Math.min(v, scale) / scale) * plotH; };
+					var ok = function (i) { return lo[i] !== null && hi[i] !== null && hi[i] !== undefined; };
+					ctx.save();
+					ctx.fillStyle = color;
+					ctx.globalAlpha = 0.22;
+					for (var i = 0; i < n; i++) {
+						if (!ok(i)) continue;
+						var j = i;
+						while (j + 1 < n && ok(j + 1)) j++;
+						ctx.beginPath();
+						for (var k = i; k <= j; k++) ctx.lineTo(k * slotW + slotW / 2, y(hi[k]));
+						for (k = j; k >= i; k--) ctx.lineTo(k * slotW + slotW / 2, y(lo[k]));
+						if (j === i) { ctx.lineTo(i * slotW + slotW / 2 + 1, y(lo[i])); ctx.lineTo(i * slotW + slotW / 2 + 1, y(hi[i])); }
+						ctx.closePath();
+						ctx.fill();
+						i = j;
+					}
+					ctx.restore();
+					line(hi, scale, color, [2, 2], 0.8, false);
+				}
+				// Full: the samples on the time axis (x = time, the same axis as the buckets); a gap > 3 samples breaks the line
+				function samples(pts, stepMs, scale, color, dash, width) {
+					var t0 = buckets[0].epochMs, spanMs = n * sqlBucketMs, gapMs = Math.max(3 * stepMs, 90000);
+					ctx.save();
+					ctx.strokeStyle = color;
+					ctx.fillStyle   = color;
+					ctx.lineWidth   = width;
+					ctx.lineJoin    = 'round';
+					ctx.setLineDash(dash);
+					ctx.beginPath();
+					for (var i = 0; i < pts.length; i++) {
+						var x = (pts[i][0] - t0) / spanMs * W, yv = padT + plotH - (Math.min(pts[i][1], scale) / scale) * plotH;
+						var newStretch = i === 0 || pts[i][0] - pts[i - 1][0] > gapMs;
+						var lonely = newStretch && (i + 1 >= pts.length || pts[i + 1][0] - pts[i][0] > gapMs);
+						if (lonely) { ctx.moveTo(x + 1.6, yv); ctx.arc(x, yv, 1.6, 0, Math.PI * 2); ctx.moveTo(x, yv); }
+						else if (newStretch) ctx.moveTo(x, yv);
+						else ctx.lineTo(x, yv);
+					}
+					ctx.stroke();
+					ctx.restore();
+				}
 
 				var scaleTxt = '', valueTxt = [];
 				items.forEach(function (it) {
 					var lines = state.srvLoad.data[it.id].lines;
 					var scale = scaleOf(it);
-					lines.forEach(function (ln, li) {
-						line(ln.values, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.6 : 1.2, li === 0 && !overlay);
-					});
+					var peak  = serverLoadPeak(it.id);
+					var full  = res === 'full' ? state.srvLoad.full[it.id] : null;
+					if (full && full.series) {
+						full.series.forEach(function (s, li) {
+							samples(s.pts, full.stepMs, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.3 : 1.1);
+						});
+					} else {
+						if (peak && peak[0] && lines[0]) band(lines[0].values, peak[0].values, scale, it.color);
+						lines.forEach(function (ln, li) {
+							line(ln.values, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.6 : 1.2, li === 0 && !overlay);
+						});
+					}
 					if (!overlay) {
 						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
 						if (sqlLine && sqlMax > 0 && serverLoadSqlCpuOn(it)) {
@@ -2730,9 +2903,11 @@ var DbxTopSql = (function () {
 							ctx.restore();
 						}
 						// the values, without the series names: the title names them with a line sample, in this order (at most 3, all in the tooltip)
-						var vals = lines.slice(0, 3).map(function (ln) {
-							var v = hoverIdx >= 0 ? ln.values[hoverIdx] : ln.values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null);
-							return v === null || v === undefined ? '-' : fmtLoadValue(v);
+						var pick = function (values) { return hoverIdx >= 0 ? values[hoverIdx] : values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null); };
+						var vals = lines.slice(0, 3).map(function (ln, li) {
+							var v  = pick(ln.values);
+							var pv = peak && peak[li] ? pick(peak[li].values) : null; // Peaks / Full: and the highest sample
+							return (v === null || v === undefined ? '-' : fmtLoadValue(v)) + (pv === null || pv === undefined ? '' : ' \u2191' + fmtLoadValue(pv));
 						});
 						valueTxt.push(vals.join(' / ') + (it.unit ? ' ' + it.unit : ''));
 					}
@@ -2749,6 +2924,17 @@ var DbxTopSql = (function () {
 					ctx.fillStyle = hoverIdx >= 0 ? colFg : colMute;
 					ctx.fillText(txt, W - 4, padT - 5);
 					ctx.textAlign = 'left';
+				}
+
+				// Full: the exact time under the mouse
+				if (res === 'full' && hoverIdx >= 0 && state.srvLoad.hoverT !== null && !state.brushDrag) {
+					var hx = Math.round((state.srvLoad.hoverT - buckets[0].epochMs) / (n * sqlBucketMs) * W) + 0.5;
+					ctx.save();
+					ctx.strokeStyle = colFg;
+					ctx.globalAlpha = 0.55;
+					ctx.setLineDash([3, 3]);
+					ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
+					ctx.restore();
 				}
 
 				// the brush (drag to zoom), as in the timeline
@@ -5888,13 +6074,28 @@ var DbxTopSql = (function () {
 			var items = serverLoadItems(state.data.vendor, state.srvLoad.graphs);
 			var sel   = serverLoadSelection(state.data.vendor, items);
 			var html  = '';
+			var res   = serverLoadRes();
+			var hoverT = state.srvLoad.hoverT;
+			var fmtV  = function (v, it) { return v === null || v === undefined ? '-' : esc(fmtLoadValue(v)) + (it.unit ? ' ' + esc(it.unit) : ''); };
 			sel.ids.forEach(function (id) {
 				var it = items.filter(function (x) { return x.id === id; })[0];
 				var d  = state.srvLoad.data[id];
 				if (!it || !d || !d.lines) return;
-				var vals = d.lines.map(function (ln) {
-					var v = ln.values[idx];
-					return (d.lines.length > 1 ? esc(ln.label) + ' ' : '') + '<b>' + (v === null || v === undefined ? '-' : esc(fmtLoadValue(v)) + (it.unit ? ' ' + esc(it.unit) : '')) + '</b>';
+				var peak = serverLoadPeak(id);
+				var full = res === 'full' ? state.srvLoad.full[id] : null;
+				var vals = d.lines.map(function (ln, li) {
+					var txt = (d.lines.length > 1 ? esc(ln.label) + ' ' : '') + '<b>' + fmtV(ln.values[idx], it) + '</b>';
+					if (peak && peak[li]) txt += ' avg, <b>' + fmtV(peak[li].values[idx], it) + '</b> peak';
+					// Full: the sample nearest to the mouse
+					var s = full && full.series && full.series[li];
+					if (s && hoverT !== null && s.pts.length) {
+						var lo = 0, hi = s.pts.length - 1;
+						while (lo < hi) { var mid = (lo + hi) >> 1; if (s.pts[mid][0] < hoverT) lo = mid + 1; else hi = mid; }
+						var p = (lo > 0 && Math.abs(s.pts[lo - 1][0] - hoverT) < Math.abs(s.pts[lo][0] - hoverT)) ? s.pts[lo - 1] : s.pts[lo];
+						if (Math.abs(p[0] - hoverT) <= Math.max(full.stepMs, 60000))
+							txt += ' <span style="opacity:0.75;">(' + esc(new Date(p[0]).toTimeString().slice(0, 8)) + ': ' + fmtV(p[1], it) + ')</span>';
+					}
+					return txt;
 				});
 				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
 			});
@@ -5942,10 +6143,16 @@ var DbxTopSql = (function () {
 			function hover(ev, canvas, tip) {
 				if (dragCanvas) return;
 				var idx = bucketAt(ev, canvas);
+				// the exact time under the mouse (Server Load, Full resolution: cursor line + nearest sample in the tooltip)
+				var buckets = (state.data && state.data.timeline) || [], r = canvas.getBoundingClientRect();
+				state.srvLoad.hoverT = (idx >= 0 && r.width > 0)
+					? buckets[0].epochMs + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * buckets.length * (Number(state.data.bucketSec) || 300) * 1000
+					: null;
 				drawTimeline(idx);
 				showTimelineTooltip(ev, idx, tip);
 			}
 			function leave() {
+				state.srvLoad.hoverT = null;
 				hideTips();
 				if (!dragCanvas) drawTimeline(-1);
 			}
@@ -6178,6 +6385,9 @@ var DbxTopSql = (function () {
 			});
 			el('slLyStack').addEventListener('click', function () { savePref('tsq.srvLoad.layout', 'stack');   renderServerLoad(); });
 			el('slLyOver').addEventListener('click',  function () { savePref('tsq.srvLoad.layout', 'overlay'); renderServerLoad(); });
+			el('slResAvg').addEventListener('click',  function () { savePref('tsq.srvLoad.res', 'avg');   renderServerLoad(); });
+			el('slResPeak').addEventListener('click', function () { savePref('tsq.srvLoad.res', 'peaks'); renderServerLoad(); });
+			el('slResFull').addEventListener('click', function () { savePref('tsq.srvLoad.res', 'full');  renderServerLoad(); });
 			el('slSqlCpu').addEventListener('change', function () { savePref('tsq.srvLoad.sqlCpu', String(el('slSqlCpu').checked)); renderServerLoad(); });
 			el('slSqlCpuLbl').addEventListener('mouseenter', function () { showStatementCpuTip(el('slSqlCpuLbl')); });
 			el('slSqlCpuLbl').addEventListener('mouseleave', function () { if (!isSourceMenuOpen()) hideSourceTip(); });

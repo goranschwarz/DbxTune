@@ -1466,6 +1466,9 @@
 .tsq-sl-cpubtn {
 	cursor: help;
 }
+.tsq-sl-cpubtn.tsq-sl-off {
+	opacity: 0.5; /* Resolution Full: the per-bucket Statement CPU lines are not drawn */
+}
 .tsq-sl-menu-foot {
 	display: flex;
 	flex-wrap: wrap;
