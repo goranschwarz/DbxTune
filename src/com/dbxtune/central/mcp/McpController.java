@@ -724,7 +724,7 @@ extends HttpServlet
 			return true;
 
 		String selfBase = buildBaseUrl(req);
-		if (origin.equalsIgnoreCase(selfBase))
+		if (origin.equalsIgnoreCase(selfBase) || origin.equalsIgnoreCase(buildRequestBaseUrl(req))) // the public URL, or the one this request came in on
 			return true;
 
 		// Allow loopback origins only when this request itself targets loopback
@@ -764,7 +764,27 @@ extends HttpServlet
 	/**
 	 * Build the public base URL (scheme://host[:port]), honoring reverse-proxy headers.
 	 */
+	/**
+	 * DbxCentral's address as the clients see it (MCP resource, OAuth issuer and endpoints).
+	 * <p>
+	 * 'DbxCentral.public.base.url' (or 'DbxCentral.baseUrl', like the web login) when set: behind a load balancer
+	 * that ends TLS and sends no X-Forwarded-Proto, the request itself says "http" while the clients use "https",
+	 * and MCP clients refuse an OAuth resource that doesn't match the URL they connected to.
+	 * Else from the request (X-Forwarded-Proto/Host when a proxy sends them).
+	 */
 	public static String buildBaseUrl(HttpServletRequest req)
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		String baseUrl = conf.getProperty("DbxCentral.public.base.url", "");
+		baseUrl        = conf.getProperty("DbxCentral.baseUrl",         baseUrl);
+		if (StringUtil.hasValue(baseUrl))
+			return baseUrl.trim().replaceAll("/+$", "");
+
+		return buildRequestBaseUrl(req);
+	}
+
+	/** DbxCentral's address from the request (X-Forwarded-Proto/Host when a proxy sends them) */
+	private static String buildRequestBaseUrl(HttpServletRequest req)
 	{
 		String scheme = req.getHeader("X-Forwarded-Proto");
 		if (scheme == null || scheme.isEmpty())
