@@ -1313,6 +1313,7 @@
 	--tsq-sl-dbms:      #92400e;
 	--tsq-sl-dbms-bg:   #fef3c7;
 	--tsq-sl-grid:      #eef0f3;
+	--tsq-sl-base:      #9aa3ad; /* the 0 line */
 }
 [data-theme="dark"] .tsq-root,
 .tsq-root[data-tsq-theme="dark"] {
@@ -1321,6 +1322,7 @@
 	--tsq-sl-dbms:      #fcd34d;
 	--tsq-sl-dbms-bg:   #3f2d07;
 	--tsq-sl-grid:      #2d333b;
+	--tsq-sl-base:      #6b7480;
 }
 
 .tsq-sl-head {

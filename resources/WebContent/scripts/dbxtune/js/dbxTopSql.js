@@ -2642,6 +2642,50 @@ var DbxTopSql = (function () {
 			return d.length ? d[Math.floor(d.length / 2)] : 60000;
 		}
 
+		/**
+		 * The periods without samples of an item, as [fromMs, toMs], the same as the drawn line breaks: Full = more than
+		 * 3 usual sample steps (at least 90 s) between two samples, or before the first / after the last; else = empty
+		 * buckets. Not after now. [] when the item has no values at all.
+		 */
+		function serverLoadGaps(id, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs, gaps = [];
+			var tEnd = Math.min(t0 + n * bucketMs, Date.now());
+			var full = serverLoadRes() === 'full' ? state.srvLoad.full[id] : null;
+			if (full && full.series && full.series[0]) {
+				var pts = full.series[0].pts, gapMs = Math.max(3 * full.stepMs, 90000);
+				if (!pts.length) return gaps;
+				if (pts[0][0] - t0 > gapMs) gaps.push([t0, pts[0][0]]);
+				for (var i = 1; i < pts.length; i++)
+					if (pts[i][0] - pts[i - 1][0] > gapMs) gaps.push([pts[i - 1][0], pts[i][0]]);
+				if (tEnd - pts[pts.length - 1][0] > gapMs) gaps.push([pts[pts.length - 1][0], tEnd]);
+				return gaps;
+			}
+			var d = state.srvLoad.data[id];
+			if (!d || !d.lines || !d.lines.length) return gaps;
+			var has = buckets.map(function (b, i) {
+				return t0 + i * bucketMs >= tEnd || d.lines.some(function (ln) { return ln.values[i] !== null; });
+			});
+			if (!d.lines.some(function (ln) { return ln.values.some(function (v) { return v !== null; }); })) return gaps;
+			for (var k = 0; k < n; k++) {
+				if (has[k]) continue;
+				var j = k;
+				while (j + 1 < n && !has[j + 1]) j++;
+				gaps.push([t0 + k * bucketMs, Math.min(t0 + (j + 1) * bucketMs, tEnd)]);
+				k = j;
+			}
+			return gaps;
+		}
+
+		/** A gap for the tooltip: "04:02 - 04:47 (45 min)", with the date when it is not the same day */
+		function fmtServerLoadGap(g) {
+			var a = new Date(g[0]), b = new Date(g[1]);
+			var day = function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' '; };
+			var sameDay = a.toDateString() === b.toDateString();
+			var min = Math.round((g[1] - g[0]) / 60000);
+			return (sameDay ? '' : day(a)) + a.toTimeString().slice(0, 5) + ' - ' + (sameDay ? '' : day(b)) + b.toTimeString().slice(0, 5)
+				+ ' (' + (min < 120 ? min + ' min' : (min / 60).toFixed(1) + ' h') + ')';
+		}
+
 		/** The bucket maxima of an item for the current resolution (null = Avg, or not read yet) */
 		function serverLoadPeak(id) {
 			var res = serverLoadRes();
@@ -2735,6 +2779,8 @@ var DbxTopSql = (function () {
 			var colGrid = cs.getPropertyValue('--tsq-sl-grid').trim() || '#eef0f3';
 			var colCpu  = cs.getPropertyValue('--tsq-cpu').trim()     || '#198754';
 			var colFg   = cs.getPropertyValue('--tsq-fg').trim()      || '#1f2328';
+			var colBase = cs.getPropertyValue('--tsq-sl-base').trim() || '#9aa3ad';
+			var colCard = cs.getPropertyValue('--tsq-card').trim()    || '#ffffff';
 			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
 			var res     = serverLoadRes();
 			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true' && res !== 'full';
@@ -2777,7 +2823,8 @@ var DbxTopSql = (function () {
 					.map(function (id) { return byId[id]; })
 					.filter(function (it) { var d = it && state.srvLoad.data[it.id]; return d && d.lines; });
 
-				// selected SQL, hover column (not while brushing, as the timeline), grid (top / middle / bottom)
+				// selected SQL, hover column (not while brushing, as the timeline), grid (top / middle, dotted quarters),
+				// the 0 line darker (low values are read from it), the periods without samples hatched
 				if (shadeSel) {
 					ctx.fillStyle = colSelBg;
 					selRan.forEach(function (ran, i) { if (ran) ctx.fillRect(i * slotW, padT, slotW, plotH); });
@@ -2786,12 +2833,29 @@ var DbxTopSql = (function () {
 					ctx.fillStyle = 'rgba(128, 140, 160, 0.16)';
 					ctx.fillRect(hoverIdx * slotW, padT, slotW, plotH);
 				}
-				ctx.strokeStyle = colGrid;
+				ctx.save();
 				ctx.lineWidth = 1;
-				[0, 0.5, 1].forEach(function (f) {
+				[0, 0.25, 0.5, 0.75, 1].forEach(function (f) {
 					var gy = Math.round(padT + plotH * f) + 0.5;
+					ctx.strokeStyle = f === 1 ? colBase : colGrid;
+					ctx.setLineDash(f === 0.25 || f === 0.75 ? [2, 3] : []);
 					ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
 				});
+				if (items.length) {
+					var gapT0 = buckets[0].epochMs, gapSpan = n * sqlBucketMs;
+					ctx.strokeStyle = colMute;
+					ctx.globalAlpha = 0.35;
+					serverLoadGaps(items[0].id, buckets, sqlBucketMs).forEach(function (g) {
+						var gx0 = (g[0] - gapT0) / gapSpan * W, gx1 = (g[1] - gapT0) / gapSpan * W;
+						ctx.save();
+						ctx.beginPath(); ctx.rect(gx0, padT, gx1 - gx0, plotH); ctx.clip();
+						for (var hx0 = gx0 - plotH; hx0 < gx1; hx0 += 5) {
+							ctx.beginPath(); ctx.moveTo(hx0, padT + plotH); ctx.lineTo(hx0 + plotH, padT); ctx.stroke();
+						}
+						ctx.restore();
+					});
+				}
+				ctx.restore();
 
 				function scaleOf(it) {
 					var mx = 0;
@@ -2856,29 +2920,44 @@ var DbxTopSql = (function () {
 					ctx.restore();
 					line(hi, scale, color, [2, 2], 0.8, false);
 				}
-				// Full: the samples on the time axis (x = time, the same axis as the buckets); a gap > 3 samples breaks the line
-				function samples(pts, stepMs, scale, color, dash, width) {
+				// Full: the samples on the time axis (x = time, the same axis as the buckets); a gap > 3 samples breaks the line.
+				// fill: a light area down to 0 under each stretch (as the bucket line)
+				function samples(pts, stepMs, scale, color, dash, width, fill) {
 					var t0 = buckets[0].epochMs, spanMs = n * sqlBucketMs, gapMs = Math.max(3 * stepMs, 90000);
+					var xOf = function (t) { return (t - t0) / spanMs * W; };
+					var yOf = function (v) { return padT + plotH - (Math.min(v, scale) / scale) * plotH; };
+					var runs = [], run = null;
+					for (var i = 0; i < pts.length; i++) {
+						if (i === 0 || pts[i][0] - pts[i - 1][0] > gapMs) runs.push(run = []);
+						run.push(pts[i]);
+					}
 					ctx.save();
 					ctx.strokeStyle = color;
 					ctx.fillStyle   = color;
 					ctx.lineWidth   = width;
 					ctx.lineJoin    = 'round';
 					ctx.setLineDash(dash);
-					ctx.beginPath();
-					for (var i = 0; i < pts.length; i++) {
-						var x = (pts[i][0] - t0) / spanMs * W, yv = padT + plotH - (Math.min(pts[i][1], scale) / scale) * plotH;
-						var newStretch = i === 0 || pts[i][0] - pts[i - 1][0] > gapMs;
-						var lonely = newStretch && (i + 1 >= pts.length || pts[i + 1][0] - pts[i][0] > gapMs);
-						if (lonely) { ctx.moveTo(x + 1.6, yv); ctx.arc(x, yv, 1.6, 0, Math.PI * 2); ctx.moveTo(x, yv); }
-						else if (newStretch) ctx.moveTo(x, yv);
-						else ctx.lineTo(x, yv);
-					}
-					ctx.stroke();
+					runs.forEach(function (r) {
+						if (r.length === 1) {
+							ctx.beginPath(); ctx.arc(xOf(r[0][0]), yOf(r[0][1]), 1.6, 0, Math.PI * 2); ctx.fill();
+							return;
+						}
+						ctx.beginPath();
+						r.forEach(function (p) { ctx.lineTo(xOf(p[0]), yOf(p[1])); });
+						ctx.stroke();
+						if (fill) {
+							ctx.lineTo(xOf(r[r.length - 1][0]), padT + plotH);
+							ctx.lineTo(xOf(r[0][0]), padT + plotH);
+							ctx.closePath();
+							ctx.globalAlpha = 0.13;
+							ctx.fill();
+							ctx.globalAlpha = 1;
+						}
+					});
 					ctx.restore();
 				}
 
-				var scaleTxt = '', valueTxt = [];
+				var scaleTxt = '', midTxt = '', valueTxt = [];
 				items.forEach(function (it) {
 					var lines = state.srvLoad.data[it.id].lines;
 					var scale = scaleOf(it);
@@ -2886,7 +2965,7 @@ var DbxTopSql = (function () {
 					var full  = res === 'full' ? state.srvLoad.full[it.id] : null;
 					if (full && full.series) {
 						full.series.forEach(function (s, li) {
-							samples(s.pts, full.stepMs, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.3 : 1.1);
+							samples(s.pts, full.stepMs, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.3 : 1.1, li === 0 && !overlay);
 						});
 					} else {
 						if (peak && peak[0] && lines[0]) band(lines[0].values, peak[0].values, scale, it.color);
@@ -2896,6 +2975,7 @@ var DbxTopSql = (function () {
 					}
 					if (!overlay) {
 						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
+						midTxt   = Number.isInteger(scale / 2) ? String(scale / 2) : fmtLoadValue(scale / 2);
 						if (sqlLine && sqlMax > 0 && serverLoadSqlCpuOn(it)) {
 							// with the core count: % of the host's CPU capacity, on its 0-100 % axis (a long statement's CPU,
 							// counted when it ends, can go above: cut at the top); without: the shape, all SQL at most 80 % high
@@ -2917,10 +2997,18 @@ var DbxTopSql = (function () {
 					}
 				});
 
-				// scale (left, under the top grid line) and value: max, or at the hovered bucket (right, above the plot)
+				// scale (left: the top under its grid line, the middle and 0 above theirs, with a halo over the lines)
+				// and value: max, or at the hovered bucket (right, above the plot)
 				ctx.font = '10px Consolas, monospace';
 				ctx.fillStyle = colMute;
-				ctx.fillText(overlay ? '% graphs 0-100 %, others 0-their max' : scaleTxt, 3, padT + 11);
+				ctx.save();
+				ctx.strokeStyle = colCard;
+				ctx.lineWidth = 3;
+				ctx.lineJoin = 'round';
+				var axisTxt = [[overlay ? '% graphs 0-100 %, others 0-their max' : scaleTxt, padT + 11], ['0', padT + plotH - 2]];
+				if (midTxt && plotH >= 40) axisTxt.push([midTxt, padT + plotH / 2 - 2]);
+				axisTxt.forEach(function (a) { ctx.strokeText(a[0], 3, a[1]); ctx.fillText(a[0], 3, a[1]); });
+				ctx.restore();
 				if (valueTxt.length) {
 					var txt = (hoverIdx >= 0 ? (buckets[hoverIdx].label || '') + '  ' : 'max  ') + valueTxt.join('  ');
 					ctx.font = '11px Consolas, monospace';
@@ -6103,6 +6191,12 @@ var DbxTopSql = (function () {
 					return txt;
 				});
 				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
+				// the mouse in a hatched period: no samples there (a stopped collector, no contact with DbxCentral, ...)
+				if (hoverT !== null) {
+					var gap = serverLoadGaps(id, state.data.timeline, (Number(state.data.bucketSec) || 300) * 1000)
+						.filter(function (g) { return g[0] <= hoverT && hoverT <= g[1]; })[0];
+					if (gap) html += '<div style="opacity:0.85;padding-left:14px;">no samples ' + esc(fmtServerLoadGap(gap)) + '</div>';
+				}
 			});
 			var cores = serverLoadCores(), b = state.data.timeline && state.data.timeline[idx];
 			if (html && !cores && b && el('slSqlCpu').checked) {
