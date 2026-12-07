@@ -6725,6 +6725,9 @@ implements Cloneable, ITableTooltip
 
 		int DBName_pos     = absData.findColumn(colInfo[0]);
 		int ObjectName_pos = absData.findColumn(colInfo[1]);
+		// Optional 3rd column: a version of the object, the lookup name is then 'objectName_version'
+		// (SQL Server: plan_handle_query_plan_hash, a statement recompiled inside a procedure keeps its plan_handle but gets a new plan)
+		int Version_pos    = colInfo.length >= 3 ? absData.findColumn(colInfo[2]) : -1;
 
 //System.out.println("sendDdlDetailsRequest(): cm="+getName()+", DBName_pos["+colInfo[0]+"]="+DBName_pos+", ObjectName_pos["+colInfo[1]+"]="+ObjectName_pos+".");
 		if (DBName_pos == -1 || ObjectName_pos == -1)
@@ -6738,6 +6741,9 @@ implements Cloneable, ITableTooltip
 		{
 			Object DBName_obj     = absData.getValueAt(r, DBName_pos);
 			Object ObjectName_obj = absData.getValueAt(r, ObjectName_pos);
+			Object Version_obj    = Version_pos == -1 ? null : absData.getValueAt(r, Version_pos);
+			if (ObjectName_obj instanceof String && Version_obj instanceof String && StringUtil.hasValue((String)Version_obj))
+				ObjectName_obj = ObjectName_obj + "_" + Version_obj;
 
 			if (DBName_obj instanceof String && ObjectName_obj instanceof String)
 			{
@@ -6805,6 +6811,9 @@ implements Cloneable, ITableTooltip
 			{
 				Object DBName_obj     = sorted.get(r).get(DBName_pos);
 				Object ObjectName_obj = sorted.get(r).get(ObjectName_pos);
+				Object Version_obj    = Version_pos == -1 ? null : sorted.get(r).get(Version_pos);
+				if (ObjectName_obj instanceof String && Version_obj instanceof String && StringUtil.hasValue((String)Version_obj))
+					ObjectName_obj = ObjectName_obj + "_" + Version_obj;
 
 				// discard diff values that are zero (this will/may happen when load is NOT HIGH)
 				Object counter_obj = sorted.get(r).get(colPos);
@@ -6907,8 +6916,10 @@ implements Cloneable, ITableTooltip
 		return 0;
 	}
 
-	/** 
-	 * Get Column names to where DBName and ObjectName is called, this must always return at least a array with 2 strings. 
+	/**
+	 * Get Column names to where DBName and ObjectName is called, this must always return at least a array with 2 strings.
+	 * <p>
+	 * An optional 3rd column is a version of the object (SQL Server: query_plan_hash), the lookup name is then {@code objectName_version}
 	 */
 	public String[] getDdlDetailsColNames()
 	{

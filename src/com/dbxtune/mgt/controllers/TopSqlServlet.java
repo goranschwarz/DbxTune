@@ -5937,7 +5937,7 @@ extends HttpServlet
 				+ (hasOptdiag ? ", [optdiagText]" : "")
 				+ " FROM [MonDdlStorage]"
 				+ " WHERE LOWER([dbname]) = LOWER(?) AND ("
-				+ "   LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?)"
+				+ "   LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?) ESCAPE '\\'"
 				+ " ) LIMIT 10");
 
 		for (String k : keys)
@@ -5946,7 +5946,7 @@ extends HttpServlet
 			{
 				ps.setString(1, PersistentCounterHandler.STATEMENT_CACHE_NAME);
 				ps.setString(2, k);
-				ps.setString(3, k + "_%");
+				ps.setString(3, k.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%") + "\\_%"); // SQL Server: plan_handle_query_plan_hash (a later plan of the same plan_handle)
 				try (ResultSet rs = ps.executeQuery())
 				{
 					while (rs.next())

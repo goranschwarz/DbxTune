@@ -500,7 +500,7 @@ public class McpHandler
 				+ "  - extraInfoText: table size, row counts, index list, space usage\n"
 				+ "  - dependsText: object dependencies (e.g. tables referenced by a view or proc)\n"
 				+ "  - optdiagText: optimizer diagnostics (Sybase ASE)\n"
-				+ "Execution plans are stored with type='SS' and dbname='statement_cache'; objectName is the plan handle (e.g. '0x06000500...').\n"
+				+ "Execution plans are stored with type='SS' and dbname='statement_cache'; objectName is the plan handle (e.g. '0x06000500...'); SQL Server: a later, other plan of the same plan handle (a statement recompiled inside a procedure) is stored as 'planHandle_queryPlanHash'.\n"
 				+ "This tool proxies live data from the collector - the collector must be online.\n"
 				+ "Use get_table_schema for a DSR-enriched view; use this tool for raw DDL and live metadata.",
 				buildSchema(

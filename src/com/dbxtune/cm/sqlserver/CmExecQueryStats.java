@@ -531,7 +531,9 @@ extends CountersModel
 	@Override
 	public String[] getDdlDetailsColNames()
 	{
-		String[] sa = {"dbname", "plan_handle"};
+		// query_plan_hash: a statement recompiled inside a procedure keeps the plan_handle but gets a new plan (hash),
+		// so the lookup is for 'plan_handle_query_plan_hash' (see ObjectLookupInspectorSqlServer)
+		String[] sa = {"dbname", "plan_handle", "query_plan_hash"};
 		return sa;
 	}
 	/**

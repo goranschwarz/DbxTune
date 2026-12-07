@@ -32,8 +32,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -77,6 +80,20 @@ extends ObjectLookupInspectorAbstract
 		pstmt.setString(1, name);
 		return pstmt;
 	}
+
+	/** The QueryPlanHash values (lower case) of the statements in a showplan XML, empty if none */
+	private static Set<String> getQueryPlanHashes(String xmlPlan)
+	{
+		Set<String> hashes = new HashSet<>();
+		if (xmlPlan == null)
+			return hashes;
+
+		Matcher m = QUERY_PLAN_HASH_PATTERN.matcher(xmlPlan);
+		while (m.find())
+			hashes.add(m.group(1).toLowerCase());
+		return hashes;
+	}
+	private static final Pattern QUERY_PLAN_HASH_PATTERN = Pattern.compile("QueryPlanHash=\"(0x[0-9A-Fa-f]+)\"");
 
 	/** See the comment above: For SQL that uses the parameter @objectId, returns all result sets that have rows as text tables */
 	private static String executeInDatabase(Connection conn, String dbname, String sql, int objectId)
@@ -199,7 +216,36 @@ extends ObjectLookupInspectorAbstract
 		{
 			//dbname          = PersistentCounterHandler.STATEMENT_CACHE_NAME;
 
-			DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, objectName);
+			// objectName: PLAN_HANDLE or PLAN_HANDLE_QUERYPLANHASH (CmExecQueryStats)
+			// A statement recompiled inside a procedure keeps the plan_handle but gets a new plan (hash), so every plan is stored:
+			//   - first plan of a plan_handle (today): stored as 'plan_handle' (as before, what the DSR, MCP, ... look up)
+			//   - a later, other plan:                 stored as 'plan_handle_query_plan_hash'
+			//   - a plan (hash) that is already in a stored XML: nothing to do, and no call to the DBMS
+			//     (the XML of a procedure holds all its statements, they must not each store the same XML)
+			String planHandle    = objectName;
+			String queryPlanHash = null;
+			int    pos           = objectName.indexOf('_');
+			if (pos > 0)
+			{
+				planHandle    = objectName.substring(0, pos);
+				queryPlanHash = objectName.substring(pos + 1).toLowerCase();
+			}
+			if ( ! planHandle.matches("0x[0-9A-Fa-f]+") || (queryPlanHash != null && ! queryPlanHash.matches("0x[0-9a-f]+")) )
+			{
+				pch.markDdlDetailsAsDiscarded(dbname, originObjectName);
+				return Collections.emptyList();
+			}
+
+			boolean planHandleStored = queryPlanHash != null && pch.isDdlDetailsStoredInJdbc(PersistentCounterHandler.STATEMENT_CACHE_NAME, planHandle);
+			if (planHandleStored && getQueryPlanHashes(pch.getDdlDetailsExtraInfoText(PersistentCounterHandler.STATEMENT_CACHE_NAME, planHandle)).contains(queryPlanHash))
+			{
+				pch.markDdlDetailsAsDiscarded(dbname, originObjectName);
+				return Collections.emptyList();
+			}
+			objectName = planHandle;
+
+			DdlDetails storeEntry = new DdlDetails(PersistentCounterHandler.STATEMENT_CACHE_NAME, planHandleStored ? originObjectName : planHandle);
+			storeEntry.setSearchObjectName( originObjectName ); // the requested name is then also marked as stored
 			storeEntry.setCrdate( new Timestamp(System.currentTimeMillis()) );
 			storeEntry.setSource( source );
 			storeEntry.setDependLevel( dependLevel );
@@ -212,6 +258,25 @@ extends ObjectLookupInspectorAbstract
 			{
 				String xmlPlan = SqlServerUtils.getXmlQueryPlan(conn, objectName);
 //System.out.println("ObjectLookupInspectorSqlServer.doObjectInfoLookup(): ExecPlanHandle='" + objectName + "', getXmlQueryPlan returned: " + xmlPlan);
+
+				if (queryPlanHash != null)
+				{
+					Set<String> xmlHashes = getQueryPlanHashes(xmlPlan);
+
+					// A later plan, but it's no longer in the plan cache (or recompiled again: the newer plan has its own request)
+					if (planHandleStored && ! xmlHashes.contains(queryPlanHash))
+					{
+						pch.markDdlDetailsAsDiscarded(dbname, originObjectName);
+						return Collections.emptyList();
+					}
+
+					// The other statements in this XML (a procedure): their plan is stored with this one, no lookup for them
+					for (String hash : xmlHashes)
+					{
+						if ( ! hash.equals(queryPlanHash) )
+							pch.markDdlDetailsAsDiscarded(dbname, planHandle + "_" + hash);
+					}
+				}
 //				entry.setObjectText( xmlPlan );
 				storeEntry.setExtraInfoText( xmlPlan ); // AseTune uses setExtraInfoText(), so lets stick with that
 				

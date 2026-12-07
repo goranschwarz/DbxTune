@@ -446,6 +446,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 		</LI>
 		<LI>Removed the "lock timeout" at the connection level, Still keeping it at "places" where we want lock timeout... instead of Statement Timeout)</LI>
 		<LI>Query Store Dialog, in Web UI: A bunch of improvements</LI>
+		<LI>DDL Storage: every execution plan of a statement is saved, also when a statement recompiles inside a procedure (same plan_handle, new query_plan_hash)</LI>
 		<LI>Added default values for new sp_configure defaults for SQL Server 2025</LI>
 		<LI>Windows HostMonitoring via 'typeperf': added -sc ####. Which makes it to die after 36 hours. (this to save guard that we dont have to many 'typeperf' processes running after a collector restart)</LI>
 		<LI>New collector: CmJobScheduler -- What SQL Agent Job Scheduler are running now and what has been running. Alarms: RUNNING_LONG, MISSED, FAILED_LAST_RUN</LI>
