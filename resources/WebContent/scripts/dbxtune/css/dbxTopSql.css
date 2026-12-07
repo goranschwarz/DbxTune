@@ -1448,9 +1448,23 @@
 	cursor: not-allowed;
 }
 .tsq-sl-item-chk {
-	flex: 0 0 12px;
-	width: 12px;
+	flex: 0 0 16px;
+	width: 16px;
 	color: var(--tsq-primary);
+}
+/* a chosen metric: its place among the charts (1 = top) */
+.tsq-sl-item-ord {
+	display: inline-block;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 3px;
+	border-radius: 8px;
+	background: var(--tsq-primary);
+	color: var(--tsq-primary-fg);
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
 }
 .tsq-sl-dot {
 	display: inline-block;

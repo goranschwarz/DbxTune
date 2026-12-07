@@ -352,7 +352,7 @@ var DbxTopSql = (function () {
 	 * The Server Load metrics to show for a vendor: the remembered choice (localStorage, per vendor),
 	 * else the default items; OS CPU is swapped for the vendor's DBMS CPU when the server has no OS CPU.
 	 * Returns { ids: [...], fallback: item|null } - fallback = the DBMS CPU item shown instead of OS CPU.
-	 * ids are in the Metrics menu's order (not the order they were picked in).
+	 * ids are in the order they were picked in (the charts' order, numbered in the Metrics menu).
 	 */
 	function serverLoadSelection(vendor, items) {
 		var byId = {};
@@ -368,7 +368,7 @@ var DbxTopSql = (function () {
 			if (fallback && ids.indexOf(fallback.id) < 0) ids.unshift(fallback.id);
 		}
 		return {
-			ids:      items.filter(function (it) { return it.recorded && ids.indexOf(it.id) >= 0; }).map(function (it) { return it.id; }),
+			ids:      ids.filter(function (id) { return byId[id].recorded; }),
 			fallback: fallback
 		};
 	}
@@ -2370,11 +2370,13 @@ var DbxTopSql = (function () {
 			var vName = { ase: 'SAP ASE', sqlserver: 'SQL Server', postgres: 'Postgres', oracle: 'Oracle', mysql: 'MySQL', db2: 'Db2', hana: 'SAP HANA' }[vendor] || vendor;
 
 			function itemHtml(it) {
-				var on = sel.ids.indexOf(it.id) >= 0;
+				// chosen: its place among the charts, in the order the metrics were picked in (1 = top)
+				var ord = sel.ids.indexOf(it.id) + 1, on = ord > 0;
 				return '<button type="button" class="tsq-sl-item" role="option" data-id="' + esc(it.id) + '"'
 					+ ' aria-selected="' + on + '"' + (it.recorded ? '' : ' aria-disabled="true"')
-					+ ' title="' + esc(it.recorded ? it.cm + ' / ' + it.graphName : 'Not recorded for this server') + '">'
-					+   '<span class="tsq-sl-item-chk">' + (on ? '<i class="fa fa-check"></i>' : '') + '</span>'
+					+ ' title="' + esc((on ? 'Chart ' + ord + ' of ' + sel.ids.length + ' (charts are in the order they were picked in). ' : '')
+						+ (it.recorded ? it.cm + ' / ' + it.graphName : 'Not recorded for this server')) + '">'
+					+   '<span class="tsq-sl-item-chk">' + (on ? '<span class="tsq-sl-item-ord">' + ord + '</span>' : '') + '</span>'
 					+   '<span class="tsq-sl-dot" style="background:' + it.color + ';"></span>'
 					+   esc(it.label)
 					+   ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
@@ -2394,7 +2396,7 @@ var DbxTopSql = (function () {
 				+ '<div class="tsq-sl-menu-foot">'
 				+   '<button type="button" class="tsq-btn" data-act="default">Reset to ' + esc(vName) + ' default</button>'
 				+   '<button type="button" class="tsq-btn" data-act="clear">Clear</button>'
-				+   '<span class="tsq-sl-sub">Remembered per DBMS vendor in this browser.</span>'
+				+   '<span class="tsq-sl-sub">The numbers = the chart order (the order picked in). Remembered per DBMS vendor in this browser.</span>'
 				+ '</div>';
 		}
 
