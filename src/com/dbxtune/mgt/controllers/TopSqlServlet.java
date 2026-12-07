@@ -2938,6 +2938,16 @@ extends HttpServlet
 			String own = textCond(d, TopSqlServlet::ownSqlCond);
 			if (own != null)
 				w.append(" AND NOT COALESCE(").append(own).append(", FALSE)");
+
+			// SQL Server: the marker comment is only in the batch's FIRST statement, the other statements of the batch have
+			// their own text (without it) but the same plan_handle: leave out every statement of a batch that has the marker
+			if (own != null && "sqlserver".equals(spec.vendorKey) && d.handleExpr != null)
+			{
+				w.append(" AND NOT COALESCE(").append(d.handleExpr).append(" IN (SELECT ").append(d.handleExpr).append(" FROM ").append(d.table)
+				 .append(" WHERE ").append(d.tsCol).append(" >= ? AND ").append(d.tsCol).append(" <= ? AND ").append(own).append("), FALSE)");
+				d.whereParams.add(req.startTs);
+				d.whereParams.add(req.endTs);
+			}
 		}
 		d.where = w.toString();
 
@@ -4474,6 +4484,11 @@ extends HttpServlet
 			if (dcc != null)
 				dccTables.put(dc.conn, dcc);
 			String rowState = col(cols, "cmrowstate");
+			String ownCond  = req.excludeOwnSql && dcc != null ? "[" + hashCol + "] IN (SELECT [hashId] FROM [" + dcc + "] WHERE " + ownSqlCond("[colVal]") + ")" : null;
+			String handle   = col(cols, "plan_handle"); // SQL Server: the other statements of a marked batch (same plan_handle), see buildDaySql()
+			String ownBatch = ownCond != null && handle != null
+					? " AND NOT COALESCE(" + handle + " IN (SELECT " + handle + " FROM [" + c.table + "] WHERE [SessionSampleTime] >= ? AND [SessionSampleTime] <= ? AND " + ownCond + "), FALSE)"
+					: "";
 
 			String sql = "SELECT [SessionSampleTime] AS [k_ts], " + (c.db != null ? c.db : "CAST(NULL AS VARCHAR)") + " AS [k_db], " + c.key + " AS [k_key]"
 					+ ", SUM(" + c.exec + ") AS [k_exec], SUM(" + c.rows + ") AS [k_rows]"
@@ -4484,13 +4499,19 @@ extends HttpServlet
 					+ " FROM [" + c.table + "]"
 					+ " WHERE [SessionSampleTime] >= ? AND [SessionSampleTime] <= ? AND " + c.exec + " > 0"
 					+ (c.skipNewRows && rowState != null ? " AND " + dc.conn.toBitAnd(rowState, CountersModel.ROW_STATE__IS_DIFF_OR_RATE_ROW) + " = 0" : "")
-					+ (req.excludeOwnSql && dcc != null ? " AND NOT COALESCE([" + hashCol + "] IN (SELECT [hashId] FROM [" + dcc + "] WHERE " + ownSqlCond("[colVal]") + "), FALSE)" : "")
+					+ (ownCond != null ? " AND NOT COALESCE(" + ownCond + ", FALSE)" : "")
+					+ ownBatch
 					+ " GROUP BY [SessionSampleTime], " + (c.db != null ? c.db + ", " : "") + c.key;
 
 			try (PreparedStatement ps = prepare(dc.conn, sql))
 			{
 				ps.setTimestamp(1, req.startTs);
 				ps.setTimestamp(2, req.endTs);
+				if (!ownBatch.isEmpty())
+				{
+					ps.setTimestamp(3, req.startTs);
+					ps.setTimestamp(4, req.endTs);
+				}
 				try (ResultSet rs = ps.executeQuery())
 				{
 					ColIndex idx = new ColIndex(rs.getMetaData());

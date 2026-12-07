@@ -468,7 +468,7 @@ extends CountersModel
 		
 		// TODO: Possibly use the below SQL (core of this was found at: https://www.haio.ir/app/uploads/2021/12/SQL-Server-Advanced-Troubleshooting-and-Performance-Tuning-Seventh-Early-Release-by-Dmitri-Korotkevitch-z-lib.org_.pdf
 		String sql = ""
-			    + ";WITH SpaceUsagePages AS ( \n"
+			    + ";WITH SpaceUsagePages AS ( /* ${cmCollectorName} */ \n" // the marker must be IN the statement (the prefix before ;WITH is not in the statement's text) so Top SQL can leave it out
 			    + "    SELECT \n"
 			    + "         ss.session_id \n"
 			    + "        ,ss.user_objects_alloc_page_count       + ISNULL(SUM(ts.user_objects_alloc_page_count)      ,0) AS [user_alloc_page_count] \n"
