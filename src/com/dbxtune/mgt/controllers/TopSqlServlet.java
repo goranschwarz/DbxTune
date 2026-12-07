@@ -68,6 +68,8 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
+import org.apache.commons.text.StringEscapeUtils;
+
 import com.dbxtune.Version;
 import com.dbxtune.cache.XmlPlanAseUtils;
 import com.dbxtune.central.controllers.Helper;
@@ -88,6 +90,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.CounterController;
 import com.dbxtune.config.dbms.DbmsConfigManager;
 import com.dbxtune.config.dbms.IDbmsConfigEntry;
+import com.dbxtune.config.dict.MonWaitEventIdDictionary;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -253,6 +256,7 @@ extends HttpServlet
 		String  waitClass      = "";
 		int     waitCategoryId = -1;
 		boolean isParallel;
+		String  description;  // HTML tooltip text for the Wait Statistics table (our own static texts)
 		double  totalWaitMs;
 		double  maxWaitMs;
 		long    waitCount;
@@ -530,10 +534,11 @@ extends HttpServlet
 				extraStrings.put(k, val);
 		}
 
-		void addWaitCategory(String category, String waitClass, int catId, boolean isParallel, double ms, double maxMs, long count, int bucketIdx)
+		/** @return the wait row (null if nothing was added) */
+		WaitCatAgg addWaitCategory(String category, String waitClass, int catId, boolean isParallel, double ms, double maxMs, long count, int bucketIdx)
 		{
 			if (StringUtil.isNullOrBlank(category) || (ms <= 0d && count <= 0L))
-				return;
+				return null;
 			String key = category.trim();
 			WaitCatAgg w = waitCategories.computeIfAbsent(key, k -> {
 				WaitCatAgg x = new WaitCatAgg();
@@ -548,6 +553,7 @@ extends HttpServlet
 			if (isParallel)
 				w.isParallel = true;
 			w.add(ms, maxMs, count, bucketIdx);
+			return w;
 		}
 	}
 
@@ -2398,7 +2404,45 @@ extends HttpServlet
 						for (QsWaitRow wr : wList)
 						{
 							boolean isPar = wr.catId == 16 || "Parallelism".equalsIgnoreCase(wr.catDesc);
-							sa.addWaitCategory(wr.catDesc, "", wr.catId, isPar, wr.totalMs, wr.maxMs, 0L, bIdx);
+							WaitCatAgg wca = sa.addWaitCategory(wr.catDesc, "", wr.catId, isPar, wr.totalMs, wr.maxMs, 0L, bIdx);
+							if (wca != null && wca.description == null)
+							{
+								// What the Query Store wait_category means + the wait types it holds (sys.query_store_wait_stats docs)
+								String what, types;
+								switch (wr.catId)
+								{
+									case 0:  what = "Wait types that Query Store does not map to a category.";                                                          types = "Unknown"; break;
+									case 1:  what = "The worker used its time slice (quantum) and yielded the scheduler, waiting to get on the CPU again. High values: CPU pressure.";  types = "SOS_SCHEDULER_YIELD"; break;
+									case 2:  what = "Waiting for a worker thread. The server is out of worker threads (too many concurrent requests or long blocking chains).";       types = "THREADPOOL"; break;
+									case 3:  what = "Waiting to acquire a lock held by another session (blocking).";                                                     types = "LCK_M_%"; break;
+									case 4:  what = "Non-buffer latches protecting internal structures (for example ACCESS_METHODS_DATASET_PARENT in parallel scans).";      types = "LATCH_%"; break;
+									case 5:  what = "Latch on a data page that is already in memory: hot pages (last-page insert, tempdb allocation pages).";                types = "PAGELATCH_%"; break;
+									case 6:  what = "Waiting for a data page to be read from disk into the buffer pool: physical reads (missing index, scans, slow storage, small buffer pool).";  types = "PAGEIOLATCH_%"; break;
+									case 7:  what = "Waiting for a compile memory gate: many concurrent or large compilations.";                                       types = "RESOURCE_SEMAPHORE_QUERY_COMPILE"; break;
+									case 8:  what = "SQL CLR (.NET code) waits.";                                                                                       types = "CLR%, SQLCLR%"; break;
+									case 9:  what = "Database Mirroring waits.";                                                                                       types = "DBMIRROR%"; break;
+									case 10: what = "Transaction management waits (distributed transactions, transaction marks, transaction mutex).";                  types = "XACT%, DTC%, TRAN_MARKLATCH_%, MSQL_XACT_%, TRANSACTION_MUTEX"; break;
+									case 11: what = "Idle / background sleep waits. Not a bottleneck.";                                                                 types = "SLEEP_%, LAZYWRITER_SLEEP, SQLTRACE_BUFFER_FLUSH, SQLTRACE_INCREMENTAL_FLUSH_SLEEP, SQLTRACE_WAIT_ENTRIES, FT_IFTS_SCHEDULER_IDLE_WAIT, XE_DISPATCHER_WAIT, REQUEST_FOR_DEADLOCK_SEARCH, LOGMGR_QUEUE, ONDEMAND_TASK_QUEUE, CHECKPOINT_QUEUE, XE_TIMER_EVENT"; break;
+									case 12: what = "The worker runs outside SQL Server scheduling, calling the operating system or external code (file system, authentication, linked servers, ...).";  types = "PREEMPTIVE_%"; break;
+									case 13: what = "Service Broker waits.";                                                                                            types = "BROKER_% (but not BROKER_RECEIVE_WAITFOR)"; break;
+									case 14: what = "Waiting for transaction log writes (commit/flush). High values: slow log disk or very many small commits.";      types = "LOGMGR, LOGBUFFER, LOGMGR_RESERVE_APPEND, LOGMGR_FLUSH, LOGMGR_PMM_LOG, CHKPT, WRITELOG"; break;
+									case 15: what = "Mostly ASYNC_NETWORK_IO: the client does not fetch the result fast enough (row-by-row processing in the application, large result sets, slow network).";  types = "ASYNC_NETWORK_IO, NET_WAITFOR_PACKET, PROXY_NETWORK_IO, EXTERNAL_SCRIPT_NETWORK_IOF"; break;
+									case 16: what = "Parallel query thread coordination (exchange operators). Adds up over all worker threads, so it often hides the real bottleneck.";  types = "CXPACKET, EXCHANGE, HT%, BMP%, BP%"; break;
+									case 17: what = "Waiting for memory, mostly a memory grant (RESOURCE_SEMAPHORE) for sorts and hashes. Look for large or over-estimated grants.";  types = "RESOURCE_SEMAPHORE, CMEMTHREAD, CMEMPARTITIONED, EE_PMOLOCK, MEMORY_ALLOCATION_EXT, RESERVED_MEMORY_ALLOCATION_EXT, MEMORY_GRANT_UPDATE"; break;
+									case 18: what = "Intentional waits asked for by the code (WAITFOR, WAITFOR RECEIVE). Not a server bottleneck.";                     types = "WAITFOR, WAIT_FOR_RESULTS, BROKER_RECEIVE_WAITFOR"; break;
+									case 19: what = "SQL Trace / Profiler waits.";                                                                                      types = "TRACEWRITE, SQLTRACE_LOCK, SQLTRACE_FILE_BUFFER, SQLTRACE_FILE_WRITE_IO_COMPLETION, SQLTRACE_FILE_READ_IO_COMPLETION, SQLTRACE_PENDING_BUFFER_WRITERS, SQLTRACE_SHUTDOWN, QUERY_TRACEOUT, TRACE_EVTNOTIFF"; break;
+									case 20: what = "Full-text search waits.";                                                                                          types = "FT_RESTART_CRAWL, FULLTEXT GATHERER, MSSEARCH, FT_METADATA_MUTEX, FT_IFTSHC_MUTEX, FT_IFTSISM_MUTEX, FT_IFTS_RWLOCK, FT_COMPROWSET_RWLOCK, FT_MASTER_MERGE, FT_PROPERTYLIST_CACHE, FT_MASTER_MERGE_COORDINATOR, PWAIT_RESOURCE_SEMAPHORE_FT_PARALLEL_QUERY_SYNC"; break;
+									case 21: what = "Other disk I/O than data pages and log (for example sort/hash spills to tempdb, backup, file growth).";            types = "ASYNC_IO_COMPLETION, IO_COMPLETION, BACKUPIO, WRITE_COMPLETION, IO_QUEUE_LIMIT, IO_RETRY"; break;
+									case 22: what = "Replication and Availability Group (HADR) waits, for example a synchronous secondary that commits slowly.";       types = "SE_REPL_%, REPL_%, HADR_% (but not HADR_THROTTLE_LOG_RATE_GOVERNOR), PWAIT_HADR_%, REPLICA_WRITES, FCB_REPLICA_WRITE, FCB_REPLICA_READ, PWAIT_HADRSIM"; break;
+									case 23: what = "Log generation is throttled by the log rate governor (Azure SQL / service tier limits).";                         types = "LOG_RATE_GOVERNOR, POOL_LOG_RATE_GOVERNOR, HADR_THROTTLE_LOG_RATE_GOVERNOR, INSTANCE_LOG_RATE_GOVERNOR"; break;
+									default: what = null; types = null; break;
+								}
+								if (what != null)
+									wca.description = "<b>" + StringEscapeUtils.escapeHtml4(wr.catDesc) + "</b> (Query Store wait_category " + wr.catId + ")"
+										+ "<p>" + what + "</p>"
+										+ "<h4>Wait types in this category</h4><p><code>" + types + "</code></p>"
+										+ "<div class='tsq-tip-src'>Source: Microsoft docs, sys.query_store_wait_stats</div>";
+							}
 							if (isPar)
 								sa.addExtraSum("waitParallelMs", wr.totalMs);
 							else
@@ -3936,6 +3980,8 @@ extends HttpServlet
 					wm.put("waitCategoryId", w.waitCategoryId);
 				if (w.isParallel)
 					wm.put("isParallel", true);
+				if (StringUtil.hasValue(w.description))
+					wm.put("description", w.description);
 				wm.put("waitMs",    round1(w.totalWaitMs));
 				wm.put("pct",       totalCatMs > 0d ? round1(100.0 * w.totalWaitMs / totalCatMs) : 0d);
 				wm.put("avgWaitMs", round2(w.totalWaitMs / denom));
@@ -3976,41 +4022,49 @@ extends HttpServlet
 		if ("oracle".equals(spec.vendorKey))
 		{
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "userIoWaitMs",  "User I/O",            "", 0L);
-			sum += addWaitFromExtra(sa, "appWaitMs",     "Application (Locks)", "", 0L);
-			sum += addWaitFromExtra(sa, "concWaitMs",    "Concurrency",         "", 0L);
-			sum += addWaitFromExtra(sa, "clusterWaitMs", "Cluster (RAC)",       "", 0L);
+			sum += addWaitFromExtra(sa, "userIoWaitMs",  "User I/O",            "<b>User I/O</b><p>Oracle wait class <code>User I/O</code> (USER_IO_WAIT_TIME): reading blocks from disk, like <i>db file sequential read</i> (index access) and <i>db file scattered read</i> / <i>direct path read</i> (full scans). High values: missing index, full scans, or slow storage.</p>", 0L);
+			sum += addWaitFromExtra(sa, "appWaitMs",     "Application (Locks)", "<b>Application</b><p>Oracle wait class <code>Application</code> (APPLICATION_WAIT_TIME): mostly row lock waits (<i>enq: TX - row lock contention</i>) and table locks (<i>enq: TM</i>), caused by the application holding locks (uncommitted transactions, unindexed foreign keys).</p>", 0L);
+			sum += addWaitFromExtra(sa, "concWaitMs",    "Concurrency",         "<b>Concurrency</b><p>Oracle wait class <code>Concurrency</code> (CONCURRENCY_WAIT_TIME): internal resources like latches, mutexes and <i>buffer busy waits</i> (hot blocks, hard parsing, library cache).</p>", 0L);
+			sum += addWaitFromExtra(sa, "clusterWaitMs", "Cluster (RAC)",       "<b>Cluster</b><p>Oracle wait class <code>Cluster</code> (CLUSTER_WAIT_TIME): RAC global cache transfers between instances (<i>gc cr / gc current</i> requests). Only on RAC.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "V$SQLSTATS (CmSqlStats_diff)";
 				double rem = sa.waitMs - sum;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other / Unaccounted", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other / Unaccounted", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other / Unaccounted</b><p>Elapsed - CPU - the four wait classes above. Other Oracle wait classes (Commit, Network, Configuration, Scheduler, System I/O, ...) and time not measured as a wait.</p>";
+				}
 			}
 		}
 		else if ("db2".equals(spec.vendorKey))
 		{
 			long lockCnt = Math.max(0L, Math.round(sa.extraSums.getOrDefault("lockWaits", 0d)));
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "lockWaitMs",    "Lock Wait",             "", lockCnt);
-			sum += addWaitFromExtra(sa, "poolReadMs",    "Buffer Pool Read I/O",  "", 0L);
-			sum += addWaitFromExtra(sa, "directReadMs",  "Direct Read I/O",       "", 0L);
-			sum += addWaitFromExtra(sa, "logDiskWaitMs", "Log Disk Wait",         "", 0L);
+			sum += addWaitFromExtra(sa, "lockWaitMs",    "Lock Wait",             "<b>Lock Wait</b><p>Db2 LOCK_WAIT_TIME: waiting for locks held by other applications. See Lock Waits for the number of waits.</p>", lockCnt);
+			sum += addWaitFromExtra(sa, "poolReadMs",    "Buffer Pool Read I/O",  "<b>Buffer Pool Read I/O</b><p>Db2 POOL_READ_TIME: synchronous reads of data and index pages into the buffer pool (physical reads). High values: scans, missing index, small buffer pool, or slow storage.</p>", 0L);
+			sum += addWaitFromExtra(sa, "directReadMs",  "Direct Read I/O",       "<b>Direct Read I/O</b><p>Db2 DIRECT_READ_TIME: reads that bypass the buffer pool (LOB, LONG and XML data).</p>", 0L);
+			sum += addWaitFromExtra(sa, "logDiskWaitMs", "Log Disk Wait",         "<b>Log Disk Wait</b><p>Db2 LOG_DISK_WAIT_TIME: waiting for transaction log records to be written to disk (commit). High values: slow log disk or very many small commits.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "Package Cache (MON_GET_PKG_CACHE_STMT)";
 				double rem = sa.waitMs - sum;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other Wait", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other Wait", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other Wait</b><p>Total wait time - the wait columns above: other Db2 waits like FCM, prefetch, latches, agent and network waits.</p>";
+				}
 			}
 		}
 		else if ("postgres".equals(spec.vendorKey))
 		{
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "blkReadMs",    "Shared Block Read I/O",  "", 0L);
-			sum += addWaitFromExtra(sa, "blkWriteMs",   "Shared Block Write I/O", "", 0L);
-			sum += addWaitFromExtra(sa, "tempBlkIoMs",  "Temp Block I/O",         "", 0L);
-			sum += addWaitFromExtra(sa, "localBlkIoMs", "Local Block I/O",        "", 0L);
+			sum += addWaitFromExtra(sa, "blkReadMs",    "Shared Block Read I/O",  "<b>Shared Block Read I/O</b><p>pg_stat_statements <code>shared_blk_read_time</code> (<code>blk_read_time</code> before PG 17): time reading table and index blocks that were not in shared buffers (from the OS cache or disk). Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "blkWriteMs",   "Shared Block Write I/O", "<b>Shared Block Write I/O</b><p>pg_stat_statements <code>shared_blk_write_time</code>: time the backend itself wrote dirty shared blocks (when bgwriter/checkpointer did not keep up). Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "tempBlkIoMs",  "Temp Block I/O",         "<b>Temp Block I/O</b><p>pg_stat_statements <code>temp_blk_read_time + temp_blk_write_time</code> (PG 15+): sorts and hashes that spilled to temp files. Check <code>work_mem</code> and the plan. Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "localBlkIoMs", "Local Block I/O",        "<b>Local Block I/O</b><p>pg_stat_statements <code>local_blk_read_time + local_blk_write_time</code> (PG 17+): reading and writing blocks of temporary tables. Needs <code>track_io_timing = on</code>.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "pg_stat_statements (Block I/O)";
@@ -4020,18 +4074,23 @@ extends HttpServlet
 		else if ("ase".equals(spec.vendorKey) && "cache".equals(spec.selectedSource))
 		{
 			long lockCnt = Math.max(0L, Math.round(sa.extraSums.getOrDefault("lockWaits", 0d)));
-			double lockMs = addWaitFromExtra(sa, "lockWaitMs", "Lock Wait", "", lockCnt);
+			double lockMs = addWaitFromExtra(sa, "lockWaitMs", "Lock Wait", "<b>Lock Wait</b><p>ASE monCachedStatement <code>LockWaitTime</code>: time the statement waited for locks held by other sessions (WaitEventID 150). See Lock Waits for the number of waits.</p>", lockCnt);
 			if (lockMs > 0d)
 			{
 				sa.waitStatsSource = "Statement Cache (monCachedStatement)";
 				double rem = sa.waitMs - lockMs;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other Est. Wait", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other Est. Wait", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other Est. Wait</b><p>Estimated: Elapsed - CPU - Lock Wait. monCachedStatement has no breakdown of the other waits (disk I/O, network, run queue, ...). The SQL Capture source has the WaitEventIDs.</p>";
+				}
 			}
 		}
 	}
 
-	private static double addWaitFromExtra(StatementAgg sa, String extraKey, String label, String waitClass, long waitCount)
+	/** @param description HTML tooltip for the Wait Statistics row */
+	private static double addWaitFromExtra(StatementAgg sa, String extraKey, String label, String description, long waitCount)
 	{
 		double val = sa.extraSums.getOrDefault(extraKey, 0d);
 		if (val <= 0d)
@@ -4045,18 +4104,21 @@ extends HttpServlet
 				double bv = e.getValue() != null ? e.getValue().doubleValue() : 0d;
 				if (bv > 0d)
 				{
-					sa.addWaitCategory(label, waitClass, -1, false, bv, 0d, first ? waitCount : 0L, e.getKey().intValue());
+					sa.addWaitCategory(label, "", -1, false, bv, 0d, first ? waitCount : 0L, e.getKey().intValue());
 					first = false;
 				}
 			}
 			// Fallback if bucket entries were all zero despite positive total
 			if (first)
-				sa.addWaitCategory(label, waitClass, -1, false, val, 0d, waitCount, -1);
+				sa.addWaitCategory(label, "", -1, false, val, 0d, waitCount, -1);
 		}
 		else
 		{
-			sa.addWaitCategory(label, waitClass, -1, false, val, 0d, waitCount, -1);
+			sa.addWaitCategory(label, "", -1, false, val, 0d, waitCount, -1);
 		}
+		WaitCatAgg w = sa.waitCategories.get(label.trim());
+		if (w != null)
+			w.description = description;
 		return val;
 	}
 
@@ -4860,6 +4922,11 @@ extends HttpServlet
 							x.category       = "[" + id + "] " + (StringUtil.hasValue(evDesc) ? evDesc : ("WaitEvent " + id));
 							x.waitClass      = clsDesc != null ? clsDesc : "";
 							x.waitCategoryId = id;
+							x.description    = MonWaitEventIdDictionary.getInstance().getWebToolTip(id);
+							if (x.description == null)
+								x.description = "<b>Event " + id + ": " + StringEscapeUtils.escapeHtml4(StringUtil.hasValue(evDesc) ? evDesc : "unknown") + "</b>"
+									+ (StringUtil.hasValue(clsDesc) ? "<p>Wait class: " + StringEscapeUtils.escapeHtml4(clsDesc) + "</p>" : "")
+									+ "<p><i>No detailed write-up for this event in DbxTune (SAP documents only the most common events).</i></p>";
 							return x;
 						});
 						agg.add(ms, maxMs, cnt, -1);
@@ -4889,6 +4956,8 @@ extends HttpServlet
 			if (StringUtil.hasValue(w.waitClass))
 				m.put("waitClass",  w.waitClass);
 			m.put("waitCategoryId", w.waitCategoryId);
+			if (StringUtil.hasValue(w.description))
+				m.put("description", w.description);
 			m.put("waitMs",         round1(w.totalWaitMs));
 			m.put("pct",            totalMs > 0d ? round1(100.0 * w.totalWaitMs / totalMs) : 0d);
 			m.put("avgWaitMs",      w.waitCount > 0L ? round2(w.totalWaitMs / w.waitCount) : round2(w.totalWaitMs));

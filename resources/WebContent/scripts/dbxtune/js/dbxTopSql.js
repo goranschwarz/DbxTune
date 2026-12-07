@@ -939,6 +939,8 @@ var DbxTopSql = (function () {
 	}
 
 	var _tsqTableInfoTipBound = false;
+	// Table info: plain text in data-tooltip. Wait Statistics: data-tooltip-html, HTML that the server builds from our own static texts (wait event dictionaries).
+	var TSQ_HOVER_TIP_SELECTOR = '.tsq-tableinfo-wrap [data-tooltip], .tsq-wait-section [data-tooltip-html]';
 	function ensureTableInfoHoverTip() {
 		if (_tsqTableInfoTipBound || typeof document === 'undefined') return;
 		_tsqTableInfoTipBound = true;
@@ -962,27 +964,29 @@ var DbxTopSql = (function () {
 		}
 
 		document.addEventListener('mouseover', function (ev) {
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (!target) return;
-			var txt = target.getAttribute('data-tooltip');
-			if (!txt) return;
+			var html = target.getAttribute('data-tooltip-html');
+			var txt  = html ? null : target.getAttribute('data-tooltip');
+			if (!html && !txt) return;
 			if (!tip) {
 				tip = document.createElement('div');
-				tip.className = 'tsq-tableinfo-tip';
 				document.body.appendChild(tip);
 			}
-			tip.textContent = txt;
+			tip.className = 'tsq-tableinfo-tip' + (html ? ' tsq-tip-html' : '');
+			if (html) tip.innerHTML = html;
+			else      tip.textContent = txt;
 			tip.style.display = 'block';
 			place(ev);
 		});
 		document.addEventListener('mousemove', function (ev) {
 			if (!tip || tip.style.display === 'none') return;
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (!target) { hide(); return; }
 			place(ev);
 		});
 		document.addEventListener('mouseout', function (ev) {
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (target && (!ev.relatedTarget || !target.contains(ev.relatedTarget))) hide();
 		});
 		document.addEventListener('scroll', hide, true);
@@ -4736,8 +4740,8 @@ var DbxTopSql = (function () {
 					+ '<td>'
 					+   '<div class="tsq-wait-name-cell">'
 					+     '<input type="checkbox" class="tsq-wait-chk" data-wkey="' + esc(w.waitKey) + '" ' + (isInc ? 'checked ' : '') + 'title="' + esc(chkTip) + '">'
-					+     '<div class="tsq-wait-name-body">'
-					+       '<strong>' + esc(w.category) + '</strong>'
+					+     '<div class="tsq-wait-name-body"' + (w.description ? ' data-tooltip-html="' + esc(w.description) + '"' : '') + '>'
+					+       '<strong' + (w.description ? ' class="tsq-wait-has-tip"' : '') + '>' + esc(w.category) + '</strong>'
 					+       (showParBadge ? ' <span class="tsq-badge" title="SQL Server Query Store wait_category = 16 (CXPACKET / CXCONSUMER / exchange waits)">Parallelism</span>' : '')
 					+       (w.waitClass ? '<span class="tsq-wait-class">' + esc(w.waitClass) + '</span>' : '')
 					+     '</div>'
@@ -5302,6 +5306,7 @@ var DbxTopSql = (function () {
 				? sel.waitStats
 				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
 			if (wireRawWaits.length > 0) {
+				ensureTableInfoHoverTip(); // the wait name tooltips
 				var wireWaitView = computeWaitStatsView(wireRawWaits, vendorKey, state.waitOverrides);
 				var waitRowByKey = {};
 				wireWaitView.rows.forEach(function (wr) { waitRowByKey[wr.waitKey] = wr; });

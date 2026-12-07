@@ -1303,6 +1303,8 @@ public class TopSqlServletTest
 		assertNear(100.0, ((Number) qsWsByName.get("Lock").get("waitMs")).doubleValue(),        0.1, "QS waitStats: Lock = 100ms");
 		assertTrue(((List<?>) qsWsByName.get("Buffer IO").get("sparkMs")).size() > 0, "QS waitStats: sparkMs populated");
 		assertEquals("Query Store (query_store_wait_stats)", qsRow.get("waitStatsSource"), "QS waitStatsSource set");
+		assertTrue(String.valueOf(qsWsByName.get("Lock").get("description")).contains("LCK_M_%"), "QS waitStats: Lock description lists the LCK_M_% wait types");
+		assertTrue(String.valueOf(qsWsByName.get("Buffer IO").get("description")).contains("PAGEIOLATCH_%"), "QS waitStats: Buffer IO description lists PAGEIOLATCH_%");
 		Map<String, Object> qsEx = (Map<String, Object>) qsRow.get("extras");
 		assertNear(600.0, ((Number) qsEx.get("waitOtherMs")).doubleValue(),    0.1, "QS extras: waitOtherMs = 600ms");
 		assertNear(500.0, ((Number) qsEx.get("waitParallelMs")).doubleValue(), 0.1, "QS extras: waitParallelMs = 500ms");
@@ -1365,6 +1367,7 @@ public class TopSqlServletTest
 		assertEquals("User I/O", oraWs.get(0).get("category"), "Oracle top wait class is User I/O");
 		assertNear(500.0, ((Number) oraWs.get(0).get("waitMs")).doubleValue(), 0.1, "Oracle User I/O = 500ms");
 		assertEquals("Application (Locks)", oraWs.get(1).get("category"), "Oracle 2nd wait class is Application (Locks)");
+		assertTrue(String.valueOf(oraWs.get(0).get("description")).contains("USER_IO_WAIT_TIME"), "Oracle User I/O has a description");
 		Map<String, Object> oraEx = (Map<String, Object>) oraRow.get("extras");
 		assertNear(3276800.0, ((Number) oraEx.get("physReadBytes")).doubleValue(), 1.0, "Oracle extras.physReadBytes populated");
 		oraConn.closeNoThrow();
@@ -1388,6 +1391,8 @@ public class TopSqlServletTest
 		assertEquals(5, db2Ws.size(), "Db2 waitStats: 4 native categories + Other Wait remainder (100ms)");
 		assertEquals("Lock Wait", db2Ws.get(0).get("category"), "Db2 top wait is Lock Wait");
 		assertEquals(8L, db2Ws.get(0).get("waitCount"), "Db2 Lock Wait carries lockWaits count=8");
+		for (Map<String, Object> w : db2Ws)
+			assertTrue(w.get("description") != null, "Db2 wait row has a description: " + w.get("category"));
 		db2Conn.closeNoThrow();
 
 		// 4c. PostgreSQL block I/O waitStats + waitStatsNote
@@ -1407,6 +1412,7 @@ public class TopSqlServletTest
 		List<Map<String, Object>> pgWs = (List<Map<String, Object>>) pgRow.get("waitStats");
 		assertEquals(3, pgWs.size(), "Postgres waitStats: Shared Block Read, Shared Block Write, Temp Block I/O");
 		assertEquals("Shared Block Read I/O", pgWs.get(0).get("category"), "Postgres top I/O wait");
+		assertTrue(String.valueOf(pgWs.get(0).get("description")).contains("track_io_timing"), "Postgres Shared Block Read I/O has a description");
 		assertTrue(((String) pgRow.get("waitStatsNote")).contains("track_io_timing"), "Postgres waitStatsNote clarifies I/O only");
 		pgConn.closeNoThrow();
 
@@ -1446,6 +1452,12 @@ public class TopSqlServletTest
 		assertTrue(((String) aseWs.get(0).get("category")).contains("[29]"), "ASE top wait event is [29] buffer read");
 		assertTrue(((String) aseWs.get(0).get("waitClass")).contains("disk read"), "ASE waitClass resolved from AseAbstract");
 		assertEquals(12L, aseWs.get(0).get("waitCount"), "ASE waitCount = 12");
+		String ase29Desc = String.valueOf(aseWs.get(0).get("description"));
+		assertTrue(ase29Desc.contains("Event 29:") && ase29Desc.contains("<h4>Action</h4>"), "ASE [29] description from MonWaitEventIdDictionary (with Action)");
+		assertTrue(String.valueOf(aseWs.get(1).get("description")).contains("Event 150:"), "ASE [150] description from MonWaitEventIdDictionary");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(780) != null, "ASE dictionary: event 780 (SAP ASE 16.1 SP01) present");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(801) != null, "ASE dictionary: event 801 (SAP ASE 16.1 SP01) present");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(9999) == null, "ASE dictionary: unknown event -> null (servlet falls back to the slogan)");
 
 		TopSqlRequest aseCacheReq = new TopSqlRequest();
 		aseCacheReq.source = "cache"; aseCacheReq.includeActive = false;
@@ -1456,6 +1468,8 @@ public class TopSqlServletTest
 		assertEquals(2, aseCacheWs.size(), "ASE cache waitStats: Lock Wait + Other Est. Wait");
 		assertEquals("Lock Wait", aseCacheWs.get(0).get("category"), "ASE cache top wait is Lock Wait");
 		assertEquals(3L, aseCacheWs.get(0).get("waitCount"), "ASE cache Lock Wait count = 3");
+		assertTrue(String.valueOf(aseCacheWs.get(0).get("description")).contains("LockWaitTime"), "ASE cache Lock Wait has a description");
+		assertTrue(String.valueOf(aseCacheWs.get(1).get("description")).contains("Estimated"), "ASE cache Other Est. Wait has a description");
 		aseConn.closeNoThrow();
 
 		// 5. Execution-plan parameter extraction (SQL Server, ASE, Oracle, Postgres)

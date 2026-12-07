@@ -35,10 +35,10 @@ package com.dbxtune.config.dict;
 //- 90:  wait after error in ULC while logging CLR:           Comment: Rare
 //- 122: wait for space in ULC to log commit record:          Comment: Rare
 //- 123: wait after error logging commit record in ULC        Comment: Rare
-//- 140: wait to grab spinlock                                Comment: Possibly a cache spinlock - note that this is rare as a spinlock is a true spinlock and process doesn�t sleep. You will only see this event if a process was forced to sleep (timeslice) while still trying to get a spinlock.
+//- 140: wait to grab spinlock                                Comment: Possibly a cache spinlock - note that this is rare as a spinlock is a true spinlock and process doesn't sleep. You will only see this event if a process was forced to sleep (timeslice) while still trying to get a spinlock.
 //u 259: waiting until last chance threshold is cleared       Comment: Typical log suspend issue due to log full
 //- 271: waiting for log space during ULC flush               Comment: (rare) likely cause for this was that there was a cache stall in the data cache buffer pool containing the log. Coupled with WaitEventID=140 (above), this should help explain what a dedicated log cache is important for any high volume OLTP database
-//u 272: waiting for lock on ULC                              Comment: Mostly seen in high volume OLTP systems with a lot of write activity - usually a small value. Can be tuned via sp_configure �user log cache spinlock ratio� if it becomes a problem
+//u 272: waiting for lock on ULC                              Comment: Mostly seen in high volume OLTP systems with a lot of write activity - usually a small value. Can be tuned via sp_configure 'user log cache spinlock ratio' if it becomes a problem
 //
 //FROM PAGE: 117
 //  ID  WaitEvent Description                                 Most Common Cause
@@ -240,6 +240,37 @@ public class MonWaitEventIdDictionary
 		_monWaitEwentIds.put(Integer.valueOf(rec._id), rec);
 	}
 
+	/**
+	 * Tooltip for a web page (e.g. Top SQL Explorer, Wait Statistics): an HTML fragment
+	 * (no &lt;html&gt;, no hard line breaks; the page wraps the text).
+	 *
+	 * @return null if there is no write-up for this event
+	 */
+	public String getWebToolTip(int waitEventId)
+	{
+		WaitEventIdRecord rec = _monWaitEwentIds.get(Integer.valueOf(waitEventId));
+		if (rec == null)
+			return null;
+
+		StringBuilder sb = new StringBuilder();
+		sb.append("<b>Event ").append(rec._id).append(": ").append(rec._slogan).append("</b>");
+
+		String[][] sections = { rec._description, rec._action, rec._mostCommonCause, rec._comment };
+		String[]   headings = { "Description",    "Action",    "Most Common Cause",   "Comment"    };
+		for (int s=0; s<sections.length; s++)
+		{
+			if (sections[s] == null)
+				continue;
+			sb.append("<h4>").append(headings[s]).append("</h4>");
+			for (String str : sections[s])
+				sb.append(str.startsWith("<") ? str : "<p>" + str + "</p>");
+		}
+		sb.append("<div class='tsq-tip-src'>Source: SAP ASE manual <i>Performance and Tuning Series: Monitoring Tables</i>")
+		  .append(rec._comment != null || rec._mostCommonCause != null ? ", Sybase whitepaper <i>Managing Workloads with ASE</i>" : "")
+		  .append("</div>");
+		return sb.toString();
+	}
+
 	public String getToolTipText(int waitEventId)
 	{
 		WaitEventIdRecord rec = _monWaitEwentIds.get(Integer.valueOf(waitEventId));
@@ -276,7 +307,7 @@ public class MonWaitEventIdDictionary
 		event  = 29;
 		slogan = "waiting for regular buffer read to complete";
 		desc   = new String[] {"A wait caused by a physical read (most likely a cache miss) which occurs when Adaptive Server does not find a page in the data cache and must read it from disk. The number of <CODE>Waits</CODE> is the number of physical reads that occurred because of a cache miss. Use the <CODE>monSysWaits.WaitTime</CODE> value to derive I/O response times"};
-		action = new String[] {"Because this event�s value for <CODE>monSysWaits.WaitTime</CODE> is measured in seconds, the value for <CODE>WaitTime</CODE> for this event should be much less than the value for <CODE>Waits</CODE> (an average physical read should be 2-6 milliseconds; more than 10 milliseconds is considered slow). A high average physical read value may indicate poor disk throughput performance. Query <CODE>monIOQueue</CODE> and <CODE>monDeviceIO</CODE> to identify slow or overloaded disks.",
+		action = new String[] {"Because this event's value for <CODE>monSysWaits.WaitTime</CODE> is measured in seconds, the value for <CODE>WaitTime</CODE> for this event should be much less than the value for <CODE>Waits</CODE> (an average physical read should be 2-6 milliseconds; more than 10 milliseconds is considered slow). A high average physical read value may indicate poor disk throughput performance. Query <CODE>monIOQueue</CODE> and <CODE>monDeviceIO</CODE> to identify slow or overloaded disks.",
 		                       "A high value for <CODE>Waits</CODE>, regardless of the value for <CODE>WaitTime</CODE>, may indicate that query plans are not as effective as they could be. If you encounter a high value for <CODE>Waits</CODE>, a table scan or Cartesian product may have occurred, or the optimizer may have selected a bad plan, due to bad, stale, or missing statistics. Consider adding an index on specific columns to the table on which this occurred.",
 		                       "A high value for <CODE>Waits</CODE> can also indicate the data caches are too small, with active pages first pushed out and then reread. Query <CODE>monOpenObjectActivity</CODE>, <CODE>monProcessActivity</CODE>, <CODE>monDataCache</CODE>, <CODE>monCachPool</CODE>, and <CODE>monProcessObject</CODE> to determine how to proceed."};
 		comment= null;
@@ -383,7 +414,7 @@ public class MonWaitEventIdDictionary
 		event  = 41;
 		slogan = "wait to acquire latch";
 		desc   = new String[] {"Event 41 often indicates that multiple processes are simultaneously attempting to update rows on a single page.",
-		                       "Adaptive Server uses a latch as a transient lock to guarantee a page�s contents are not changed while another process reads or writes data. Adaptive Server typically uses latches in data-only locked tables to protect the contents of the page when multiple processes are simultaneously reading or updating rows on the same page. If one process attempts to acquire a latch while another process already holds the latch, the first process may need to wait. If event 41 occurs frequently, it may indicate a high level of contention for data on a single physical page within an index or table.",
+		                       "Adaptive Server uses a latch as a transient lock to guarantee a page's contents are not changed while another process reads or writes data. Adaptive Server typically uses latches in data-only locked tables to protect the contents of the page when multiple processes are simultaneously reading or updating rows on the same page. If one process attempts to acquire a latch while another process already holds the latch, the first process may need to wait. If event 41 occurs frequently, it may indicate a high level of contention for data on a single physical page within an index or table.",
 		                       "Reduce contention by:",
 		                       "<UL>",
 		                       "<LI>Introducing an index with a sort order that distributes data differently across pages, so it spreads the rows that are causing contention",
@@ -439,7 +470,7 @@ public class MonWaitEventIdDictionary
 
 		event  = 52;
 		slogan = "waiting for i/o on MASS initiated by another task";
-		desc   = new String[] {"A process writes a range of pages for an object to disk because of a change to the object, or because the object was removed from the metadata cache. However, another spid has an I/O outstanding on the MASS (Memory Address Space Segment, <I>aka Extent IO</I>), and the second process must sleep until the first process�s finish writing.",
+		desc   = new String[] {"A process writes a range of pages for an object to disk because of a change to the object, or because the object was removed from the metadata cache. However, another spid has an I/O outstanding on the MASS (Memory Address Space Segment, <I>aka Extent IO</I>), and the second process must sleep until the first process's finish writing.",
 				               "<i>Could also be: Last page contention with other users, Including space (memory) allocation contention in tempdb.</i>"};
 		action = new String[] {"A high value for <CODE>WaitTime</CODE> for this event indicates that writes may be taking too long to complete. Typically, the value for <CODE>Waits</CODE> should be much higher than the value for <CODE>WaitTime</CODE>. Query <CODE>monIOQueue</CODE> and <CODE>monDeviceIO</CODE> to determine if there is a slow or overloaded disk device."};
 		comment= null;
@@ -463,7 +494,7 @@ public class MonWaitEventIdDictionary
 		event  = 54;
 		slogan = "waiting for write of the last log page to complete";
 		desc   = new String[] {"Event 54 occurs when a process is about to initiate a write of the last log page but discovers another process is already scheduled to perform <CODE>write</CODE>. The second process waits until the first process finishes its I/O, but the second process does not initiate the I/O operation.",
-		                       "Because Adaptive Server frequently updates the last page of the transaction log, Adaptive Server avoids performing physical writes of the last log page. This reduces the amount of I/O the server performs and increases the last log page�s availability to other processes that need to perform an update, and thereby impoving performance."};
+		                       "Because Adaptive Server frequently updates the last page of the transaction log, Adaptive Server avoids performing physical writes of the last log page. This reduces the amount of I/O the server performs and increases the last log page's availability to other processes that need to perform an update, and thereby impoving performance."};
 		action = new String[] {"A high average value for <CODE>WaitTime</CODE> for event 54 indicates that writes are taking a long time to complete. Typically, the value for <CODE>Waits</CODE> should be much higher than the value for <CODE>WaitTime</CODE>. Query <CODE>monIOQueue</CODE> and <CODE>monDeviceIO</CODE> to determine if there is a slow or overloaded disk device.",
 		                       "High values for <CODE>Waits</CODE>, regardless of the average time, may indicate contention for the last log page. Increase the size of the user log cache to reduce contention, or group operations for applications to avoid committing every row."};
 		comment= new String[] {"Waiting for log semaphore"};
@@ -637,7 +668,7 @@ public class MonWaitEventIdDictionary
 		slogan = "wait to grab spinlock";
 		desc   = null;
 		action = null;
-		comment= new String[] {"Possibly a cache spinlock - note that this is rare as a spinlock is a true spinlock and process doesn�t sleep. You will only see this event if a process was forced to sleep (timeslice) while still trying to get a spinlock."};
+		comment= new String[] {"Possibly a cache spinlock - note that this is rare as a spinlock is a true spinlock and process doesn't sleep. You will only see this event if a process was forced to sleep (timeslice) while still trying to get a spinlock."};
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
 
@@ -669,7 +700,7 @@ public class MonWaitEventIdDictionary
 		desc   = new String[] {"A process attempts to obtain a logical lock on an object but another process is already holding a conflicting lock on this object. Event 150 is a common event that occurs when Adaptive Server performs an operation that requires locks to protect data that is being read or updated. The locks involved may be at various levels, including table, page, or row.",
 		                       "After all conflicting locks are released, Adaptive Server wakes the waiting process and grants it access to the object."};
 		action = new String[] {"The value for <CODE>WaitTime</CODE> for this event can be high if there is contention for a particular table or page (such as a high number of heap inserts). Query <CODE>monLocks</CODE> and <CODE>monOpenObjectActivity</CODE> to identify objects that are experiencing heavy lock contention.",
-		                       "In some situations, you can reduce the amount of lock contention by changing the table�s locking scheme from allpages locking to data-only locking. Application or database design typically causes lock contention; evaluate your application design to determine the best method to reduce lock contention, while still considering other application requirements."};
+		                       "In some situations, you can reduce the amount of lock contention by changing the table's locking scheme from allpages locking to data-only locking. Application or database design typically causes lock contention; evaluate your application design to determine the best method to reduce lock contention, while still considering other application requirements."};
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -678,8 +709,8 @@ public class MonWaitEventIdDictionary
 
 		event  = 157;
 		slogan = "wait for object to be returned to pool";
-		desc   = new String[] {"The Adaptive Server memory manager allocates memory for storing data describing a wide range of internal objects from separate memory \"pools\". When a pool�s available memory is low, requests for additional memory may be delayed until another operation returns memory to the pool. When this occurs, the requesting process must wait until more memory is available.",
-		                       "Event 157 occurs when a process most wait for memory to become available before allocating the object�s data."};
+		desc   = new String[] {"The Adaptive Server memory manager allocates memory for storing data describing a wide range of internal objects from separate memory \"pools\". When a pool's available memory is low, requests for additional memory may be delayed until another operation returns memory to the pool. When this occurs, the requesting process must wait until more memory is available.",
+		                       "Event 157 occurs when a process most wait for memory to become available before allocating the object's data."};
 		action = new String[] {"If the average value for <CODE>WaitTime</CODE> for event 157 is low, performance may not noticeably degrade. However, any <CODE>Waits</CODE> on this event indicate a condition you can correct by increasing the configured number of structures for which Adaptive Server is waiting. Use <CODE>sp_countmetadata</CODE> and <CODE>sp_monitorconfig</CODE> to identify which structures are using the maximum configuration to determine which resources you should increase."};
 		comment= null;
 		mcc    = null;
@@ -709,7 +740,7 @@ public class MonWaitEventIdDictionary
 
 		event  = 178;
 		slogan = "waiting while allocating new client socket";
-		desc   = new String[] {"A network listener is an Adaptive Server process that handles a client�s incoming connection requests. Event 178 measures the time Adaptive Server spends waiting for new connection requests."};
+		desc   = new String[] {"A network listener is an Adaptive Server process that handles a client's incoming connection requests. Event 178 measures the time Adaptive Server spends waiting for new connection requests."};
 		action = new String[] {"You need not perform any actions based on event 178. However, you can use some of its information for analysis. The value for <CODE>WaitTime</CODE> is roughly equivalent to the amount of time the server has been running. The values for <CODE>Waits</CODE> is a measure of how many connection attempts have been made since the server started."};
 		comment= null;
 		mcc    = null;
@@ -832,7 +863,7 @@ public class MonWaitEventIdDictionary
 
 		event  = 215;
 		slogan = "waiting on run queue after sleep";
-		desc   = new String[] {"Event 215 occurs when a process is no longer waiting for another wait event (for example, a logical lock, disk I/O, or another wait event) and is placed on the server�s runnable queue. The process must wait until the scheduler allocates CPU time before continuing its task.",
+		desc   = new String[] {"Event 215 occurs when a process is no longer waiting for another wait event (for example, a logical lock, disk I/O, or another wait event) and is placed on the server's runnable queue. The process must wait until the scheduler allocates CPU time before continuing its task.",
 		                       "See the description for event 214 for differences between event 214 and 215."};
 		action = new String[] {"Event 215 is a common wait event. The value for <CODE>Waits</CODE> for event 215 is typically large. Busy servers have high values for <CODE>WaitTime</CODE> because processes are waiting for the Adaptive Server runnable queue for a long time. Reduce the value for <CODE>time slice</CODE> to allow more processes to access CPU (this also reduces the average time some processes spend in the CPU) or, if there are sufficient CPUs available on the host machine, increase the number of online engines."};
 		comment= null;
@@ -869,7 +900,7 @@ public class MonWaitEventIdDictionary
 		desc   = new String[] {"Event 251 measures the amount of time a job waits while sending a reply packet back to a client."};
 		action = new String[] {"Event 251 may indicate that Adaptive Server is sending large reply sets to clients, or it may indicate a slow or overloaded network. Check the average packet size in the <CODE>monNetworkIO</CODE> and <CODE>monProcessNetIO</CODE> tables. In each of these tables, the average size is:",
 		                       "<CODE>(BytesSent) / (PacketsSent)</CODE>",
-		                       "Increasing the client application�s network packet size may improve network performance."};
+		                       "Increasing the client application's network packet size may improve network performance."};
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -921,7 +952,7 @@ public class MonWaitEventIdDictionary
 		slogan = "waiting for lock on ULC";
 		desc   = new String[] {"Each process allocates a user log cache (ULC) area, which is used to reduce contention on the last log page. Adaptive Server uses a lock to protect the ULC since more than one process can access the records of a ULC and force a flush. Event 272 measures the time the ULC spends waiting for that lock."};
 		action = new String[] {"Typically, the average value for <CODE>WaitTime</CODE> for event 272 is quite low. A high value for average <CODE>WaitTime</CODE> may indicate high wait times for other events, forcing the ULC lock holder to wait. You can analyze other wait events to determine what is causing these waits."};
-		comment= new String[] {"Mostly seen in high volume OLTP systems with a lot of write activity - usually a small value. Can be tuned via sp_configure �user log cache spinlock ratio� if it becomes a problem"};
+		comment= new String[] {"Mostly seen in high volume OLTP systems with a lot of write activity - usually a small value. Can be tuned via sp_configure 'user log cache spinlock ratio' if it becomes a problem"};
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
 
@@ -993,13 +1024,13 @@ public class MonWaitEventIdDictionary
 
 		event  = 442;
 		slogan = "waiting for cluster physical lock acquisition";
-		desc   = new String[] {"To fix this situation:",
+		desc   = null;
+		action = new String[] {"To fix this situation:",
 		                       "<UL>",
 		                       "<LI>Check the CIPC send and receive queues - the wait time required for look-ups might increase if messages are stuck in the queues and not immediately processed.</LI>",
 		                       "<LI>Check the network - congested networks can slow message transmission.</LI>",
 		                       "<LI>Avoid the badly partitioned setting - enable trace flag 15815 for clusters that have more than two instances if the setting is well partitioned. This trace flag forces the affinity mode for master assignment, so the lock requester and the lock master are on the same instance and the lock request is managed by the current instance.</LI>",
 		                       "</UL>"};
-		action = null;
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -1008,13 +1039,13 @@ public class MonWaitEventIdDictionary
 
 		event  = 444;
 		slogan = "waiting for cluster physical lock lookup";
-		desc   = new String[] {"To fix this situation:",
+		desc   = null;
+		action = new String[] {"To fix this situation:",
 		                       "<UL>",
 		                       "<LI>Physical lock hash bucket size - large hash buckets may increase the amount of time required to look up locks.</LI>",
 		                       "<LI>CIPC send and receive queues - the wait time required for look-ups might increase if messages are stuck in the queues and not immediately processed.</LI>",
 		                       "<LI>Network - congested networks can slow message transmission.</LI>",
 		                       "</UL>"};
-		action = null;
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -1023,13 +1054,13 @@ public class MonWaitEventIdDictionary
 
 		event  = 449;
 		slogan = "waiting for cluster object lock lookup";
-		desc   = new String[] {"To solve the situation, check the:",
+		desc   = null;
+		action = new String[] {"To solve the situation, check the:",
 		                       "<UL>",
 		                       "<LI>Object lock hash bucket size - large hash buckets may increase the amount of time required to look up locks.</LI>",
 		                       "<LI>CIPC send and receive queues - the wait time required for look-ups might increase if messages are stuck in the queues and not immediately processed.</LI>",
 		                       "<LI>Network - congested networks can slow message transmission.</LI>",
 		                       "</UL>"};
-		action = null;
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -1038,13 +1069,13 @@ public class MonWaitEventIdDictionary
 
 		event  = 454;
 		slogan = "waiting for cluster logical lock lookup";
-		desc   = new String[] {"To solve the situation, check the:",
+		desc   = null;
+		action = new String[] {"To solve the situation, check the:",
 		                       "<UL>",
 		                       "<LI>Logical lock (row, page, and table) hash bucket size - large hash buckets may increase the amount of time required to look up locks.</LI>",
 		                       "<LI>CIPC send and receive queues - the wait time required for look-ups might increase if messages are stuck in the queues and not immediately processed.</LI>",
 		                       "<LI>Network - congested networks can slow message transmission.</LI>",
 		                       "</UL>"};
-		action = null;
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
@@ -1058,5 +1089,30 @@ public class MonWaitEventIdDictionary
 		comment= null;
 		mcc    = null;
 		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
+
+
+
+		event  = 780;
+		slogan = "Bucket pool manager consolidator sleep";
+		desc   = new String[] {"The amount of time, in microseconds, the MEMORY TUNE daemon process or spid pauses after consolidating, shrinking, deleting, and auto tuning the configured bucket fragment pools."};
+		action = new String[] {"No action necessary. This is a background (idle) sleep."};
+		txtsrc = SAP_16_1_SOURCE;
+		comment= null;
+		mcc    = null;
+		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
+
+
+
+		event  = 801;
+		slogan = "KPP handler pause event";
+		desc   = new String[] {"The amount of time, in microseconds, the KPP HANDLER daemon process or spid pauses after scanning the RSA key pair pool entries, but did not find any unrefreshed or used entries."};
+		action = new String[] {"No action necessary. This is a background (idle) sleep."};
+		txtsrc = SAP_16_1_SOURCE;
+		comment= null;
+		mcc    = null;
+		add(new WaitEventIdRecord(event, name, slogan, desc, action, txtsrc, comment, mcc));
+		txtsrc = null;
 	}
+
+	private static final String SAP_16_1_SOURCE = "<B>SAP Manual:</B> <I>SAP ASE 16.1 SP01, Performance and Tuning Series: Monitoring Tables - Wait Events</I>";
 }
