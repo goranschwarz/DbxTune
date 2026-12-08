@@ -423,7 +423,8 @@ public class McpHandler
 					"cmpEndTime",  "string",  "With compare='custom': the end of the compare period. Default: as long as the main period", false,
 					"minExecsCmp", "integer", "With compare: the executions a statement needs in both periods to be compared. Default: 10", false,
 					"maxSqlChars", "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all (get_top_query_detail has the whole text)", false,
-					"includeDetails", "boolean", "Also the sparklines per statement, the timeline and the plan list. Default: false", false
+					"includeDetails", "boolean", "Also the sparklines per statement, the timeline and the plan list. Default: false", false,
+					"source",      "string",  TOP_SQL_SOURCE_DESC, false
 				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs", "regressed", "new", "planchange"), "compare", "none", "1d", "7d", "custom"), "aggMode", "total", "avg", "share")));
 
 		tools.add(buildReadOnlyTool("get_top_query_detail", "Get One SQL Statement",
@@ -438,7 +439,8 @@ public class McpHandler
 					"dbname",       "string",  "The statement's database (from get_top_queries), helps to find its plans and tables", false,
 					"planHandle",   "string",  "Only this plan (SQL Server plan_handle, from the statement's plans)",               false,
 					"maxPlanChars", "integer", "Cut each plan text after this many characters. Default: 20000, 0 = all",            false,
-					"includeTableDdl", "boolean", "Also the full DDL text of each table (can be 100s of KB; 'ddlContext' has the columns, indexes and sizes). Default: false", false
+					"includeTableDdl", "boolean", "Also the full DDL text of each table (can be 100s of KB; 'ddlContext' has the columns, indexes and sizes). Default: false", false,
+					"source",       "string",  TOP_SQL_SOURCE_DESC + " Use the source get_top_queries found the statement in (statement ids differ between sources).", false
 				)));
 
 		tools.add(buildReadOnlyTool("get_chatty_statements", "Get Chatty Statements (N+1)",
@@ -453,7 +455,8 @@ public class McpHandler
 					"search",        "string",  "Only statements whose SQL text or id contains this",              false,
 					"topN",          "integer", "Max statements. Default: 25",                                     false,
 					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true",           false,
-					"maxSqlChars",   "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all", false
+					"maxSqlChars",   "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all", false,
+					"source",        "string",  TOP_SQL_SOURCE_DESC, false
 				)));
 
 		tools.add(buildReadOnlyTool("get_active_statements", "Get Active SQL Statements",
@@ -1151,6 +1154,7 @@ public class McpHandler
 		String  cmpEndTime     = getOptionalString (args, "cmpEndTime",     "");
 		int     minExecsCmp    = getOptionalInt    (args, "minExecsCmp",    0);
 		int     maxSqlChars    = getOptionalInt    (args, "maxSqlChars",    1000);
+		String  source         = getOptionalString (args, "source",         "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1186,13 +1190,15 @@ public class McpHandler
 						"cmpStartTime",  cmpStartTime,
 						"cmpEndTime",    cmpEndTime,
 						"minExecsCmp",   minExecsCmp  > 0 ? String.valueOf(minExecsCmp) : "",
+						"source",        source,
 						"confirmLong",   "true");
 				JsonNode parsed = _om.readTree(ccJson);
 				throwOnTopSqlError(parsed);
 				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
 				{
+					noteSourceFallback((ObjectNode) parsed, source);
 					if (includeDetails)
-						return ccJson;
+						return _om.writeValueAsString(parsed);
 					// Without the per-bucket series (the Explorer's charts): sparklines, the timeline and the plan list (planCount stays)
 					compactTopSqlAnswer((ObjectNode) parsed);
 					for (JsonNode st : parsed.get("statements"))
@@ -1276,10 +1282,27 @@ public class McpHandler
 		throw new McpInvalidParamsException("The collector's Top SQL answered HTTP " + status + ": " + msg);
 	}
 
+	/** The 'source' parameter of the Top SQL tools (TopSqlServlet.resolveVendorSpec has the sources) */
+	private static final String TOP_SQL_SOURCE_DESC =
+			"Where the statements are read from. Default: the vendor's default. "
+			+ "SQL Server: 'cache' (plan cache, CmExecQueryStats, default), 'procs' (procedures, CmExecProcedureStats), 'querystore' (Query Store of all databases, extracted nightly or with trigger_query_store_extract); "
+			+ "Sybase ASE: 'sqlcap' (SQL Capture, MonSqlCapStatements: only statements above the capture thresholds; default when it has rows), 'cache' (statement cache, CmStmntCacheDetails: every cached statement); "
+			+ "PostgreSQL 'pgss', Oracle 'sqlstats', MySQL/MariaDB 'digest', Db2 'pkgcache', HANA 'plancache' (one source each). "
+			+ "The answer's 'selectedSource' is the one used and 'availableSources' the choices for the server.";
+
 	/** Top-level fields of a Top SQL answer the Explorer uses for its charts and menus (not for reading the result) */
 	private static void compactTopSqlAnswer(ObjectNode answer)
 	{
-		answer.remove(Arrays.asList("timeline", "angleLabels", "angleNotes", "supportedAngles", "availableSources"));
+		answer.remove(Arrays.asList("timeline", "angleLabels", "angleNotes", "supportedAngles"));
+	}
+
+	/** The collector uses its default source for a source the server does not have: say so, the caller asked for another */
+	private static void noteSourceFallback(ObjectNode answer, String requestedSource)
+	{
+		String selected = answer.path("selectedSource").asText("");
+		String req      = "qs".equalsIgnoreCase(requestedSource) ? "querystore" : requestedSource.toLowerCase(java.util.Locale.ROOT);
+		if (!req.isEmpty() && !"auto".equals(req) && !selected.isEmpty() && !req.equals(selected))
+			answer.put("sourceNote", "source '" + requestedSource + "' is not available for this server; '" + selected + "' was used (see availableSources)");
 	}
 
 	/** The SQL text (most of the answer's size): cut after maxChars (0 = all); 'sqlTextPreview' (its start) goes */
@@ -1318,6 +1341,7 @@ public class McpHandler
 		String  planHandle   = getOptionalString (args, "planHandle",   "");
 		int     maxPlanChars = getOptionalInt    (args, "maxPlanChars", 20000);
 		boolean includeTableDdl = getOptionalBoolean(args, "includeTableDdl", false);
+		String  source       = getOptionalString (args, "source",       "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1335,10 +1359,18 @@ public class McpHandler
 				"search",        statementId,
 				"topN",          "100",
 				"excludeOwnSql", "false",
+				"source",        source,
 				"confirmLong",   "true"));
 		throwOnTopSqlError(top);
 		if (top.has("error"))
 			return _om.writeValueAsString(top);
+		if (top instanceof ObjectNode)
+		{
+			noteSourceFallback((ObjectNode) top, source);
+			result.put("selectedSource", top.path("selectedSource").asText());
+			if (top.has("sourceNote"))
+				result.set("sourceNote", top.get("sourceNote"));
+		}
 		ObjectNode stmt = null;
 		for (JsonNode st : top.path("statements"))
 			if (statementId.equals(st.path("statementId").asText()))
@@ -1383,6 +1415,7 @@ public class McpHandler
 				"dbname",      dbname,
 				"statementId", statementId,
 				"planHandle",  planHandle,
+				"source",      source,
 				"sqlText",     sqlTextHint));
 		throwOnTopSqlError(detail);
 		if (detail instanceof ObjectNode)
@@ -1421,6 +1454,7 @@ public class McpHandler
 		int     topN          = getOptionalInt    (args, "topN",          25);
 		boolean excludeOwnSql = getOptionalBoolean(args, "excludeOwnSql", true);
 		int     maxSqlChars   = getOptionalInt    (args, "maxSqlChars",   1000);
+		String  source        = getOptionalString (args, "source",        "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1429,6 +1463,7 @@ public class McpHandler
 
 		JsonNode parsed = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
 				"action",        "chatty",
+				"source",        source,
 				"startTime",     startTime,
 				"endTime",       endTime,
 				"dbname",        dbname,
@@ -1440,6 +1475,7 @@ public class McpHandler
 		if (parsed instanceof ObjectNode)
 		{
 			compactTopSqlAnswer((ObjectNode) parsed);
+			noteSourceFallback((ObjectNode) parsed, source);
 			for (JsonNode st : parsed.path("statements"))
 				cutSqlText((ObjectNode) st, maxSqlChars);
 		}
