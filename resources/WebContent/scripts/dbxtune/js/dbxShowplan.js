@@ -3321,7 +3321,7 @@
  *     1. Showplan operator detail panels   (fixed overlays above the dialog, not .modal)
  *     2. LLM Advice panel                  (hand-rolled fixed div, z-index 10001, not .modal)
  *     3. topmost open .modal
- *     4. the toggled overlay panels        (Counter Details, DBMS Config, Query Store, Alarms, Active Statements)
+ *     4. the toggled overlay panels        (Counter Details, DBMS Config, Query Store, Alarms, Active Statements, Top SQL)
  *
  * Deliberate exceptions:
  *   - #dbx-login-dialog opts out via {backdrop:'static', keyboard:false} (dbxLoginModal.js) - it is
@@ -3347,7 +3347,8 @@ function _initGlobalEscClose() {
 		{ sel: '#dbms-config-panel', close: function () { dbmsConfigToggle();  } },
 		{ sel: '#query-store-panel', close: function () { queryStoreToggle();  } },
 		{ sel: '#alarm-panel',       close: function () { alarmPanelToggle();  } },
-		{ sel: '#active-statements', close: function () { $('#active-statements').hide(); } }   // same as its [X] button
+		{ sel: '#active-statements', close: function () { $('#active-statements').hide(); } },  // same as its [X] button
+		{ sel: '#top-sql-panel',     close: function () { DbxTopSql.escCloseGraphPanel(); } }   // its Help / dropdowns first
 	];
 
 	function zIndexOf(el) {

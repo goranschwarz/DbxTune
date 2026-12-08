@@ -3055,7 +3055,7 @@ function cmDetailToggle()
 		});
 	}
 
-	$panel.css({ display: 'flex', 'z-index': ++window._dbxTopZ });
+	$panel.css({ display: 'flex', 'z-index': dbxNextTopZ() });
 	try { localStorage.setItem('cmDetail-panelOpen', '1'); } catch(e) {}
 	// Auto-load on first open (both live and history mode)
 	if (!_cmSrvName && (_cmGraphSrvName || (_serverList && _serverList.length > 0))) {

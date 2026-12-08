@@ -263,7 +263,7 @@ function queryStoreToggle()
 		$panel.css({ top: '100px', left: left + 'px' });
 	}
 
-	$panel.css({ display: 'flex', 'z-index': ++window._dbxTopZ });
+	$panel.css({ display: 'flex', 'z-index': dbxNextTopZ() });
 	try { localStorage.setItem('queryStore-panelOpen', '1'); } catch(e) {}
 
 	// Colours: the panel's Auto/Light/Dark choice (Auto = same as the page)

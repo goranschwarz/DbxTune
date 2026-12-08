@@ -1129,7 +1129,7 @@
 	background-color: var(--tsq-bg);
 	border: 2px solid #777;
 	border-radius: 6px;
-	z-index: 915;
+	z-index: 910; /* same start as the other graph.html panels; opening/clicking brings it to front (dbxNextTopZ) */
 	box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
 }
 
@@ -1613,9 +1613,10 @@
 #top-sql-panel > .ui-resizable-nw { left: 0;  top: 0;    width: 10px; height: 10px; }
 #top-sql-panel > .ui-resizable-ne { right: 0; top: 0;    width: 10px; height: 10px; }
 #top-sql-panel > .ui-resizable-sw { left: 0;  bottom: 0; width: 10px; height: 10px; }
-/* full screen: above the sticky navbar (1020), below the dialogs opened from the panel (Plan Compare 1075, LLM advice 10000) */
+/* full screen: above the sticky navbar (1020), below the dialogs opened from the panel (Plan Compare 1075, LLM advice 10000);
+   !important: beats the inline z-index the graph.html bring-to-front sets (dbxNextTopZ, 911-1000) */
 #top-sql-panel.tsq-panel-full {
-	z-index: 1030;
+	z-index: 1030 !important;
 }
 
 /* Server Load legends: line samples (solid / dashed 2nd+ series / dotted SQL CPU) and the note under the charts */

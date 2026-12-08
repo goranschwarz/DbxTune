@@ -559,7 +559,7 @@ function openActiveStatementsWindow()
 
 	var $as = $("#active-statements");
 	$as.toggle();
-	if ($as.is(':visible')) $as.css('z-index', ++window._dbxTopZ);
+	if ($as.is(':visible')) $as.css('z-index', dbxNextTopZ());
 	_asRestoreLayout(); // widths/scroll positions can only be set while it is visible
 }
 function activeStatementsExecTimeClick(textField)

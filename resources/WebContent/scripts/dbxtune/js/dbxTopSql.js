@@ -6713,6 +6713,12 @@ var DbxTopSql = (function () {
 		return {
 			refresh: fetchTopSql,
 			redraw:  function () { drawTimeline(); },
+			/** Closes an open dropdown (Server Load metrics, Source); true when one was open (ESC: one layer per keypress) */
+			closePopup: function () {
+				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); return true; }
+				if (isSourceMenuOpen())     { closeSourceMenu();     return true; }
+				return false;
+			},
 			applyGraphContext: function (gCtx) {
 				if (!gCtx) return;
 				if (gCtx.srv && gCtx.srv !== state.srv) {
@@ -6795,23 +6801,41 @@ var DbxTopSql = (function () {
 			});
 		}
 
-		// Size and position, remembered per screen resolution (normal size + full screen on/off)
+		// Size and position in % of the browser window, so resizing the browser resizes and moves the panel with it.
+		// Remembered per screen resolution (normal size + full screen on/off).
 		var geomKey = 'tsq.panel.geom.' + screen.width + 'x' + screen.height;
 		var geom = null;
 		try { geom = JSON.parse(localStorage.getItem(geomKey) || 'null'); } catch (e) { geom = null; }
+		function toPct(px, total) { return Math.round(px / total * 10000) / 100; }
+		function pctGeom(left, top, width, height) {
+			var vw = document.documentElement.clientWidth;  // what % of a position:fixed element is of (no scrollbar)
+			var vh = document.documentElement.clientHeight;
+			var w = Math.min(toPct(width,  vw), 100);
+			var h = Math.min(toPct(height, vh), 100);
+			return { left: Math.max(0, Math.min(toPct(left, vw), Math.round((100 - w) * 100) / 100)), width:  w,
+			         top:  Math.max(0, Math.min(toPct(top,  vh), Math.round((100 - h) * 100) / 100)), height: h };
+		}
+		function applyGeom() {
+			panel.style.left   = geom.left   + '%';
+			panel.style.top    = geom.top    + '%';
+			panel.style.width  = geom.width  + '%';
+			panel.style.height = geom.height + '%';
+		}
 		if (geom && geom.width > 0 && geom.height > 0) {
-			var w = Math.min(geom.width,  window.innerWidth);
-			var h = Math.min(geom.height, window.innerHeight);
-			panel.style.width  = w + 'px';
-			panel.style.height = h + 'px';
-			panel.style.left   = Math.max(0, Math.min(geom.left, window.innerWidth  - w)) + 'px';
-			panel.style.top    = Math.max(0, Math.min(geom.top,  window.innerHeight - h)) + 'px';
+			if (geom.unit !== '%') { // saved in pixels (before 2026-12-08)
+				var full0 = geom.full;
+				geom = pctGeom(geom.left, geom.top, geom.width, geom.height);
+				geom.full = full0;
+				geom.unit = '%';
+			}
+			applyGeom();
 		}
 		function saveGeom() {
 			var full = panel.classList.contains('tsq-panel-full');
-			var g = full && geom ? geom : { left: panel.offsetLeft, top: panel.offsetTop, width: panel.offsetWidth, height: panel.offsetHeight };
-			geom = { left: g.left, top: g.top, width: g.width, height: g.height, full: full };
+			var g = full && geom ? geom : pctGeom(panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight);
+			geom = { left: g.left, top: g.top, width: g.width, height: g.height, full: full, unit: '%' };
 			try { localStorage.setItem(geomKey, JSON.stringify(geom)); } catch (e) { /* private mode */ }
+			if (!full) applyGeom(); // jQuery UI drag/resize leaves pixels: back to %
 		}
 
 		var hasJqUi = !!(window.jQuery && jQuery.fn && jQuery.fn.draggable && jQuery.fn.resizable);
@@ -6866,6 +6890,7 @@ var DbxTopSql = (function () {
 			return;
 		}
 		panel.style.display = 'flex';
+		if (window.dbxNextTopZ) panel.style.zIndex = dbxNextTopZ(); // on top of the other graph.html panels
 		var gCtx = resolveGraphPageContext();
 		if (!_panelInst) {
 			_panelInst = createInstance({
@@ -6886,6 +6911,14 @@ var DbxTopSql = (function () {
 		if (panel) panel.style.display = 'none';
 	}
 
+	/** ESC on graph.html (dbxShowplan.js _initGlobalEscClose): the Help dialog, then an open dropdown, then the panel */
+	function escCloseGraphPanel() {
+		var help = document.getElementById('tsq-help-modal');
+		if (help) { help.remove(); return; }
+		if (_panelInst && _panelInst.closePopup()) return;
+		closeGraphPanel();
+	}
+
 	function buildGraphPageTopSqlUrl() {
 		var gCtx = resolveGraphPageContext();
 		var qs = new URLSearchParams();
@@ -6904,6 +6937,7 @@ var DbxTopSql = (function () {
 		initPage:                initPage,
 		toggleGraphPanel:        toggleGraphPanel,
 		closeGraphPanel:         closeGraphPanel,
+		escCloseGraphPanel:      escCloseGraphPanel,
 		toggleGraphPanelFull:    toggleGraphPanelFull,
 		buildGraphPageTopSqlUrl: buildGraphPageTopSqlUrl
 	};
