@@ -13,6 +13,11 @@
 	<script type="text/javascript" src="/scripts/jquery/jquery-3.7.1.min.js"></script>
 	<script type="text/javascript" src="/scripts/jquery-sparklines/2.1.2/jquery.sparkline.min.js"></script>
 
+	<!-- jQuery UI: the Showplan dialogs (dbxShowplan.js) are moved/resized with it -->
+	<link   rel="stylesheet"      href="/scripts/jquery/ui/1.14.2/themes/smoothness/jquery-ui.css" />
+	<script type="text/javascript" src="/scripts/jquery/ui/1.14.2/jquery-ui.min.js"></script>
+	<script type="text/javascript" src="/scripts/jquery/ui/1.14.2/jquery.ui.touch-punch.min.js"></script>
+
 	<!-- Bootstrap 5 -->
 	<link   rel="stylesheet"      href="/scripts/bootstrap/5.3.8/css/bootstrap.min.css" />
 	<script type="text/javascript" src="/scripts/bootstrap/5.3.8/js/bootstrap.bundle.js"></script>
@@ -39,6 +44,26 @@
 	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxTableInfo.css">
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdvice.js"></script>
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxPlanCompare.js"></script>
+
+	<!-- Showplan dialogs (View Execution Plan opens them here, as on graph.html) -->
+	<link   rel="stylesheet"      href="/scripts/showplan/sqlserver/css/qp.css" />
+	<style> .qp-tt { z-index: 99999; } /* html-query-plan tooltip above the modal */ </style>
+	<script type="text/javascript" src="/scripts/showplan/sqlserver/dist/qp.js"></script>
+	<script type="text/javascript" src="/scripts/panzoom/4.6.2/panzoom.min.js"></script>
+	<script type="text/javascript" src="/scripts/chartjs/4.5.1/dist/chart.umd.min.js"></script>
+	<script type="text/javascript" src="/scripts/vue/3.5.43/vue.global.prod.js"></script>
+	<script type="text/javascript" src="/scripts/pev2/1.24.0/pev2.umd.js"></script>
+	<link   rel="stylesheet"      href="/scripts/pev2/1.24.0/pev2.css" media="print" onload="this.media='all'">
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanAnalyzer.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanGraph.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanAse.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanSqlServer.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanOracle.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanMySql.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanDb2.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplanPostgres.js"></script>
+	<script type="text/javascript" src="/scripts/dbxtune/js/dbxShowplan.js"></script>
+
 	<link   rel="stylesheet"      href="/scripts/dbxtune/css/dbxTopSql.css">
 	<script type="text/javascript" src="/scripts/dbxtune/js/dbxTopSql.js"></script>
 </head>
