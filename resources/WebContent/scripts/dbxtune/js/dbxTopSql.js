@@ -5235,7 +5235,7 @@ var DbxTopSql = (function () {
 									+ (anyObsMatched
 										? '<td style="text-align:right;">'
 											+ (mIdx >= 0
-												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab so you can compare plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
+												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (use Compare to see two plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
 												: '<span style="color:var(--tsq-muted);font-size:10.5px;" title="No execution plan text was captured for this plan">-</span>')
 											+ '</td>'
 										: '')
@@ -5275,7 +5275,7 @@ var DbxTopSql = (function () {
 							+ esc(formatStoredPlanLabel(sp, idx, storedPlans.length)) + '</option>';
 					}).join('')
 					+ '</select>'
-					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab)"><i class="fa fa-sitemap"></i> View Plan</button>'
+					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>'
 					+ compareControlsHtml;
 			} else if (detail && storedPlans.length === 0) {
 				var noPlanTip = isQueryStoreSrc
@@ -5381,6 +5381,33 @@ var DbxTopSql = (function () {
 					: detail;
 				var wlObj = buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), detForPlan);
 				var dbmsVer = (detail && detail.dbmsVersion) || (state.data && state.data.dbmsVersion) || '';
+
+				// graph.html has the Showplan dialogs (dbxShowplan.js): open it there, like Active Statements does.
+				// MySQL / Db2 (no dialog) and the stand-alone top-sql.html: the viewer in a new tab.
+				var dlgFn = {
+					sqlserver: window.showSqlServerShowplanDialog,
+					ase:       window.showAseShowplanDialog,
+					oracle:    window.showOracleShowplanDialog,
+					postgres:  window.showPostgresShowplanDialog
+				}[vendorKey];
+				if (typeof dlgFn === 'function') {
+					var dlgLabel = 'Top SQL Explorer — ' + (sel.statementId || '');
+					var dlgMeta  = {
+						srv:            state.srv,
+						dbname:         sel.dbname || '',
+						ts:             resolveSampleTime(),
+						dbVendor:       state.data ? state.data.dbVendor : '',
+						dbmsVersion:    dbmsVer,
+						workloadData:   wlObj ? JSON.stringify(wlObj) : '',
+						selectedPlanId: (sp && sp.planId) ? String(sp.planId) : ''
+					};
+					if (vendorKey === 'ase')
+						dlgFn(sp.planText, sel.sqlText || '', null, dlgLabel, dlgMeta); // isXml null: detected from the text
+					else
+						dlgFn(sp.planText, sel.sqlText || '', dlgLabel, dlgMeta);
+					return;
+				}
+
 				postToShowplan(
 					vendorKey,
 					sp.planText,
