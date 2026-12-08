@@ -202,11 +202,15 @@ var DbxTopSql = (function () {
 		return Math.round(b) + ' B';
 	}
 
-	/** "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...] } from the response), else just the text */
+	/**
+	 * "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...], minAngles: [...] } from the response), else just the text.
+	 * An angle in minAngles counts I/Os that can be several pages (ASE large I/O): "(>= 964 MB)".
+	 */
 	function withMb(text, pages, angleId, pg) {
 		if (!pg || !pg.bytes || !Array.isArray(pg.angles) || pg.angles.indexOf(angleId) < 0) return text;
 		if (!(Number(pages) > 0)) return text;
-		return text + ' (' + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
+		var atLeast = Array.isArray(pg.minAngles) && pg.minAngles.indexOf(angleId) >= 0;
+		return text + ' (' + (atLeast ? '≥ ' : '') + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
 	}
 
 	/** Vendor-specific DSR label for the Rows KPI card */
@@ -3740,7 +3744,7 @@ var DbxTopSql = (function () {
 		/** The page size of the IO counters ({ bytes, angles, note }), null when they are not pages (MySQL rows, HANA) */
 		function pageInfo() {
 			var d = state.data || state.chatty;
-			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], note: d.pageSizeNote || '' } : null;
+			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], minAngles: d.pageAnglesMin || [], note: d.pageSizeNote || '' } : null;
 		}
 
 		/** "plans", or for ASE's statement cache "cached copies" (SSQLID is not a plan hash) */
@@ -4970,7 +4974,8 @@ var DbxTopSql = (function () {
 			}
 			if (hasAngle('pio')) {
 				cardsHtml += kvCardHtml(getAngleLabel('pio'), withMb(fmtCount(sel.pio), sel.pio, 'pio', pg),
-					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)',
+					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)'
+					+ (pg && pg.minAngles.indexOf('pio') >= 0 ? '. Physical I/Os, not pages: a large I/O reads up to 8 pages, so the size (I/Os * page size) is the least.' : ''),
 					'pio', 'count', seriesMap.pio);
 			}
 			cardsHtml += writeCardHtml(sel, seriesMap);
@@ -5052,10 +5057,10 @@ var DbxTopSql = (function () {
 				if (v === 0 || v === '' || v === null || typeof v === 'undefined') return;
 				var isNum = typeof v === 'number';
 				var sKey  = isNum ? ('extra:' + k) : '';
-				var valDisp = fmtExtraVal(k, v);
+				var valDisp = isNum ? withMb(fmtExtraVal(k, v), v, sKey, pg) : fmtExtraVal(k, v); // blocks (Postgres) show MB too
 				var tip = meta.tip || ('Vendor metric: ' + meta.label);
 				if (isNum && !meta.noPerExec && Number(sel.execs) > 0) {
-					tip += ' (' + fmtExtraVal(k, v / Number(sel.execs)) + ' / exec)';
+					tip += ' (' + withMb(fmtExtraVal(k, v / Number(sel.execs)), v / Number(sel.execs), sKey, pg) + ' / exec)';
 				}
 				extrasHtml += kvCardHtml(meta.label, valDisp, tip, sKey, meta.fmt, seriesMap[sKey], meta.mult);
 			});

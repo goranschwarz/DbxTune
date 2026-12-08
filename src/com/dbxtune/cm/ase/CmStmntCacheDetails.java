@@ -110,6 +110,18 @@ extends CountersModel
 	@Override public Type    getTemplateLevel()                       { return Type.LARGE; }
 
 	/**
+	 * ASE now and then lowers LockWaits, SortCount and SortSpilledCount of a statement that stays cached (UseCount goes on,
+	 * seen 2026-11: SortSpilledCount 648 -> 128): a negative difference of those is not a count, so it is 0.
+	 * The other diff columns keep the normal handling (negativeDiffCountersToZero).
+	 */
+	@Override
+	protected Number diffColumnValue(Number prevColVal, Number newColVal, boolean negativeDiffCountersToZero, String counterSetName, String colName, boolean isCountersCleared)
+	{
+		boolean lowersNowAndThen = "LockWaitsDiff".equals(colName) || "SortCountDiff".equals(colName) || "SortSpilledCount".equals(colName);
+		return super.diffColumnValue(prevColVal, newColVal, negativeDiffCountersToZero || lowersNowAndThen, counterSetName, colName, isCountersCleared);
+	}
+
+	/**
 	 * FACTORY  method to create the object
 	 */
 	public static CountersModel create(ICounterController counterController, IGuiController guiController)

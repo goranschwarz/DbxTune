@@ -1640,6 +1640,7 @@ extends HttpServlet
 			resp.put("pageSizeBytes", pageSize[0]);  // lio/pio/write/sort (the 'pageAngles') are pages of this size: the page shows MB too
 			resp.put("pageSizeNote",  pageSizeNote);
 			resp.put("pageAngles",    spec.pageAngles);
+			resp.put("pageAnglesMin", spec.pageAnglesMin);
 		}
 		resp.put("sampleIntervalSec",        sampleIntervalSec);
 		resp.put("excludeOwnSql",            req.excludeOwnSql);
@@ -1741,6 +1742,7 @@ extends HttpServlet
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
 		Set<String>         recordedAngles   = new LinkedHashSet<>();     // the angles some day file records (buildDaySql)
 		List<String>        pageAngles       = new ArrayList<>();         // the angles counted in pages (or blocks) of the DBMS page size: shown in MB too
+		List<String>        pageAnglesMin    = new ArrayList<>();         // of those, the ones where one count can be several pages (ASE large I/O): the MB is the least, shown as ">="
 	}
 
 	private static VendorSpec resolveVendorSpec(String appName, String requestedSource, List<DayConnection> dayConns)
@@ -1841,7 +1843,7 @@ extends HttpServlet
 			}
 			v.angleLabels.put("sort", "Sorts / Worktables");
 			v.unitNotes.put("lio", "pages read in the data cache; a page read again counts again");
-			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so no size is shown");
+			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so the size shown (pages x page size) is the least");
 			if ("sqlcap".equals(v.selectedSource))
 				v.unitNotes.put("write", "pages modified");
 		}
@@ -3021,14 +3023,18 @@ extends HttpServlet
 		return "(" + textExpr + " LIKE '%Tune:%' OR " + textExpr + " LIKE '%/* Cm%')";
 	}
 
-	/** The SUM() of every measure and extra: [m_&lt;measure&gt;], [x_&lt;extra&gt;], [xmax_&lt;extra&gt;] */
+	/**
+	 * The SUM() of every measure and extra: [m_&lt;measure&gt;], [x_&lt;extra&gt;], [xmax_&lt;extra&gt;].
+	 * Each row counts as at least 0: a diff counter the DBMS lowered (ASE's SortSpilledCount, recorded with negativeDiffCountersToZero=false)
+	 * would otherwise take away from the other rows, and the total could even go negative.
+	 */
 	private static String sumList(DaySql d, boolean withStrings)
 	{
 		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < MEASURES.length; i++)
-			sb.append(", ").append(d.m[i] == null ? "0" : "COALESCE(SUM(" + d.m[i] + "), 0)").append(" AS [m_").append(MEASURES[i]).append("]");
+			sb.append(", ").append(d.m[i] == null ? "0" : "COALESCE(SUM(GREATEST(" + d.m[i] + ", 0)), 0)").append(" AS [m_").append(MEASURES[i]).append("]");
 		for (Map.Entry<String, String> e : d.extraSum.entrySet())
-			sb.append(", COALESCE(SUM(").append(e.getValue()).append("), 0) AS [x_").append(e.getKey()).append("]");
+			sb.append(", COALESCE(SUM(GREATEST(").append(e.getValue()).append(", 0)), 0) AS [x_").append(e.getKey()).append("]");
 		for (Map.Entry<String, String> e : d.extraMax.entrySet())
 			sb.append(", MAX(").append(e.getValue()).append(") AS [xmax_").append(e.getKey()).append("]");
 		if (withStrings)
@@ -4183,6 +4189,7 @@ extends HttpServlet
 	{
 		out[0] = 0;
 		spec.pageAngles.clear();
+		spec.pageAnglesMin.clear();
 		switch (spec.vendorKey)
 		{
 			case "sqlserver":
@@ -4193,7 +4200,7 @@ extends HttpServlet
 			{
 				int bs = dbmsConfigInt("block_size");
 				out[0] = bs > 0 ? bs : 8192;
-				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort"));
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort", "extra:sharedBlksWritten", "extra:tempBlksRead"));
 				return bs > 0 ? "block_size = " + bs + " (pg_settings)" : "block_size not known: the default 8 KB is used";
 			}
 			case "oracle":
@@ -4208,7 +4215,8 @@ extends HttpServlet
 			{
 				int ps = asePageSize(dayConns);
 				out[0] = ps > 0 ? ps : 2048;
-				spec.pageAngles.add("lio"); // not "pio": the physical I/O counters are I/Os, and a large I/O reads up to 8 pages
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio"));
+				spec.pageAnglesMin.add("pio"); // the physical I/O counters are I/Os, and a large I/O reads up to 8 pages: pages x page size is the least
 				if ("sqlcap".equals(spec.selectedSource))
 					spec.pageAngles.add("write"); // SQL Capture's PagesModified
 				return ps > 0 ? "@@maxpagesize = " + ps : "@@maxpagesize not known: 2 KB is used";
