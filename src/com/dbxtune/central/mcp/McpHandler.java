@@ -2331,6 +2331,7 @@ public class McpHandler
 		"missing index", // CmIndexMissing
 		"unused index",  // CmIndexUnused
 		"page usage",    // CmIndexPhysical avg page space used
+		"columnstore",   // CmColumnstore: Columnstore Health (SQL Server)
 		"table/index"    // ASE: Top TABLE/INDEX Activity, Blocking Lock Wait Statistics, etc.
 	);
 

@@ -61,6 +61,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmChattyStatements.sample.resyncMinutes` | `60` | Read ALL cheap statements (not only the ones executed since the previous sample) every ## minutes, and forget plans that are gone from the plan cache.<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.topRows` | `20` | Keep the top ## statements by executions in this sample, and the top ## by rows in this sample.<br>*since 2026-11-09* |
 
+### CmColumnstore
+
+| Property | Default | Description |
+|---|---|---|
+| `CmColumnstore.alarm.system.if.TupleMoverStuck`<br>**ADVANCED** | `false` | If a Columnstore index has a CLOSED rowgroup that has waited for the tuple mover longer than 'TupleMoverStuck OldestClosedRgMinutes', then send alarm 'AlarmEventColumnstoreTupleMoverStuck'. Off by default.<br>*since 2026-12-09* |
+| `CmColumnstore.alarm.system.if.TupleMoverStuck.OldestClosedRgMinutes.gt`<br>**ADVANCED** | `240` | If 'TupleMoverStuck' is true: the oldest CLOSED rowgroup (column 'OldestClosedRgMinutes') must be older than ## minutes. The tuple mover normally compresses a closed rowgroup within about 5 minutes.<br>*since 2026-12-09* |
+
 ### CmDatabases
 
 | Property | Default | Description |

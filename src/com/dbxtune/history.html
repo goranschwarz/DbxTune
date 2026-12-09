@@ -468,6 +468,8 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 
 		<LI><b>CmActiveStPlanStats </b> -- A far too low row estimate made 'completed_pct' too large, and the whole sample was lost, fixed</LI>
 
+		<LI><b>CmColumnstore       </b> -- new CM - Columnstore Health (deleted rows, small rowgroups, tuple mover), a Daily Report section, and an alarm for a stuck tuple mover (off by default)</li>
+
 		<LI><b>CmDatabases         </b> -- Cleaned up SQL Statements for 'most_recent_sql_text' that starts with ')' and simply removed that.</LI>
 		<LI><b>CmDatabases         </b> -- Added new graphs: DbLogSizeMbGraph & DbDataSizeMbGraph -- mainly used for: DbxCentral Space Prediction Report</LI>
 		<LI><b>CmDatabases         </b> -- Only get "Database Scoped Configuration (Only Non Defaults)" for databases with higher compatibility_level than 130 (or higher) </LI>

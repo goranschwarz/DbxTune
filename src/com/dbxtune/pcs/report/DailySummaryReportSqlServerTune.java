@@ -64,6 +64,7 @@ import com.dbxtune.pcs.report.content.sqlserver.SqlServerTopCmExecTriggerStats;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerTopCmIndexOpStat;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerTopCmIndexPhysicalAvgPageUsedPct;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerTopCmIndexPhysicalTabSize;
+import com.dbxtune.pcs.report.content.sqlserver.SqlServerColumnstoreHealth;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerTopCmTableSize;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerUnusedIndexes;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerWaitStats;
@@ -133,6 +134,7 @@ extends DailySummaryReportDefault
 		addReportEntry( new SqlServerTopCmTableSize(this) );
 		addReportEntry( new SqlServerTopCmIndexPhysicalTabSize(this) );
 		addReportEntry( new SqlServerTopCmIndexPhysicalAvgPageUsedPct(this) );
+		addReportEntry( new SqlServerColumnstoreHealth(this) );
 
 		// SQL: Missing/Unused Indexes
 		addReportEntry( new SqlServerMissingIndexes(this) );

@@ -80,6 +80,7 @@ import com.dbxtune.cm.sqlserver.CmIndexMissing;
 import com.dbxtune.cm.sqlserver.CmIndexOpStat;
 import com.dbxtune.cm.sqlserver.CmIndexOpStatSum;
 import com.dbxtune.cm.sqlserver.CmIndexPhysical;
+import com.dbxtune.cm.sqlserver.CmColumnstore;
 import com.dbxtune.cm.sqlserver.CmIndexUnused;
 import com.dbxtune.cm.sqlserver.CmIndexUsage;
 import com.dbxtune.cm.sqlserver.CmJobScheduler;
@@ -296,6 +297,7 @@ extends CounterControllerAbstract
 		CmIndexOpStatSum     .create(counterController, guiController);
 		CmTableSize          .create(counterController, guiController);
 		CmIndexPhysical      .create(counterController, guiController);
+		CmColumnstore        .create(counterController, guiController);
 		CmIndexMissing       .create(counterController, guiController);
 		CmIndexUnused        .create(counterController, guiController);
 		CmPlanCacheHistory   .create(counterController, guiController);
