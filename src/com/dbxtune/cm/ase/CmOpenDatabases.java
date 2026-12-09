@@ -24,6 +24,10 @@ import java.awt.event.MouseEvent;
 import java.lang.invoke.MethodHandles;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -2342,23 +2346,52 @@ extends CountersModel
 							}
 						}
 
+						// Check the guess with ASE's dump history (master.dbo.sysdumphist), if it's available.
+						// The newest DB dump and the newest TRAN dump (last 48 hours) say what failed; when one of them is missing, the guess above is kept for that kind.
+						boolean dbFailed   = "DB"  .equals(backupType);
+						boolean tranFailed = "TRAN".equals(backupType);
+						String  dbDetail   = null;
+						String  tranDetail = null;
+						if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_LastBackupFailedUseDumpHistory, DEFAULT_alarm_LastBackupFailedUseDumpHistory))
+						{
+							// Looked up again only when one of these changes (BackupInProgress: a dump's row is written to sysdumphist when it ends)
+							String key = cm.getAbsString(r, "BackupStartTime") + "|" + cm.getAbsString(r, "BackupEndTime") + "|" + cm.getAbsString(r, "BackupInProgress")
+									+ "|" + cm.getAbsString(r, "LastTranLogDumpTime") + "|" + cm.getAbsString(r, "LastTranLogEndDumpTime");
+
+							LastDumps lastDumps = getLastDumpsFromDumpHistory(dbname, key);
+							if (lastDumps != null)
+							{
+								if (lastDumps.db != null)
+								{
+									dbFailed = lastDumps.db.isFailed();
+									dbDetail = dbFailed ? lastDumps.db.getFailedText() : null;
+								}
+								if (lastDumps.tran != null)
+								{
+									tranFailed = lastDumps.tran.isFailed();
+									tranDetail = tranFailed ? lastDumps.tran.getFailedText() : null;
+								}
+								if ( ! dbFailed && ! tranFailed )
+									backupType = "-UNKNOWN-TYPE-"; // the dump history shows no failed dump: do not show the guess
+							}
+
+							if (debugPrint || _logger.isDebugEnabled())
+								System.out.println("##### sendAlarmRequest(" + cm.getName() + "): dbname='" + dbname + "', LastBackupFailed: guess='" + backupType + "', dumpHistory=" + (lastDumps == null ? "not-available" : "db=" + lastDumps.db + ", tran=" + lastDumps.tran) + " -> dbFailed=" + dbFailed + ", tranFailed=" + tranFailed);
+						}
+
 						// Create the Alarm(s)
 						String extendedDescText = cm.toTextTableString(DATA_RATE, r);
 						String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, r, true, false, false);
 
 						List<AlarmEvent> alarmEvents = new ArrayList<>();
-						if ("DB".equals(backupType))
-						{
-							alarmEvents.add(new AlarmEventLastDbBackupFailed(cm, dbname, threshold));
-						}
-						else if ("TRAN".equals(backupType))
-						{
-							alarmEvents.add(new AlarmEventLastWalBackupFailed(cm, dbname, threshold));
-						}
-						else
-						{
+						if (dbFailed)
+							alarmEvents.add(new AlarmEventLastDbBackupFailed(cm, dbname, threshold, dbDetail));
+
+						if (tranFailed)
+							alarmEvents.add(new AlarmEventLastWalBackupFailed(cm, dbname, threshold, tranDetail));
+
+						if ( ! dbFailed && ! tranFailed )
 							alarmEvents.add(new AlarmEventLastBackupFailed(cm, dbname, backupType, threshold));
-						}
 
 						for (AlarmEvent ae : alarmEvents)
 						{
@@ -2370,9 +2403,14 @@ extends CountersModel
 							alarmHandler.addAlarm( ae );
 						}
 					}
+					else
+					{
+						// No failed backup (any more): the next failure looks up the dump history again
+						_lastDumpsCache.remove(dbname);
+					}
 				}
 			}
-			
+
 
 			//-------------------------------------------------------
 			// LastDbBackupAgeInHours
@@ -2841,6 +2879,176 @@ extends CountersModel
 	
 	/** Remember DBOptions. key=dbname, val=DBOption, the value will be set at every call to sendAlarmRequest() */
 	private Map<String, String> _prevDbOptionsMap = new HashMap<>();
+
+	//-------------------------------------------------------
+	// Dump history (master.dbo.sysdumphist) for the 'LastBackupFailed' alarm
+	//-------------------------------------------------------
+	/** null = not yet checked, else if 'enable dump history' is on and master.dbo.sysdumphist can be read */
+	private Boolean _dumpHistAvailable = null;
+	private long    _dumpHistCheckTime = 0;
+	private boolean _dumpHistNotAvailableLogged = false;
+
+	/** key=dbname. Removed when 'LastBackupFailed' goes back to 0 */
+	private Map<String, LastDumps> _lastDumpsCache = new HashMap<>();
+
+	/** The newest DB dump and the newest TRAN dump of a database in master.dbo.sysdumphist (last 48 hours). null = no such dump found */
+	private static class LastDumps
+	{
+		String   key; // monOpenDatabases values at the lookup; looked up again when they change
+		DumpInfo db;
+		DumpInfo tran;
+	}
+
+	/** One row in master.dbo.sysdumphist */
+	private static class DumpInfo
+	{
+		int       recType;   // 2=DATABASE, 3=TRAN, 5=CUMULATIVE, 6=DELTA
+		int       status;    // 1=success, 2=failed
+		int       errorNum;  // cmp_lvl: the ASE error number when failed (often 8009, see the Backup Server errorlog for the cause)
+		Timestamp startTime; // dump_date
+		Timestamp endTime;   // dmp_end_time
+
+		boolean isFailed()
+		{
+			return status == 2;
+		}
+
+		String getFailedText()
+		{
+			String type = recType == 3 ? "TRAN" : recType == 5 ? "CUMULATIVE" : recType == 6 ? "DELTA" : "DATABASE";
+			return "Last " + type + " dump, started at '" + startTime + "', FAILED at '" + endTime + "' with error " + errorNum + " (from master.dbo.sysdumphist, see the Backup Server errorlog for the cause).";
+		}
+
+		@Override
+		public String toString()
+		{
+			return "DumpInfo[recType=" + recType + ", status=" + status + ", errorNum=" + errorNum + ", startTime=" + startTime + ", endTime=" + endTime + "]";
+		}
+	}
+
+	/**
+	 * Get the newest DB and TRAN dump of a database from master.dbo.sysdumphist.<br>
+	 * The result is cached per database until 'key' changes, so the dump history file is read once per new dump, not on every sample.
+	 *
+	 * @return null if the dump history is not available (not enabled, no sysdumphist table, no permission or an error)
+	 */
+	private LastDumps getLastDumpsFromDumpHistory(String dbname, String key)
+	{
+		LastDumps cached = _lastDumpsCache.get(dbname);
+		if (cached != null && cached.key.equals(key))
+			return cached;
+
+		DbxConnection conn = getCounterController().getMonConnection();
+		if (conn == null)
+			return null;
+
+		// Is the dump history available? Checked at first use. When it's NOT, check again at most once per hour (someone may enable it)
+		if (_dumpHistAvailable == null || ( ! _dumpHistAvailable && System.currentTimeMillis() - _dumpHistCheckTime > 3600 * 1000) )
+		{
+			_dumpHistCheckTime = System.currentTimeMillis();
+
+			int dumpHistoryIsEnabled = 0;
+			String sql = "select value from master.dbo.syscurconfigs where config = (select config from master.dbo.sysconfigures where name = 'enable dump history')";
+			try (Statement stmnt = conn.createStatement())
+			{
+				stmnt.setQueryTimeout(10);
+				try (ResultSet rs = stmnt.executeQuery(sql))
+				{
+					while (rs.next())
+						dumpHistoryIsEnabled = rs.getInt(1);
+				}
+			}
+			catch (SQLException ex)
+			{
+				_logger.debug("Problems checking 'enable dump history'. Msg=" + ex.getErrorCode() + ", Text=" + ex.getMessage());
+			}
+
+			boolean canReadTable = false;
+			if (dumpHistoryIsEnabled == 1)
+			{
+				try (Statement stmnt = conn.createStatement())
+				{
+					stmnt.setQueryTimeout(10);
+					try (ResultSet rs = stmnt.executeQuery("select 1 from master.dbo.sysdumphist where 1 = 2"))
+					{
+						while (rs.next())
+							; // just check that we can read it
+					}
+					canReadTable = true;
+				}
+				catch (SQLException ex)
+				{
+					_logger.debug("Problems reading 'master.dbo.sysdumphist'. Msg=" + ex.getErrorCode() + ", Text=" + ex.getMessage());
+				}
+			}
+
+			_dumpHistAvailable = dumpHistoryIsEnabled == 1 && canReadTable;
+
+			if ( ! _dumpHistAvailable && ! _dumpHistNotAvailableLogged )
+			{
+				_dumpHistNotAvailableLogged = true;
+				_logger.info("Alarm 'LastBackupFailed' in '" + getName() + "': the ASE dump history is not available (enable dump history=" + dumpHistoryIsEnabled + ", can read master.dbo.sysdumphist=" + canReadTable + "). "
+						+ "The type of the failed dump (DB or TRAN) is guessed from monOpenDatabases. "
+						+ "To get it from the dump history: |sp_configure 'enable dump history', 1| and |exec sp_dump_history create_table, @name='master.dbo.sysdumphist'|. "
+						+ "Or turn this off with '" + PROPKEY_alarm_LastBackupFailedUseDumpHistory + "=false'.");
+			}
+		}
+		if ( ! _dumpHistAvailable )
+			return null;
+
+		// sysdumphist is a proxy table over the dump history file (no indexes): every query reads the whole file. That's why the result is cached.
+		String sql = ""
+				+ "select rec_type, status, cmp_lvl, dump_date, dmp_end_time \n"
+				+ "from master.dbo.sysdumphist \n"
+				+ "where name = ? \n"
+				+ "  and rec_type in (2, 3, 5, 6) \n"
+				+ "  and dump_date >= dateadd(hh, -48, getdate()) \n"
+				+ "order by dump_date desc \n"
+				;
+
+		LastDumps lastDumps = new LastDumps();
+		lastDumps.key = key;
+		try (PreparedStatement pstmnt = conn.prepareStatement(sql))
+		{
+			pstmnt.setQueryTimeout(10);
+			pstmnt.setString(1, dbname);
+			try (ResultSet rs = pstmnt.executeQuery())
+			{
+				while (rs.next())
+				{
+					DumpInfo di = new DumpInfo();
+					di.recType   = rs.getInt      (1);
+					di.status    = rs.getInt      (2);
+					di.errorNum  = rs.getInt      (3);
+					di.startTime = rs.getTimestamp(4);
+					di.endTime   = rs.getTimestamp(5);
+
+					// newest first: keep the first TRAN row and the first DB row (read all rows, the file is read anyway)
+					if (di.recType == 3)
+					{
+						if (lastDumps.tran == null)
+							lastDumps.tran = di;
+					}
+					else
+					{
+						if (lastDumps.db == null)
+							lastDumps.db = di;
+					}
+				}
+			}
+		}
+		catch (SQLException ex)
+		{
+			_logger.warn("Alarm 'LastBackupFailed' in '" + getName() + "': problems reading 'master.dbo.sysdumphist' for dbname '" + dbname + "', the type of the failed dump is guessed from monOpenDatabases. "
+					+ "Checking the dump history again in 1 hour. Msg=" + ex.getErrorCode() + ", Text=" + ex.getMessage());
+			_dumpHistAvailable = false;
+			_dumpHistCheckTime = System.currentTimeMillis();
+			return null;
+		}
+
+		_lastDumpsCache.put(dbname, lastDumps);
+		return lastDumps;
+	}
 	
 	
 	@Override
@@ -2872,6 +3080,11 @@ extends CountersModel
 	
 		// Or should this be done in: clear()
 		_prevDbOptionsMap = new HashMap<>();
+
+		// we may connect to another server: check the dump history again
+		_dumpHistAvailable          = null;
+		_dumpHistNotAvailableLogged = false;
+		_lastDumpsCache             = new HashMap<>();
 	}
 //	@Override
 //	public void clear()
@@ -3151,6 +3364,8 @@ extends CountersModel
 
 	public static final String  PROPKEY_alarm_LastBackupFailed                = CM_NAME + ".alarm.system.if.LastBackupFailed.gt";
 	public static final int     DEFAULT_alarm_LastBackupFailed                = 0;
+	public static final String  PROPKEY_alarm_LastBackupFailedUseDumpHistory  = CM_NAME + ".alarm.system.if.LastBackupFailed.useDumpHistory";
+	public static final boolean DEFAULT_alarm_LastBackupFailedUseDumpHistory  = true;
 
 	public static final String  PROPKEY_alarm_LastDbBackupAgeInHours          = CM_NAME + ".alarm.system.if.LastDbBackupAgeInHours.gt";
 	public static final int     DEFAULT_alarm_LastDbBackupAgeInHours          = 999_999; // 114 years; more or less disabled
@@ -3219,6 +3434,7 @@ extends CountersModel
 		list.add(new CmSettingsHelper("TransactionLogFull",               isAlarmSwitch, PROPKEY_alarm_TransactionLogFull              , Integer.class, conf.getIntProperty(PROPKEY_alarm_TransactionLogFull              , DEFAULT_alarm_TransactionLogFull             ), DEFAULT_alarm_TransactionLogFull             , "If 'TransactionLogFull' is greater than ## then send 'AlarmEventFullTranLog'." ));
 
 		list.add(new CmSettingsHelper("LastBackupFailed",                 isAlarmSwitch, PROPKEY_alarm_LastBackupFailed                , Integer.class, conf.getIntProperty(PROPKEY_alarm_LastBackupFailed                , DEFAULT_alarm_LastBackupFailed               ), DEFAULT_alarm_LastBackupFailed               , "If 'LastBackupFailed' is greater than ## then send 'AlarmEventLastBackupFailed'." ));
+		list.add(new CmSettingsHelper("LastBackupFailed UseDumpHistory",                 PROPKEY_alarm_LastBackupFailedUseDumpHistory  , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_LastBackupFailedUseDumpHistory, DEFAULT_alarm_LastBackupFailedUseDumpHistory), DEFAULT_alarm_LastBackupFailedUseDumpHistory, "If 'LastBackupFailed' is true; read the newest DB and TRAN dump in 'master.dbo.sysdumphist' (if 'enable dump history' is on and the table exists) to know which kind of dump failed, and with what error. Otherwise the kind is guessed from monOpenDatabases." ));
 
 		list.add(new CmSettingsHelper("LastDbBackupAgeInHours",           isAlarmSwitch, PROPKEY_alarm_LastDbBackupAgeInHours          , Integer.class, conf.getIntProperty(PROPKEY_alarm_LastDbBackupAgeInHours          , DEFAULT_alarm_LastDbBackupAgeInHours         ), DEFAULT_alarm_LastDbBackupAgeInHours         , "If 'LastDbBackupAgeInHours' is greater than ## then send 'AlarmEventOldBackup'." ));
 		list.add(new CmSettingsHelper("LastDbBackupAgeInHours ForDbs",                   PROPKEY_alarm_LastDbBackupAgeInHoursForDbs    , String .class, conf.getProperty   (PROPKEY_alarm_LastDbBackupAgeInHoursForDbs    , DEFAULT_alarm_LastDbBackupAgeInHoursForDbs   ), DEFAULT_alarm_LastDbBackupAgeInHoursForDbs   , "If 'LastDbBackupAgeInHours' is true; Only for the databases listed (regexp is used, blank=for-all-dbs). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));

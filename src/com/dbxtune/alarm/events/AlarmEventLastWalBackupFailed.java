@@ -36,6 +36,14 @@ extends AlarmEvent
 	 */
 	public AlarmEventLastWalBackupFailed(CountersModel cm, String dbname, int threshold)
 	{
+		this(cm, dbname, threshold, null);
+	}
+
+	/**
+	 * @param detail  extra text added to the description, for example what failed and when (from ASE master.dbo.sysdumphist). null = nothing
+	 */
+	public AlarmEventLastWalBackupFailed(CountersModel cm, String dbname, int threshold, String detail)
+	{
 		super(
 				Version.getAppName(), // serviceType
 				cm.getServerName(),   // serviceName
@@ -44,7 +52,7 @@ extends AlarmEvent
 				AlarmEvent.Category.OTHER,
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
-				"Last WAL (Write-Ahead-Log/Transaction-Log) Backup FAILED in Server '" + cm.getServerName() + "' and dbname '" + dbname + "'. (threshold=" + threshold + ")",
+				"Last WAL (Write-Ahead-Log/Transaction-Log) Backup FAILED in Server '" + cm.getServerName() + "' and dbname '" + dbname + "'. (threshold=" + threshold + ")" + (detail == null ? "" : " " + detail),
 				threshold
 				);
 
