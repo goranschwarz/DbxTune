@@ -793,6 +793,12 @@ at pc:
 	#cm-detail-table                           { padding: 0 6px 4px; width: max-content; min-width: 100%; }
 	#cm-detail-sticky-top                      { position: sticky; top: 0; left: 0; z-index: 4; background: #fff; width: 100cqw; margin-left: -6px; padding: 4px 6px 1px; }
 	#cm-detail-table thead th                  { position: sticky; top: var(--cm-sticky-h, 0px); z-index: 2; }
+	/* Column layout: resize grip at the right edge of each header, header drag-to-reorder (dbxGraphCounterDetails.js, _cmColResizeStart/_cmColMoveStart) */
+	#cm-detail-table thead th .cm-col-grip     { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; }
+	#cm-detail-table thead th .cm-col-grip:hover,
+	#cm-detail-table thead th .cm-col-grip.cm-active { background: rgba(13,110,253,0.45); }
+	#cm-detail-table thead th.cm-col-dragging  { opacity: 0.45; }
+	.cm-col-drop-marker                        { position: fixed; width: 3px; margin-left: -1px; background: #0d6efd; z-index: 99998; pointer-events: none; border-radius: 2px; }
 	/* Sticky PK / DisplayPK columns (pinned on horizontal scroll) */
 	#cm-detail-table th.cm-sticky-col,
 	#cm-detail-table td.cm-sticky-col          { position: sticky; }
@@ -1462,8 +1468,6 @@ at pc:
 				<li class="nav-item dropdown">
 					<a class="nav-link dropdown-toggle" href="#" id="dbx-tools-menu" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tools</a>
 					<div class="dropdown-menu" aria-labelledby="dbx-tools-menu">
-						<a class="dropdown-item" href="#" onclick="DbxGraphSettings.openDialog(); return false;">&#9881; Graph Settings&hellip;</a>
-						<div class="dropdown-divider"></div>
 						<a class="dropdown-item" href="/top-sql.html" target="_blank" onclick="return openTopSqlFromGraphPage(event);">&#128293; Top SQL Explorer</a>
 						<div class="dbx-dropdown-submenu">
 							<a class="dropdown-item" href="#">&#128202; Showplan</a>
@@ -1490,6 +1494,15 @@ at pc:
 						<a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
 						<div class="dropdown-divider"></div>
 						<a class="dropdown-item" href="/desktop_app.html">Desktop App</a>
+						<div class="dropdown-divider"></div>
+						<div class="dbx-dropdown-submenu">
+							<a class="dropdown-item" href="#">&#9881; Settings</a>
+							<div class="dropdown-menu">
+								<a class="dropdown-item" href="#" onclick="DbxGraphSettings.openDialog(); return false;">&#128200; Graph Settings&hellip;</a>
+								<div class="dropdown-divider"></div>
+								<a class="dropdown-item" href="#" onclick="dbxResetBrowserSettings(); return false;" title="Clear all DbxCentral UI preferences kept in this browser (localStorage) and start from a clean state">&#8634; Reset Browser Settings&hellip;</a>
+							</div>
+						</div>
 					</div>
 				</li>
 			</ul>

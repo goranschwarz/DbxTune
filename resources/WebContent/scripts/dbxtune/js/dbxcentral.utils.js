@@ -395,6 +395,29 @@ function getStorage(key_prefix)
     }
 }
 
+// ── Reset saved browser settings ────────────────────────────────────────────
+// Tools menu -> "Reset Browser Settings...": clears this browser's localStorage for DbxCentral
+// (UI preferences only: column layouts, sort, panel positions, theme, Showplan options...; no logins or tokens)
+// so a page starts from a clean state. localStorage is per host, so every DbxCentral page is reset.
+
+function dbxResetBrowserSettings()
+{
+	var cnt = 0;
+	try { cnt = localStorage.length; } catch(e) {}
+	if (cnt === 0) {
+		alert('There are no saved browser settings for DbxCentral (localStorage is empty).');
+		return;
+	}
+	if (!confirm('Reset ALL saved browser settings for DbxCentral (' + cnt + ' entries)?\n\n'
+			+ 'This clears UI preferences kept in this browser for every DbxCentral page:\n'
+			+ 'column layouts, sort order, panel positions/sizes, theme, Showplan options, etc.\n\n'
+			+ 'Server-side settings and your login are NOT affected.\n'
+			+ 'The page is reloaded afterwards.'))
+		return;
+	try { localStorage.clear(); } catch(e) {}
+	location.reload();
+}
+
 // ── HTML escaping ───────────────────────────────────────────────────────────
 // Defined here so it is available to dbxAlarm.js and dbxcentral.graph.js alike.
 
