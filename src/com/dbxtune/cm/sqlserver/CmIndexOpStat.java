@@ -307,6 +307,7 @@ extends CountersModel
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("SchemaName",           c++));
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("TableName",            c++));
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("IndexName",            c++));
+		addPreferredColumnOrder(new ColumnHeaderPropsEntry("RowsetType",           c++));
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("row_lock_count",       c++));
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("row_lock_wait_count",  c++));
 		addPreferredColumnOrder(new ColumnHeaderPropsEntry("row_lock_wait_in_ms",  c++));
@@ -339,7 +340,17 @@ extends CountersModel
 			TableName  = "    TableName  = convert(varchar(128), ''), /* using DbmsObjectIdCache to do DbxTune cached lookups */ \n";
 			IndexName  = "    IndexName  = convert(varchar(128), ''), /* using DbmsObjectIdCache to do DbxTune cached lookups */ \n";
 		}
-		
+
+		// Columnstore indexes have internal rowsets (delta store, delete bitmap, ...) with their own hobt_id, they only exist in sys.internal_partitions
+		// hobt_id is filled in for ALL rows (not only for the internal rowsets), so use a join and not a sub-select for every row
+		String RowsetType        = "";
+		String joinInternalParts = "";
+		if (versionInfo.getLongVersion() >= Ver.ver(2016))
+		{
+			RowsetType        = "    RowsetType = CASE WHEN ip.hobt_id IS NULL THEN convert(varchar(80), '') ELSE convert(varchar(80), ip.internal_object_type_desc + isnull(' rg=' + cast(ip.row_group_id as varchar(10)), '')) END, \n";
+			joinInternalParts = "left outer join sys.internal_partitions ip WITH (READUNCOMMITTED) ON ip.hobt_id = BASE.hobt_id \n";
+		}
+
 		String sql = ""
 			    + "-- Note: Below SQL Statement is executed in every database that is 'online', more or less like: sp_msforeachdb \n"
 			    + "-- Note: object_schema_name() and object_name() can NOT be used for 'dirty-reads', they may block... hence the 'ugly' fullname sub-selects in the select column list \n"
@@ -349,9 +360,11 @@ extends CountersModel
 			    +      SchemaName
 			    +      TableName
 			    +      IndexName
-			    + "    * \n"
+			    +      RowsetType
+			    + "    BASE.* \n"
 //			    + "from sys." + dm_db_index_operational_stats + "(DEFAULT, DEFAULT, DEFAULT, DEFAULT) BASE \n"
 			    + "from sys." + dm_db_index_operational_stats + "(db_id(), DEFAULT, DEFAULT, DEFAULT) BASE \n"
+			    +      joinInternalParts
 			    + "where BASE.database_id = db_id()  /* Since we are 'looping' all databases. like sp_msforeachdb */ \n"
 				+ "  and BASE.object_id > 100"
 			    + "";
