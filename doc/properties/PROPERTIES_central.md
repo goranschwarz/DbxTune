@@ -242,6 +242,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DbxTuneCentral.web.http.port.windows` | `80` | DbxCentral's web server port (HTTP) on Windows. The collectors send their samples to this port too.<br>*restart required, since 2025-11-30* |
 | `DbxTuneCentral.web.https.port` | `8443` | DbxCentral's web server port for HTTPS on Linux/Unix (used when a certificate is configured).<br>*restart required, since 2025-11-30* |
 | `DbxTuneCentral.web.https.port.windows` | `443` | DbxCentral's web server port for HTTPS on Windows (used when a certificate is configured).<br>*restart required, since 2025-11-30* |
+| `DbxTuneCentral.web.trustedProxies` |  | Reverse proxies / load balancers in front of DbxCentral (IPs or ranges like 10.104.0.0/24, comma separated) whose `X-Forwarded-For` header is trusted, so the real client IP is used (MCP usage log, MCP token 'last used from', `DbxTuneCentral.mcp.allowedHosts`). The client is the right-most address in the header that is not a trusted proxy. Localhost is always trusted. Empty = only localhost.<br>*since 2026-12-09* |
 
 ### download
 
