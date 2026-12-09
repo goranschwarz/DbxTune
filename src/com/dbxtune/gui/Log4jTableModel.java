@@ -301,22 +301,27 @@ extends AbstractTableModel
 		if ( skipMessage(record) )
 			return;
 
-		_records.add(record);
-		try { fireTableRowsInserted(_records.size()-1, _records.size()-1); } 
+		// NO-GUI: a message can hold whole rows or SQL text; keep at most 10 KB of it (all of it is in the log file)
+		if (isNoGuiMode() && record.getMessage() != null && record.getMessage().length() > 10_000)
+			record.setMessage(record.getMessage().substring(0, 10_000) + "... [cut at 10000 of " + record.getMessage().length() + " chars, see the log file]");
+
+		// The list is also read from other threads (getRecordsSnapshot(): the DSR and /api/mgt/errors), so change it under the lock
+		Log4jLogRecord removedRecod = null;
+		int size;
+		synchronized (_records)
+		{
+			_records.add(record);
+			if (_records.size() > _maxRecords)
+				removedRecod = _records.pollFirst();
+			size = _records.size();
+		}
+		try { fireTableRowsInserted(size-1, size-1); } 
 		catch (RuntimeException rte) { /* ignore */ }
 
-		if (_records.size() > _maxRecords)
+		if (removedRecod != null)
 		{
-			try // Sometimes we get NoSuchElementException on removeFirst...
-			{
-				Log4jLogRecord removedRecod = _records.removeFirst();
-				if (removedRecod != null)
-				{
-					try { fireTableRowsDeleted(0, 0); } 
-					catch (RuntimeException ignore) { /* ignore */ }
-				}
-			}
-			catch (RuntimeException rte) { /* ignore */ }
+			try { fireTableRowsDeleted(0, 0); } 
+			catch (RuntimeException ignore) { /* ignore */ }
 		}
 //		System.out.println("addMessage(): "+record);
 		
@@ -329,9 +334,46 @@ extends AbstractTableModel
 		return _records.get(row);
 	}
 
+	/**
+	 * A copy of the records (oldest first), safe to read while new messages are added
+	 */
+	public List<Log4jLogRecord> getRecordsSnapshot()
+	{
+		synchronized (_records)
+		{
+			return new ArrayList<>(_records);
+		}
+	}
+
+	/**
+	 * Memory is low: keep only the newest records
+	 * @return number of records removed
+	 */
+	public int keepNewest(int keepCount)
+	{
+		int removed = 0;
+		synchronized (_records)
+		{
+			while (_records.size() > keepCount)
+			{
+				_records.pollFirst();
+				removed++;
+			}
+		}
+		if (removed > 0)
+		{
+			try { fireTableDataChanged(); } 
+			catch (RuntimeException ignore) { /* ignore */ }
+		}
+		return removed;
+	}
+
 	public void clear()
 	{
-		_records.clear();
+		synchronized (_records)
+		{
+			_records.clear();
+		}
 		fireTableDataChanged();
 	}
 

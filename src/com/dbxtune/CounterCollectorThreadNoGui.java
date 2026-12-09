@@ -74,6 +74,7 @@ import com.dbxtune.config.dbms.IDbmsConfig;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.graph.ChartDataHistoryManager;
+import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.hostmon.HostMonitor;
 import com.dbxtune.hostmon.HostMonitorConnection;
@@ -964,10 +965,26 @@ implements Memory.MemoryListener
 	** BEGIN: implementing Memory.MemoryListener
 	**---------------------------------------------------
 	*/
+	// How often the memory handlers were called (shown by /api/mgt/errors: MCP get_errors, health)
+	private static int  _lowOnMemoryCount     = 0;
+	private static long _lowOnMemoryLastTime  = 0;
+	private static int  _outOfMemoryCount     = 0;
+	private static long _outOfMemoryLastTime  = 0;
+	public  static int  getLowOnMemoryCount()    { return _lowOnMemoryCount; }
+	public  static long getLowOnMemoryLastTime() { return _lowOnMemoryLastTime; }
+	public  static int  getOutOfMemoryCount()    { return _outOfMemoryCount; }
+	public  static long getOutOfMemoryLastTime() { return _outOfMemoryLastTime; }
+
 	@Override
 	public void outOfMemoryHandler()
 	{
 		_logger.info("called: outOfMemoryHandler() - OUT_OF_MEMORY");
+		_outOfMemoryCount++;
+		_outOfMemoryLastTime = System.currentTimeMillis();
+
+		// The in-memory WARN/ERROR messages (DSR section, MCP get_errors): all of them are in the log file as well
+		if (GuiLogAppender.getTableModel() != null)
+			GuiLogAppender.getTableModel().clear();
 //		ActionEvent doGcEvent = new ActionEvent(this, 0, MainFrame.ACTION_OUT_OF_MEMORY);
 //		actionPerformed(doGcEvent);
 		
@@ -1006,6 +1023,12 @@ implements Memory.MemoryListener
 		if (memoryLeftInMB <= MEMORY_LOW_ON_MEMORY_THRESHOLD_IN_MB)
 		{
 			_logger.info("called: memoryConsumption(memoryLeftInMB=" + memoryLeftInMB + ") - LOW_ON_MEMORY");
+			_lowOnMemoryCount++;
+			_lowOnMemoryLastTime = System.currentTimeMillis();
+
+			// The in-memory WARN/ERROR messages (DSR section, MCP get_errors): keep the newest 100 (all are in the log file)
+			if (GuiLogAppender.getTableModel() != null)
+				GuiLogAppender.getTableModel().keepNewest(100);
 			
 			// XML Plan Cache
 			if (XmlPlanCache.hasInstance())

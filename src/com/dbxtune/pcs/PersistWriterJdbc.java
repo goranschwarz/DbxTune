@@ -4282,6 +4282,8 @@ public class PersistWriterJdbc
 					catch (RuntimeException ex)
 					{
 						_logger.error("Unexpected RuntimeException in saveCounterData() for CM '" + (cm == null ? "null" : cm.getName()) + "'. Skipping this CM so remaining CMs and MonSessionSamples can still be committed.", ex);
+						if (cm != null)
+							cm.addCmIssue("pcs-insert", "RuntimeException in saveCounterData(): " + StringUtil.exceptionToString(ex));
 					}
 				}
 			}
@@ -5063,7 +5065,9 @@ public class PersistWriterJdbc
 			if (StringUtil.hasValue(onErrorDebugInfo))
 				System.out.println(onErrorDebugInfo);
 
-			isSevereProblem(conn, e);
+			// A PCS connection/disk problem is not the CM's fault; anything else is (MCP get_errors: cmIssues)
+			if ( ! isSevereProblem(conn, e) )
+				cm.addCmIssue("pcs-insert", "table '" + tabName + "', ErrorCode=" + e.getErrorCode() + ", Msg: " + e.getMessage());
 			return -1;
 		}
 	}

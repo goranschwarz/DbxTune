@@ -23,6 +23,7 @@ package com.dbxtune.central.mcp;
 import java.io.File;
 import java.lang.invoke.MethodHandles;
 import java.net.ConnectException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -47,6 +48,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -59,6 +62,7 @@ import com.dbxtune.central.alarm.AlarmMuteManager;
 import com.dbxtune.central.controllers.LlmDsrAnalysisServlet;
 import com.dbxtune.central.controllers.OverviewServlet;
 import com.dbxtune.central.pcs.CentralPersistReader;
+import com.dbxtune.mgt.controllers.ErrorsServlet;
 import com.dbxtune.mgt.controllers.TopSqlServlet;
 import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.utils.Configuration;
@@ -145,6 +149,7 @@ public class McpHandler
 			+ "Start with get_servers_overview (all servers: collector status, active alarms, alarm counts, the latest daily report), "
 			+ "use list_servers to discover monitored servers, list_metrics to see available performance counters, "
 			+ "and the analysis tools to investigate performance issues. "
+			+ "get_errors shows problems with the monitoring itself (Collector/DbxCentral errors, failing or slow CMs, CMs that need a change). "
 			+ "Time ranges use relative syntax like '-2h' (last 2 hours), '-30m' (last 30 minutes), '-7d' (last 7 days), "
 			+ "or absolute ISO-8601 timestamps.";
 
@@ -789,6 +794,25 @@ public class McpHandler
 					"includeExtended", "boolean", "With includeDetails: also the extended descriptions (HTML, 50-300 KB per event). Default: false", false
 				)));
 
+		// -- Errors/health of the monitoring itself (DbxCentral + Collectors) --
+		tools.add(buildReadOnlyTool("get_errors", "Get Monitoring Errors",
+				"Is anything wrong with the MONITORING itself (not the monitored DBMS)? The WARN/ERROR messages a Collector "
+				+ "(serverName) or DbxCentral (no serverName) keeps in memory (the last 1000, lost at a restart), grouped so a "
+				+ "repeated message counts once; health findings (not connected, a CM that fails, misses DBMS configuration/permission "
+				+ "or is slow, the PCS writer behind, Java heap); and 'cmIssues': problems where the CM itself needs a change "
+				+ "(duplicate-pk: the PK does not identify a row; pcs-insert: the insert into the CM's table failed; sql-error: the "
+				+ "CM's SQL fails on this version; timeout; exception: a bug in the CM), each with a count, times, the last detail and a hint.\n"
+				+ "serverName='*' = all Collectors: counts, health and cmIssues per server (find the same CM failing on many servers).\n"
+				+ "Actions: summary (default: groups + health + cmIssues), list (the messages, newest first), health, cm-issues.",
+				addEnum(addEnum(buildSchema(
+					"serverName",        "string",  "A Collector's server name, '*' for all Collectors, or omit for DbxCentral itself", false,
+					"action",            "string",  "summary (default), list, health or cm-issues",                                    false,
+					"since",             "string",  "Only messages/issues after this time: '-2h', '-1d' or a timestamp. Default: all kept in memory", false,
+					"level",             "string",  "WARN (default: WARN and ERROR) or ERROR (only ERROR)",                            false,
+					"limit",             "integer", "Max groups/messages. Default: 100",                                                 false,
+					"includeStacktrace", "boolean", "action=list: add the stack traces (at most 40 lines each). Default: false",        false
+				), "action", "summary", "list", "health", "cm-issues"), "level", "WARN", "ERROR")));
+
 		// -- Config (gated by exposeDbmsConfig) --------------------------------
 		if (_exposeDbmsConfig)
 		{
@@ -872,8 +896,9 @@ public class McpHandler
 				case "get_deadlocks":                resultText = toolGetDeadlocks(args);             break;
 				case "get_job_history":              resultText = toolGetJobHistory(args);            break;
 				case "get_active_alarms":            resultText = toolGetActiveAlarms(args);          break;
-			case "get_servers_overview":         resultText = toolGetServersOverview(args);       break;
+				case "get_servers_overview":         resultText = toolGetServersOverview(args);       break;
 				case "get_alarm_history":            resultText = toolGetAlarmHistory(args);          break;
+				case "get_errors":                   resultText = toolGetErrors(args);                break;
 				case "get_dbms_config":              resultText = toolGetDbmsConfig(args);            break;
 				default:
 					throw new McpInvalidParamsException("Unknown tool: '" + name + "'. Use tools/list to see available tools.");
@@ -925,8 +950,9 @@ public class McpHandler
 			case "get_deadlocks":
 			case "get_job_history":
 			case "get_active_alarms":
-		case "get_servers_overview":
+			case "get_servers_overview":
 			case "get_alarm_history":
+			case "get_errors":
 			case "get_dbms_config":
 				return true;
 			default:
@@ -3956,6 +3982,138 @@ public class McpHandler
 			err.put("message", "Collector at " + baseUrl + " is not reachable: " + ex.getMessage());
 			return _om.writeValueAsString(err);
 		}
+	}
+
+	// -- get_errors ------------------------------------------------------------
+
+	/**
+	 * Errors/health of the monitoring itself: a Collector (its /api/mgt/errors), DbxCentral (in this process), or '*' all Collectors
+	 */
+	private String toolGetErrors(JsonNode args)
+	throws Exception
+	{
+		String  serverName        = getOptionalString (args, "serverName",        null);
+		String  action            = getOptionalString (args, "action",            "summary");
+		String  since             = getOptionalString (args, "since",             null);
+		String  level             = getOptionalString (args, "level",             "WARN");
+		int     limit             = getOptionalInt    (args, "limit",             100);
+		boolean includeStacktrace = getOptionalBoolean(args, "includeStacktrace", false);
+
+		if (!Arrays.asList("summary", "list", "health", "cm-issues").contains(action))
+			throw new McpInvalidParamsException("'action' must be summary, list, health or cm-issues.");
+		long sinceMs = StringUtil.hasValue(since) ? resolveTimestamp(since).getTime() : 0;
+
+		// DbxCentral itself: in this process
+		if (StringUtil.isNullOrBlank(serverName))
+		{
+			Map<String, Object> res = ErrorsServlet.getErrors(action, sinceMs, "ERROR".equalsIgnoreCase(level), limit, includeStacktrace);
+
+			// DbxCentral's view of the Collectors: the ones that stopped sending (same rule as get_servers_overview)
+			if (("summary".equals(action) || "health".equals(action)) && CentralPersistReader.hasInstance())
+			{
+				@SuppressWarnings("unchecked")
+				List<Map<String, Object>> health = (List<Map<String, Object>>) res.get("health");
+				for (DbxCentralSessions sess : CentralPersistReader.getInstance().getSessions(true, -1))
+				{
+					if (sess.hasStatus(DbxCentralSessions.ST_DISABLED))
+						continue;
+					long ageSec = sess.getLastSampleAgeInSec();
+					if (ageSec > Math.max(600, 3L * sess.getCollectorSampleInterval()))
+					{
+						Map<String, Object> f = new LinkedHashMap<>();
+						f.put("severity", "WARN");
+						f.put("check",    "collector-not-sending");
+						f.put("server",   sess.getServerName());
+						f.put("message",  "No samples from the Collector for " + (ageSec >= 7200 ? (ageSec / 3600) + " hours" : (ageSec / 60) + " minutes") + ".");
+						health.add(f);
+					}
+				}
+			}
+			return _om.writeValueAsString(res);
+		}
+
+		// One Collector
+		if (!"*".equals(serverName))
+		{
+			requireServerSession(serverName);
+			return proxyCollector(serverName, "/api/mgt/errors",
+					"action",            action,
+					"sinceMs",           sinceMs > 0 ? Long.toString(sinceMs) : "",
+					"level",             level,
+					"limit",             Integer.toString(limit),
+					"includeStacktrace", Boolean.toString(includeStacktrace));
+		}
+
+		// All Collectors (in parallel): per server the counts, health and cmIssues (not the message groups)
+		requireReader();
+		List<String> srvNames = new ArrayList<>();
+		for (DbxCentralSessions sess : CentralPersistReader.getInstance().getSessions(true, -1))
+			if (!sess.hasStatus(DbxCentralSessions.ST_DISABLED))
+				srvNames.add(sess.getServerName());
+		Collections.sort(srvNames, String.CASE_INSENSITIVE_ORDER);
+
+		Map<String, CompletableFuture<String>> answers = new LinkedHashMap<>();
+		for (String srv : srvNames)
+		{
+			try
+			{
+				String[] collectorInfo = resolveCollectorInfo(srv);
+				HtmlQueryString qs = new HtmlQueryString(collectorInfo[0] + "/api/mgt/errors");
+				qs.add("action", "summary");
+				qs.addIfNotEmpty("sinceMs", sinceMs > 0 ? Long.toString(sinceMs) : "");
+				qs.add("level",  level);
+				qs.add("limit",  "1"); // the groups are not shown here, only counted
+				HttpRequest.Builder rb = HttpRequest.newBuilder().uri(URI.create(qs.toString())).timeout(Duration.ofSeconds(20)).GET();
+				if (StringUtil.hasValue(collectorInfo[1]))
+					rb.header("Authorization", collectorInfo[1]);
+				answers.put(srv, _httpClient.sendAsync(rb.build(), HttpResponse.BodyHandlers.ofString())
+						.thenApply(r -> r.statusCode() == 200 ? r.body() : "{\"error\":\"collector-http-error\",\"httpStatus\":" + r.statusCode() + "}")
+						.exceptionally(ex -> "{\"error\":\"collector-offline\",\"message\":" + quoteJson("Collector is not reachable: " + ex.getMessage()) + "}"));
+			}
+			catch (Exception ex)
+			{
+				answers.put(srv, CompletableFuture.completedFuture("{\"error\":\"no-collector\",\"message\":" + quoteJson(ex.getMessage()) + "}"));
+			}
+		}
+
+		ArrayNode servers = _om.createArrayNode();
+		for (Map.Entry<String, CompletableFuture<String>> e : answers.entrySet())
+		{
+			ObjectNode so = servers.addObject();
+			so.put("serverName", e.getKey());
+			JsonNode ans;
+			try { ans = _om.readTree(e.getValue().get(30, TimeUnit.SECONDS)); }
+			catch (Exception ex) { ans = _om.createObjectNode().put("error", "collector-timeout").put("message", ex.toString()); }
+
+			if (ans.has("error"))
+			{
+				so.set("error", ans.get("error"));
+				if (ans.has("message"))
+					so.set("message", ans.get("message"));
+				if (ans.has("httpStatus"))
+					so.set("httpStatus", ans.get("httpStatus"));
+				continue;
+			}
+			JsonNode log = ans.path("log");
+			so.put("errorCount", log.path("errorCount").asInt());
+			so.put("warnCount",  log.path("warnCount").asInt());
+			so.put("groupCount", ans.path("groupCount").asInt());
+			so.set("health",     ans.path("health"));
+			so.set("cmIssues",   ans.path("cmIssues"));
+		}
+
+		ObjectNode result = _om.createObjectNode();
+		if (sinceMs > 0)
+			result.put("since", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(sinceMs)));
+		result.put("note", "Drill into one server with get_errors serverName='<name>' (action=summary for the message groups, list for the messages).");
+		result.set("servers", servers);
+		return _om.writeValueAsString(result);
+	}
+
+	private String quoteJson(String str)
+	{
+		try { return _om.writeValueAsString(str == null ? "" : str); }
+		catch (Exception ex) { return "\"\""; }
 	}
 
 	// -- get_deadlocks --------------------------------------------------------

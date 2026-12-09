@@ -39,6 +39,9 @@ extends ReportEntryAbstract
 //	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 	
 	private Log4jTableModel _tm = null;
+
+	/** Messages newer than this are included in the next report (one report a day per Collector process) */
+	private static long _lastReportTimeMs = 0;
 	
 	public DbxTuneErrors(DailySummaryReportAbstract reportingInstance)
 	{
@@ -228,9 +231,22 @@ extends ReportEntryAbstract
 	{
 		// nothing is done in the create...
 		// all messages should already be available in the Log4j Table Model
-		
-		// get the table model, and at the same time clear it (or create a new model)
-		_tm = GuiLogAppender.getTableModelAndCreateNew();
+
+		// Take the messages since the previous report, WITHOUT clearing the in-memory list
+		// (it is also read by DbxCentral's MCP tool 'get_errors' via /api/mgt/errors, which wants the latest messages, not "since the last report")
+		Log4jTableModel current = GuiLogAppender.getTableModel();
+		if (current == null)
+			return;
+
+		long now = System.currentTimeMillis();
+		_tm = new Log4jTableModel(current); // copies the settings, not the records
+		_tm.setNoGuiMode(false);            // "GUI mode" keeps every message: they were already filtered when they came in
+		for (Log4jLogRecord rec : current.getRecordsSnapshot())
+		{
+			if (rec.getTimeMs() > _lastReportTimeMs)
+				_tm.addMessage(rec);
+		}
+		_lastReportTimeMs = now;
 	}
 
 //	@Override

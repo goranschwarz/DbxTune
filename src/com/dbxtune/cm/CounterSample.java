@@ -1532,7 +1532,10 @@ extends CounterTableModel
 						// Possibly change this in the future to check for DuplicateKey action in the CM
 						// meaning instead of just returning true|false ... move this up a bit in the logic to also check for "pkDuplicateAction" etc... 
 						if (cm.actionForSampleDuplicateKey(this, keyStr, curRow, row))
+						{
 							_logger.warn("Internal Counter Duplicate key in ResultSet for CM '" + getName() + "', pk='" + pkList + "', a row with the key values '" + key + "' already exists. CurrentRow='" + curRow + "'. NewRow='" + row + "'.");
+							cm.addCmIssue("duplicate-pk", "pk=" + pkList + ", key='" + key + "', CurrentRow=" + curRow + ", NewRow=" + row);
+						}
 
 						// Read next row
 						continue;
@@ -1753,7 +1756,10 @@ extends CounterTableModel
 				// Possibly change this in the future to check for DuplicateKey action in the CM
 				// meaning instead of just returning true|false ... move this up a bit in the logic to also check for "pkDuplicateAction" etc... 
 				if (cm.actionForSampleDuplicateKey(this, keyStr, curRow, row))
+				{
 					_logger.warn("Internal Counter Duplicate key in ResultSet for CM '" + getName() + "', pk='" + getPkCols(_colIsPk) + "', a row with the key values '" + key + "' already exists. CurrentRow='" + curRow + "'. NewRow='" + row + "'.");
+					cm.addCmIssue("duplicate-pk", "pk=" + getPkCols(_colIsPk) + ", key='" + key + "', CurrentRow=" + curRow + ", NewRow=" + row);
+				}
 				return -1;
 				//throw new DuplicateKeyException(key, curRow, row);
 			}

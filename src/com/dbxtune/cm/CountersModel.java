@@ -5010,7 +5010,11 @@ implements Cloneable, ITableTooltip
 			else if (e instanceof NoValidRowsInSample)          _logger.debug("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
 			else if (e instanceof DependsOnCmPostponeException) _logger.info ("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
 			else if (e instanceof SQLException)                 _logger.info ("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
-			else                                                _logger.warn ("setSampleException() for cm '" + getName() + "'. " + e.toString(), e);
+			else
+			{
+				_logger.warn ("setSampleException() for cm '" + getName() + "'. " + e.toString(), e);
+				addCmIssue("exception", StringUtil.exceptionToString(e));
+			}
 		}
 	}
 
@@ -5709,6 +5713,10 @@ implements Cloneable, ITableTooltip
 			// so lets reinitialize CM, to check again for next sample
 			int    errorCode = e.getErrorCode();
 			String errorMsg  = e.getMessage();
+
+			// Still connected: the CM's SQL itself failed or timed out (MCP get_errors: cmIssues)
+			addCmIssue(DbUtils.isQueryTimeout(e) ? "timeout" : "sql-error", "ErrorCode=" + errorCode + ", SQLState=" + e.getSQLState() + ", Msg: " + errorMsg);
+
 			if (errorCode == 10353 || errorCode == 12052 || errorCode == 12036)
 			{
 				// check if 'enable monitoring' is still ON
@@ -9496,6 +9504,52 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	public boolean actionForSampleDuplicateKey(CounterSample counterSample, String keyStr, List<Object> curRow, List<Object> newRow)
 	{
 		return true;
+	}
+
+	/**
+	 * Problems where this CM itself may need a change (not the monitored DBMS): read by the Collector's
+	 * /api/mgt/errors (DbxCentral MCP tool 'get_errors', section 'cmIssues').
+	 * <ul>
+	 *   <li>{@code duplicate-pk} - the PK does not identify a row (CounterSample)</li>
+	 *   <li>{@code pcs-insert}   - the insert into the CM's PCS table failed (PersistWriterJdbc)</li>
+	 *   <li>{@code sql-error}    - the CM's SQL failed, but we are still connected (eg: a column/object that this version does not have)</li>
+	 *   <li>{@code timeout}      - the CM's SQL timed out</li>
+	 *   <li>{@code exception}    - the CM's Java code threw (a bug)</li>
+	 * </ul>
+	 * Key = kind, value = { kind, count, firstTime, lastTime, lastDetail } (kept since the Collector started)
+	 */
+	private final Map<String, Map<String, Object>> _cmIssues = new LinkedHashMap<>();
+
+	public void addCmIssue(String kind, String detail)
+	{
+		long now = System.currentTimeMillis();
+		if (detail != null && detail.length() > 2000)
+			detail = detail.substring(0, 2000) + "...";
+		synchronized (_cmIssues)
+		{
+			Map<String, Object> issue = _cmIssues.computeIfAbsent(kind, k -> {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("kind",      k);
+				m.put("count",     0L);
+				m.put("firstTime", now);
+				return m;
+			});
+			issue.put("count",      (Long) issue.get("count") + 1);
+			issue.put("lastTime",   now);
+			issue.put("lastDetail", detail);
+		}
+	}
+
+	/** A copy of the issues: see {@link #addCmIssue(String, String)} */
+	public List<Map<String, Object>> getCmIssues()
+	{
+		synchronized (_cmIssues)
+		{
+			List<Map<String, Object>> list = new ArrayList<>();
+			for (Map<String, Object> issue : _cmIssues.values())
+				list.add(new LinkedHashMap<>(issue));
+			return list;
+		}
 	}
 
 	public void setDataInitialized(boolean b)

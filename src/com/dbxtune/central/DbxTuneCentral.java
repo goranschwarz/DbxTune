@@ -109,6 +109,7 @@ import com.dbxtune.cm.os.CmOsMeminfo;
 import com.dbxtune.cm.os.CmOsUptime;
 import com.dbxtune.cm.os.CmOsVmstat;
 import com.dbxtune.gui.GuiLogAppender;
+import com.dbxtune.gui.Log4jTableModel;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
@@ -503,6 +504,14 @@ public class DbxTuneCentral
 		// Always register the "gui" LogAppender, which will also send errors to 'dbxtune.com'
 		// Calling this would make GuiLogAppender, to register itself in log4j.
 		GuiLogAppender.getInstance();
+
+		// Keep only WARN/ERROR (like the Collectors in NO-GUI mode), otherwise INFO messages push the errors out of the list (MCP: get_errors)
+		Log4jTableModel logTm = GuiLogAppender.getTableModel();
+		if (logTm != null)
+		{
+			logTm.setMaxRecords(1000);
+			logTm.setNoGuiMode(true);
+		}
 
 		// Print out the memory configuration
 		// And the JVM info
