@@ -2306,23 +2306,19 @@ extends CountersModel
 							// frozen at the last success if the most recent db dump attempt failed.
 							// 'LastTranLogEndDumpTime' on the other hand always advances (success or failure),
 							// so a failed tran dump can only be inferred by elimination.
+							// NOTE: A successful tran dump does NOT reset 'LastBackupFailed', so when the db dump
+							//       is unfinished, the flag is explained by the db dump (no 'BOTH' guess).
+							// NOTE: 'BackupInProgress' is also set while a *tran* dump runs, so it is not used here
+							//       (that cancelled/re-raised the DB alarm on every tran dump).
 							Timestamp backupStartTime     = cm.getAbsValueAsTimestamp(r, "BackupStartTime");
 							Timestamp backupEndTime       = cm.getAbsValueAsTimestamp(r, "BackupEndTime");
 							Timestamp lastTranLogDumpTime = cm.getAbsValueAsTimestamp(r, "LastTranLogDumpTime");
 
-							Double  backupInProgressVal = cm.getAbsValueAsDouble(r, "BackupInProgress");
-							boolean backupInProgress    = backupInProgressVal != null && backupInProgressVal.intValue() > 0;
-
 							boolean dbDumpUnfinished = backupStartTime != null
-									&& (backupEndTime == null || backupStartTime.after(backupEndTime))
-									&& !backupInProgress;
+									&& (backupEndTime == null || backupStartTime.after(backupEndTime));
 
-							boolean mostRecentIsTran = lastTranLogDumpTime != null
-									&& (backupStartTime == null || lastTranLogDumpTime.after(backupStartTime));
-
-							if      (dbDumpUnfinished && mostRecentIsTran) backupType = "BOTH";
-							else if (dbDumpUnfinished)                     backupType = "DB";
-							else if (lastTranLogDumpTime != null)          backupType = "TRAN";
+							if      (dbDumpUnfinished)            backupType = "DB";
+							else if (lastTranLogDumpTime != null) backupType = "TRAN";
 						}
 						else if (cm.hasColumns("BackupStartTime", "LastTranLogDumpTime"))
 						{
@@ -2351,12 +2347,7 @@ extends CountersModel
 						String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, r, true, false, false);
 
 						List<AlarmEvent> alarmEvents = new ArrayList<>();
-						if ("BOTH".equals(backupType))
-						{
-							alarmEvents.add(new AlarmEventLastDbBackupFailed(cm, dbname, threshold));
-							alarmEvents.add(new AlarmEventLastWalBackupFailed(cm, dbname, threshold));
-						}
-						else if ("DB".equals(backupType))
+						if ("DB".equals(backupType))
 						{
 							alarmEvents.add(new AlarmEventLastDbBackupFailed(cm, dbname, threshold));
 						}
