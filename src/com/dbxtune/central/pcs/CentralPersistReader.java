@@ -3335,6 +3335,42 @@ public class CentralPersistReader
 	}
 	private static long toMs(Timestamp ts) { return ts == null ? 0 : ts.getTime(); }
 
+	/** MCP calls per user (from the MCP usage log) since a time: user -> calls. Calls without a user (apiToken, anonymous) are not included. */
+	public Map<String, Long> getMcpUsageCallsPerUser(long fromMs)
+	throws SQLException
+	{
+		Map<String, Long> map = new HashMap<>();
+
+		DbxConnection conn = getConnection();
+		try
+		{
+			String lq      = conn.getLeftQuote();
+			String rq      = conn.getRightQuote();
+			String tabName = CentralPersistWriterBase.getTableName(conn, null, Table.CENTRAL_MCP_USAGE, null, true);
+
+			String sql = "SELECT " + lq + "UserName" + rq + ", count(*)"
+					+ " FROM "  + tabName
+					+ " WHERE " + lq + "CallTime" + rq + " >= ? AND " + lq + "UserName" + rq + " IS NOT NULL"
+					+ " GROUP BY " + lq + "UserName" + rq;
+
+			try (PreparedStatement pstmt = conn.prepareStatement(sql))
+			{
+				pstmt.setTimestamp(1, new Timestamp(fromMs));
+				try (ResultSet rs = pstmt.executeQuery())
+				{
+					while (rs.next())
+						map.put(rs.getString(1), rs.getLong(2));
+				}
+			}
+		}
+		finally
+		{
+			releaseConnection(conn);
+		}
+
+		return map;
+	}
+
 	public List<DsrSkipEntry> getDsrSkipEntries(String srvName, String className, String entryType)
 	throws SQLException
 	{

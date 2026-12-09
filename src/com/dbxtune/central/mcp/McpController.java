@@ -80,6 +80,9 @@ extends HttpServlet
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	/** MCP v2 JSON-RPC error code: HTTP header missing or disagrees with JSON-RPC body. */
+	/** Request attribute set by checkAuth(): String[] { authType, user, client } (see McpUsageLog.AUTH_*) */
+	private static final String ATTR_CALLER = "dbxtune.mcp.caller";
+
 	public static final int JSONRPC_ERR_HEADER_MISMATCH               = -32020;
 
 	/** MCP v2 JSON-RPC error code: requested protocol version is not supported. */
@@ -360,6 +363,27 @@ extends HttpServlet
 
 		boolean isAuthProtected = isAuthProtected();
 
+		// The MCP usage log (Admin -> MCP Usage): only the calls that do something (not initialize, lists, ping)
+		McpUsageLog.Row usage = null;
+		if ("tools/call".equals(method) || "resources/read".equals(method) || "prompts/get".equals(method))
+		{
+			String[] caller = (String[]) req.getAttribute(ATTR_CALLER); // set by checkAuth(): authType, user, client
+			usage = new McpUsageLog.Row();
+			usage.callTime = System.currentTimeMillis();
+			usage.authType = caller != null ? caller[0] : McpUsageLog.AUTH_ANONYMOUS;
+			usage.user     = caller != null ? caller[1] : null;
+			usage.client   = caller != null && caller[2] != null ? caller[2] : req.getHeader("User-Agent");
+			usage.ip       = getEffectiveClientIp(req);
+			usage.method   = method;
+			usage.name     = trimOrNull(params.path("resources/read".equals(method) ? "uri" : "name").asText(null));
+			JsonNode args  = params.get("arguments");
+			if (args != null && args.isObject() && args.size() > 0)
+			{
+				usage.argsJson = args.toString();
+				usage.srvName  = trimOrNull(args.path("serverName").asText(null));
+			}
+		}
+
 		try
 		{
 			JsonNode result = _handler.handle(method, params, effectiveVersion, isAuthProtected);
@@ -368,21 +392,46 @@ extends HttpServlet
 				respVersion = result.get("protocolVersion").asText(effectiveVersion);
 
 			resp.setHeader("MCP-Protocol-Version", respVersion);
-			writeSuccess(resp, idNode, result);
+			int responseChars = writeSuccess(resp, idNode, result);
+
+			if (usage != null)
+			{
+				usage.responseChars = responseChars;
+				usage.status        = McpUsageLog.STATUS_OK;
+				if (result != null && result.path("isError").asBoolean(false))
+				{
+					// A tool that failed answers with isError=true and the message as text content
+					usage.status   = McpUsageLog.STATUS_TOOL_ERROR;
+					usage.errorMsg = result.path("content").path(0).path("text").asText(null);
+				}
+			}
 		}
 		catch (McpHandler.McpInvalidParamsException e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Invalid params: " + e.getMessage(); }
 			sendError(resp, HttpServletResponse.SC_OK, idNode, -32602, e.getMessage(), null);
 		}
 		catch (McpHandler.McpMethodNotFoundException e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Not found: " + e.getMessage(); }
 			int httpStatus = isV2 ? HttpServletResponse.SC_NOT_FOUND : HttpServletResponse.SC_OK;
 			sendError(resp, httpStatus, idNode, -32601, "Method not found: " + method, null);
 		}
 		catch (Exception e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Internal error: " + e; }
 			_logger.warn("MCP internal error handling method '{}': {}", method, e.getMessage(), e);
 			sendError(resp, HttpServletResponse.SC_OK, idNode, -32603, "Internal error: " + e.getMessage(), null);
+		}
+		finally
+		{
+			if (usage != null)
+			{
+				if (usage.status == null) // the response could not be written (client gone)
+					usage.status = McpUsageLog.STATUS_ERROR;
+				usage.execTimeMs = (int) (System.currentTimeMillis() - usage.callTime);
+				McpUsageLog.getInstance().add(usage);
+			}
 		}
 	}
 
@@ -514,18 +563,36 @@ extends HttpServlet
 		String authHeader = req.getHeader("Authorization");
 		String token      = (authHeader != null && authHeader.startsWith("Bearer ")) ? authHeader.substring("Bearer ".length()).trim() : null;
 
+		// Who is calling is kept in ATTR_CALLER (authType, user, client) for the MCP usage log
 		if (token != null && StringUtil.hasValue(_apiToken) && constantTimeEquals(_apiToken, token))
+		{
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_API_TOKEN, null, null });
 			return true;
+		}
 
-		if (token != null && McpTokenStore.getInstance().validate(token, getEffectiveClientIp(req)) != null)
+		McpTokenStore.Entry tokenEntry = token == null ? null : McpTokenStore.getInstance().validate(token, getEffectiveClientIp(req));
+		if (tokenEntry != null)
+		{
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_OAUTH, tokenEntry.user, tokenEntry.client });
 			return true;
+		}
+
+		String remoteUser = req.getRemoteUser();
 
 		// Not protected: 'allow.anonymous=true', no apiToken and no mandatory login (open, the IP allowlist only)
 		if (!isAuthProtected())
+		{
+			req.setAttribute(ATTR_CALLER, remoteUser != null
+					? new String[] { McpUsageLog.AUTH_SESSION,   remoteUser, null }
+					: new String[] { McpUsageLog.AUTH_ANONYMOUS, null,       null });
 			return true;
+		}
 
-		if (req.getRemoteUser() != null)
+		if (remoteUser != null)
+		{
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_SESSION, remoteUser, null });
 			return true;
+		}
 
 		// 401 + where to log in: this is what starts the OAuth login in an MCP client
 		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
@@ -564,7 +631,8 @@ extends HttpServlet
 	// JSON-RPC response helpers
 	// -------------------------------------------------------------------------
 
-	private void writeSuccess(HttpServletResponse resp, JsonNode idNode, JsonNode result) 
+	/** @return the size (chars) of the result JSON, for the MCP usage log */
+	private int writeSuccess(HttpServletResponse resp, JsonNode idNode, JsonNode result)
 	throws IOException
 	{
 		ObjectNode response = _om.createObjectNode();
@@ -576,7 +644,9 @@ extends HttpServlet
 		response.set("result", result);
 
 		resp.setStatus(HttpServletResponse.SC_OK);
-		resp.getWriter().write(_om.writeValueAsString(response));
+		String json = _om.writeValueAsString(response);
+		resp.getWriter().write(json);
+		return json.length();
 	}
 
 	private void sendError(HttpServletResponse resp, int httpStatus, JsonNode idNode, int code, String message, JsonNode data)

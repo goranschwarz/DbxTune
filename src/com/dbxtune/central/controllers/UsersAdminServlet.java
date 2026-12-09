@@ -25,6 +25,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -164,6 +165,12 @@ public class UsersAdminServlet extends HttpServlet
 	{
 		List<DbxCentralUser> users = CentralPersistReader.getInstance().getDbxCentralUsers();
 		ArrayNode arr = om.createArrayNode();
+
+		// MCP calls per user the last 7 days (the MCP usage log); the user list is shown even if this fails
+		Map<String, Long> mcpCalls7d = new HashMap<>();
+		try { mcpCalls7d = CentralPersistReader.getInstance().getMcpUsageCallsPerUser(System.currentTimeMillis() - 7 * 24 * 3600_000L); }
+		catch (SQLException ex) { _logger.warn("UsersAdminServlet: could not read the MCP usage log. Caught: " + ex); }
+
 		for (DbxCentralUser u : users)
 		{
 			ObjectNode node = om.createObjectNode();
@@ -194,6 +201,7 @@ public class UsersAdminServlet extends HttpServlet
 			node.put("mcpTokenCount",  tokens.size());
 			node.put("mcpClients",     String.join(", ", mcpClients));
 			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			node.put("mcpCalls7d",     mcpCalls7d.getOrDefault(u.getUsername(), 0L));
 			addMcpTokens(node, tokens);
 			arr.add(node);
 		}
@@ -233,6 +241,7 @@ public class UsersAdminServlet extends HttpServlet
 			node.put("mcpTokenCount",  me.getValue().size());
 			node.put("mcpClients",     String.join(", ", mcpClients));
 			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			node.put("mcpCalls7d",     mcpCalls7d.getOrDefault(me.getKey(), 0L));
 			addMcpTokens(node, me.getValue());
 			arr.add(node);
 		}

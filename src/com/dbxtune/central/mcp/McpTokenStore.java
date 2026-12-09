@@ -123,9 +123,9 @@ public class McpTokenStore
 
 	/**
 	 * Check a token from an 'Authorization: Bearer' header.
-	 * @return the user name, or null when the token is unknown, expired or its user may not log in
+	 * @return the token (user, client...), or null when the token is unknown, expired or its user may not log in
 	 */
-	public synchronized String validate(String token, String clientIp)
+	public synchronized Entry validate(String token, String clientIp)
 	{
 		if (token == null || !token.startsWith(TOKEN_PREFIX))
 			return null;
@@ -149,7 +149,7 @@ public class McpTokenStore
 		}
 		save(false);
 
-		return e.user;
+		return e;
 	}
 
 	/** All tokens (not expired) of one user, or of all users when user is null */

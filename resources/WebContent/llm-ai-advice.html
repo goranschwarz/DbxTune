@@ -318,6 +318,8 @@ DbxCentral.public.base.url      = https://dbxtune.acme.com   # behind a load bal
 							only a hash of the token), so it survives a restart. An admin sees it in <span class="dbx-ep-path">Admin &rarr; Users &rarr; MCP Clients</span>
 							(the tooltip shows each client: created, expires in N days, last used and from which IP) and can revoke it there.
 							Deleting or locking the user stops its logins at once.
+							Every MCP call (who, which client, tool and server, how long, OK or error) is logged in the DbxCentral database
+							(table <code>DbxCentralMcpUsage</code>, kept <code>mcp.usage.keepDays</code> (90) days): <span class="dbx-ep-path">Admin &rarr; MCP Usage</span>.
 							It needs a callback to <code>localhost</code> (or an address the admin allows in <code>mcp.oauth.allowedRedirectUris</code>, see Antigravity below),
 							so Claude Desktop / claude.ai / ChatGPT connectors can't log in this way: use the shared token.</p>
 						<p class="small mb-1"><b>Or with the shared token</b> (<code>mcp.apiToken</code>), in Claude Code:</p>

@@ -101,6 +101,12 @@
 			<li><b>A DbxCentral login session</b> (the browser)</li>
 		</ul>
 		<p>
+			Every MCP call (<code>tools/call</code>, <code>resources/read</code>, <code>prompts/get</code>) is logged: who (the user, or <code>apiToken</code> / <code>anonymous</code>),
+			the client, IP, tool, server, arguments, duration, size and OK/error, in the DbxCentral database (table <code>DbxCentralMcpUsage</code>,
+			kept <code>DbxTuneCentral.mcp.usage.keepDays</code> (90) days, off with <code>DbxTuneCentral.mcp.usage.enabled=false</code>).
+			Admins see it in <b>Admin &rarr; MCP Usage</b> (<code>/admin/mcp-usage?op=summary|recent&amp;hours=168</code>).
+		</p>
+		<p>
 			OAuth endpoints: Protected Resource Metadata (RFC 9728) <code>/.well-known/oauth-protected-resource/mcp</code>,
 			Authorization Server Metadata (RFC 8414) <code>/.well-known/oauth-authorization-server</code>,
 			<code>POST /register</code> (RFC 7591), <code>/oauth/authorize</code> (login + consent, PKCE S256 required), <code>POST /oauth/token</code>.

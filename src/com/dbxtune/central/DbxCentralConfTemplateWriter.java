@@ -47,6 +47,7 @@ import com.dbxtune.central.llm.LlmClientRegistry;
 import com.dbxtune.central.llm.LlmClientVertex;
 import com.dbxtune.central.llm.LlmServerContextBuilder;
 import com.dbxtune.central.mcp.McpController;
+import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.oauth.EntraIdOAuthProvider;
 import com.dbxtune.central.oauth.GoogleOAuthProvider;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
@@ -293,6 +294,8 @@ public class DbxCentralConfTemplateWriter
 		set    (McpController.PROPKEY_oauthTokenDays,    "90");
 		example(McpController.PROPKEY_oauthAllowedRedirectUris, "https://antigravity.google/oauth-callback");
 		set    (McpController.PROPKEY_sseNotifications,  "false");
+		set    (McpUsageLog.PROPKEY_enabled,         "true");
+		set    (McpUsageLog.PROPKEY_keepDays,        "90");
 		end("MCP - Model Context Protocol Server");
 	}
 

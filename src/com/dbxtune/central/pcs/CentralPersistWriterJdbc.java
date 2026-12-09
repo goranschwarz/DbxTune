@@ -56,6 +56,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.cleanup.CentralH2Defrag;
 import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.lmetrics.LocalMetricsPersistWriterJdbc;
+import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler.NotificationType;
 import com.dbxtune.central.pcs.objects.DbxCentralUser;
 import com.dbxtune.central.pcs.DbxTuneSample.AlarmEntry;
@@ -1801,6 +1802,7 @@ extends CentralPersistWriterBase
 		checkAndCreateTable(conn, null,       Table.CENTRAL_GRAPH_PROFILES);
 		checkAndCreateTable(conn, null,       Table.CENTRAL_USERS);
 		checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_TOKENS);
+		checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_USAGE);
 		checkAndCreateTable(conn, null,       Table.DSR_SKIP_ENTRIES);
 		
 		// Close connection to db
@@ -2618,6 +2620,7 @@ extends CentralPersistWriterBase
 			checkAndCreateTable(conn, null,       Table.CENTRAL_GRAPH_PROFILES);
 			checkAndCreateTable(conn, null,       Table.CENTRAL_USERS);
 			checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_TOKENS);
+			checkAndCreateTable(conn, null,       Table.CENTRAL_MCP_USAGE);
 			checkAndCreateTable(conn, null,       Table.DSR_SKIP_ENTRIES);
 //			checkAndCreateTable(conn, schemaName, Table.SESSION_PARAMS);
 			checkAndCreateTable(conn, schemaName, Table.SESSION_SAMPLES);
@@ -4961,6 +4964,73 @@ return -1;
 			pstmt.setString(1, tokenHash);
 			pstmt.executeUpdate();
 		}
+	}
+
+
+	//--------------------------------------------------------------------------
+	// DbxCentralMcpUsage - the MCP usage log (McpUsageLog keeps the rows in memory and writes them here in batches)
+	//--------------------------------------------------------------------------
+
+	/** Insert MCP calls (one batch) */
+	public void insertMcpUsage(List<McpUsageLog.Row> rows)
+	throws SQLException
+	{
+		if (rows == null || rows.isEmpty())
+			return;
+
+		DbxConnection conn = _mainConn;
+		if (conn == null)
+			throw new SQLException("Not connected to the DbxCentral database");
+
+		String tabName = getTableName(conn, null, Table.CENTRAL_MCP_USAGE, null, true);
+		String lq = conn.getLeftQuote();
+		String rq = conn.getRightQuote();
+
+		String sql = "INSERT INTO " + tabName
+				+ " ("
+				+        lq + "CallTime"      + rq
+				+ ", " + lq + "AuthType"      + rq
+				+ ", " + lq + "UserName"      + rq
+				+ ", " + lq + "ClientName"    + rq
+				+ ", " + lq + "ClientIp"      + rq
+				+ ", " + lq + "Method"        + rq
+				+ ", " + lq + "Name"          + rq
+				+ ", " + lq + "SrvName"       + rq
+				+ ", " + lq + "ArgsJson"      + rq
+				+ ", " + lq + "ExecTimeMs"    + rq
+				+ ", " + lq + "ResponseChars" + rq
+				+ ", " + lq + "Status"        + rq
+				+ ", " + lq + "ErrorMsg"      + rq
+				+ ")"
+				+ " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+		try (PreparedStatement pstmt = conn.prepareStatement(sql))
+		{
+			for (McpUsageLog.Row r : rows)
+			{
+				pstmt.setTimestamp( 1, new Timestamp(r.callTime));
+				pstmt.setString   ( 2, cut(r.authType,   20));
+				pstmt.setString   ( 3, cut(r.user,      128));
+				pstmt.setString   ( 4, cut(r.client,    255));
+				pstmt.setString   ( 5, cut(r.ip,         64));
+				pstmt.setString   ( 6, cut(r.method,     30));
+				pstmt.setString   ( 7, cut(r.name,      255));
+				pstmt.setString   ( 8, cut(r.srvName,    60));
+				pstmt.setString   ( 9, cut(r.argsJson, 2000));
+				pstmt.setInt      (10, r.execTimeMs);
+				pstmt.setInt      (11, r.responseChars);
+				pstmt.setString   (12, cut(r.status,     10));
+				pstmt.setString   (13, cut(r.errorMsg,  512));
+				pstmt.addBatch();
+			}
+			pstmt.executeBatch();
+		}
+	}
+
+	/** Cut a string to fit a column (null stays null) */
+	private static String cut(String str, int maxLen)
+	{
+		return (str == null || str.length() <= maxLen) ? str : str.substring(0, maxLen);
 	}
 
 }

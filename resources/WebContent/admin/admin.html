@@ -33,6 +33,7 @@
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxSideToc.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxMcpUsage.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxServerAdmin.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxRemoveServer.js"></script>
@@ -472,12 +473,24 @@
                 <th>Last Login</th>
                 <th>Login Count</th>
                 <th>Login Fail Count</th>
-                <th title="AI assistants (Claude Code, Cursor, VS Code, ...) that logged in to the MCP server as this user">MCP Clients</th>
+                <th title="AI assistants (Claude Code, Cursor, VS Code, ...) that logged in to the MCP server as this user, and the MCP calls made as this user the last 7 days (click: MCP Usage)">MCP Clients</th>
               </tr>
             </thead>
             <tbody id="dbx-user-tbody"></tbody>
           </table>
           </div>
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- MCP Usage: who called which MCP tool (McpUsageServlet.java) -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-mcp-usage' class='card border-dark mb-3' data-toc='MCP Usage'>
+        <h5 class='card-header'>MCP Usage - Who called which MCP tool (AI assistants)</h5>
+        <div class='card-body'>
+
+          <div id="dbx-mcp-usage-root"></div>  <!-- dbxMcpUsage.js -->
 
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
@@ -2465,8 +2478,14 @@
 	function dbxMcpClientsCell(u, un)
 	{
 		var n = u.mcpTokenCount || 0;
+
+		// The MCP calls made as this user the last 7 days (any login: OAuth or browser session): click = MCP Usage for this user
+		var calls = u.mcpCalls7d
+			? ' <a href="#dbx-mcp-usage" class="small ms-1" title="MCP calls the last 7 days: show them in MCP Usage" onclick=\'dbxMcpUsage.showCaller("' + un + '"); return false;\'>7d: ' + u.mcpCalls7d + ' call' + (u.mcpCalls7d > 1 ? 's' : '') + '</a>'
+			: '';
+
 		if (n === 0)
-			return '<span class="text-body-secondary">0</span>';
+			return '<span class="text-body-secondary">0</span>' + calls;
 
 		// One block per token: client, created, expires (and in how many days), last used (and from which IP)
 		var fmt  = function(ms) { var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
@@ -2482,7 +2501,7 @@
 		});
 		return '<span title="' + $('<span>').text(tip).html().replace(/"/g, '&quot;') + '">' + n
 		     + (u.mcpLastUsed ? ' <small class="text-body-secondary">(' + u.mcpLastUsed.substring(0, 16) + ')</small>' : '')
-		     + '</span> <button class="btn btn-xs btn-outline-danger ms-1" onclick=\'dbxRevokeMcp("' + un + '")\'>Revoke</button>';
+		     + '</span>' + calls + ' <button class="btn btn-xs btn-outline-danger ms-1" onclick=\'dbxRevokeMcp("' + un + '")\'>Revoke</button>';
 	}
 
 	function dbxRevokeMcp(username)
@@ -2542,6 +2561,11 @@
 	// LLM Optimization Advice - Saved Requests: everyone's (dbxLlmAdviceLog.js, the same list as the LLM/AI Advice page)
 	//-----------------------------------------------------------
 	dbxLlmAdviceLog.init('dbx-llm-log-list', { admin: true });
+
+	//-----------------------------------------------------------
+	// MCP Usage: who called which MCP tool (dbxMcpUsage.js, /admin/mcp-usage, see McpUsageServlet.java)
+	//-----------------------------------------------------------
+	dbxMcpUsage.init('dbx-mcp-usage-root');
 
 	//-----------------------------------------------------------
 	// Config Files - Check / Visual Diff / Upgrade / Create (/admin/conf-update, see ConfUpdateAdminServlet.java)
