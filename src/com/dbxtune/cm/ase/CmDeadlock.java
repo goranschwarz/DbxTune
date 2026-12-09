@@ -70,7 +70,8 @@ import com.dbxtune.utils.StringUtil;
  * SAP ASE deadlocks from <code>master..monDeadLock</code>:
  * <ul>
  *   <li>Included in <code>Type.MEDIUM</code> because reads are counter-gated on {@link CmSummary}'s <code>NumDeadlocks</code> delta.</li>
- *   <li>Bookmarks <code>_lastDeadlockId</code> so historical rows in the <code>monDeadLock</code> pipe ring buffer are never re-read.</li>
+ *   <li><code>monDeadLock</code> is stateful (each row is returned once per connection, also rows a where clause filters out),
+ *       so a refresh runs only ONE query against it. <code>_lastDeadlockId</code> is kept as an extra guard against re-reads.</li>
  *   <li>Appends <code>ObjectDBName</code> and <code>DeadlockGraphText</code> (canonical report for DbxCentral Row Detail) and raises
  *       {@link AlarmEventDeadlock} (INFO) enriched with {@link AseDeadlockTimelinePainter} PNG + <code>DBCC page</code> lookup SQL.</li>
  * </ul>
@@ -303,29 +304,28 @@ extends CountersModelAppend
 		if (cmSummary != null && cmSummary.hasDiffData() && cmSummary.getDiffValueAsInteger(0, "NumDeadlocks", false, 0) > 0)
 			_lastCounterMoveTime = System.currentTimeMillis();
 
+		// NOTE: monDeadLock is a STATEFUL table: a query returns each row only ONCE per connection, and rows
+		//       that a where clause filters out are used up as well (so is any row a 'select max(DeadlockID)' reads).
+		//       So every refresh may run only ONE query against it: the one that reads the rows we want.
+		//       A new connection sees all rows in the pipe. After an ASE restart we have a new connection, and close() resets the bookmark.
 		String sql;
 		if (!_bookmarkInitialized)
 		{
-			// Seed bookmark with max DeadlockID, and capture only recent rows from last firstReadMinutes
-			int currentMaxId = queryMaxDeadlockId(conn);
-			_lastDeadlockId      = currentMaxId;
 			_bookmarkInitialized = true;
 
-			if (firstReadMinutes <= 0 || currentMaxId <= 0)
+			// Do not capture old deadlocks: read (and use up) the rows in the pipe, keep only the highest DeadlockID
+			if (firstReadMinutes <= 0)
+			{
+				_lastDeadlockId = queryMaxDeadlockId(conn);
 				return createEmptyResultSet();
+			}
 
+			// Capture deadlocks resolved in the last 'firstReadMinutes' (older rows are used up by the where clause)
 			sql = buildSelectSql("where ResolveTime >= dateadd(mi, -" + firstReadMinutes + ", getdate()) order by DeadlockID");
 		}
 		else
 		{
 			if (_lastCounterMoveTime == 0L || (System.currentTimeMillis() - _lastCounterMoveTime) > pendingReadSeconds * 1000L)
-				return createEmptyResultSet();
-
-			// Handle DeadlockID reset if ASE restarted
-			int currentMaxId = queryMaxDeadlockId(conn);
-			if (currentMaxId > 0 && currentMaxId < _lastDeadlockId)
-				_lastDeadlockId = 0;
-			if (currentMaxId <= _lastDeadlockId)
 				return createEmptyResultSet();
 
 			sql = buildSelectSql("where DeadlockID > " + _lastDeadlockId + " order by DeadlockID");
