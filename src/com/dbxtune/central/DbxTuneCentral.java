@@ -151,6 +151,10 @@ public class DbxTuneCentral
 	public static final String  PROPKEY_WEB_SSL_PORT_WINDOWS = "DbxTuneCentral.web.https.port.windows";
 	public static final int     DEFAULT_WEB_SSL_PORT_WINDOWS = 443;
 
+	@PropDoc(tools = "central", desc = "Reverse proxies / load balancers in front of DbxCentral (IPs or ranges like 10.104.0.0/24, comma separated) whose `X-Forwarded-For` header is trusted, so the real client IP is used (MCP usage log, MCP token 'last used from', `DbxTuneCentral.mcp.allowedHosts`). The client is the right-most address in the header that is not a trusted proxy. Localhost is always trusted. Empty = only localhost.")
+	public static final String  PROPKEY_web_trustedProxies = "DbxTuneCentral.web.trustedProxies";
+	public static final String  DEFAULT_web_trustedProxies = "";
+
 	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, unit = "ms", desc = "At shutdown: how long to wait for the database to close cleanly. A database that is not closed cleanly can take hours to open at the next start.")
 	public static final String  PROPKEY_shutdown_maxWaitTime = "DbxTuneCentral.shutdown.maxWaitTime";
 	public static final int     DEFAULT_shutdown_maxWaitTime = 180*1000; // 180 sec (2.5 minutes) -- if it goes down "ugly" if **WILL** take several hours to come up "clean"

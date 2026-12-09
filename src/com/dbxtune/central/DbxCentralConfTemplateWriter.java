@@ -125,6 +125,8 @@ public class DbxCentralConfTemplateWriter
 				"Possibly if it's behind some Proxy Server or load balancer etc...");
 		example(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, "http://dbxtune.acme.com");
 		blank();
+		example(DbxTuneCentral.PROPKEY_web_trustedProxies, "10.104.0.20");
+		blank();
 
 		section("Hostname or IP that H2 clients use to reach this machine",
 				"Not the same as the public URL above, which may be a Proxy Server that only handles HTTP");

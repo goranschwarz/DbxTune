@@ -178,6 +178,7 @@
 			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Shared Bearer token (scripts, clients without OAuth). Empty = only logged-in users / OAuth tokens</td></tr>
 			<tr><td>DbxTuneCentral.mcp.allow.anonymous</td><td>false</td><td>true = no token or login needed (only allowedHosts), when no apiToken is set and login.mandatory=false</td></tr>
 			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>Comma-separated IP allowlist, also ranges like 10.105.0.0/16 (recommended: 127.0.0.1 or specific client IPs/ranges)</td></tr>
+			<tr><td>DbxTuneCentral.web.trustedProxies</td><td></td><td>Reverse proxies / load balancers (IPs or ranges) whose <code>X-Forwarded-For</code> is trusted, so <code>allowedHosts</code>, the MCP usage log and the token "last used from" see the real client IP, not the proxy's. Localhost is always trusted.</td></tr>
 			<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>Max query window (hours)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a token from the OAuth login is valid (days)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Enable get_dbms_config tool</td></tr>

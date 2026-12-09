@@ -745,27 +745,88 @@ extends HttpServlet
 
 	public static boolean isLoopbackAddress(String ip)
 	{
-		return "127.0.0.1".equals(ip)
-				|| "::1".equals(ip)
-				|| "0:0:0:0:0:0:0:1".equals(ip)
-				|| "[::1]".equals(ip);
+		if ("127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip) || "[::1]".equals(ip))
+			return true;
+		// Other spellings, like "[0:0:0:0:0:0:0:1]" (Jetty's getRemoteAddr() for IPv6) or 127.0.0.2
+		InetAddress addr = parseIpLiteral(ip);
+		return addr != null && addr.isLoopbackAddress();
 	}
 
 	/**
-	 * Determine effective client IP without allowing remote callers to spoof X-Forwarded-For.
-	 * X-Forwarded-For is only honored when the immediate peer ({@code remoteAddr}) is loopback
-	 * (i.e. a local reverse proxy like nginx/Apache).
+	 * Determine the effective client IP without allowing remote callers to spoof X-Forwarded-For.
+	 * <p>
+	 * X-Forwarded-For is only honored when the immediate peer ({@code remoteAddr}) is a trusted proxy:
+	 * loopback (a local nginx/Apache), or an address/range in {@link DbxTuneCentral#PROPKEY_web_trustedProxies}
+	 * (a load balancer on another machine). The header is read from the right (each proxy appends the address it
+	 * got the request from): the first address that is not a trusted proxy is the client. Addresses to the left of
+	 * it were sent by the client itself and can't be trusted.
 	 */
 	public static String getEffectiveClientIp(HttpServletRequest req)
 	{
 		String remoteAddr = req.getRemoteAddr();
-		if (isLoopbackAddress(remoteAddr))
+		String forwarded  = req.getHeader("X-Forwarded-For");
+		if (forwarded == null || forwarded.trim().isEmpty())
+			return remoteAddr;
+
+		Set<String> trustedProxies = getTrustedProxies();
+		if (!isTrustedProxy(remoteAddr, trustedProxies))
+			return remoteAddr;
+
+		String[] hops = forwarded.split(",");
+		String   ip   = remoteAddr;
+		for (int i = hops.length - 1; i >= 0; i--)
 		{
-			String forwarded = req.getHeader("X-Forwarded-For");
-			if (forwarded != null && !forwarded.trim().isEmpty())
-				return forwarded.split(",")[0].trim();
+			String hop = hops[i].trim();
+			if (hop.isEmpty())
+				continue;
+			ip = hop;
+			if (!isTrustedProxy(hop, trustedProxies))
+				break;
 		}
-		return remoteAddr;
+		return ip;
+	}
+
+	private static volatile String      _trustedProxiesRaw;
+	private static volatile Set<String> _trustedProxies = new HashSet<>();
+
+	/** 'DbxTuneCentral.web.trustedProxies', parsed again only when the property changes (bad entries are logged once) */
+	private static Set<String> getTrustedProxies()
+	{
+		String raw = Configuration.getCombinedConfiguration().getProperty(DbxTuneCentral.PROPKEY_web_trustedProxies, DbxTuneCentral.DEFAULT_web_trustedProxies);
+		raw = raw == null ? "" : raw;
+		if (!raw.equals(_trustedProxiesRaw))
+		{
+			Set<String> set = new HashSet<>();
+			for (String p : raw.split(","))
+			{
+				p = p.trim();
+				if (p.isEmpty())
+					continue;
+				if (p.contains("/") ? parseCidr(p) == null : parseIpLiteral(p) == null)
+					_logger.warn("'" + DbxTuneCentral.PROPKEY_web_trustedProxies + "': '" + p + "' is not an IP address or a range (like 10.104.0.20 or 10.104.0.0/24), it is ignored.");
+				else
+					set.add(p);
+			}
+			_trustedProxies    = set;
+			_trustedProxiesRaw = raw;
+		}
+		return _trustedProxies;
+	}
+
+	/** Loopback, or listed in 'DbxTuneCentral.web.trustedProxies' (an address or a range) */
+	private static boolean isTrustedProxy(String ip, Set<String> trustedProxies)
+	{
+		if (isLoopbackAddress(ip))
+			return true;
+		InetAddress addr = parseIpLiteral(ip);
+		if (addr == null)
+			return false;
+		for (String p : trustedProxies)
+		{
+			if (p.contains("/") ? isIpInCidr(ip, p) : addr.equals(parseIpLiteral(p)))
+				return true;
+		}
+		return false;
 	}
 
 	public static boolean isIpAllowed(HttpServletRequest req, Set<String> allowedHosts)
