@@ -378,21 +378,20 @@ extends CountersModel
 		String LiveQueryPlanBlocked = "    ,LiveQueryPlan = convert(nvarchar(max), null) \n";
 
 
-		String HasBufferSqlText_1  = "";
-		String LastBufferSqlText_1 = "";
-		String HasBufferSqlText_2  = "";
-		String LastBufferSqlText_2 = "";
+		// Always deliver the columns (same table layout for all versions), below 2014 they are "empty"
+		String HasBufferSqlText_1  = "    ,HasBufferSqlText    = convert(bit,0) \n";
+		String LastBufferSqlText_1 = "    ,LastBufferSqlText = convert(nvarchar(max), null) /* 'dm_exec_input_buffer(...)' is only available in 2014 and above */ \n";
+		String HasBufferSqlText_2  = HasBufferSqlText_1;
+		String LastBufferSqlText_2 = LastBufferSqlText_1;
 		if (srvVersion >= Ver.ver(2014))
 		{
 			boolean getSpidInputBuffer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_spidInputBuffer, DEFAULT_sample_spidInputBuffer);
 
 			// First SQL Statement (added to variable: sql1)
-			HasBufferSqlText_1  = "    ,HasBufferSqlText    = convert(bit,0) \n";
-			LastBufferSqlText_1 = "    ,LastBufferSqlText = (select 'type=''' + eib.event_type + ''', params=' + cast(eib.parameters as nvarchar(10)) + ': ' + char(10) + eib.event_info from sys.dm_exec_input_buffer(der.session_id, der.request_id) eib) \n"; 
+			LastBufferSqlText_1 = "    ,LastBufferSqlText = (select 'type=''' + eib.event_type + ''', params=' + cast(eib.parameters as nvarchar(10)) + ': ' + char(10) + eib.event_info from sys.dm_exec_input_buffer(der.session_id, der.request_id) eib) \n";
 
 			// Second SQL Statement (added to variable: sql2_cols)
-			HasBufferSqlText_2  = HasBufferSqlText_1;
-			LastBufferSqlText_2 = LastBufferSqlText_1.replace("dm_exec_input_buffer(der.session_id, der.request_id)", "dm_exec_input_buffer(p1.spid, NULL)");
+			LastBufferSqlText_2 =LastBufferSqlText_1.replace("dm_exec_input_buffer(der.session_id, der.request_id)", "dm_exec_input_buffer(p1.spid, NULL)");
 
 			// if NOT enabled... keep the columns, but make them "empty"
 			if ( ! getSpidInputBuffer )
@@ -412,12 +411,12 @@ extends CountersModel
 // possibly use: dm_exec_query_profiles 
 // possibly use: dm_exec_query_plan_stats instead... at least it will give the ACTUAL plan... https://blog.matesic.info/post/Last-Actual-Plan-with-sysdm_exec_query_plan_stats
 
-		String dop_active = "";
-		String dop_locks  = "";
+		// Always deliver the column (same table layout for all versions), below 2016 it's -1
+		String dop_active = "    ,dop = convert(int, -1) /* 'dm_exec_requests.dop' is only available in 2016 and above */ \n";
+		String dop_locks  = "    ,-1 as dop \n";
 		if (srvVersion >= Ver.ver(2016))
 		{
 			dop_active = "    ,der.dop \n";
-			dop_locks  = "    ,-1 as dop \n";
 		}
 		
 		// Is 'context_info_str' enabled (if it causes any problem, it can be disabled)
