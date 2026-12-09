@@ -95,6 +95,7 @@ import javax.swing.JViewport;
 import javax.swing.JWindow;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
 import javax.swing.border.Border;
@@ -302,8 +303,74 @@ public class SwingUtils
 	 */
 	public static void setClipboardContents(String s)
 	{
-		StringSelection selection = new StringSelection(s);
+		StringSelection selection = new StringSelection(toClipboardSafe(s));
 		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(selection, selection);
+	}
+
+	/** Visible replacement for a NUL (0x00) character in text put on the clipboard: 9216 = U+2400 = SYMBOL FOR NULL  char='␀' */
+	public static final char CLIPBOARD_NUL_REPLACEMENT = (char) 9216;
+
+	/**
+	 * Make a String safe to put on the system clipboard.<br>
+	 * The Windows clipboard holds text as a NUL terminated string, so the program you paste into
+	 * stops reading at the first NUL (0x00) character, and everything after it is lost
+	 * (typically a C-string value from the DBMS).<br>
+	 * Each NUL is replaced with {@link #CLIPBOARD_NUL_REPLACEMENT} (the data itself is not changed).
+	 */
+	public static String toClipboardSafe(String s)
+	{
+		if (s == null || s.indexOf('\0') < 0)
+			return s;
+		return s.replace('\0', CLIPBOARD_NUL_REPLACEMENT);
+	}
+
+	/**
+	 * Make Ctrl+C (the table's TransferHandler) in a JTable NUL safe, see {@link #toClipboardSafe(String)}.<br>
+	 * The table's current TransferHandler still builds the copied text; if it holds a NUL, the plain text
+	 * (with NUL replaced) is put on the clipboard, otherwise the original content (plain + html) is used.
+	 */
+	public static void installClipboardSafeCopy(JTable table)
+	{
+		final TransferHandler delegate = table.getTransferHandler();
+		if (delegate == null)
+			return;
+
+		table.setTransferHandler(new TransferHandler()
+		{
+			private static final long serialVersionUID = 1L;
+
+			@Override public int     getSourceActions(JComponent c)                    { return delegate.getSourceActions(c); }
+			@Override public boolean canImport       (TransferHandler.TransferSupport s) { return delegate.canImport(s); }
+			@Override public boolean importData      (TransferHandler.TransferSupport s) { return delegate.importData(s); }
+
+			@Override
+			public void exportToClipboard(JComponent comp, Clipboard clip, int action)
+			{
+				// Let the original handler build the content on a private clipboard, then check it for NUL
+				Clipboard tmpClip = new Clipboard("clipboardSafeCopy");
+				delegate.exportToClipboard(comp, tmpClip, action);
+
+				Transferable content = tmpClip.getContents(null);
+				if (content == null)
+					return;
+
+				try
+				{
+					if (content.isDataFlavorSupported(DataFlavor.stringFlavor))
+					{
+						String str = (String) content.getTransferData(DataFlavor.stringFlavor);
+						if (str != null && str.indexOf('\0') >= 0)
+							content = new StringSelection(toClipboardSafe(str));
+					}
+				}
+				catch (UnsupportedFlavorException | IOException ex)
+				{
+					_logger.warn("installClipboardSafeCopy(): Problems checking copied text for NUL characters, copying it as is. Caught: " + ex);
+				}
+
+				clip.setContents(content, null);
+			}
+		});
 	}
 
     /**

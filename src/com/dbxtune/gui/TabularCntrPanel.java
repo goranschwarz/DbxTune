@@ -1458,7 +1458,7 @@ implements
 		{
 			String data = stripHtml ? StringUtil.stripHtml(cellValueStr) : cellValueStr;
 			Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-			clipboard.setContents(new StringSelection(data), this);
+			clipboard.setContents(new StringSelection(SwingUtils.toClipboardSafe(data)), this);
 		}
 	}
 
@@ -1501,7 +1501,7 @@ implements
 
 		String data = stripHtml ? StringUtil.stripHtml(sb.toString()) : sb.toString();
 		Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-		clipboard.setContents(new StringSelection(data), this);
+		clipboard.setContents(new StringSelection(SwingUtils.toClipboardSafe(data)), this);
 	}
 
 	public void copyTable(int formatType, boolean copySampleInfo, boolean copyTableHeaders, String columnSeparator)
@@ -1601,7 +1601,7 @@ implements
 
 		String data = sb.toString();
 		Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-		clipboard.setContents(new StringSelection(data), this);
+		clipboard.setContents(new StringSelection(SwingUtils.toClipboardSafe(data)), this);
 	}
 
 	public void createColumnControlMenu(JPopupMenu popup)

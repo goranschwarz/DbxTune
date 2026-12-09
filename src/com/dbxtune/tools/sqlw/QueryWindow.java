@@ -46,7 +46,6 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
-import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.ActionEvent;
@@ -12391,9 +12390,7 @@ checkPanelSize(_resPanel, comp);
 
 				if (sb != null)
 				{
-					StringSelection data = new StringSelection(sb.toString());
-					Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-					clipboard.setContents(data, data);
+					SwingUtils.setClipboardContents(sb.toString());
 				}
 			}
 		});
