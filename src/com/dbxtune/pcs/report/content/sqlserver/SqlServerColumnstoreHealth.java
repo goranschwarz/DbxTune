@@ -39,7 +39,10 @@ extends SqlServerAbstract
 	private ResultSetTableModel _smallRgRstm;
 	private ResultSetTableModel _closedRgRstm;
 
+	private ResultSetTableModel _dbSummaryRstm;
+
 	private int  _indexCount   = 0;      // number of columnstore indexes in the last sample
+	private int  _partitionCount = 0;    // number of rows (index partitions) in the last sample
 	private int  _topRows      = 20;
 	private int  _deletedPct   = CmColumnstore.SUGGEST_DELETED_PCT;
 	private long _minRows      = 1_000_000;
@@ -124,11 +127,20 @@ extends SqlServerAbstract
 	public void writeMessageText(Writer sb, MessageType messageType)
 	throws IOException
 	{
-		sb.append("Columnstore indexes in the last sample: " + _indexCount + "<br>\n");
-		if (_indexCount == 0 && rowCount(_closedRgRstm) == 0)
+		sb.append("Columnstore indexes in the last sample: " + _indexCount + " (" + _partitionCount + " partitions)<br>\n");
+		if (_partitionCount == 0 && rowCount(_closedRgRstm) == 0)
 		{
 			sb.append("No Columnstore indexes found. <br>\n");
 			return;
+		}
+
+		// Per database overview (always shown, so the section tells what was checked even when everything is OK)
+		if (rowCount(_dbSummaryRstm) > 0)
+		{
+			sb.append("<br>\n");
+			sb.append("<b>Columnstore indexes per database</b> (last sample)<br>\n");
+			sb.append(getSectionDescriptionHtml(_dbSummaryRstm, true));
+			sb.append(toHtmlTable(_dbSummaryRstm));
 		}
 
 		sb.append("<br>\n");
@@ -147,7 +159,7 @@ extends SqlServerAbstract
 	{
 		if (rstm == null || rstm.getRowCount() == 0)
 		{
-			sb.append("None <br><br>\n");
+			sb.append("<span style='color:green'>&#x2705; None</span> <br><br>\n");
 			return;
 		}
 		sb.append(getSectionDescriptionHtml(rstm, true));
@@ -168,9 +180,39 @@ extends SqlServerAbstract
 		// Last sample in the report period (all databases are in the same sample)
 		String lastSample = "(select max([SessionSampleTime]) from [CmColumnstore_abs] where 1 = 1 \n" + getReportPeriodSqlWhere() + ")";
 
-		// Number of indexes in the last sample
-		ResultSetTableModel cnt = executeQuery(conn, "select count(*) from [CmColumnstore_abs] where [SessionSampleTime] = " + lastSample, false, "ColumnstoreCount");
-		_indexCount = (cnt != null && cnt.getRowCount() > 0 && cnt.getValueAsObject(0, 0) instanceof Number) ? ((Number)cnt.getValueAsObject(0, 0)).intValue() : 0;
+		// Number of indexes and partitions (one row per partition) in the last sample
+		ResultSetTableModel cnt = executeQuery(conn, "select count(distinct [DbName] || '.' || [SchemaName] || '.' || [TableName] || '.' || [IndexName]), count(*) from [CmColumnstore_abs] where [SessionSampleTime] = " + lastSample, false, "ColumnstoreCount");
+		_indexCount     = (cnt != null && cnt.getRowCount() > 0 && cnt.getValueAsObject(0, 0) instanceof Number) ? ((Number)cnt.getValueAsObject(0, 0)).intValue() : 0;
+		_partitionCount = (cnt != null && cnt.getRowCount() > 0 && cnt.getValueAsObject(0, 1) instanceof Number) ? ((Number)cnt.getValueAsObject(0, 1)).intValue() : 0;
+
+		//---- Per database overview (last sample)
+		String sql = getCmDiffColumnsAsSqlComment("CmColumnstore")
+			    + "select \n"
+			    + "     [DbName] \n"
+			    + "    ,count(distinct [SchemaName] || '.' || [TableName])                     as [Tables] \n"
+			    + "    ,count(distinct [SchemaName] || '.' || [TableName] || '.' || [IndexName]) as [Indexes] \n"
+			    + "    ,count(*)                                                               as [Partitions] \n"
+			    + "    ,sum([SizeInMb])                                                        as [SizeInMb] \n"
+			    + "    ,sum([TotalRows])                                                       as [TotalRows] \n"
+			    + "    ,sum([DeletedRows])                                                     as [DeletedRows] \n"
+			    + "    ,cast(sum([DeletedRows]) * 100.0 / nullif(sum([TotalRows]), 0) as decimal(5,1)) as [DeletedPct] \n"
+			    + "    ,sum([DeltaStoreRows])                                                  as [DeltaStoreRows] \n"
+			    + "    ,sum([CompressedRg])                                                    as [CompressedRg] \n"
+			    + "    ,sum([SmallRgCount])                                                    as [SmallRgCount] \n"
+			    + "    ,sum([OpenRg])                                                          as [OpenRg] \n"
+			    + "    ,sum([ClosedRg])                                                        as [ClosedRg] \n"
+			    + "from [CmColumnstore_abs] \n"
+			    + "where [SessionSampleTime] = " + lastSample + " \n"
+			    + "group by [DbName] \n"
+			    + "order by [SizeInMb] desc \n";
+		_dbSummaryRstm = executeQuery(conn, sql, false, "ColumnstoreDbSummary");
+		if (_dbSummaryRstm != null)
+		{
+			_dbSummaryRstm.setHighlightSortColumns("SizeInMb");
+			_dbSummaryRstm.setDescription(
+					"What was checked: all Columnstore indexes, summed per database. Details per index/partition are in CmColumnstore. <br>" +
+					"<b>DeletedPct</b>, <b>SmallRgCount</b> and <b>ClosedRg</b> are the values the checks below look at (per index, not per database). <br>");
+		}
 
 		String cols = ""
 			    + "     [DbName], [SchemaName], [TableName], [IndexName], [IndexType], [partition_number] \n"
@@ -180,7 +222,7 @@ extends SqlServerAbstract
 			    + "    ,[Suggestion] \n";
 
 		//---- Deleted rows
-		String sql = getCmDiffColumnsAsSqlComment("CmColumnstore")
+		sql = getCmDiffColumnsAsSqlComment("CmColumnstore")
 			    + "select top " + _topRows + " \n"
 			    + cols
 			    + "from [CmColumnstore_abs] \n"
