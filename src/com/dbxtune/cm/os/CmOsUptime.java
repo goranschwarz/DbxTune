@@ -537,7 +537,7 @@ extends CounterModelHostMonitor
 
 	public static final String  PROPKEY_alarm_adjLoadAverage_15Min = CM_NAME + ".alarm.system.if.adjLoadAverage_15Min.gt";
 //	public static final double  DEFAULT_alarm_adjLoadAverage_15Min = 1.5;
-	public static final double  DEFAULT_alarm_adjLoadAverage_15Min = 2.0; // twice as many runnable as CPUs for 15 minutes: CPU work runs about 2 times slower
+	public static final double  DEFAULT_alarm_adjLoadAverage_15Min = 3.0; // 3 as many runnable as CPUs for 15 minutes: CPU work runs about 3 times slower
 
 	// The names are used "elsewhere", this makes it less buggy if we change the name
 	public static final String  ALARM_NAME_adjLoadAverage_1Min     = "adjLoadAverage_1Min";

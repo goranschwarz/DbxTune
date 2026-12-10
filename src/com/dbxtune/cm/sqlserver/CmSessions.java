@@ -346,6 +346,32 @@ extends CountersModel
 			ssu__s_user_objects_deferred_dealloc_page_count = "    ,tmp_user_objects_deferred_dealloc_mb = convert(numeric(12,1), (ssu.user_objects_deferred_dealloc_page_count) / 128.0)  -- SP ?? in 2012 & 2014 \n";
 		}
 
+		// A session can have more than one transaction at the same time: SQL Server opens internal ones (like 'AutoCreateQPStats' or 'UpdateQPStats')
+		// inside the user's transaction. A plain join gives one row per transaction, which is a duplicate 'session_id' (the PK).
+		// 2017 and above: one row per session, the oldest transaction (the user's outer one) + all names in 'transaction_name' (STRING_AGG is 2017).
+		// Below 2017: the plain join (the duplicate PK message can appear every now and then).
+		String tranJoin = ""
+			    + "LEFT OUTER JOIN sys.dm_tran_session_transactions     tst ON es.session_id      = tst.session_id \n"
+			    + "LEFT OUTER JOIN sys.dm_tran_active_transactions      tat ON tst.transaction_id = tat.transaction_id \n";
+		if (srvVersion >= Ver.ver(2017))
+		{
+			tranJoin = ""
+				    + "OUTER APPLY ( \n"
+				    + "    SELECT TOP 1 \n"
+				    + "         t1.transaction_id \n"
+				    + "        ,t1.transaction_type \n"
+				    + "        ,t1.transaction_begin_time \n"
+				    + "        ,name = (SELECT CAST(STRING_AGG(t2.name, ', ') WITHIN GROUP (ORDER BY t2.transaction_begin_time) as nvarchar(256)) \n"
+				    + "                 FROM sys.dm_tran_session_transactions s2 \n"
+				    + "                 JOIN sys.dm_tran_active_transactions  t2 ON s2.transaction_id = t2.transaction_id \n"
+				    + "                 WHERE s2.session_id = es.session_id) \n"
+				    + "    FROM sys.dm_tran_session_transactions s1 \n"
+				    + "    JOIN sys.dm_tran_active_transactions  t1 ON s1.transaction_id = t1.transaction_id \n"
+				    + "    WHERE s1.session_id = es.session_id \n"
+				    + "    ORDER BY t1.transaction_begin_time  -- oldest = the user's outer transaction \n"
+				    + ") tat \n";
+		}
+
 		// Is 'context_info_str' enabled (if it causes any problem, it can be disabled)
 		String contextInfoStr = "/*    ,context_info_str = replace(cast(er.context_info as varchar(128)),char(0),'') -- " + SqlServerCmUtils.HELPTEXT_howToEnable__context_info_str + " */ \n";
 		if (SqlServerCmUtils.isContextInfoStrEnabled())
@@ -542,37 +568,11 @@ extends CountersModel
 			    + "INNER JOIN sys.dm_exec_sessions es ON ec.session_id = es.session_id \n"
 //			    + "INNER JOIN sys.sysprocesses     sp ON ec.session_id = sp.spid \n"
 			    + "LEFT OUTER join sys.dm_exec_requests                  er ON ec.session_id      = er.session_id \n"
-			    + "LEFT OUTER JOIN sys.dm_tran_session_transactions     tst ON es.session_id      = tst.session_id \n"
-			    + "LEFT OUTER JOIN sys.dm_tran_active_transactions      tat ON tst.transaction_id = tat.transaction_id \n"
+			    + tranJoin
 //			    + "LEFT OUTER join tempdb.sys.dm_db_session_space_usage ssu ON ec.session_id      = ssu.session_id \n"
 				+ "OUTER APPLY sys.dm_exec_sql_text(er.sql_handle) dest \n"
 //			    + "WHERE ec.net_transport != 'Session' -- do not include MARS sessions, see: https://sqljudo.wordpress.com/2014/03/07/cardinality-of-dm_exec_sessions-and-dm_exec_connections/ \n"
 			    + "";
-
-//		--##########################################################################################################################
-//		-- The above MIGHT/WILL case: duplicate session_id with transaction_names 'UpdateQPStats' and 'user_transaction'
-//		-- POSSIBLE "collapse" transaction_names into a CSV for the same session_id (but STRING_AGG function needs SQL Server 2017... So it wont work on older version)
-//		-- OR: Just live with it... (and accept that the below message appears every now and then)
-//		--##########################################################################################################################
-//		--Below is the message from the CmSessions when we hit a duplicate value
-//		--   2026-06-23 06:30:55.260 - WARN  - GetCountersNoGui               - CounterSample                  - Internal Counter Duplicate key in ResultSet for CM 'CmSessions', 
-//		--   pk='[session_id]', a row with the key values '77|' already exists. 
-//		--   CurrentRow='[77, 8, 4, 8, 0, 0, , MAXM\svc_fenix, 2026-06-23 06:30:36.2, 19, MM-GCP-SQL, 41044, Python, , 5, Fenix, master, 1, 168111052, Read/write transaction - 1, user_transaction, 2026-06-23 06:30:37.3  , 17953, running, suspended, UPDATE STATISTICS, sp_citi_ibor_delinsert_holdings, 12642, 2026-06-23 06:30:37.3, 17953, , 0, 4, 1, CXSYNC_PORT, 1396, CXSYNC_PORT, , 0, 0, 10, 601, 2026-06-23 06:30:37.3, 2026-06-23 06:30:37.3, 0, 18, 0x030005009b4fb66eec0db9003bb4000001000000000000000000000000000000000000000000000000000000, 12642, 12728, 0x050005009b4fb66e205eba298702000001000000000000000000000000000000000000000000000000000000, 1, 1, 168116769, 0.0, 0, null, null, 17766, 17957, 00:00:17, 3, 620787, 2163, 1614313, 601, 41441, 27, 26, 2026-06-23 06:30:37.3, 18, 2026-06-23 06:30:37.3, 18, 4154, TSQL Default TCP (TCP) - 4, TCP, TSQL, TRUE, NTLM, 0, 10.102.0.19, 62229, 10.102.0.19, 1433, 0x02000000467ae33afe1175b4a7b9eaa9c366c29b7d1e5dd30000000000000000000000000000000000000000, 7, ODBC, MAXM, svc_fenix, ReadCommitted - 2, -1, 0, 0, null, 0, 0, 0, false, null, null, null, null, null, null, null, null, null, null, null, null]'. 
-//		--       NewRow='[77, 8, 4, 8, 0, 0, , MAXM\svc_fenix, 2026-06-23 06:30:36.2, 19, MM-GCP-SQL, 41044, Python, , 5, Fenix, master, 1, 168116769, Read/write transaction - 1, UpdateQPStats   , 2026-06-23 06:30:53.857, 1397 , running, suspended, UPDATE STATISTICS, sp_citi_ibor_delinsert_holdings, 12642, 2026-06-23 06:30:37.3, 17953, , 0, 4, 1, CXSYNC_PORT, 1398, CXSYNC_PORT, , 0, 0, 10, 601, 2026-06-23 06:30:37.3, 2026-06-23 06:30:37.3, 0, 18, 0x030005009b4fb66eec0db9003bb4000001000000000000000000000000000000000000000000000000000000, 12642, 12728, 0x050005009b4fb66e205eba298702000001000000000000000000000000000000000000000000000000000000, 1, 1, 168116769, 0.0, 0, null, null, 17769, 17959, 00:00:17, 3, 620787, 2163, 1614313, 601, 41441, 27, 26, 2026-06-23 06:30:37.3, 18, 2026-06-23 06:30:37.3, 18, 4154, TSQL Default TCP (TCP) - 4, TCP, TSQL, TRUE, NTLM, 0, 10.102.0.19, 62229, 10.102.0.19, 1433, 0x02000000467ae33afe1175b4a7b9eaa9c366c29b7d1e5dd30000000000000000000000000000000000000000, 7, ODBC, MAXM, svc_fenix, ReadCommitted - 2, -1, 0, 0, null, 0, 0, 0, false, null, null, null, null, null, null, null, null, null, null, null, null]'.
-//		--##########################################################################################################################
-//		-- But we also need to change everything in above SQL that references "tat" (dm_tran_active_transactions)
-//		--##########################################################################################################################
-//		LEFT JOIN (
-//		    SELECT
-//		        tst.session_id,
-//		        MAX(tat.transaction_id) AS transaction_id,
-//		        STRING_AGG(tat.name, ', ') AS transaction_names
-//		    FROM sys.dm_tran_session_transactions tst
-//		    JOIN sys.dm_tran_active_transactions tat
-//		        ON tst.transaction_id = tat.transaction_id
-//		    GROUP BY tst.session_id
-//		) t
-//		ON es.session_id = t.session_id
 
 		return sql;
 	}
