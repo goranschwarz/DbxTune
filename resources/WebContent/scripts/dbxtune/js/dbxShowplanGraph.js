@@ -1103,15 +1103,19 @@ window.DbxShowplanGraph = (function () {
 	 * the nearest ancestor that does. The diagram viewport is only constrained horizontally - it grows
 	 * to its full height and it is the .modal-body that scrolls vertically - so both the drag-to-pan
 	 * code (dbxShowplan.js) and the minimap move whichever box happens to own the scrolling.
+	 *
+	 * includeHidden: also an overflow:hidden box (it can still be scrolled from code). graph.html has
+	 * `.modal-body { overflow: hidden }` and `overflow: auto` only on :hover - and the minimap sits outside the
+	 * .modal-body, so while the mouse is on the map the body is not hovered and would not count as a scroller.
 	 */
-	function scrollerFor(el, axis) {
+	function scrollerFor(el, axis, includeHidden) {
 		var canScroll = function (n) {
 			return axis === 'y' ? n.scrollHeight > n.clientHeight : n.scrollWidth > n.clientWidth;
 		};
 		if (canScroll(el)) return el;
 		for (var p = el.parentElement; p; p = p.parentElement) {
 			var ov = getComputedStyle(p)[axis === 'y' ? 'overflowY' : 'overflowX'];
-			if (/(auto|scroll)/.test(ov) && canScroll(p)) return p;
+			if ((includeHidden ? /(auto|scroll|hidden)/ : /(auto|scroll)/).test(ov) && canScroll(p)) return p;
 		}
 		return null;
 	}
@@ -1119,6 +1123,7 @@ window.DbxShowplanGraph = (function () {
 	var MM_KEY      = 'dbxtune_showplan_minimap';        // 'false' = turned off (default on)
 	var MM_FOLD_KEY = 'dbxtune_showplan_minimap_fold';   // 'true'  = folded to its header
 	var MM_POS_KEY  = 'dbxtune_showplan_minimap_pos';    // {"v":{fx,fy},"h":{fx,fy}} where the user dragged it
+	var MM_SIZE_KEY = 'dbxtune_showplan_minimap_size';   // 'auto' (default) | '1' | '2' | '3' = x1 (220x170) .. x3
 	var mmInstances = [];
 
 	function mmGet(key, def) { try { var v = localStorage.getItem(key); return v === null ? def : v; } catch (e) { return def; } }
@@ -1178,6 +1183,7 @@ window.DbxShowplanGraph = (function () {
 		wrap.style.display = 'none';
 		wrap.innerHTML = '<div class="dbx-sp-mm-hdr" title="Overview of the whole plan. Drag here to move it, double-click to put it back in its corner.">'
 			+ '<span>Overview</span>'
+			+ '<button type="button" data-mm="size"></button>'
 			+ '<button type="button" data-mm="fold" title="Fold / unfold"></button>'
 			+ '<button type="button" data-mm="close" title="Turn the overview map off (same as the Map button)">&times;</button>'
 			+ '</div><canvas></canvas>';
@@ -1252,9 +1258,22 @@ window.DbxShowplanGraph = (function () {
 			var folded = mmGet(MM_FOLD_KEY, 'false') === 'true';
 			wrap.classList.toggle('dbx-sp-mm-folded', folded);
 			hdr.querySelector('[data-mm=fold]').innerHTML = folded ? '+' : '&ndash;';
+			// Auto: x2 for a big plan - many operators, or boxes that would be only a few px wide at x1
+			var sizeSetting = mmGet(MM_SIZE_KEY, 'auto'), f = parseInt(sizeSetting, 10);
+			if (!(f >= 1 && f <= 3)) {
+				var s1 = Math.min(Math.min(220, vis.w * 0.4) / cw, Math.min(170, vis.h * 0.45) / ch);
+				var avgW = boxes.reduce(function (sum, b) { return sum + b.w; }, 0) / boxes.length;
+				f = (boxes.length >= 20 || s1 * avgW < 10) ? 2 : 1;
+				sizeSetting = 'auto';
+			}
+			var sizeBtn = hdr.querySelector('[data-mm=size]');
+			sizeBtn.innerHTML = '&times;' + f + (sizeSetting === 'auto' ? '<small style="font-size:0.75em;opacity:0.8;">A</small>' : '');
+			sizeBtn.title = 'Map size: ' + (sizeSetting === 'auto' ? 'Auto (x2 for a big plan), now x' + f : 'x' + f)
+				+ '. Click for the next one: Auto, x1, x2, x3';
 
-			// size: whole plan scaled into at most 220x170 and a share of the visible area
-			scale = Math.min(Math.min(220, vis.w * 0.4) / cw, Math.min(170, vis.h * 0.45) / ch);
+			// size: whole plan scaled into at most 220x170 (x1, x2, x3) and a share of the visible area (bigger for a bigger size)
+			scale = Math.min(Math.min(220 * f, vis.w * Math.min(0.85, 0.4 * f)) / cw,
+			                 Math.min(170 * f, vis.h * Math.min(0.85, 0.45 * f)) / ch);
 			var w = Math.max(20, Math.round(cw * scale)), h = Math.max(20, Math.round(ch * scale));
 			var dpr = window.devicePixelRatio || 1;
 			if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
@@ -1262,7 +1281,7 @@ window.DbxShowplanGraph = (function () {
 				cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
 			}
 			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-			hdr.style.width = Math.max(folded ? 110 : 96, w + 12) + 'px';   // room for the title and both buttons on a narrow (tall) plan
+			hdr.style.width = Math.max(folded ? 130 : 116, w + 12) + 'px';   // room for the title and both buttons on a narrow (tall) plan
 
 			// place: top right (top-to-bottom plan) or bottom left (left-to-right, below the root), or where the user dragged it
 			var hr = host.getBoundingClientRect(), mw = wrap.offsetWidth, mh = wrap.offsetHeight;
@@ -1316,9 +1335,13 @@ window.DbxShowplanGraph = (function () {
 		}
 
 		// Move the plan so the frame's top-left lands on content point (x,y): scroll whatever owns each axis
+		// Clamped to the plan: the .modal-body that scrolls up/down also holds the sections below the plan
+		// (Plan Analysis, SQL Text, ...), so an unclamped move ran off into those, down to the end of the dialog.
 		function scrollFrameTo(x, y) {
 			var v = visibleArea(), fx = v.left - v.origX, fy = v.top - v.origY;
-			var xEl = scrollerFor(viewportEl, 'x'), yEl = scrollerFor(viewportEl, 'y');
+			x = Math.max(0, Math.min(x, cw - v.w));
+			y = Math.max(0, Math.min(y, ch - v.h));
+			var xEl = scrollerFor(viewportEl, 'x', true), yEl = scrollerFor(viewportEl, 'y', true);
 			if (xEl) xEl.scrollLeft += x - fx;
 			if (yEl) yEl.scrollTop  += y - fy;
 		}
@@ -1348,6 +1371,7 @@ window.DbxShowplanGraph = (function () {
 		});
 		document.addEventListener('mousemove', function (e) {
 			if (!drag) return;
+			if (!(e.buttons & 1)) { drag = null; wrap.classList.remove('dbx-sp-mm-busy'); return; }   // button released where we did not see it
 			if (drag.kind === 'frame') {
 				var pt = mapPoint(e);
 				scrollFrameTo(pt.x - drag.gx, pt.y - drag.gy);
@@ -1373,12 +1397,16 @@ window.DbxShowplanGraph = (function () {
 			update();
 		});
 		cv.addEventListener('wheel', function (e) {
-			var xEl = scrollerFor(viewportEl, 'x'), yEl = scrollerFor(viewportEl, 'y');
+			var v = visibleArea();
 			var dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
-			if (xEl) xEl.scrollLeft += dx;
-			if (yEl) yEl.scrollTop  += dy;
+			scrollFrameTo(v.left - v.origX + dx, v.top - v.origY + dy);
 			e.preventDefault();
 		}, { passive: false });
+		hdr.querySelector('[data-mm=size]').addEventListener('click', function () {
+			var f = parseInt(mmGet(MM_SIZE_KEY, 'auto'), 10);   // Auto -> x1 -> x2 -> x3 -> Auto
+			mmSet(MM_SIZE_KEY, !(f >= 1 && f <= 3) ? '1' : f >= 3 ? 'auto' : String(f + 1));
+			minimapRedrawAll();
+		});
 		hdr.querySelector('[data-mm=fold]').addEventListener('click', function () {
 			mmSet(MM_FOLD_KEY, mmGet(MM_FOLD_KEY, 'false') === 'true' ? 'false' : 'true');
 			minimapRedrawAll();
