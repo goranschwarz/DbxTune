@@ -1659,15 +1659,27 @@ implements Runnable
 		}
 
 		// Sometimes I have seen exception here... so map that away
+		int osRetCode = 0;
 		try
 		{
-			int osRetCode = execWrapper.getExitStatus();
+			osRetCode = execWrapper.getExitStatus();
 			if (osRetCode != 0)
 				_logger.error("OS Return Code " + osRetCode + ". Expected return code is 0 for command: " + _lastExecCommand);
 		}
 		catch (Exception ignore) { /* ignore */ }
 
 		execWrapper.close();
+
+		// -1 = No exit status (SSH: the channel was closed before the command finished, for example the connection dropped)
+		// The output is then incomplete (some or all rows are missing), so abandon this sample (like on a timeout)
+		// Otherwise the CM would see rows as "gone" and CANCEL their alarms, just to RAISE them again on the next sample
+		if (osRetCode == -1)
+		{
+			String msg = "No exit status from the OS Command '" + _lastExecCommand + "' for module '" + getModuleName() + "' (probably the connection was lost). Abandoning this sample, the output may be incomplete.";
+			_logger.warn(msg);
+			addException(new Exception(msg));
+			return null;
+		}
 
 		// Now return the object, which the OS Commands output was put into
 		return _currentSample;
