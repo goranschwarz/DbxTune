@@ -113,7 +113,12 @@ window.DbxShowplanTheme = (function () {
 		['est-chip-text',    '#713f12',   '#fde047'],
 		['est-chip-border',  '#fde047',   '#7a6a10'],
 		['shadow',           'rgba(0,0,0,0.08)', 'rgba(0,0,0,0.5)'],
-		['shadow-2',         'rgba(0,0,0,0.3)',  'rgba(0,0,0,0.6)']
+		['shadow-2',         'rgba(0,0,0,0.3)',  'rgba(0,0,0,0.6)'],
+		// overview map (minimap) of a big plan
+		['mm-bg',            'rgba(255,255,255,0.80)', 'rgba(34,39,46,0.82)'],
+		['mm-border',        'rgba(0,0,0,0.18)',       'rgba(255,255,255,0.18)'],
+		['mm-node',          '#9aa4b1',   '#6c7785'],
+		['mm-view',          'rgba(74,144,217,0.16)',  'rgba(90,162,239,0.18)']
 	];
 
 	function injectCss() {
@@ -175,6 +180,7 @@ window.DbxShowplanTheme = (function () {
 	function applyAll() {
 		apply();
 		document.querySelectorAll('[data-dbx-sp-themed]').forEach(function (e) { apply(e); });
+		if (window.DbxShowplanGraph) DbxShowplanGraph.minimapRedrawAll();   // canvas colours are read when drawing
 	}
 
 	/**
@@ -1088,6 +1094,313 @@ window.DbxShowplanGraph = (function () {
 		});
 	}
 
+	// ---------------------------------------------------------------------------------------------
+	// Overview map (minimap) of a big plan diagram
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * The element that actually scrolls on a given axis: the viewport itself when it overflows, else
+	 * the nearest ancestor that does. The diagram viewport is only constrained horizontally - it grows
+	 * to its full height and it is the .modal-body that scrolls vertically - so both the drag-to-pan
+	 * code (dbxShowplan.js) and the minimap move whichever box happens to own the scrolling.
+	 */
+	function scrollerFor(el, axis) {
+		var canScroll = function (n) {
+			return axis === 'y' ? n.scrollHeight > n.clientHeight : n.scrollWidth > n.clientWidth;
+		};
+		if (canScroll(el)) return el;
+		for (var p = el.parentElement; p; p = p.parentElement) {
+			var ov = getComputedStyle(p)[axis === 'y' ? 'overflowY' : 'overflowX'];
+			if (/(auto|scroll)/.test(ov) && canScroll(p)) return p;
+		}
+		return null;
+	}
+
+	var MM_KEY      = 'dbxtune_showplan_minimap';        // 'false' = turned off (default on)
+	var MM_FOLD_KEY = 'dbxtune_showplan_minimap_fold';   // 'true'  = folded to its header
+	var MM_POS_KEY  = 'dbxtune_showplan_minimap_pos';    // {"v":{fx,fy},"h":{fx,fy}} where the user dragged it
+	var mmInstances = [];
+
+	function mmGet(key, def) { try { var v = localStorage.getItem(key); return v === null ? def : v; } catch (e) { return def; } }
+	function mmSet(key, v)   { try { localStorage.setItem(key, v); } catch (e) {} }
+	function mmPosAll()      { try { return JSON.parse(mmGet(MM_POS_KEY, '{}')) || {}; } catch (e) { return {}; } }
+
+	/** The toolbar "Map" button (class dbx-sp-mm-btn in each plan dialog): one shared on/off for every plan dialog */
+	function minimapToggle() {
+		mmSet(MM_KEY, mmGet(MM_KEY, 'true') === 'false' ? 'true' : 'false');
+		minimapRedrawAll();
+	}
+	function minimapRedrawAll() {
+		mmInstances.forEach(function (m) { m.refresh({}); });
+	}
+
+	function minimapCss() {
+		if (document.getElementById('dbx-sp-mm-css')) return;
+		var style = document.createElement('style');
+		style.id = 'dbx-sp-mm-css';
+		style.textContent = ''
+			+ '.dbx-sp-mm { position: absolute; z-index: 4; background: var(--sp-mm-bg); border: 1px solid var(--sp-mm-border); border-radius: 6px;'
+			+   ' box-shadow: 0 2px 10px var(--sp-shadow-2); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);'
+			+   ' opacity: 0.9; transition: opacity 0.15s; user-select: none; }'
+			+ '.dbx-sp-mm:hover, .dbx-sp-mm.dbx-sp-mm-busy { opacity: 1; }'
+			+ '.dbx-sp-mm-hdr { box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 1px 3px 1px 7px; font-size: 11px; line-height: 16px; color: var(--sp-text-5); cursor: move; }'
+			+ '.dbx-sp-mm-hdr span { flex: 1; }'
+			+ '.dbx-sp-mm-hdr button { border: 0; background: none; color: var(--sp-text-5); cursor: pointer; font-size: 13px; line-height: 1; padding: 1px 4px; border-radius: 3px; }'
+			+ '.dbx-sp-mm-hdr button:hover { background: var(--sp-bg-3); color: var(--sp-text); }'
+			+ '.dbx-sp-mm canvas { display: block; margin: 0 auto 6px auto; cursor: pointer; }'
+			+ '.dbx-sp-mm.dbx-sp-mm-folded canvas { display: none; }';
+		document.head.appendChild(style);
+	}
+
+	/**
+	 * Overview map for one plan dialog: a small picture of the whole diagram in a corner of the visible
+	 * part of it. Drag the blue frame or click to move there, mouse wheel scrolls the plan. Shown only
+	 * when the plan does not fit, not while Zoom is on (Panzoom owns the view then).
+	 *
+	 * Drawn on a canvas from the rendered boxes alone (their position and the renderer's own classes,
+	 * all named from the same prefix: <prefix>-box, -selected, -never-exec, -hl-fill/-hl-lvl-N, -marker),
+	 * so no renderer has map code of its own.
+	 *
+	 * "Visible part": the diagram viewport only scrolls sideways, the .modal-body scrolls up/down and the
+	 * sticky section header + toolbar cover the top of it when scrolled. So it is the viewport clipped by
+	 * every scrolling ancestor and pushed down below the sticky bars; the map itself lives in .modal-content,
+	 * so it stays put while the plan scrolls under it.
+	 *
+	 * @param viewportEl  the diagram's scroll viewport (overflow:auto), inside a .modal-content
+	 * @return { refresh(opts) }  merges opts and re-measures (call after every draw / orientation / zoom change):
+	 *         prefix ('ss-plan', ...), boxSelector (default '.<prefix>-box'), horizontal, zoomOn, hidden
+	 */
+	function minimap(viewportEl) {
+		minimapCss();
+		var host = viewportEl.closest('.modal-content') || viewportEl.parentElement;
+		var wrap = document.createElement('div');
+		wrap.className = 'dbx-sp-mm';
+		wrap.style.display = 'none';
+		wrap.innerHTML = '<div class="dbx-sp-mm-hdr" title="Overview of the whole plan. Drag here to move it, double-click to put it back in its corner.">'
+			+ '<span>Overview</span>'
+			+ '<button type="button" data-mm="fold" title="Fold / unfold"></button>'
+			+ '<button type="button" data-mm="close" title="Turn the overview map off (same as the Map button)">&times;</button>'
+			+ '</div><canvas></canvas>';
+		host.appendChild(wrap);
+		var hdr = wrap.firstChild, cv = wrap.querySelector('canvas'), ctx = cv.getContext('2d');
+
+		var opts = {}, boxes = [], cw = 0, ch = 0, scale = 1, vis = null, frame = null, shown = false;
+
+		// What can be seen of the diagram right now (screen coords), plus how big that could ever get
+		function visibleArea() {
+			var r = viewportEl.getBoundingClientRect();
+			var v = { left: r.left + viewportEl.clientLeft, top: r.top + viewportEl.clientTop };
+			v.right = v.left + viewportEl.clientWidth; v.bottom = v.top + viewportEl.clientHeight;
+			v.origX = v.left - viewportEl.scrollLeft; v.origY = v.top - viewportEl.scrollTop;   // content (0,0) on screen
+			var capW = viewportEl.clientWidth, capH = viewportEl.clientHeight, stickyH = 0;
+			for (var p = viewportEl.parentElement; p && p !== host; p = p.parentElement) {
+				Array.prototype.forEach.call(p.children, function (c) {
+					if (c.contains(viewportEl) || getComputedStyle(c).position !== 'sticky') return;
+					var cr = c.getBoundingClientRect();
+					if (cr.right <= v.left || cr.left >= v.right || cr.height === 0) return;   // beside the plan (Properties pane)
+					stickyH += cr.height;
+					if (cr.top < v.bottom && cr.bottom > v.top) v.top = Math.max(v.top, cr.bottom);   // stuck over the plan
+				});
+				var cs = getComputedStyle(p);
+				if (/(auto|scroll|hidden)/.test(cs.overflowX + cs.overflowY)) {
+					var pr = p.getBoundingClientRect(), pl = pr.left + p.clientLeft, pt = pr.top + p.clientTop;
+					v.left  = Math.max(v.left,  pl);  v.right  = Math.min(v.right,  pl + p.clientWidth);
+					v.top   = Math.max(v.top,   pt);  v.bottom = Math.min(v.bottom, pt + p.clientHeight);
+					capW = Math.min(capW, p.clientWidth);
+					capH = Math.min(capH, p.clientHeight - stickyH);
+				}
+			}
+			v.w = Math.max(0, v.right - v.left); v.h = Math.max(0, v.bottom - v.top);
+			v.capW = capW; v.capH = capH;
+			return v;
+		}
+
+		function measure() {
+			var p = opts.prefix;
+			boxes = [];
+			cw = viewportEl.scrollWidth; ch = viewportEl.scrollHeight;
+			if (!p || opts.hidden || opts.zoomOn || mmGet(MM_KEY, 'true') === 'false') return;   // not shown: nothing to measure
+			var r = viewportEl.getBoundingClientRect();
+			var ox = r.left + viewportEl.clientLeft - viewportEl.scrollLeft, oy = r.top + viewportEl.clientTop - viewportEl.scrollTop;
+			viewportEl.querySelectorAll(opts.boxSelector || ('.' + p + '-box')).forEach(function (el) {
+				var br = el.getBoundingClientRect();
+				if (!br.width || !br.height) return;   // collapsed subtree, display:contents
+				var fill = el.querySelector('.' + p + '-hl-fill'), m = fill && /-hl-lvl-(\d)/.exec(fill.className);
+				var lvl = m ? +m[1] : 0;
+				var mark = 0;
+				el.querySelectorAll('.' + p + '-marker').forEach(function (mk) {
+					var ml = /-marker-lvl-(\d)/.exec(mk.className); mark = Math.max(mark, ml ? +ml[1] : 1);
+				});
+				boxes.push({ el: el, x: br.left - ox, y: br.top - oy, w: br.width, h: br.height, lvl: lvl,
+				             heat: lvl >= 2 ? getComputedStyle(fill).backgroundColor : null, mark: mark,
+				             dead: el.classList.contains(p + '-never-exec') });
+			});
+		}
+
+		function update() {
+			var on = mmGet(MM_KEY, 'true') !== 'false';
+			host.querySelectorAll('.dbx-sp-mm-btn').forEach(function (b) {
+				b.classList.toggle('active', on);
+				b.setAttribute('aria-pressed', on ? 'true' : 'false');
+			});
+			vis = visibleArea();
+			var needed = cw > vis.capW + 2 || ch > vis.capH + 2;
+			shown = on && !!opts.prefix && !opts.hidden && !opts.zoomOn && needed && boxes.length > 0 && vis.w >= 220 && vis.h >= 140;
+			wrap.style.display = shown ? '' : 'none';
+			if (!shown) return;
+
+			var folded = mmGet(MM_FOLD_KEY, 'false') === 'true';
+			wrap.classList.toggle('dbx-sp-mm-folded', folded);
+			hdr.querySelector('[data-mm=fold]').innerHTML = folded ? '+' : '&ndash;';
+
+			// size: whole plan scaled into at most 220x170 and a share of the visible area
+			scale = Math.min(Math.min(220, vis.w * 0.4) / cw, Math.min(170, vis.h * 0.45) / ch);
+			var w = Math.max(20, Math.round(cw * scale)), h = Math.max(20, Math.round(ch * scale));
+			var dpr = window.devicePixelRatio || 1;
+			if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+				cv.style.width = w + 'px'; cv.style.height = h + 'px';
+				cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+			}
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			hdr.style.width = Math.max(folded ? 110 : 96, w + 12) + 'px';   // room for the title and both buttons on a narrow (tall) plan
+
+			// place: top right (top-to-bottom plan) or bottom left (left-to-right, below the root), or where the user dragged it
+			var hr = host.getBoundingClientRect(), mw = wrap.offsetWidth, mh = wrap.offsetHeight;
+			var key = opts.horizontal ? 'h' : 'v', pos = mmPosAll()[key];
+			var x, y;
+			if (pos) { x = vis.left + pos.fx * Math.max(0, vis.w - mw); y = vis.top + pos.fy * Math.max(0, vis.h - mh); }
+			else if (opts.horizontal) { x = vis.left + 8; y = vis.bottom - mh - 8; }
+			else { x = vis.right - mw - 8; y = vis.top + 8; }
+			wrap.style.left = Math.round(x - hr.left - host.clientLeft) + 'px';
+			wrap.style.top  = Math.round(y - hr.top  - host.clientTop)  + 'px';
+
+			frame = { x: vis.left - vis.origX, y: vis.top - vis.origY, w: vis.w, h: vis.h };
+			if (!folded) draw(w, h);
+		}
+
+		function draw(w, h) {
+			var color = DbxShowplanTheme.color, base = color('mm-node'), selPfx = opts.prefix + '-selected';
+			ctx.clearRect(0, 0, w, h);
+			boxes.forEach(function (b) {
+				ctx.globalAlpha = b.dead ? 0.25 : (b.heat ? 0.95 : 0.6);
+				ctx.fillStyle = b.heat || base;
+				ctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+			});
+			ctx.globalAlpha = 1;
+			boxes.forEach(function (b) {
+				if (b.mark) {
+					ctx.fillStyle = color(b.mark >= 3 ? 'err' : 'warn-border');
+					ctx.beginPath(); ctx.arc((b.x + b.w) * scale, b.y * scale, 2.5, 0, 2 * Math.PI); ctx.fill();
+				}
+				if (b.el.classList.contains(selPfx)) {
+					ctx.strokeStyle = color('sel'); ctx.lineWidth = 2;
+					ctx.strokeRect(b.x * scale - 2, b.y * scale - 2, b.w * scale + 4, b.h * scale + 4);
+				}
+			});
+			ctx.fillStyle = color('mm-view');
+			ctx.fillRect(frame.x * scale, frame.y * scale, frame.w * scale, frame.h * scale);
+			ctx.strokeStyle = color('sel'); ctx.lineWidth = 1.5;
+			ctx.strokeRect(frame.x * scale + 0.75, frame.y * scale + 0.75, Math.max(2, frame.w * scale - 1.5), Math.max(2, frame.h * scale - 1.5));
+		}
+
+		// one measure/update per animation frame, whatever triggered it
+		var pending = 0, rafId = 0;
+		function schedule(what) {
+			pending = Math.max(pending, what);
+			if (rafId) return;
+			rafId = requestAnimationFrame(function () {
+				var p = pending; pending = 0; rafId = 0;
+				if (p >= 2) measure();
+				update();
+			});
+		}
+
+		// Move the plan so the frame's top-left lands on content point (x,y): scroll whatever owns each axis
+		function scrollFrameTo(x, y) {
+			var v = visibleArea(), fx = v.left - v.origX, fy = v.top - v.origY;
+			var xEl = scrollerFor(viewportEl, 'x'), yEl = scrollerFor(viewportEl, 'y');
+			if (xEl) xEl.scrollLeft += x - fx;
+			if (yEl) yEl.scrollTop  += y - fy;
+		}
+		function mapPoint(e) {
+			var r = cv.getBoundingClientRect();
+			return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+		}
+
+		var drag = null;   // { kind: 'frame', gx, gy } | { kind: 'move', dx, dy }
+		cv.addEventListener('mousedown', function (e) {
+			if (e.button !== 0 || !frame) return;
+			var pt = mapPoint(e);
+			var inFrame = pt.x >= frame.x && pt.x <= frame.x + frame.w && pt.y >= frame.y && pt.y <= frame.y + frame.h;
+			var gx = frame.w / 2, gy = frame.h / 2;   // outside the frame: center it on the click, then keep dragging
+			if (inFrame) { gx = pt.x - frame.x; gy = pt.y - frame.y; }
+			else scrollFrameTo(pt.x - gx, pt.y - gy);
+			drag = { kind: 'frame', gx: gx, gy: gy };
+			wrap.classList.add('dbx-sp-mm-busy');
+			e.preventDefault(); e.stopPropagation();
+		});
+		hdr.addEventListener('mousedown', function (e) {
+			if (e.button !== 0 || e.target.tagName === 'BUTTON') return;
+			var r = wrap.getBoundingClientRect();
+			drag = { kind: 'move', dx: e.clientX - r.left, dy: e.clientY - r.top };
+			wrap.classList.add('dbx-sp-mm-busy');
+			e.preventDefault(); e.stopPropagation();
+		});
+		document.addEventListener('mousemove', function (e) {
+			if (!drag) return;
+			if (drag.kind === 'frame') {
+				var pt = mapPoint(e);
+				scrollFrameTo(pt.x - drag.gx, pt.y - drag.gy);
+			} else {
+				var v = visibleArea(), mw = wrap.offsetWidth, mh = wrap.offsetHeight;
+				var fx = Math.max(0, Math.min(1, (e.clientX - drag.dx - v.left) / Math.max(1, v.w - mw)));
+				var fy = Math.max(0, Math.min(1, (e.clientY - drag.dy - v.top)  / Math.max(1, v.h - mh)));
+				var all = mmPosAll(); all[opts.horizontal ? 'h' : 'v'] = { fx: fx, fy: fy };
+				mmSet(MM_POS_KEY, JSON.stringify(all));
+				update();
+			}
+			e.preventDefault();
+		});
+		document.addEventListener('mouseup', function () {
+			if (!drag) return;
+			drag = null;
+			wrap.classList.remove('dbx-sp-mm-busy');
+		});
+		hdr.addEventListener('dblclick', function (e) {
+			if (e.target.tagName === 'BUTTON') return;
+			var all = mmPosAll(); delete all[opts.horizontal ? 'h' : 'v'];
+			mmSet(MM_POS_KEY, JSON.stringify(all));
+			update();
+		});
+		cv.addEventListener('wheel', function (e) {
+			var xEl = scrollerFor(viewportEl, 'x'), yEl = scrollerFor(viewportEl, 'y');
+			var dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
+			if (xEl) xEl.scrollLeft += dx;
+			if (yEl) yEl.scrollTop  += dy;
+			e.preventDefault();
+		}, { passive: false });
+		hdr.querySelector('[data-mm=fold]').addEventListener('click', function () {
+			mmSet(MM_FOLD_KEY, mmGet(MM_FOLD_KEY, 'false') === 'true' ? 'false' : 'true');
+			minimapRedrawAll();
+		});
+		hdr.querySelector('[data-mm=close]').addEventListener('click', minimapToggle);
+
+		// scroll of the viewport or the .modal-body: only the frame/placement moves (content coords are unchanged)
+		host.addEventListener('scroll', function (e) { if (e.target !== wrap) schedule(1); }, true);
+		window.addEventListener('resize', function () { schedule(2); });
+		// new plan drawn (live plans too), subtree collapsed/expanded, heat mode, selection, markers, dialog resized
+		new MutationObserver(function () { schedule(2); })
+			.observe(viewportEl, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+		var ro = new ResizeObserver(function () { schedule(2); });
+		ro.observe(viewportEl); ro.observe(host);
+
+		var api = {
+			refresh: function (o) { for (var k in o) opts[k] = o[k]; schedule(2); }
+		};
+		mmInstances.push(api);
+		return api;
+	}
+
 	return {
 		walkPlanNodes:                walkPlanNodes,
 		markNeverExecuted:            markNeverExecuted,
@@ -1107,6 +1420,11 @@ window.DbxShowplanGraph = (function () {
 		jumpToNode:                   jumpToNode,
 		renderHotspotBar:             renderHotspotBar,
 		operatorMarkersCss:           operatorMarkersCss,
-		applyOperatorMarkers:         applyOperatorMarkers
+		applyOperatorMarkers:         applyOperatorMarkers,
+
+		scrollerFor:                  scrollerFor,
+		minimap:                      minimap,
+		minimapToggle:                minimapToggle,
+		minimapRedrawAll:             minimapRedrawAll
 	};
 })();

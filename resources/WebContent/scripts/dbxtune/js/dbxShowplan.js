@@ -349,6 +349,7 @@
 			"						<div style='display:flex;align-items:center;gap:6px;margin-left:auto;'>",
 			"						<button type='button' id='dbx-view-pgShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-pgShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='pgShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm dbx-sp-mm-btn' id='dbx-view-pgShowplan-mapBtn' onclick='DbxShowplanGraph.minimapToggle();' title='Overview map of the plan, shown when the plan does not fit the window (not while Zoom is on). Drag its frame or click in it to move around.'>&#128506; Map</button>",
 			"						<button type='button' id='dbx-view-pgShowplan-rendererBtn' class='btn btn-outline-secondary btn-sm' title='Switch between the built-in DbxTune plan diagram and the vendored Dalibo PEV2 renderer' onclick='pgShowplanToggleRenderer();'>&#8646; Use PEV2</button>",
 			"						</div>",
 			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
@@ -525,6 +526,7 @@
 			"						<div style='display:flex;align-items:center;gap:6px;margin-left:auto;'>",
 			"						<button type='button' id='dbx-view-ssShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='ssShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-ssShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='ssShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm dbx-sp-mm-btn' onclick='DbxShowplanGraph.minimapToggle();' title='Overview map of the plan, shown when the plan does not fit the window (not while Zoom is on). Drag its frame or click in it to move around.'>&#128506; Map</button>",
 			"						<button type='button' id='dbx-view-ssShowplan-rendererBtn' class='btn btn-outline-secondary btn-sm' title='Switch between the built-in DbxTune plan diagram and the vendored html-query-plan renderer' onclick='ssShowplanToggleRenderer();'>&#8646; Use html-query-plan</button>",
 			"						</div>",
 			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
@@ -717,6 +719,7 @@
 			"						<div style='display:flex;align-items:center;gap:6px;margin-left:auto;'>",
 			"						<button type='button' id='dbx-view-aseShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='aseShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-aseShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='aseShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm dbx-sp-mm-btn' onclick='DbxShowplanGraph.minimapToggle();' title='Overview map of the plan, shown when the plan does not fit the window (not while Zoom is on). Drag its frame or click in it to move around.'>&#128506; Map</button>",
 			"						</div>",
 			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
 			"						<div id='dbx-view-aseShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
@@ -868,6 +871,7 @@
 			"						<div style='display:flex;align-items:center;gap:6px;margin-left:auto;'>",
 			"						<button type='button' id='dbx-view-oraShowplan-propsBtn' class='btn btn-outline-secondary btn-sm' onclick='oraShowplanToggleProps();'>&#128203; Hide Properties</button>",
 			"						<button type='button' id='dbx-view-oraShowplan-orientationBtn' class='btn btn-outline-secondary btn-sm' onclick='oraShowplanToggleOrientation();'>&#8646; Top-to-Bottom</button>",
+			"						<button type='button' class='btn btn-outline-secondary btn-sm dbx-sp-mm-btn' onclick='DbxShowplanGraph.minimapToggle();' title='Overview map of the plan, shown when the plan does not fit the window (not while Zoom is on). Drag its frame or click in it to move around.'>&#128506; Map</button>",
 			"						</div>",
 			// "Where to look" (hotspot pills) as a full-width last row INSIDE the sticky toolbar, so it stays visible while scrolling a big plan
 			"						<div id='dbx-view-oraShowplan-summaryBar' style='display:none;flex:1 0 100%;'></div>",
@@ -1267,6 +1271,7 @@
 		_pgShowplanZoom = undefined;
 		if (btn) btn.innerHTML = '&#128269; Enable Zoom';
 		if (fitBtn) fitBtn.style.display = 'none';
+		_pgShowplanSyncMinimap();
 	}
 
 	window.pgShowplanToggleZoom = function () {
@@ -1285,6 +1290,7 @@
 		(outer || elem).addEventListener('wheel', _pgShowplanZoom.zoomWithWheel);
 		if (btn) btn.innerHTML = '&#128269; Disable Zoom';
 		if (fitBtn) fitBtn.style.display = '';
+		_pgShowplanSyncMinimap();
 	};
 
 	window.pgShowplanZoomToFit = function () {
@@ -1314,6 +1320,8 @@
 			ori.style.display = isDbx ? '' : 'none';
 			ori.innerHTML = _pgShowplanHorizontal ? '&#8646; Top-to-Bottom' : '&#8646; Left-to-Right';
 		}
+		var mapBtn = document.getElementById('dbx-view-pgShowplan-mapBtn');
+		if (mapBtn) mapBtn.style.display = isDbx ? '' : 'none';
 		var pb = document.getElementById('dbx-view-pgShowplan-propsBtn');
 		if (pb) {
 			pb.style.display = isDbx ? '' : 'none';
@@ -1391,11 +1399,26 @@
 		details.style.display = '';
 	}
 
+	// Overview map of a big plan (DbxShowplanGraph.minimap); PEV2 has its own layout and panning: no map there
+	var _pgShowplanMinimap;
+	function _pgShowplanSyncMinimap() {
+		var vp = document.getElementById('dbx-view-pgShowplan-content');
+		if (!vp || !window.DbxShowplanGraph) return;
+		if (!_pgShowplanMinimap) _pgShowplanMinimap = DbxShowplanGraph.minimap(vp);
+		_pgShowplanMinimap.refresh({
+			prefix:     'pg-plan',
+			hidden:     _pgShowplanRenderer !== 'dbx',
+			horizontal: _pgShowplanHorizontal,
+			zoomOn:     _pgShowplanZoom !== undefined
+		});
+	}
+
 	function _pgShowplanDrawPlan(planText, sqlText) {
 		_pgShowplanLastPlanText = planText || '';
 		_pgShowplanLastSqlText  = sqlText  || '';
 		_pgShowplanSyncToolbar();
 		_showplanFitPropsPane('pg');
+		_pgShowplanSyncMinimap();
 
 		var contentEl = document.getElementById('dbx-view-pgShowplan-content');
 		var zoomEl    = _pgShowplanZoomTarget();
@@ -1931,6 +1954,7 @@
 		_ssShowplanZoom = undefined;
 		if (btn) btn.innerHTML = '&#128269; Enable Zoom';
 		if (fitBtn) fitBtn.style.display = 'none';
+		_ssShowplanSyncMinimap();
 	}
 
 	window.ssShowplanToggleZoom = function () {
@@ -1964,6 +1988,7 @@
 		(outer || elem).addEventListener('wheel', _ssShowplanZoom.zoomWithWheel);
 		if (btn) btn.innerHTML = '&#128269; Disable Zoom';
 		if (fitBtn) fitBtn.style.display = '';
+		_ssShowplanSyncMinimap();
 	};
 
 	window.ssShowplanZoomToFit = function () {
@@ -2186,6 +2211,15 @@
 	// disableZoom option isn't enough on its own for this - zoomWithWheel() calls
 	// event.preventDefault() unconditionally before it even checks that option, so the scroll would
 	// still be eaten with nothing happening in its place.
+	// Overview map of a big plan (DbxShowplanGraph.minimap): follows orientation and zoom
+	var _aseShowplanMinimap;
+	function _aseShowplanSyncMinimap() {
+		var vp = document.getElementById('dbx-view-aseShowplan-graphViewport');
+		if (!vp || !window.DbxShowplanGraph) return;
+		if (!_aseShowplanMinimap) _aseShowplanMinimap = DbxShowplanGraph.minimap(vp);
+		_aseShowplanMinimap.refresh({ prefix: 'ase-plan', horizontal: _aseShowplanHorizontal, zoomOn: _aseShowplanZoom !== undefined });
+	}
+
 	window.aseShowplanToggleZoom = function () {
 		var elem   = document.getElementById('dbx-view-aseShowplan-graphContent');
 		var btn    = document.getElementById('dbx-view-aseShowplan-zoomBtn');
@@ -2205,6 +2239,7 @@
 			if (btn) btn.innerHTML = '&#128269; Enable Zoom';
 			if (fitBtn) fitBtn.style.display = 'none';
 		}
+		_aseShowplanSyncMinimap();
 	};
 
 	window.aseShowplanZoomToFit = function () {
@@ -2361,6 +2396,7 @@
 
 		// Reset any Panzoom transform from a previous plan before re-rendering.
 		if (_aseShowplanZoom !== undefined) { try { _aseShowplanZoom.reset(); } catch (ex) {} }
+		_aseShowplanSyncMinimap();
 
 		var parsed = null;
 		var parseError = null;
@@ -2859,6 +2895,19 @@
 		_oraShowplanRenderGraphicalPlan(_oraShowplanLastPlanText);
 	};
 
+	// Overview map of a big plan (DbxShowplanGraph.minimap): follows vendor (box prefix), orientation and zoom
+	var _oraShowplanMinimap;
+	function _oraShowplanSyncMinimap() {
+		var vp = document.getElementById('dbx-view-oraShowplan-graphViewport');
+		if (!vp || !window.DbxShowplanGraph) return;
+		if (!_oraShowplanMinimap) _oraShowplanMinimap = DbxShowplanGraph.minimap(vp);
+		_oraShowplanMinimap.refresh({
+			prefix:     _oraShowplanVendor === 'MySQL' ? 'my-plan' : _oraShowplanVendor === 'DB2/' ? 'db2-plan' : 'ora-plan',
+			horizontal: _oraShowplanHorizontal,
+			zoomOn:     _oraShowplanZoom !== undefined
+		});
+	}
+
 	window.oraShowplanToggleZoom = function () {
 		var elem   = document.getElementById('dbx-view-oraShowplan-graphContent');
 		var btn    = document.getElementById('dbx-view-oraShowplan-zoomBtn');
@@ -2878,6 +2927,7 @@
 			if (btn) btn.innerHTML = '&#128269; Enable Zoom';
 			if (fitBtn) fitBtn.style.display = 'none';
 		}
+		_oraShowplanSyncMinimap();
 	};
 
 	window.oraShowplanZoomToFit = function () {
@@ -2912,6 +2962,7 @@
 		if (orientBtn) orientBtn.innerHTML = _oraShowplanHorizontal ? '&#8646; Top-to-Bottom' : '&#8646; Left-to-Right';
 		if (zoomBtn)   zoomBtn.innerHTML   = _oraShowplanZoom !== undefined ? '&#128269; Disable Zoom' : '&#128269; Enable Zoom';
 		if (_oraShowplanZoom !== undefined) { try { _oraShowplanZoom.reset(); } catch (ex) {} }
+		_oraShowplanSyncMinimap();
 
 		var parsed = null, problem = null;
 		var renderer = _oraShowplanVendor === 'MySQL' ? window.MySqlShowplan : _oraShowplanVendor === 'DB2/' ? window.Db2Showplan : window.OracleShowplan;
@@ -5256,12 +5307,29 @@ function _initGlobalEscClose() {
 		if (el) $(el).text(text);
 	}
 
+	// Overview map of a big plan (DbxShowplanGraph.minimap): follows renderer, orientation and zoom.
+	// html-query-plan always draws left-to-right, its boxes are div.qp-node.
+	var _ssShowplanMinimap;
+	function _ssShowplanSyncMinimap() {
+		var vp = document.getElementById('dbx-view-ssShowplan-content');
+		if (!vp || !window.DbxShowplanGraph) return;
+		if (!_ssShowplanMinimap) _ssShowplanMinimap = DbxShowplanGraph.minimap(vp);
+		var qp = _ssShowplanRenderer === 'qp';
+		_ssShowplanMinimap.refresh({
+			prefix:      qp ? 'qp' : 'ss-plan',
+			boxSelector: qp ? 'div.qp-node' : null,
+			horizontal:  qp ? true : _ssShowplanHorizontal,
+			zoomOn:      _ssShowplanZoom !== undefined
+		});
+	}
+
 	function _ssShowplanDrawPlan(xmlText, onFindings) {
 		_ssShowplanLastXmlText = xmlText || '';
 		var el = _ssShowplanZoomTarget();
 		if (!el) return;
 		_ssShowplanSyncToolbar();
 		_ssShowplanFitPropsPane();
+		_ssShowplanSyncMinimap();
 
 		// srv/dbname/ts are stashed on the table-info body by showSqlServerShowplanDialog()/the modal
 		// show handler - the same context store the Table Information and LLM sections read. ts must
@@ -5525,25 +5593,6 @@ function _initGlobalEscClose() {
 	 * no dependency on Panzoom being active. Skips entirely while zoom IS on: Panzoom owns dragging
 	 * then, and the two would otherwise fight over the same mouse gesture on the same element.
 	 */
-	/**
-	 * The element that actually scrolls on a given axis: the viewport itself when it overflows, else
-	 * the nearest ancestor that does. The diagram viewport is only constrained horizontally - it grows
-	 * to its full height and it is the .modal-body that scrolls vertically - so without this fallback
-	 * a vertical drag moved nothing at all (true of BOTH dialogs, not just ASE). Dragging should move
-	 * the content whichever box happens to own the scrolling.
-	 */
-	function _scrollerFor(el, axis) {
-		var canScroll = function (n) {
-			return axis === 'y' ? n.scrollHeight > n.clientHeight : n.scrollWidth > n.clientWidth;
-		};
-		if (canScroll(el)) return el;
-		for (var p = el.parentElement; p; p = p.parentElement) {
-			var ov = getComputedStyle(p)[axis === 'y' ? 'overflowY' : 'overflowX'];
-			if (/(auto|scroll)/.test(ov) && canScroll(p)) return p;
-		}
-		return null;
-	}
-
 	function _showplanInitDragScroll(el, isZoomOn) {
 		if (!el) return;
 		el.style.cursor = 'grab';
@@ -5563,8 +5612,8 @@ function _initGlobalEscClose() {
 			startX = e.clientX; startY = e.clientY;
 			// Resolved per drag, not once at init: which box scrolls depends on the plan currently
 			// rendered (a small plan overflows neither axis) and on the dialog having been resized.
-			xEl = _scrollerFor(el, 'x');
-			yEl = _scrollerFor(el, 'y');
+			xEl = DbxShowplanGraph.scrollerFor(el, 'x');
+			yEl = DbxShowplanGraph.scrollerFor(el, 'y');
 			startLeft = xEl ? xEl.scrollLeft : 0;
 			startTop  = yEl ? yEl.scrollTop  : 0;
 			// Same reasoning as the Properties splitter above: without this, a drag that starts on top
