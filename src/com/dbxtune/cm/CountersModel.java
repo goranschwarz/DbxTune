@@ -6948,7 +6948,23 @@ implements Cloneable, ITableTooltip
 
 
 	/**
-	 * Get Options for how to store specific columns in the Persistence Counter Store 
+	 * Extra indexes on this CM's tables in the Persistent Counter Store, created together with the table
+	 * (at the start of each recording day), and on an existing table when the collector starts.
+	 * <p>
+	 * Each entry is the column list of one index. Default: none (the tables only get the [SessionSampleTime] index).<br>
+	 * For readers that filter on the object during the day, like Top SQL "Table Information".
+	 * (The DSR creates the same indexes at the end of the day, which is too late for the live day.)
+	 *
+	 * @param type PersistWriterBase.ABS, DIFF or RATE
+	 * @return a List of column lists, never null
+	 */
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		return Collections.emptyList();
+	}
+
+	/**
+	 * Get Options for how to store specific columns in the Persistence Counter Store
 	 * <p>
 	 * In the returned Map we specify for example: If the column needs to be (dictionary) compressed... (if the back end DBMS support that)
 	 * 

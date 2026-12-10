@@ -4902,28 +4902,21 @@ extends HttpServlet
 					kExpr.append(" WHEN cap.").append(c).append(" IS NOT NULL AND cap.").append(c).append(" NOT IN (-1, 0) THEN CAST(cap.").append(c).append(" AS VARCHAR)");
 			kExpr.append(" ELSE ").append(p != null ? ("cap." + p) : "NULL").append(" END");
 
+			// Two steps: first the executions of the statement, then their wait rows.
+			// As one query (cap as a CTE) H2 drove the join from MonSqlCapWaitInfo and ran the cap filter (a CASE, no index) once per wait row:
+			// 27 million rows read for one statement of a 25K statement day, ~6 s with the DSR indexes, and it grows with (statements * waits)
 			boolean filterDb = StringUtil.hasValue(req.dbname) && dbCol != null;
-			String sql = "WITH cap AS ("
-					+ " SELECT cap." + spidCol + " AS [SPID], cap." + kpidCol + " AS [KPID],"
-					+ "        cap." + stCol   + " AS [StartTime], cap." + etCol + " AS [EndTime]"
+			String capSql = "SELECT cap." + spidCol + ", cap." + kpidCol + ", cap." + stCol + ", cap." + etCol
 					+ " FROM [MonSqlCapStatements] cap"
 					+ " WHERE cap." + stCol + " >= ? AND cap." + stCol + " <= ?"
 					+ "   AND (" + kExpr + ") = ?"
-					+ (filterDb ? " AND LOWER(cap." + dbCol + ") = LOWER(?)" : "")
-					+ ") "
-					+ "SELECT sw." + wEvId + " AS [ev_id]"
-					+ ", " + (wClsId != null ? "MAX(sw." + wClsId + ")" : "-1") + " AS [cls_id]"
-					+ ", " + (wCnt   != null ? "COALESCE(SUM(sw." + wCnt + "), 0)" : "0") + " AS [w_cnt]"
-					+ ", COALESCE(SUM(sw." + wTime + "), 0) AS [w_ms]"
-					+ ", COALESCE(MAX(sw." + wTime + "), 0) AS [w_max]"
-					+ " FROM [MonSqlCapWaitInfo] sw"
-					+ " INNER JOIN cap"
-					+ "   ON sw." + wSpid + " = cap.[SPID] AND sw." + wKpid + " = cap.[KPID]"
-					+ "  AND sw." + wSample + " BETWEEN DATEADD(SECOND, -1, cap.[StartTime]) AND DATEADD(SECOND, 1, cap.[EndTime])"
-					+ " WHERE sw." + wTime + " > 0"
-					+ " GROUP BY sw." + wEvId;
+					+ (filterDb ? " AND LOWER(cap." + dbCol + ") = LOWER(?)" : "");
 
-			try (PreparedStatement ps = prepare(conn, sql))
+			List<Object> capSpid = new ArrayList<>();
+			List<Object> capKpid = new ArrayList<>();
+			List<Object> capSt   = new ArrayList<>();
+			List<Object> capEt   = new ArrayList<>();
+			try (PreparedStatement ps = prepare(conn, capSql))
 			{
 				int idx = 1;
 				ps.setTimestamp(idx++, req.startTs);
@@ -4931,6 +4924,45 @@ extends HttpServlet
 				ps.setString(idx++, req.statementId);
 				if (filterDb)
 					ps.setString(idx++, req.dbname);
+
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next())
+					{
+						capSpid.add(rs.getInt(1));
+						capKpid.add(rs.getInt(2));
+						capSt  .add(rs.getTimestamp(3));
+						capEt  .add(rs.getTimestamp(4));
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("TopSqlServlet.lookupAseSqlCapWaitStats (executions) failed: " + ex.getMessage());
+				continue;
+			}
+			if (capSpid.isEmpty())
+				continue;
+
+			// The executions as an H2 TABLE() of arrays: H2 reads it first and finds the wait rows of each execution with the [sampleTime, SPID, KPID] index
+			String sql = "SELECT sw." + wEvId + " AS [ev_id]"
+					+ ", " + (wClsId != null ? "MAX(sw." + wClsId + ")" : "-1") + " AS [cls_id]"
+					+ ", " + (wCnt   != null ? "COALESCE(SUM(sw." + wCnt + "), 0)" : "0") + " AS [w_cnt]"
+					+ ", COALESCE(SUM(sw." + wTime + "), 0) AS [w_ms]"
+					+ ", COALESCE(MAX(sw." + wTime + "), 0) AS [w_max]"
+					+ " FROM TABLE([SPID] INT = ?, [KPID] INT = ?, [StartTime] TIMESTAMP = ?, [EndTime] TIMESTAMP = ?) cap"
+					+ " INNER JOIN [MonSqlCapWaitInfo] sw"
+					+ "   ON sw." + wSpid + " = cap.[SPID] AND sw." + wKpid + " = cap.[KPID]"
+					+ "  AND sw." + wSample + " BETWEEN DATEADD(SECOND, -1, cap.[StartTime]) AND DATEADD(SECOND, 1, cap.[EndTime])"
+					+ " WHERE sw." + wTime + " > 0"
+					+ " GROUP BY sw." + wEvId;
+
+			try (PreparedStatement ps = prepare(conn, sql))
+			{
+				ps.setArray(1, conn.createArrayOf("INTEGER",   capSpid.toArray()));
+				ps.setArray(2, conn.createArrayOf("INTEGER",   capKpid.toArray()));
+				ps.setArray(3, conn.createArrayOf("TIMESTAMP", capSt  .toArray()));
+				ps.setArray(4, conn.createArrayOf("TIMESTAMP", capEt  .toArray()));
 
 				try (ResultSet rs = ps.executeQuery())
 				{

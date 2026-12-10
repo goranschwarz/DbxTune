@@ -2298,11 +2298,15 @@ extends ReportEntryAbstract
 
 			// dm_db_index_usage_stats has NO row for an index that has not been touched since SQL Server was started.
 			// So: if the newest sample has rows for this database, an index without a row has 0 reads and 0 writes.
-			String sqlDb = conn.quotifySqlString("select count(*) from [CmIndexUsage_abs] where [SessionSampleTime] = (select max([SessionSampleTime]) from [CmIndexUsage_abs]) and [DbName] = " + DbUtils.safeStr(dbname));
+			// No [DbName] in the WHERE: with it H2 picks the DSR index (DbName, ..., SessionSampleTime) and reads every row of the database (400K+ rows, ~1 s per table)
+			String sqlDb = conn.quotifySqlString("select distinct [DbName] from [CmIndexUsage_abs] where [SessionSampleTime] = (select max([SessionSampleTime]) from [CmIndexUsage_abs])");
 			try ( ResultSet rs = stmnt.executeQuery(sqlDb) )
 			{
-				if (rs.next())
-					ti._indexUsageRecordedForDb = rs.getInt(1) > 0;
+				while (rs.next())
+				{
+					if (dbname != null && dbname.equals(rs.getString(1)))
+						ti._indexUsageRecordedForDb = true;
+				}
 			}
 		}
 		catch(SQLException ex)

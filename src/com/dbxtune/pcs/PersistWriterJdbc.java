@@ -4431,7 +4431,40 @@ public class PersistWriterJdbc
 
 			getStatistics().incCreateTables();
 		}
-		
+
+		// The CM's extra indexes (see CountersModel.getPcsExtraIndexes): on a new table, and on an existing one (collector started during the day)
+		List<String[]> extraIndexes = cm.getPcsExtraIndexes(type);
+		if ( ! extraIndexes.isEmpty() )
+		{
+			// Column lists of the indexes the table already has (any name: the DSR creates the same columns as 'ix_DSR_...')
+			Map<String, List<String>> existingIx = new LinkedHashMap<>();
+			if (tabExists)
+			{
+				try (ResultSet ixRs = dbmd.getIndexInfo(null, schemaName, plainTabName, false, true))
+				{
+					while (ixRs.next())
+					{
+						String ixName  = ixRs.getString("INDEX_NAME");
+						String colName = ixRs.getString("COLUMN_NAME");
+						if (ixName != null && colName != null)
+							existingIx.computeIfAbsent(ixName, k -> new ArrayList<>()).add(colName); // ordered by ORDINAL_POSITION
+					}
+				}
+			}
+
+			for (String[] ixCols : extraIndexes)
+			{
+				if (existingIx.containsValue(Arrays.asList(ixCols)))
+					continue;
+
+				String ixName = plainTabName + "_ix_" + String.join("_", ixCols);
+				String sql = conn.quotifySqlString("create index [" + ixName + "] on " + schemaPrefix + "[" + plainTabName + "] ([" + String.join("], [", ixCols) + "])");
+
+				long startTime = System.currentTimeMillis();
+				dbDdlExec(conn, sql);
+				_logger.info("Persistent Counter DB: Created index " + StringUtil.left("'" + ixName + "'", 60, true) + " for CounterModel " + StringUtil.left("'" + cm.getName() + "'", 26, true) + " in " + (System.currentTimeMillis() - startTime) + " ms.");
+			}
+		}
 	}
 	
 	@Override

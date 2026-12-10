@@ -30,6 +30,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -59,6 +60,7 @@ import com.dbxtune.sql.conn.info.DbmsVersionInfoOracle;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.pcs.PersistWriterBase;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -223,6 +225,15 @@ extends CountersModel
 			false, // visible at start
 			0,     // graph is valid from Server Version. 0 = All Versions; >0 = Valid from this version and above
 			-1);   // minimum height
+	}
+
+	@Override
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		// Top SQL "Table Information" reads this per table (OracleAbstract), also on the live day: the same columns as the DSR index
+		if (type == PersistWriterBase.DIFF) return Collections.singletonList(new String[] { "OWNER", "OBJECT_NAME" });
+		if (type == PersistWriterBase.ABS ) return Collections.singletonList(new String[] { "OWNER", "OBJECT_NAME", "SessionSampleTime" });
+		return Collections.emptyList();
 	}
 
 	@Override

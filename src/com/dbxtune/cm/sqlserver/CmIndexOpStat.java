@@ -22,6 +22,7 @@ package com.dbxtune.cm.sqlserver;
 
 import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.pcs.PersistWriterBase;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -230,6 +232,15 @@ extends CountersModel
 	public String[] getDependsOnConfigForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
 		return NEED_CONFIG;
+	}
+
+	@Override
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		// Top SQL "Table Information" reads this per table (SqlServerAbstract.getExecutionCounterInfo), also on the live day: the same columns as the DSR index
+		if (type == PersistWriterBase.DIFF) return Collections.singletonList(new String[] { "DbName", "SchemaName", "TableName", "IndexName" });
+		if (type == PersistWriterBase.ABS ) return Collections.singletonList(new String[] { "DbName", "SchemaName", "TableName", "IndexName", "SessionSampleTime" });
+		return Collections.emptyList();
 	}
 
 	@Override
