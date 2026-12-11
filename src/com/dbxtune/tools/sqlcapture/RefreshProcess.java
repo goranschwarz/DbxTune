@@ -56,7 +56,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
@@ -1568,9 +1568,9 @@ public class RefreshProcess extends Thread
 
 		if (isStatementCacheEntry && _conn.getDbmsVersionNumber() >= Ver.ver(15, 7))
 		{
-//System.out.println("----GET FROM XmlPlanCache: procName='"+procName+"', planId="+planId+" ------------------------------------");
-			procTextStr = XmlPlanCache.getInstance().getPlan(procName, planId);
-//System.out.println("    <<<<<<<< XmlPlanCache: procName='"+procName+"', planId="+planId+" Returned: " + (StringUtil.hasValue(procTextStr)?"HAS XML PLAN":"--NO-HIT-IN-PLAN-CACHE-WHICH-NEVER-HAPPENS--"));
+//System.out.println("----GET FROM ExecPlanCache: procName='"+procName+"', planId="+planId+" ------------------------------------");
+			procTextStr = ExecPlanCache.getInstance().getPlan(procName, planId);
+//System.out.println("    <<<<<<<< ExecPlanCache: procName='"+procName+"', planId="+planId+" Returned: " + (StringUtil.hasValue(procTextStr)?"HAS XML PLAN":"--NO-HIT-IN-PLAN-CACHE-WHICH-NEVER-HAPPENS--"));
 		}
 		else
 		{

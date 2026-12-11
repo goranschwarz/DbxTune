@@ -55,7 +55,7 @@ import com.dbxtune.alarm.events.ase.AlarmEventAseLicensExpiration;
 import com.dbxtune.alarm.writers.AlarmWriterToPcsJdbc;
 import com.dbxtune.alarm.writers.AlarmWriterToPcsJdbc.AlarmEventWrapper;
 import com.dbxtune.cache.DbmsObjectIdCache;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.central.controllers.CollectorRefreshController;
 import com.dbxtune.central.pcs.objects.DbxCentralServerDescription;
 import com.dbxtune.check.CheckForUpdates;
@@ -791,14 +791,14 @@ implements Memory.MemoryListener
 				String memoryInfo = "";
 
 				// XML Plan Cache
-				if (XmlPlanCache.hasInstance())
+				if (ExecPlanCache.hasInstance())
 				{
-					memoryInfo += XmlPlanCache.getInstance().getMemoryConsumption() + "; ";
+					memoryInfo += ExecPlanCache.getInstance().getMemoryConsumption() + "; ";
 
-					if (Configuration.getCombinedConfiguration().getBooleanProperty("CounterCollectorThreadNoGui.on.memoryUsageLow.XmlPlanCache.clean", true))
+					if (Configuration.getCombinedConfiguration().getBooleanProperty(ExecPlanCache.propKey("CounterCollectorThreadNoGui.on.memoryUsageLow.ExecPlanCache.clean"), true))
 					{
-						XmlPlanCache.getInstance().lowOnMemoryHandler();
-						memoryInfo += "AFTER-MEM-CLEAN:" + XmlPlanCache.getInstance().getMemoryConsumption() + "; ";
+						ExecPlanCache.getInstance().lowOnMemoryHandler();
+						memoryInfo += "AFTER-MEM-CLEAN:" + ExecPlanCache.getInstance().getMemoryConsumption() + "; ";
 					}
 				}
 
@@ -990,9 +990,9 @@ implements Memory.MemoryListener
 		
 		
 		// XML Plan Cache
-		if (XmlPlanCache.hasInstance())
+		if (ExecPlanCache.hasInstance())
 		{
-			XmlPlanCache.getInstance().outOfMemoryHandler();
+			ExecPlanCache.getInstance().outOfMemoryHandler();
 		}
 
 		// ObjectID -> ObjectName Cache
@@ -1031,9 +1031,9 @@ implements Memory.MemoryListener
 				GuiLogAppender.getTableModel().keepNewest(100);
 			
 			// XML Plan Cache
-			if (XmlPlanCache.hasInstance())
+			if (ExecPlanCache.hasInstance())
 			{
-				XmlPlanCache.getInstance().lowOnMemoryHandler();
+				ExecPlanCache.getInstance().lowOnMemoryHandler();
 			}
 
 			// ObjectID -> ObjectName Cache

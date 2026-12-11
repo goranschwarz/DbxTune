@@ -50,7 +50,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.config.dict.AseErrorMessageDictionary;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
@@ -2680,9 +2680,9 @@ extends SqlCaptureBrokerAbstract
 									// if it's a statement cache entry, populate it into the cache so that the DDL Lookup wont have to sleep 
 									if (procName.startsWith("*ss") || procName.startsWith("*sq") ) // *sq in ASE 15.7 esd#2, DynamicSQL can/will end up in statement cache
 									{
-										if (XmlPlanCache.hasInstance())
+										if (ExecPlanCache.hasInstance())
 										{
-											XmlPlanCache xmlPlanCache = XmlPlanCache.getInstance();
+											ExecPlanCache xmlPlanCache = ExecPlanCache.getInstance();
 											if ( ! xmlPlanCache.isPlanCached(procName) )
 											{
 												// Only bring it into the cache. The value is of no interest here
@@ -2691,7 +2691,7 @@ extends SqlCaptureBrokerAbstract
 										}
 										else
 										{
-											_logger.info("XmlPlanCache do not have an instance. Skipping XML Plan lookup for name '" + procName + "'.");
+											_logger.info("ExecPlanCache do not have an instance. Skipping XML Plan lookup for name '" + procName + "'.");
 										}
 									}
 									

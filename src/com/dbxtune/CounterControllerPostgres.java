@@ -36,8 +36,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCachePostgres;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.os.CmOsDiskSpace;
@@ -656,7 +656,7 @@ extends CounterControllerAbstract
 			_logger.info("Skipping BULK load of ObjectId's at noGuiConnect(), isBulkLoadOnStartEnabled() was NOT enabled. Property '" + DbmsObjectIdCachePostgres.PROPKEY_BulkLoadOnStart + "=true|false'.");
 
 		// "XML" Plan Cache... maybe it's not the perfect place to initialize this...
-		XmlPlanCache.setInstance( new XmlPlanCachePostgres(connectionProvider) );
+		ExecPlanCache.setInstance( new ExecPlanCachePostgres(connectionProvider) );
 		
 		// Return the connection
 		return conn;

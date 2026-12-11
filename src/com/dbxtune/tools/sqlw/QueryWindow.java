@@ -185,8 +185,8 @@ import org.jfree.chart.JFreeChart;
 import com.dbxtune.AppDir;
 import com.dbxtune.DebugOptions;
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCacheAse;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCacheAse;
 import com.dbxtune.check.CheckForUpdates;
 import com.dbxtune.check.CheckForUpdatesSqlw;
 import com.dbxtune.check.CheckForUpdatesSqlw.SqlwConnectInfo;
@@ -4076,7 +4076,7 @@ _queryErrStrip.setShowMarkedOccurrences(false); // This is a *temporary* workaro
 								_connectedClientCharsetDesc = AseConnectionUtils.getClientCharsetDesc(_conn);
 
 								// Initialize XML Plan Cache...
-								XmlPlanCache.setInstance( new XmlPlanCacheAse(connProvider) );
+								ExecPlanCache.setInstance( new ExecPlanCacheAse(connProvider) );
 								
 								// Execute some SQL Commands
 								String sql = "";

@@ -30,8 +30,8 @@ import java.util.List;
 
 import com.dbxtune.CounterController;
 import com.dbxtune.CounterControllerNoOp;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.postgres.CmActiveStatements;
@@ -451,19 +451,19 @@ public class PostgresErrorLogAnalyticsTest
 		if (!CounterController.hasInstance())
 			CounterController.setInstance(new CounterControllerNoOp(false));
 
-		XmlPlanCache prevCache = XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance() : null;
-		XmlPlanCachePostgres cache = new XmlPlanCachePostgres(null);
-		XmlPlanCache.setInstance(cache);
+		ExecPlanCache prevCache = ExecPlanCache.hasInstance() ? ExecPlanCache.getInstance() : null;
+		ExecPlanCachePostgres cache = new ExecPlanCachePostgres(null);
+		ExecPlanCache.setInstance(cache);
 		try
 		{
-			// 1. Direct XmlPlanCache null/blank safety on ConcurrentHashMap
+			// 1. Direct ExecPlanCache null/blank safety on ConcurrentHashMap
 			assertEquals(null, cache.setPlan(null, "plan"), "setPlan(null, ...) must return null without NPE");
 			assertEquals(null, cache.setPlan("", "plan"), "setPlan(\"\", ...) must return null without NPE");
 			assertEquals(null, cache.setPlan("   ", "plan"), "setPlan(blank, ...) must return null without NPE");
 			assertEquals(null, cache.setPlan("123", null), "setPlan(..., null) must return null without NPE");
 			assertEquals(null, cache.getPlan(null), "getPlan(null) must return null without NPE");
 			assertEquals(false, cache.isPlanCached(null), "isPlanCached(null) must return false without NPE");
-			assertEquals(0, cache.size(), "XmlPlanCache must remain empty after null/blank inputs");
+			assertEquals(0, cache.size(), "ExecPlanCache must remain empty after null/blank inputs");
 
 			// 2. CmErrorLog.localCalculation() with auto_explain messages
 			CmErrorLog cm = new CmErrorLog(CounterController.getInstance(), null);
@@ -556,7 +556,7 @@ public class PostgresErrorLogAnalyticsTest
 				assertEquals(2, cache.size(), "Freshly cached plans must not be evicted by lowOnMemoryHandler()");
 
 				Configuration tempConf = Configuration.getInstance(Configuration.USER_TEMP);
-				tempConf.setProperty(XmlPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes, 0);
+				tempConf.setProperty(ExecPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes, 0);
 				try
 				{
 					cache.lowOnMemoryHandler();
@@ -564,13 +564,13 @@ public class PostgresErrorLogAnalyticsTest
 				}
 				finally
 				{
-					tempConf.remove(XmlPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes);
+					tempConf.remove(ExecPlanCache.PROPKEY_lowOnMememory_removeAgeMinutes);
 				}
 			}
 		}
 		finally
 		{
-			XmlPlanCache.setInstance(prevCache);
+			ExecPlanCache.setInstance(prevCache);
 		}
 		System.out.println("  [OK] testAutoExplainPlanCaching passed");
 	}

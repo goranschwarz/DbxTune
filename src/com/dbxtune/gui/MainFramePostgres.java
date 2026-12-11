@@ -33,8 +33,8 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.Version;
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCachePostgres;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.config.dbms.DbmsConfigManager;
 import com.dbxtune.config.dbms.DbmsConfigTextManager;
 import com.dbxtune.config.dbms.IDbmsConfig;
@@ -203,7 +203,7 @@ extends MainFrame
 			_logger.info("Skipping BULK load of ObjectId's at connectMonitorHookin(), isBulkLoadOnStartEnabled() was NOT enabled. Property '" + DbmsObjectIdCachePostgres.PROPKEY_BulkLoadOnStart + "=true|false'.");
 
 		// (XML) Plan Cache... maybe it's not the perfect place to initialize this...
-		XmlPlanCache.setInstance( new XmlPlanCachePostgres(this) );
+		ExecPlanCache.setInstance( new ExecPlanCachePostgres(this) );
 	}
 
 	@Override

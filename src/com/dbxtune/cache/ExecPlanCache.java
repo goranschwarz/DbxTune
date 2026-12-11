@@ -38,16 +38,16 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
 
-public abstract class XmlPlanCache
+public abstract class ExecPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	@PropDoc(level = Level.INTERNAL, desc = "Not used.")
-	public static final String  PROPKEY_lowOnMememory_removePct        = "XmlPlanCache.lowOnMememory.removePct";
+	public static final String  PROPKEY_lowOnMememory_removePct        = "ExecPlanCache.lowOnMememory.removePct";
 	public static final int     DEFAULT_lowOnMememory_removePct        = 20;
 	
 	@PropDoc(level = Level.ADVANCED, unit = "minutes", desc = "When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.")
-	public static final String  PROPKEY_lowOnMememory_removeAgeMinutes = "XmlPlanCache.lowOnMememory.removeAgeInMinutes";
+	public static final String  PROPKEY_lowOnMememory_removeAgeMinutes = "ExecPlanCache.lowOnMememory.removeAgeInMinutes";
 	public static final int     DEFAULT_lowOnMememory_removeAgeMinutes = 60;
 
 	private ConnectionProvider _connProvider = null;
@@ -69,18 +69,30 @@ public abstract class XmlPlanCache
 	protected long _statResetCalls        = 0;    // How many times did we call outOfMemoryHandler()
 	protected long _statDecreaseCalls     = 0;    // How many times did we call lowOfMemoryHandler()
 
+	/**
+	 * The classes were renamed from XmlPlanCache* to ExecPlanCache*, and users still have the old property names in their config files.
+	 * 
+	 * @return the name to read: the old name if only that one is set, else the passed (new) name
+	 */
+	public static String propKey(String key)
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		String oldKey = key.replace("ExecPlanCache", "XmlPlanCache");
+		return !conf.hasProperty(key) && conf.hasProperty(oldKey) ? oldKey : key;
+	}
+
 	//----------------------------------------------------------------
 	// BEGIN: instance
-	private static XmlPlanCache _instance = null;
-	public static XmlPlanCache getInstance()
+	private static ExecPlanCache _instance = null;
+	public static ExecPlanCache getInstance()
 	{
 		if (_instance == null)
 		{
-			throw new RuntimeException("XmlPlanCache dosn't have an instance yet, please set with setInstance(instance).");
+			throw new RuntimeException("ExecPlanCache dosn't have an instance yet, please set with setInstance(instance).");
 		}
 		return _instance;
 	}
-	public static void setInstance(XmlPlanCache instance)
+	public static void setInstance(ExecPlanCache instance)
 	{
 		_instance = instance;
 	}
@@ -93,7 +105,7 @@ public abstract class XmlPlanCache
 
 	//----------------------------------------------------------------
 	// BEGIN: Constructors
-	public XmlPlanCache(ConnectionProvider connProvider)
+	public ExecPlanCache(ConnectionProvider connProvider)
 	{
 		_connProvider = connProvider;
 	}
@@ -155,7 +167,7 @@ public abstract class XmlPlanCache
 	 */
 	public void outOfMemoryHandler()
 	{
-		_logger.info("Clearing all content from the XmlPlanCache. Number of entries before clean was " + _cache.size());
+		_logger.info("Clearing all content from the ExecPlanCache. Number of entries before clean was " + _cache.size());
 		_statResetCalls++;
 		// Simply create a new _cache to clear it.
 //		_cache = new HashMap<String, String>();
@@ -209,13 +221,13 @@ public abstract class XmlPlanCache
 //		}
 //		catch(ConcurrentModificationException ex)
 //		{
-//			_logger.warn("XmlPlanCache, lowOnMemoryHandler(): when removing entries from the cache, we caught ConcurrentModificationException... lets just continue... Exception: "+ex);
+//			_logger.warn("ExecPlanCache, lowOnMemoryHandler(): when removing entries from the cache, we caught ConcurrentModificationException... lets just continue... Exception: "+ex);
 //		}
 //
 //		int countAfterClean  = _cache.size();
 //		removeCount = countBeforeClean - countAfterClean;
 //
-//		_logger.warn("XmlPlanCache, lowOnMemoryHandler() was called. Removed "+removeCount+" entries from the XmlPlanCache (config: '"+PROPKEY_lowOnMememory_removePct+"'="+removePct+"). Number of entries before clean was "+countBeforeClean+", after clean was "+countAfterClean+".");
+//		_logger.warn("ExecPlanCache, lowOnMemoryHandler() was called. Removed "+removeCount+" entries from the ExecPlanCache (config: '"+PROPKEY_lowOnMememory_removePct+"'="+removePct+"). Number of entries before clean was "+countBeforeClean+", after clean was "+countAfterClean+".");
 //		_statDecreaseCalls++;
 //	}
 	/**
@@ -227,7 +239,7 @@ public abstract class XmlPlanCache
 			return;
 
 		// Get remove age from configuration
-		int removeAgeMinutes = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_lowOnMememory_removeAgeMinutes, DEFAULT_lowOnMememory_removeAgeMinutes);
+		int removeAgeMinutes = Configuration.getCombinedConfiguration().getIntProperty(propKey(PROPKEY_lowOnMememory_removeAgeMinutes), DEFAULT_lowOnMememory_removeAgeMinutes);
 		
 		int countBeforeClean = _cache.size();
 		int removeCount = 0;
@@ -254,13 +266,13 @@ public abstract class XmlPlanCache
 		}
 		catch(ConcurrentModificationException ex)
 		{
-			_logger.warn("XmlPlanCache, lowOnMemoryHandler(): when removing entries from the cache, we caught ConcurrentModificationException... lets just continue... Exception: " + ex);
+			_logger.warn("ExecPlanCache, lowOnMemoryHandler(): when removing entries from the cache, we caught ConcurrentModificationException... lets just continue... Exception: " + ex);
 		}
 
 		int countAfterClean  = _cache.size();
 		removeCount = countBeforeClean - countAfterClean;
 
-		_logger.warn("XmlPlanCache, lowOnMemoryHandler() was called. Removed " + removeCount + " entries from the XmlPlanCache (config: '" + PROPKEY_lowOnMememory_removeAgeMinutes + "'=" + removeAgeMinutes + "). Number of entries before clean was " + countBeforeClean + ", after clean was " + countAfterClean + ".");
+		_logger.warn("ExecPlanCache, lowOnMemoryHandler() was called. Removed " + removeCount + " entries from the ExecPlanCache (config: '" + PROPKEY_lowOnMememory_removeAgeMinutes + "'=" + removeAgeMinutes + "). Number of entries before clean was " + countBeforeClean + ", after clean was " + countAfterClean + ".");
 		_statDecreaseCalls++;
 	}
 
@@ -462,7 +474,7 @@ public abstract class XmlPlanCache
 		if (_statReportModulus > _statReportModulusMax)
 			_statReportModulus = _statReportModulusMax;
 
-		_logger.info("XmlPlanCache Statistics: Size=" + _cache.size() + ", ResetCalls=" + _statResetCalls + ", DecreaseCalls=" + _statDecreaseCalls + ", LogicalRead=" + _statLogicalRead + ", LogicalWrite=" + _statLogicalWrite + ", BulkPhysicalReads=" + _statBulkPhysicalReads + ", PhysicalRead=" + _statPhysicalRead);
+		_logger.info("ExecPlanCache Statistics: Size=" + _cache.size() + ", ResetCalls=" + _statResetCalls + ", DecreaseCalls=" + _statDecreaseCalls + ", LogicalRead=" + _statLogicalRead + ", LogicalWrite=" + _statLogicalWrite + ", BulkPhysicalReads=" + _statBulkPhysicalReads + ", PhysicalRead=" + _statPhysicalRead);
 	}
 
 	/**
@@ -479,7 +491,7 @@ public abstract class XmlPlanCache
 	/**
 	 * Whether {@link #getPlan(DbxConnection, String, int)} and {@link #getPlanBulk(DbxConnection, List)}
 	 * need a dedicated JDBC connection to the monitored DBMS. Subclasses backed by PCS storage or Cloud APIs
-	 * (such as {@link XmlPlanCachePostgres}) override this to return {@code false} so a cache miss never opens
+	 * (such as {@link ExecPlanCachePostgres}) override this to return {@code false} so a cache miss never opens
 	 * an unused DBMS connection.
 	 */
 	protected boolean needsDbmsConnection()

@@ -29,18 +29,18 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 
 /**
- * CLI test for {@link XmlPlanCachePostgres#storePlanPerShape(String, String, String)} with an in-memory MonDdlStorage.
+ * CLI test for {@link ExecPlanCachePostgres#storePlanPerShape(String, String, String)} with an in-memory MonDdlStorage.
  * <p>
  * The fake storage can delay "stored" (like the real asynchronous writer) to check that a second plan
  * arriving before the first is written is not stored twice under the plain key.
  */
-public class XmlPlanCachePostgresShapeTest
+public class ExecPlanCachePostgresShapeTest
 {
 	private static int _passed = 0;
 	private static int _failed = 0;
 
 	/** In-memory MonDdlStorage: 'written' is what isPlanStored() sees, 'queued' is everything storePlan() got */
-	static class FakeDdl implements XmlPlanCachePostgres.DdlStorageBridge
+	static class FakeDdl implements ExecPlanCachePostgres.DdlStorageBridge
 	{
 		final Map<String, String> queued  = new LinkedHashMap<>();
 		final Map<String, String> written = new LinkedHashMap<>();
@@ -74,7 +74,7 @@ public class XmlPlanCachePostgresShapeTest
 		// 1. first plan -> plain key; same shape again -> nothing; new shape -> queryId_<shape>
 		{
 			FakeDdl ddl = new FakeDdl();
-			XmlPlanCachePostgres c = new XmlPlanCachePostgres(noConn);
+			ExecPlanCachePostgres c = new ExecPlanCachePostgres(noConn);
 			c.setDdlStorageBridge(ddl);
 
 			assertTrue("first plan stored",                   c.storePlanPerShape("123", "GcpQueryInsights", seq1));
@@ -91,7 +91,7 @@ public class XmlPlanCachePostgresShapeTest
 		{
 			FakeDdl ddl = new FakeDdl();
 			ddl.writeAtOnce = false;
-			XmlPlanCachePostgres c = new XmlPlanCachePostgres(noConn);
+			ExecPlanCachePostgres c = new ExecPlanCachePostgres(noConn);
 			c.setDdlStorageBridge(ddl);
 
 			c.storePlanPerShape("456", "CmErrorLog", "duration: 5.1 ms  plan:\n" + seq1);
@@ -104,7 +104,7 @@ public class XmlPlanCachePostgresShapeTest
 		{
 			FakeDdl ddl = new FakeDdl();
 			ddl.written.put("789", seq1);
-			XmlPlanCachePostgres c = new XmlPlanCachePostgres(noConn);
+			ExecPlanCachePostgres c = new ExecPlanCachePostgres(noConn);
 			c.setDdlStorageBridge(ddl);
 
 			assertTrue("restart: shape of the stored plain plan is known", !c.storePlanPerShape("789", "GcpQueryInsights", seq2));
@@ -119,11 +119,11 @@ public class XmlPlanCachePostgresShapeTest
 				conf = new Configuration();
 				Configuration.setInstance(Configuration.SYSTEM_CONF, conf);
 			}
-			conf.setProperty(XmlPlanCachePostgres.PROPKEY_planShapes_maxPerQueryId, "2");
+			conf.setProperty(ExecPlanCachePostgres.PROPKEY_planShapes_maxPerQueryId, "2");
 			try
 			{
 				FakeDdl ddl = new FakeDdl();
-				XmlPlanCachePostgres c = new XmlPlanCachePostgres(noConn);
+				ExecPlanCachePostgres c = new ExecPlanCachePostgres(noConn);
 				c.setDdlStorageBridge(ddl);
 
 				c.storePlanPerShape("999", "GcpQueryInsights", seq1);
@@ -133,21 +133,21 @@ public class XmlPlanCachePostgresShapeTest
 			}
 			finally
 			{
-				conf.remove(XmlPlanCachePostgres.PROPKEY_planShapes_maxPerQueryId);
+				conf.remove(ExecPlanCachePostgres.PROPKEY_planShapes_maxPerQueryId);
 			}
 		}
 
 		// 5. not a plan: first one stored under the plain key (old behaviour), nothing else
 		{
 			FakeDdl ddl = new FakeDdl();
-			XmlPlanCachePostgres c = new XmlPlanCachePostgres(noConn);
+			ExecPlanCachePostgres c = new ExecPlanCachePostgres(noConn);
 			c.setDdlStorageBridge(ddl);
 			assertTrue("no-plan text: first stored",      c.storePlanPerShape("555", "X", "some text without a plan"));
 			assertTrue("no-plan text: second not stored", !c.storePlanPerShape("555", "X", "other text without a plan"));
 		}
 
 		System.out.println("");
-		System.out.println("XmlPlanCachePostgresShapeTest: passed=" + _passed + ", failed=" + _failed);
+		System.out.println("ExecPlanCachePostgresShapeTest: passed=" + _passed + ", failed=" + _failed);
 		System.exit(_failed == 0 ? 0 : 1);
 	}
 

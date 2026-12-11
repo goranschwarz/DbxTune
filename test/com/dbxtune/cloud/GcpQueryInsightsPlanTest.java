@@ -33,7 +33,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
 import com.dbxtune.pcs.PersistWriterBase;
@@ -54,7 +54,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *       and HTTP 403 auto-disable</li>
  *   <li>{@link PersistWriterJdbc#getDdlDetailsExtraInfoText} real H2 L2 MonDdlStorage read-back
  *       and {@link ObjectLookupInspectorPostgres} source handling</li>
- *   <li>{@link XmlPlanCachePostgres} full L1 -> L2 -> L3 flow, OOM purge recovery, midnight rollover
+ *   <li>{@link ExecPlanCachePostgres} full L1 -> L2 -> L3 flow, OOM purge recovery, midnight rollover
  *       re-persist, SQL-text fallback correlation, negative-cache suppression, and zero PG JDBC connections</li>
  * </ul>
  */
@@ -73,7 +73,7 @@ public class GcpQueryInsightsPlanTest
 		run("testQueryIdHashAndSqlCorrelation",             test::testQueryIdHashAndSqlCorrelation);
 		run("testGcpTraceClientBatchFetchAnd403Disable",    test::testGcpTraceClientBatchFetchAnd403Disable);
 		run("testPersistWriterJdbcL2MonDdlStorageReadBack", test::testPersistWriterJdbcL2MonDdlStorageReadBack);
-		run("testXmlPlanCachePostgresFull3TierFlow",        test::testXmlPlanCachePostgresFull3TierFlow);
+		run("testExecPlanCachePostgresFull3TierFlow",        test::testExecPlanCachePostgresFull3TierFlow);
 		run("testLiveCloudSqlQueryInsightsTraceVerbatim",   test::testLiveCloudSqlQueryInsightsTraceVerbatim);
 
 		System.out.println("");
@@ -463,15 +463,15 @@ public class GcpQueryInsightsPlanTest
 	}
 
 	// -------------------------------------------------------------------------
-	// 6. XmlPlanCachePostgres full 3-tier L1 -> L2 -> L3 + OOM purge + rollover + SQL fallback
+	// 6. ExecPlanCachePostgres full 3-tier L1 -> L2 -> L3 + OOM purge + rollover + SQL fallback
 	// -------------------------------------------------------------------------
-	public void testXmlPlanCachePostgresFull3TierFlow() throws Exception
+	public void testExecPlanCachePostgresFull3TierFlow() throws Exception
 	{
-		// ConnectionProvider that fails if XmlPlanCache ever tries to open a monitored Postgres JDBC connection
+		// ConnectionProvider that fails if ExecPlanCache ever tries to open a monitored Postgres JDBC connection
 		ConnectionProvider forbidPgConn = new ConnectionProvider()
 		{
-			@Override public DbxConnection getNewConnection(String appname) { throw new AssertionError("XmlPlanCachePostgres must NOT open a PG JDBC connection!"); }
-			@Override public DbxConnection getConnection()                  { throw new AssertionError("XmlPlanCachePostgres must NOT call getConnection()!"); }
+			@Override public DbxConnection getNewConnection(String appname) { throw new AssertionError("ExecPlanCachePostgres must NOT open a PG JDBC connection!"); }
+			@Override public DbxConnection getConnection()                  { throw new AssertionError("ExecPlanCachePostgres must NOT call getConnection()!"); }
 		};
 
 		// In-memory fake MonDdlStorage bridge tracking reads & writes
@@ -480,7 +480,7 @@ public class GcpQueryInsightsPlanTest
 		AtomicInteger ddlReadCalls  = new AtomicInteger(0);
 		AtomicInteger ddlWriteCalls = new AtomicInteger(0);
 
-		XmlPlanCachePostgres.DdlStorageBridge fakeDdl = new XmlPlanCachePostgres.DdlStorageBridge()
+		ExecPlanCachePostgres.DdlStorageBridge fakeDdl = new ExecPlanCachePostgres.DdlStorageBridge()
 		{
 			@Override public boolean isPlanStored(String queryId) { return monDdlStore.containsKey(queryId); }
 			@Override public String  readPlan(String queryId)     { ddlReadCalls.incrementAndGet(); return monDdlStore.get(queryId); }
@@ -541,7 +541,7 @@ public class GcpQueryInsightsPlanTest
 			}
 		};
 
-		XmlPlanCachePostgres cache = new XmlPlanCachePostgres(forbidPgConn);
+		ExecPlanCachePostgres cache = new ExecPlanCachePostgres(forbidPgConn);
 		try
 		{
 			cache.setDdlStorageBridge(fakeDdl);
@@ -559,7 +559,7 @@ public class GcpQueryInsightsPlanTest
 			if (!cache.isPlanCached(qidA))
 				cache.runCloudPlanPollNow(true);
 
-			// Both plans must be stored in BOTH MonDdlStorage and L1 XmlPlanCache
+			// Both plans must be stored in BOTH MonDdlStorage and L1 ExecPlanCache
 			assertTrue(cache.isPlanCached(qidA), "qidA in L1");
 			assertTrue(cache.isPlanCached(qidB), "qidB in L1");
 			assertTrue(monDdlStore.containsKey(qidA), "qidA in MonDdlStorage");
@@ -594,7 +594,7 @@ public class GcpQueryInsightsPlanTest
 			assertEquals(cloudBeforeL1, cloudFetchCalls.get(), "L1 hit must not call Cloud API");
 			assertEquals(ddlReadsBeforeL1, ddlReadCalls.get(), "L1 hit must not read MonDdlStorage");
 
-			// 3. Simulate low-memory / OOM purge of XmlPlanCache -> L2 MonDdlStorage reloads transparently!
+			// 3. Simulate low-memory / OOM purge of ExecPlanCache -> L2 MonDdlStorage reloads transparently!
 			cache.outOfMemoryHandler();
 			assertEquals(0, cache.size(), "OOM handler cleared L1 cache");
 

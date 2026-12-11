@@ -116,8 +116,8 @@ import com.dbxtune.alarm.ui.config.AlarmConfigDialog;
 import com.dbxtune.alarm.ui.view.AlarmViewer;
 import com.dbxtune.alarm.writers.AlarmWriterToTableModel;
 import com.dbxtune.cache.DbmsObjectIdCache;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCacheOffline;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCacheOffline;
 import com.dbxtune.check.CheckForUpdates;
 import com.dbxtune.check.CheckForUpdatesDbx.DbxConnectInfo;
 import com.dbxtune.check.MailGroupDialog;
@@ -2433,9 +2433,9 @@ public abstract class MainFrame
 			tgdp.setInMemHistoryEnable(false);
 
 			// XML Plan Cache
-			if (XmlPlanCache.hasInstance())
+			if (ExecPlanCache.hasInstance())
 			{
-				XmlPlanCache.getInstance().outOfMemoryHandler();
+				ExecPlanCache.getInstance().outOfMemoryHandler();
 			}
 
 			// ObjectID -> ObjectName Cache
@@ -2515,9 +2515,9 @@ public abstract class MainFrame
 			// boolean doJavaGcAfterRefresh = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_doJavaGcAfterRefresh, DEFAULT_doJavaGcAfterRefresh);
 			
 			// XML Plan Cache
-			if (XmlPlanCache.hasInstance())
+			if (ExecPlanCache.hasInstance())
 			{
-				XmlPlanCache.getInstance().lowOnMemoryHandler();
+				ExecPlanCache.getInstance().lowOnMemoryHandler();
 			}
 
 			// ObjectID -> ObjectName Cache
@@ -3449,7 +3449,7 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 				connectOfflineHookin();
 
 				// XML Plan Cache... maybe it's not the perfect place to initialize this...
-				XmlPlanCache.setInstance( new XmlPlanCacheOffline(this) );
+				ExecPlanCache.setInstance( new ExecPlanCacheOffline(this) );
 
 //				// Read in the MonTablesDictionary from the offline store
 //				// This will serve as a dictionary for ToolTip
@@ -3678,10 +3678,10 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 		
 				//--------------------------
 				// Close XML Plan Cache (if we have one)
-				if (XmlPlanCache.hasInstance())
+				if (ExecPlanCache.hasInstance())
 				{
 					getWaitDialog().setState("Closing XML Plan Cache.");
-					XmlPlanCache.getInstance().close();
+					ExecPlanCache.getInstance().close();
 				}
 				
 				//--------------------------

@@ -72,7 +72,7 @@ import org.apache.commons.text.StringEscapeUtils;
 
 import com.dbxtune.Version;
 import com.dbxtune.cache.XmlPlanAseUtils;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cloud.CloudQueryPlan;
 import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.central.controllers.Helper;
@@ -629,7 +629,7 @@ extends HttpServlet
 		// GCP Query Insights samples of one statement: a Cloud API call, nothing read from the recording
 		if ("cloudPlans".equalsIgnoreCase(params.action))
 		{
-			om.writeValue(out, executeCloudPlans(XmlPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.startTs, params.endTs));
+			om.writeValue(out, executeCloudPlans(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.startTs, params.endTs));
 			out.flush();
 			return;
 		}
@@ -1655,7 +1655,7 @@ extends HttpServlet
 		if ("postgres".equals(spec.vendorKey))
 		{
 			// Postgres on GCP Cloud SQL: the Inspector may ask for the Query Insights plan samples (action=cloudPlans)
-			CloudQueryPlanProvider cpp = XmlPlanCachePostgres.resolveDefaultCloudProvider();
+			CloudQueryPlanProvider cpp = ExecPlanCachePostgres.resolveDefaultCloudProvider();
 			resp.put("cloudPlansSupported", cpp != null && cpp.isAvailable());
 		}
 		int[] pageSize = new int[1];

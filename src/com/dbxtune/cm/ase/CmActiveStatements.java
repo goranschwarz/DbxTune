@@ -42,7 +42,7 @@ import com.dbxtune.alarm.events.AlarmDescriptionProviderBase;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventBlockingLockAlarm;
 import com.dbxtune.alarm.events.AlarmEventLongRunningStatement;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -1103,7 +1103,7 @@ extends CountersModel
 				{
 					if (getCachedPlanInXml)
 //						cachedPlanInXml = AseConnectionUtils.cachedPlanInXml(getCounterController().getMonConnection(), procname, false);
-						cachedPlanInXml = XmlPlanCache.getInstance().getPlan(procname);
+						cachedPlanInXml = ExecPlanCache.getInstance().getPlan(procname);
 					else
 						cachedPlanInXml = "This was disabled";
 					if (cachedPlanInXml == null)
