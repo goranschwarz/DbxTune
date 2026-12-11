@@ -123,6 +123,48 @@ implements CloudQueryPlanProvider
 		Instant end   = (until != null) ? until : Instant.now();
 		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(900);
 
+		return fetchPlans(start, end, null, 2, Integer.MAX_VALUE);
+	}
+
+	/** Cloud Trace keeps traces for 30 days */
+	@Override
+	public Duration getRetention()
+	{
+		return Duration.ofDays(30);
+	}
+
+	/**
+	 * The sampled plans of one statement: Cloud Trace filter {@code +query_hash:<unsigned decimal>}
+	 * ({@code query_hash} is a label of the root span "Cloud SQL Query" only, verified on the sandbox 2026-12-11).
+	 */
+	@Override
+	public List<CloudQueryPlan> fetchPlansForQuery(String pgQueryId, Instant since, Instant until, int maxSamples)
+	throws IOException
+	{
+		if (!isAvailable() || StringUtil.isNullOrBlank(pgQueryId))
+			return Collections.emptyList();
+
+		String unsignedHash;
+		try
+		{
+			unsignedHash = Long.toUnsignedString(Long.parseLong(pgQueryId.trim()));
+		}
+		catch (NumberFormatException ex)
+		{
+			return Collections.emptyList();
+		}
+
+		Instant end   = (until != null) ? until : Instant.now();
+		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(3600);
+		int     max   = Math.max(1, maxSamples);
+
+		// pageSize 50 -> enough pages for maxSamples (+1 for traces that do not stitch)
+		return fetchPlans(start, end, "+query_hash:" + unsignedHash, (max / 50) + 2, max);
+	}
+
+	private List<CloudQueryPlan> fetchPlans(Instant start, Instant end, String filter, int maxPages, int maxPlans)
+	throws IOException
+	{
 		String projectId  = _config.getProjectId();
 		String instanceId = _config.getInstanceId();
 		String databaseId = _config.getGcpDatabaseId();
@@ -140,6 +182,8 @@ implements CloudQueryPlanProvider
 				.append("/traces?view=COMPLETE&pageSize=50")
 				.append("&startTime=").append(encode(start.toString()))
 				.append("&endTime=").append(encode(end.toString()));
+			if (StringUtil.hasValue(filter))
+				url.append("&filter=").append(encode(filter));
 			if (StringUtil.hasValue(pageToken))
 				url.append("&pageToken=").append(encode(pageToken));
 
@@ -169,13 +213,15 @@ implements CloudQueryPlanProvider
 					CloudQueryPlan plan = GcpTracePlanStitcher.stitchTrace(trace, instanceId, databaseId);
 					if (plan != null)
 						plans.add(plan);
+					if (plans.size() >= maxPlans)
+						return plans;
 				}
 			}
 
 			pageToken = root.path("nextPageToken").asText("");
 			pages++;
 		}
-		while (StringUtil.hasValue(pageToken) && pages < 2);
+		while (StringUtil.hasValue(pageToken) && pages < maxPages);
 
 		return plans;
 	}

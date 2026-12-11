@@ -22,6 +22,7 @@ package com.dbxtune.cache;
 
 import java.lang.invoke.MethodHandles;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,6 +46,7 @@ import com.dbxtune.hostmon.HostMonitorConnection;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.showplan.postgres.PgPlanShape;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
@@ -89,6 +91,10 @@ extends XmlPlanCache
 	public static final String  PROPKEY_cloudPlanLookup_negativeCacheTtlSec = "XmlPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec";
 	public static final int     DEFAULT_cloudPlanLookup_negativeCacheTtlSec = 300;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).")
+	public static final String  PROPKEY_planShapes_maxPerQueryId = "XmlPlanCachePostgres.planShapes.maxPerQueryId";
+	public static final int     DEFAULT_planShapes_maxPerQueryId = 50;
+
 	/** Prefix used when re-persisting an L1 cached plan after a midnight H2 PCS database rollover. */
 	public static final String SOURCE_XML_PLAN_CACHE = "XmlPlanCache";
 
@@ -99,6 +105,7 @@ extends XmlPlanCache
 	private static final int MAX_SQL_HINT_ENTRIES    = 2000;
 	private static final int MAX_STAGED_PLAN_ENTRIES = 500;
 	private static final int MAX_NEGATIVE_ENTRIES    = 4000;
+	private static final int MAX_SHAPE_ENTRIES       = 4000;
 
 	/**
 	 * Lightweight bridge to PCS {@code MonDdlStorage} (defaulting to {@link PersistentCounterHandler#getInstance()},
@@ -154,6 +161,11 @@ extends XmlPlanCache
 	private final Set<String>                     _pendingQueryIds     = ConcurrentHashMap.newKeySet();
 	private final ConcurrentHashMap<String, Long> _negativeCacheUntil  = new ConcurrentHashMap<>();
 
+	/** Plan shapes stored in MonDdlStorage per query_id today (see storePlanPerShape), and the query_ids that hit the cap. */
+	private final ConcurrentHashMap<String, Set<String>> _storedShapes = new ConcurrentHashMap<>();
+	private final Set<String>                             _shapeCapHit  = ConcurrentHashMap.newKeySet();
+	private volatile LocalDate                            _storedShapesDay = null;
+
 	private final AtomicBoolean _pollInFlight = new AtomicBoolean(false);
 	private final AtomicBoolean _closed       = new AtomicBoolean(false);
 
@@ -169,6 +181,7 @@ extends XmlPlanCache
 	private final AtomicLong _statL3CloudPolls       = new AtomicLong(0);
 	private final AtomicLong _statL3CloudPlansStored = new AtomicLong(0);
 	private final AtomicLong _statRolloverRepersists = new AtomicLong(0);
+	private final AtomicLong _statNewShapesStored    = new AtomicLong(0);
 
 	public XmlPlanCachePostgres(ConnectionProvider connProvider)
 	{
@@ -190,7 +203,8 @@ extends XmlPlanCache
 			_cloudProviderSupplier = () -> provider;
 	}
 
-	private static CloudQueryPlanProvider resolveDefaultCloudProvider()
+	/** The Cloud plan provider of this collector (GCP Query Insights), or null when the host monitor is not a cloud one */
+	public static CloudQueryPlanProvider resolveDefaultCloudProvider()
 	{
 		if (!CounterController.hasInstance())
 			return null;
@@ -250,12 +264,18 @@ extends XmlPlanCache
 			// Trigger L1 rollover re-persist check via getPlan only if MonDdlStorage doesn't have it yet
 			if (!_ddlStorage.isPlanStored(qid))
 				getPlan(qid);
+
+			// Keep polling on the poll interval: a later sample may be a plan of another shape
+			triggerCloudPollIfDue();
 			return;
 		}
 
-		// L2 already stored in MonDdlStorage? No need to call Cloud API (on-demand L2 reload will serve it)
+		// L2 already stored in MonDdlStorage? The on-demand L2 reload serves it; keep polling for other plan shapes
 		if (_ddlStorage.isPlanStored(qid))
+		{
+			triggerCloudPollIfDue();
 			return;
+		}
 
 		// Check staging cache first (may already be fetched from an earlier cloud batch)
 		String staged = promoteStagedPlan(qid);
@@ -512,7 +532,27 @@ extends XmlPlanCache
 			return;
 
 		_pendingQueryIds.add(queryId);
+		triggerCloudPollIfDue();
+	}
 
+	/**
+	 * Start a batched Cloud poll in the background if the poll interval has passed.
+	 * Also called for query_ids that already have a plan: each poll can bring a plan of a new shape (see storePlanPerShape).
+	 */
+	private void triggerCloudPollIfDue()
+	{
+		if (_closed.get())
+			return;
+
+		Configuration conf = Configuration.getCombinedConfiguration();
+		if (!conf.getBooleanProperty(PROPKEY_cloudPlanLookup_enabled, DEFAULT_cloudPlanLookup_enabled))
+			return;
+
+		CloudQueryPlanProvider provider = getCloudProviderSafe();
+		if (provider == null || !provider.isAvailable())
+			return;
+
+		long now = System.currentTimeMillis();
 		int pollIntervalSec = Math.max(10, conf.getIntProperty(PROPKEY_cloudPlanLookup_pollIntervalSec, DEFAULT_cloudPlanLookup_pollIntervalSec));
 		long effectiveCooldownMs = pollIntervalSec * 1000L * Math.min(8, 1 << Math.min(3, _consecutivePollErrors));
 		if (_lastPollEndMs > 0 && (now - _lastPollEndMs) < effectiveCooldownMs)
@@ -569,7 +609,7 @@ extends XmlPlanCache
 		CloudQueryPlan resolved = matched.withResolvedMetadata(queryId, rawSql);
 		try
 		{
-			_ddlStorage.storePlan(queryId, resolved.getSource(), resolved.getPlanText());
+			storePlanPerShape(queryId, resolved.getSource(), resolved.getPlanText());
 		}
 		catch (Throwable t)
 		{
@@ -581,6 +621,91 @@ extends XmlPlanCache
 		return resolved.getPlanText();
 	}
 
+	/**
+	 * Store a plan in MonDdlStorage, one plan per plan shape and query_id:
+	 * the first plan as {@code queryId} (as before, so all readers of that key work as today),
+	 * each plan of another shape as {@code queryId_<shapeHash>} (the Top SQL Explorer finds both with {@code queryId_%}).
+	 * At most {@link #PROPKEY_planShapes_maxPerQueryId} shapes per query_id and day.
+	 * <p>
+	 * Used by the Cloud plan poll (GCP Query Insights) and by CmErrorLog (auto_explain).
+	 *
+	 * @return true if the plan was stored (a new query_id or a new shape)
+	 */
+	public boolean storePlanPerShape(String queryId, String source, String planText)
+	{
+		if (StringUtil.isNullOrBlank(queryId) || StringUtil.isNullOrBlank(planText))
+			return false;
+
+		String qid   = queryId.trim();
+		String shape = PgPlanShape.shapeHash(planText);
+
+		// A new day = a new MonDdlStorage (midnight rollover): start over with the shapes
+		LocalDate today = LocalDate.now();
+		if (!today.equals(_storedShapesDay))
+		{
+			_storedShapes.clear();
+			_shapeCapHit.clear();
+			_storedShapesDay = today;
+		}
+
+		Set<String> shapes = shapesFor(qid);
+		synchronized (shapes)
+		{
+			// Nothing stored for the query_id today: store it under the plain key
+			// (the shapes set covers the plans queued but not yet written: the store is asynchronous)
+			if (shapes.isEmpty() && !_ddlStorage.isPlanStored(qid))
+			{
+				_ddlStorage.storePlan(qid, source, planText);
+				if (shape != null)
+					shapes.add(shape);
+				return true;
+			}
+
+			// Not a readable plan: keep the old behaviour (first plan only)
+			if (shape == null)
+				return false;
+
+			// After a restart: learn the shape of the plan stored under the plain key (1 PK lookup, once per query_id)
+			if (shapes.isEmpty())
+			{
+				String storedShape = PgPlanShape.shapeHash(_ddlStorage.readPlan(qid));
+				if (storedShape != null)
+					shapes.add(storedShape);
+			}
+			if (shapes.contains(shape))
+				return false;
+
+			String shapeKey = qid + "_" + shape;
+			if (_ddlStorage.isPlanStored(shapeKey))
+			{
+				shapes.add(shape);
+				return false;
+			}
+
+			int maxShapes = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_planShapes_maxPerQueryId, DEFAULT_planShapes_maxPerQueryId);
+			if (shapes.size() >= maxShapes)
+			{
+				if (_shapeCapHit.add(qid))
+					_logger.info("XmlPlanCachePostgres: query_id '" + qid + "' has " + shapes.size() + " different plan shapes today; no more are stored for it today (property '" + PROPKEY_planShapes_maxPerQueryId + "' = " + maxShapes + ").");
+				return false;
+			}
+
+			_ddlStorage.storePlan(shapeKey, source, planText);
+			shapes.add(shape);
+			_statNewShapesStored.incrementAndGet();
+			if (_logger.isDebugEnabled())
+				_logger.debug("storePlanPerShape(): new plan shape '" + shape + "' for query_id '" + qid + "' stored as '" + shapeKey + "' (source=" + source + ").");
+			return true;
+		}
+	}
+
+	private Set<String> shapesFor(String queryId)
+	{
+		if (_storedShapes.size() >= MAX_SHAPE_ENTRIES && !_storedShapes.containsKey(queryId))
+			_storedShapes.clear(); // re-learned from MonDdlStorage on the next plan for each query_id
+		return _storedShapes.computeIfAbsent(queryId, k -> ConcurrentHashMap.newKeySet());
+	}
+
 	private boolean storeResolvedPlan(String queryId, CloudQueryPlan plan, String sqlFallback)
 	{
 		if (StringUtil.isNullOrBlank(queryId) || plan == null || StringUtil.isNullOrBlank(plan.getPlanText()))
@@ -589,15 +714,11 @@ extends XmlPlanCache
 		String rawSql = StringUtil.hasValue(sqlFallback) ? sqlFallback : _queryIdToRawSql.get(queryId);
 		CloudQueryPlan resolved = plan.withResolvedMetadata(queryId, rawSql);
 
-		// Persist to MonDdlStorage (if not already stored) AND populate L1 XmlPlanCache
+		// Persist to MonDdlStorage (a new query_id or a new plan shape) AND populate L1 XmlPlanCache
 		boolean storedAny = false;
 		try
 		{
-			if (!_ddlStorage.isPlanStored(queryId))
-			{
-				_ddlStorage.storePlan(queryId, resolved.getSource(), resolved.getPlanText());
-				storedAny = true;
-			}
+			storedAny = storePlanPerShape(queryId, resolved.getSource(), resolved.getPlanText());
 		}
 		catch (Throwable t)
 		{
@@ -770,6 +891,7 @@ extends XmlPlanCache
 			+ ", L3CloudPolls=" + _statL3CloudPolls.get()
 			+ ", L3CloudPlansStored=" + _statL3CloudPlansStored.get()
 			+ ", RolloverRepersists=" + _statRolloverRepersists.get()
+			+ ", NewShapesStored=" + _statNewShapesStored.get()
 			+ ", StagedByHash=" + _stagedPlansByHash.size()
 			+ ", NegativeCache=" + _negativeCacheUntil.size());
 	}
@@ -779,5 +901,6 @@ extends XmlPlanCache
 	public long    getStatL3CloudPolls()       { return _statL3CloudPolls.get(); }
 	public long    getStatL3CloudPlansStored() { return _statL3CloudPlansStored.get(); }
 	public long    getStatRolloverRepersists() { return _statRolloverRepersists.get(); }
+	public long    getStatNewShapesStored()    { return _statNewShapesStored.get(); }
 	public boolean isPollInFlight()            { return _pollInFlight.get(); }
 }

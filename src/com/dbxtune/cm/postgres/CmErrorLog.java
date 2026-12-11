@@ -51,6 +51,7 @@ import com.dbxtune.alarm.events.postgres.AlarmEventPgSystemError;
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
 import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.XmlPlanCachePostgres;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CmSettingsHelper;
@@ -1155,11 +1156,18 @@ extends CountersModelAppend
 
 			if (StringUtil.hasValue(queryId) && !"0".equals(queryId))
 			{
-				// Send it to the PCS DDL Storage
+				// Send it to the PCS DDL Storage: one plan per plan shape (queryId, then queryId_<shapeHash> for other shapes)
 				if (PersistentCounterHandler.hasInstance())
 				{
-					String pcsMessage = CM_NAME + "|" + message;
-					PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+					if (XmlPlanCache.hasInstance() && XmlPlanCache.getInstance() instanceof XmlPlanCachePostgres)
+					{
+						((XmlPlanCachePostgres) XmlPlanCache.getInstance()).storePlanPerShape(queryId, CM_NAME, message);
+					}
+					else
+					{
+						String pcsMessage = CM_NAME + "|" + message;
+						PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+					}
 				}
 				
 				// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)

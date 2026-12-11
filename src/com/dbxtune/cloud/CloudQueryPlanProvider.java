@@ -56,6 +56,25 @@ public interface CloudQueryPlanProvider
 	List<CloudQueryPlan> fetchRecentPlans(Instant since, Instant until) throws IOException;
 
 	/**
+	 * Fetch the sampled execution plans of ONE statement in {@code [since, until]} (for the Top SQL Explorer, on the fly).
+	 *
+	 * @param pgQueryId  PostgreSQL {@code queryid} (signed int64, as pg_stat_statements has it)
+	 * @param maxSamples stop after this many plans
+	 * @return the plans, newest first is not guaranteed (never {@code null}); empty if not supported
+	 * @throws IOException on transport or authentication error
+	 */
+	default List<CloudQueryPlan> fetchPlansForQuery(String pgQueryId, Instant since, Instant until, int maxSamples) throws IOException
+	{
+		return Collections.emptyList();
+	}
+
+	/** How far back the provider keeps sampled plans (for example 30 days for GCP Cloud Trace), or {@code null} if unknown. */
+	default java.time.Duration getRetention()
+	{
+		return null;
+	}
+
+	/**
 	 * Optional correlation bridge returning {@code query_hash -> normalized_sql} observed in the same time window
 	 * (for example from Cloud Monitoring {@code database/postgresql/insights/perquery/execution_time}),
 	 * used when trace spans carry {@code query_hash} without embedding the SQL text.

@@ -1735,6 +1735,7 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, SAP ASE SQL Capture, Oracle, HANA).</li>'
 			+       '<li><b>Plan Samples</b>: when a statement ran with 2+ plans, the Statement Inspector shows when each plan ran and how fast it was: one dot per time bucket and plan (SAP ASE SQL Capture: one dot per captured execution), coloured by plan shape letter, with plan changes as dashed lines. Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow), view it, or compare it with another plan. Click a plan above the chart to hide/show it.</li>'
+			+       '<li><b>Plan Samples, Postgres on GCP Cloud SQL</b>: the Query Insights plan samples of the statement in the period are fetched from GCP (Cloud Trace keeps them 30 days) and merged with the stored plans by plan shape (the same plan with other costs or row counts is one shape). One dot per sample (elapsed time only), the grey line is the pg_stat_statements average of all executions. The collector also stores each new plan shape it sees (max 50 per statement and day, <code>XmlPlanCachePostgres.planShapes.maxPerQueryId</code>).</li>'
 			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
 			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
 			+     '</ul>'
@@ -1815,6 +1816,8 @@ var DbxTopSql = (function () {
 			detailPromises:    {},
 			detailAttempted:   {},
 			detailLoading:     false,
+			cloudPlansCache:   {},                                       // Postgres on GCP: Query Insights plan samples per statement and window
+			cloudPlansAttempted: {},
 			selectedPlanIdx:   {},
 			planAnalysisCache: {},
 			planSampleSel:     {},                                       // Plan Samples chart: the clicked dot per statement { planId, t }
@@ -5168,6 +5171,48 @@ var DbxTopSql = (function () {
 			var obsPlans     = Array.isArray(sel.plans) ? sel.plans : [];
 			var canShowplanPage = ['sqlserver', 'postgres', 'ase', 'oracle', 'mysql', 'db2'].indexOf(vendorKey) >= 0;
 
+			// Postgres on GCP Cloud SQL: the Query Insights plan samples of this statement in the window (fetched after the detail),
+			// merged with the stored plans (MonDdlStorage 'queryid' / 'queryid_<shape>') by plan shape: one plan per shape,
+			// one dot per sample in the Plan Samples chart
+			var pgCloudKey = detailKey + '|' + (state.customStart ? state.customStart + '~' + (state.customEnd || 'now') : 'h' + (state.hours || 4));
+			var pgCloud    = vendorKey === 'postgres' ? state.cloudPlansCache[pgCloudKey] : null;
+			var pgCloudLoading = false;
+			if (vendorKey === 'postgres' && state.data && state.data.cloudPlansSupported && detail && !detail.error && /^-?\d+$/.test(String(sel.statementId || '')) && !pgCloud) {
+				pgCloudLoading = true;
+				if (!state.cloudPlansAttempted[pgCloudKey]) {
+					state.cloudPlansAttempted[pgCloudKey] = true;
+					fetchCloudPlans(sel, pgCloudKey);
+				}
+			}
+			var pgCloudMode = false;
+			if (pgCloud && pgCloud.available && Array.isArray(pgCloud.plans) && pgCloud.plans.length > 0) {
+				var pgShapes = {}, pgOrder = [];
+				storedPlans = storedPlans.map(function (sp) {
+					if (!sp || !sp.shapeHash) return sp;
+					var h = String(sp.shapeHash);
+					if (!pgShapes[h]) { pgShapes[h] = { stored: true, firstMs: Date.parse(String(sp.sampleTime || '').replace(' ', 'T')) || 0 }; pgOrder.push(h); }
+					return Object.assign({}, sp, { planId: 'pgshape:' + h, pgSource: 'Stored' });
+				});
+				pgCloud.plans.forEach(function (cp) {
+					var h = String(cp.shapeHash);
+					if (!pgShapes[h]) {
+						pgShapes[h] = { stored: false };
+						pgOrder.push(h);
+						storedPlans.push({ planKey: 'GCP sample ' + h, planId: 'pgshape:' + h, source: pgCloud.source || 'GcpQueryInsights', pgSource: 'GCP sample',
+							sampleTime: fmtLocalTs(new Date(Number(cp.lastSeen))), planText: cp.planText, shapeHash: h });
+					}
+					pgShapes[h].cloud = cp;
+				});
+				obsPlans = pgOrder.map(function (h) {
+					var cp = pgShapes[h].cloud;
+					var t0 = cp ? Number(cp.firstSeen) : pgShapes[h].firstMs, t1 = cp ? Number(cp.lastSeen) : pgShapes[h].firstMs;
+					return { planId: 'pgshape:' + h, execs: cp ? Number(cp.samples) : 0, avgElapsedMs: cp ? Number(cp.avgMs) : 0, lio: 0,
+						firstSeen: t0 ? fmtLocalTs(new Date(t0)) : '', lastSeen: t1 ? fmtLocalTs(new Date(t1)) : '', series: [],
+						pgSamples: true, pgSource: pgShapes[h].stored ? (cp ? 'Stored + GCP sample' : 'Stored') : 'GCP sample' };
+				});
+				pgCloudMode = true;
+			}
+
 			// SQL Server: the QueryPlanHash values inside each stored plan XML. A recompile inside a procedure
 			// keeps the plan_handle but gets a new query_plan_hash, and MonDdlStorage holds only one XML per
 			// plan_handle - so an observed plan whose hash is not in that XML has no stored plan text.
@@ -5257,7 +5302,10 @@ var DbxTopSql = (function () {
 				// Enrich with observed avg latency & execs if matched to an observed plan row
 				var matchedObs = findMatchedObsForStoredIdx(idx);
 				var extraParts = [];
-				if (matchedObs) {
+				if (matchedObs && matchedObs.pgSamples) {
+					if (matchedObs.execs > 0) extraParts.push(fmtCount(matchedObs.execs) + ' GCP samples, avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
+					extraParts.push(matchedObs.pgSource);
+				} else if (matchedObs) {
 					extraParts.push('avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
 					extraParts.push(fmtCount(matchedObs.execs) + 'x');
 				} else if (sp && (typeof sp.avgTimeMs === 'number' || typeof sp.execCount === 'number')) {
@@ -5310,7 +5358,8 @@ var DbxTopSql = (function () {
 			// Plan Samples chart (2+ plans, a source that records a plan id): when each plan ran and how fast it was.
 			// One dot per time bucket and plan; ASE SQL Capture: one dot per captured execution (detail.executions).
 			var psExecs = (detail && Array.isArray(detail.executions)) ? detail.executions : [];
-			var psShow  = obsPlans.length > 1 && !!(state.data && state.data.planChangeSupported)
+			if (pgCloudMode) psExecs = pgCloud.executions.map(function (e) { return [Number(e.startMs), Number(e.elapsedMs), 0, 0, e.planId]; }); // Postgres on GCP: one dot per Query Insights sample
+			var psShow  = obsPlans.length > 1 && (pgCloudMode || !!(state.data && state.data.planChangeSupported))
 				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; }));
 			var psSel   = state.planSampleSel[detailKey] || null; // the clicked dot: { planId, t }
 			var psSelPlanId = psSel ? psSel.planId : null;
@@ -5345,11 +5394,13 @@ var DbxTopSql = (function () {
 						psUsed[letter] = dup + 1;
 					});
 			}
-			var psExecMode = psShow && psExecs.length > 0 && state.psMode !== 'bucket';
+			var psExecMode = psShow && psExecs.length > 0 && (pgCloudMode || state.psMode !== 'bucket');
 			var planSamplesHtml = '';
 			if (psShow) {
-				var psMetrics = [['avg', 'Avg Elapsed', 'Elapsed time per execution'], ['cpu', 'Avg CPU', 'CPU time per execution'], ['lio', 'Avg LIO', 'Logical reads per execution']]
-					.concat(psExecMode ? [] : [['execs', 'Execs', 'Executions per time bucket']]);
+				var psMetrics = pgCloudMode
+					? [['avg', 'Elapsed', 'Elapsed time of the sampled execution (GCP gives no CPU or reads per sample)']]
+					: [['avg', 'Avg Elapsed', 'Elapsed time per execution'], ['cpu', 'Avg CPU', 'CPU time per execution'], ['lio', 'Avg LIO', 'Logical reads per execution']]
+						.concat(psExecMode ? [] : [['execs', 'Execs', 'Executions per time bucket']]);
 				var psMetric = psMetrics.some(function (m) { return m[0] === state.psMetric; }) ? state.psMetric : 'avg';
 				var psBucketMin = Math.round(((state.data && Number(state.data.bucketSec)) || 300) / 60);
 				planSamplesHtml = ''
@@ -5357,10 +5408,10 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-ps-head">'
 					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (state.psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser)">'
 					+       '<i class="fa fa-caret-' + (state.psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
-					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + psPlans.length + ' ' + esc(planLabel()) + ' &middot; one dot per '
-					+         (psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
+					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + psPlans.length + ' ' + esc(pgCloudMode ? 'plan shapes' : planLabel()) + ' &middot; one dot per '
+					+         (pgCloudMode ? 'GCP Query Insights plan sample' + (pgCloud.truncated ? ', the first ' + psExecs.length + ' only' : '') : psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
 					+     (!state.psOpen ? '' : '<div class="tsq-ctrl-group">'
-					+       (psExecs.length > 0
+					+       (psExecs.length > 0 && !pgCloudMode
 							? '<div class="tsq-seg">'
 								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? ' active' : '') + '" data-ps-mode="exec" title="One dot per captured execution (SQL Capture)">Executions</button>'
 								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? '' : ' active') + '" data-ps-mode="bucket" title="One dot per time bucket and plan: the average of the executions in it">Buckets</button>'
@@ -5379,13 +5430,22 @@ var DbxTopSql = (function () {
 									+ (pp.letter === '?' ? ' (no execution plan text was captured, so it has no shape letter)' : (pp.tag !== pp.letter ? ' (the same plan shape as [' + esc(pp.letter) + '], another plan id)' : '')) + '">'
 								+ '<span class="tsq-ps-mark ' + pp.marker + '" style="background:' + pp.color + ';"></span>'
 								+ '<b>[' + esc(pp.tag) + ']</b> <span class="tsq-mono">' + esc(pp.id) + '</span> '
-								+ '<span style="color:var(--tsq-muted);">' + fmtCount(pp.obs.execs) + ' execs, avg ' + fmtDurationMs(avgMs) + '</span>'
+								+ '<span style="color:var(--tsq-muted);">' + fmtCount(pp.obs.execs) + (pp.obs.pgSamples ? ' samples' + (pp.obs.execs > 0 ? ', avg ' + fmtDurationMs(avgMs) : '') + ' &middot; ' + esc(pp.obs.pgSource) : ' execs, avg ' + fmtDurationMs(avgMs)) + '</span>'
 								+ '</span>';
-						}).join('') + '</div>'
+						}).join('')
+						+ (pgCloudMode && Array.isArray(seriesMap.avgElapsed) && seriesMap.avgElapsed.length
+							? '<span class="tsq-ps-chip' + (state.psHidden.__pgavg ? ' off' : '') + '" data-ps-plan="__pgavg" title="The average elapsed time per execution of all executions (pg_stat_statements) per time bucket: the samples are only a few of them. Click to hide/show.">'
+								+ '<span class="tsq-ps-mark" style="background:var(--tsq-muted);border-radius:0;height:3px;"></span> pg_stat_statements avg</span>'
+							: '')
+						+ '</div>'
 					+   '<div class="tsq-ps-chart" id="' + uid + '_psChart"></div>'
 					+   '<div id="' + uid + '_psTip" class="tsq-tl-tooltip"></div>'
 					+   '<div class="tsq-ps-sel" id="' + uid + '_psSel"></div>')
 					+ '</div>';
+			} else if (pgCloudLoading) {
+				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;"><i class="fa fa-spinner fa-spin"></i> Loading GCP Query Insights plan samples...</div>';
+			} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
+				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights">GCP plan samples: ' + esc(pgCloud.reason) + '</div>';
 			}
 
 			var plansTableHtml = '';
@@ -5398,11 +5458,11 @@ var DbxTopSql = (function () {
 					+     (sel.planRegressed ? ' <span class="tsq-badge tsq-badge-warn" title="Slowest plan average latency is at least 2x slower than fastest plan">Plan Regression Detected</span>' : '')
 					+   '</div>'
 					+   '<table class="tsq-table">'
-					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;">Execs</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th>'
+					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;"' + (pgCloudMode ? ' title="GCP Query Insights plan samples in the window"' : '') + '>' + (pgCloudMode ? 'Samples' : 'Execs') + '</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th>'
 					+       (anyObsMatched ? '<th style="text-align:right;">Showplan</th>' : '') + '</tr></thead>'
 					+     '<tbody>'
 					+       obsPlans.map(function (p) {
-								var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
+								var avgL = p.pgSamples ? '-' : p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
 								var mIdx = anyObsMatched ? matchStoredPlanIdx(p) : -1;
 								var isSelPlan = psSel ? (String(p.planId) === psSelPlanId) : (storedPlans.length > 1 && mIdx === activePlanIdx);
 								return '<tr class="tsq-tabular' + (isSelPlan ? ' tsq-row-selected' : '') + '">'
@@ -5603,6 +5663,15 @@ var DbxTopSql = (function () {
 					var H = 165, L = 60, R = 12, T = 18, B = 22, plotH = H - T - B;
 					var vis = pts.filter(function (p) { return !isHidden(p); });
 					var vals = vis.map(val).filter(function (v) { return v > 0; });
+					// Postgres on GCP: the pg_stat_statements average per bucket (all executions) as a grey line behind the samples
+					var avgLine = [];
+					if (pgCloudMode && !state.psHidden.__pgavg && Array.isArray(seriesMap.avgElapsed)) {
+						seriesMap.avgElapsed.forEach(function (v, bi) {
+							var b = tl[bi], t = b ? Number(b.epochMs) + bucketMs / 2 : NaN, n = Number(v) || 0;
+							if (b && n > 0 && t >= t0 && t <= t1) avgLine.push([t, n]);
+						});
+						avgLine.forEach(function (q) { vals.push(q[1]); });
+					}
 					var maxV = vals.length ? Math.max.apply(null, vals) : 1;
 					var minV = vals.length ? Math.min.apply(null, vals) : 1;
 					var lo, hi;
@@ -5632,6 +5701,10 @@ var DbxTopSql = (function () {
 							+ '<text x="' + x(tt).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10.5" fill="var(--tsq-muted)">' + lbl + '</text>';
 					}
 					s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' + (H - B) + '" stroke="var(--tsq-border)"/>';
+					if (avgLine.length) {
+						s += '<polyline fill="none" stroke="var(--tsq-muted)" stroke-opacity=".7" stroke-width="1.6" points="'
+							+ avgLine.map(function (q) { return x(q[0]).toFixed(1) + ',' + y(q[1]).toFixed(1); }).join(' ') + '"><title>pg_stat_statements avg elapsed per execution (all executions, per bucket)</title></polyline>';
+					}
 					// plan changes (as on the timeline): red = the new plan is slower
 					(Array.isArray(sel.planChanges) ? sel.planChanges : []).forEach(function (c, ci) {
 						var cx = x(Number(c.epochMs));
@@ -5678,7 +5751,9 @@ var DbxTopSql = (function () {
 				function pointText(p) {
 					var pp = p.pp;
 					return '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">[' + esc(pp.tag) + '] ' + esc(pp.id || 'no plan id recorded') + '</div>'
-						+ (psExecMode
+						+ (pgCloudMode
+							? 'GCP sample at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg)
+						: psExecMode
 							? 'Execution at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg) + ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio)
 							: esc(hhmm(p.bStart)) + ' - ' + esc(hhmm(p.bStart + bucketMs)) + '<br>' + fmtCount(p.execs) + ' execs &middot; avg ' + fmtDurationMs(p.avg)
 								+ ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio))
@@ -5720,8 +5795,8 @@ var DbxTopSql = (function () {
 						selBox.innerHTML = ''
 							+ '<div class="tsq-ps-sel-head">'
 							+   '<div><b style="color:' + spp.color + ';">[' + esc(spp.tag) + ']</b> <span class="tsq-mono">' + esc(spp.id) + '</span>'
-							+     (sp ? ' &middot; ' + (psExecMode ? 'execution at <b>' + esc(fmtLocalTs(new Date(sp.t)).slice(11, 19)) + '</b>' : 'bucket <b>' + esc(hhmm(sp.bStart)) + ' - ' + esc(hhmm(sp.bStart + bucketMs)) + '</b>') : '')
-							+     (sp ? ': ' + (psExecMode ? 'elapsed ' : fmtCount(sp.execs) + ' execs, avg ') + fmtDurationMs(sp.avg) + ', CPU ' + fmtDurationMs(sp.cpu) + ', LIO ' + fmtCount(sp.lio) : '')
+							+     (sp ? ' &middot; ' + (psExecMode ? (pgCloudMode ? 'GCP sample at <b>' : 'execution at <b>') + esc(fmtLocalTs(new Date(sp.t)).slice(11, 19)) + '</b>' : 'bucket <b>' + esc(hhmm(sp.bStart)) + ' - ' + esc(hhmm(sp.bStart + bucketMs)) + '</b>') : '')
+							+     (sp ? ': ' + (psExecMode ? 'elapsed ' : fmtCount(sp.execs) + ' execs, avg ') + fmtDurationMs(sp.avg) + (pgCloudMode ? '' : ', CPU ' + fmtDurationMs(sp.cpu) + ', LIO ' + fmtCount(sp.lio)) : '')
 							+   '</div>'
 							+   '<div class="tsq-ctrl-group">'
 							+     (spp.sIdx >= 0 && canShowplanPage ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="view" title="Open this plan in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>' : '<span class="tsq-badge" title="No execution plan text was captured for this plan">No Stored Plan</span>')
@@ -6028,6 +6103,32 @@ var DbxTopSql = (function () {
 			if (state.rankBy === 'chatty') renderChattyTable();
 			else if (state.rankBy === 'gone') renderGoneTable();
 			else renderInspector();
+		}
+
+		/** Postgres on GCP Cloud SQL: the Query Insights plan samples of one statement in the window (action=cloudPlans), then re-render */
+		function fetchCloudPlans(sel, cacheKey) {
+			var qs = new URLSearchParams();
+			qs.set('srv', state.srv || '');
+			qs.set('action', 'cloudPlans');
+			qs.set('statementId', sel.statementId || '');
+			if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json().catch(function () { return { available: false, reason: 'HTTP ' + r.status }; }); })
+				.then(function (json) {
+					if (!json || typeof json !== 'object') json = { available: false, reason: 'No answer' };
+					if (json.error) json = { available: false, reason: json.message || json.error, shown: false }; // an older collector without the action: say nothing
+					state.cloudPlansCache[cacheKey] = json;
+					renderActiveInspector();
+				})
+				.catch(function (err) {
+					state.cloudPlansCache[cacheKey] = { available: false, reason: (err && err.message) ? err.message : 'Network error' };
+					renderActiveInspector();
+				});
 		}
 
 		function fetchDetail(sel, cacheKey) {

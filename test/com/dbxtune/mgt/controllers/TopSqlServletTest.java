@@ -2052,6 +2052,62 @@ public class TopSqlServletTest
 		c6.closeNoThrow();
 	}
 
+	/** cloudPlans: GCP samples of one statement grouped by plan shape, not available / too old, cached per window */
+	@SuppressWarnings("unchecked")
+	private static void testCloudPlansByShape() throws Exception
+	{
+		String seqPlan = "{ \"Plan\": { \"Node Type\": \"Seq Scan\", \"Relation Name\": \"orders\", \"Alias\": \"orders\", \"Total Cost\": %s } }";
+		String idxPlan = "{ \"Plan\": { \"Node Type\": \"Index Scan\", \"Index Name\": \"orders_pk\", \"Relation Name\": \"orders\", \"Alias\": \"orders\", \"Total Cost\": 8 } }";
+		java.time.Instant t0 = java.time.Instant.now().minusSeconds(1800);
+		final java.util.List<com.dbxtune.cloud.CloudQueryPlan> samples = new java.util.ArrayList<>();
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", String.format(seqPlan, "100"), "GcpQueryInsights", "t1", t0,                    40.0));
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", idxPlan,                         "GcpQueryInsights", "t2", t0.plusSeconds(600),    2.0));
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", String.format(seqPlan, "900"), "GcpQueryInsights", "t3", t0.plusSeconds(1200), 60.0));
+		final int[] calls = { 0 };
+		final String[] gotQid = { null };
+
+		com.dbxtune.cloud.CloudQueryPlanProvider stub = new com.dbxtune.cloud.CloudQueryPlanProvider()
+		{
+			@Override public String  getSourceName() { return "GcpQueryInsights"; }
+			@Override public boolean isAvailable()   { return true; }
+			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchRecentPlans(java.time.Instant since, java.time.Instant until) { return new java.util.ArrayList<>(); }
+			@Override public java.time.Duration getRetention() { return java.time.Duration.ofDays(30); }
+			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchPlansForQuery(String qid, java.time.Instant since, java.time.Instant until, int max)
+			{
+				calls[0]++;
+				gotQid[0] = qid;
+				return samples;
+			}
+		};
+
+		Timestamp start = new Timestamp(System.currentTimeMillis() - 3600_000L);
+		Timestamp end   = new Timestamp(System.currentTimeMillis());
+		Map<String, Object> res = TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", start, end);
+		assertEquals(true, res.get("available"), "cloudPlans available");
+		assertEquals("-1313181554608604141", gotQid[0], "cloudPlans: provider gets the pg queryid");
+		java.util.List<Map<String, Object>> plans = (java.util.List<Map<String, Object>>) res.get("plans");
+		java.util.List<Map<String, Object>> execs = (java.util.List<Map<String, Object>>) res.get("executions");
+		assertEquals(2, plans.size(), "cloudPlans: 2 shapes (2 seq scans with other costs = 1 shape)");
+		assertEquals(3, execs.size(), "cloudPlans: 3 executions");
+		Map<String, Object> seq = plans.get(0);
+		assertEquals(2, seq.get("samples"), "cloudPlans: seq scan shape has 2 samples");
+		assertNear(50.0, (Double) seq.get("avgMs"), 0.001, "cloudPlans: seq scan avg ms");
+		assertTrue(((String) seq.get("planText")).contains("900"), "cloudPlans: plan text of the latest sample");
+		assertEquals("pgshape:" + seq.get("shapeHash"), execs.get(2).get("planId"), "cloudPlans: execution planId = pgshape:<hash>");
+
+		TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", start, end);
+		assertEquals(1, calls[0], "cloudPlans: same window served from the cache");
+
+		Map<String, Object> old = TopSqlServlet.executeCloudPlans(stub, "42", new Timestamp(System.currentTimeMillis() - 60L * 86400_000L), new Timestamp(System.currentTimeMillis() - 40L * 86400_000L));
+		assertEquals(false, old.get("available"), "cloudPlans: older than the retention -> not available");
+		assertEquals(1, calls[0], "cloudPlans: no call for a window older than the retention");
+
+		Map<String, Object> none = TopSqlServlet.executeCloudPlans(null, "42", start, end);
+		assertEquals(false, none.get("available"), "cloudPlans: no provider -> not available");
+		Map<String, Object> bad = TopSqlServlet.executeCloudPlans(stub, "0x1234", start, end);
+		assertEquals(false, bad.get("available"), "cloudPlans: non-numeric id -> not available");
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -2067,6 +2123,7 @@ public class TopSqlServletTest
 			testCustomCompareWaitStatsProcsAndPlanParams();
 			testAseMultiPlanBadgesSplittingAndShowplan();
 			testAseTableInformationAndDdlTransform();
+			testCloudPlansByShape();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

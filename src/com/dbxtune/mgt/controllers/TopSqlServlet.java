@@ -72,6 +72,9 @@ import org.apache.commons.text.StringEscapeUtils;
 
 import com.dbxtune.Version;
 import com.dbxtune.cache.XmlPlanAseUtils;
+import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cloud.CloudQueryPlan;
+import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.central.controllers.Helper;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.pcs.PersistWriterJdbc;
@@ -84,6 +87,7 @@ import com.dbxtune.pcs.report.content.postgres.PostgresAbstract;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerAbstract;
 import com.dbxtune.sql.SqlParserUtils;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.showplan.postgres.PgPlanShape;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.pcs.report.content.NPlusOneParent;
 import com.dbxtune.utils.Configuration;
@@ -618,6 +622,14 @@ extends HttpServlet
 		{
 			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 			om.writeValue(out, errMap("bad-param", ex.getMessage()));
+			out.flush();
+			return;
+		}
+
+		// GCP Query Insights samples of one statement: a Cloud API call, nothing read from the recording
+		if ("cloudPlans".equalsIgnoreCase(params.action))
+		{
+			om.writeValue(out, executeCloudPlans(XmlPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.startTs, params.endTs));
 			out.flush();
 			return;
 		}
@@ -1640,6 +1652,12 @@ extends HttpServlet
 		resp.put("angleNotes",               spec.angleNotes);
 		resp.put("planLabel",                spec.planLabel);
 		resp.put("planChangeSupported",      spec.planChangeSupported);
+		if ("postgres".equals(spec.vendorKey))
+		{
+			// Postgres on GCP Cloud SQL: the Inspector may ask for the Query Insights plan samples (action=cloudPlans)
+			CloudQueryPlanProvider cpp = XmlPlanCachePostgres.resolveDefaultCloudProvider();
+			resp.put("cloudPlansSupported", cpp != null && cpp.isAvailable());
+		}
 		int[] pageSize = new int[1];
 		String pageSizeNote = resolvePageSize(spec, dayConns, pageSize);
 		if (pageSize[0] > 0)
@@ -6123,7 +6141,7 @@ extends HttpServlet
 				+ " FROM [MonDdlStorage]"
 				+ " WHERE LOWER([dbname]) = LOWER(?) AND ("
 				+ "   LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?) ESCAPE '\\'"
-				+ " ) LIMIT 10");
+				+ " ) LIMIT 60"); // Postgres: one row per plan shape (queryId, queryId_<shapeHash>), at most 50 a day
 
 		for (String k : keys)
 		{
@@ -6154,6 +6172,9 @@ extends HttpServlet
 						Timestamp st = rs.getTimestamp(3);
 						pm.put("sampleTime", st != null ? new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(st) : "");
 						pm.put("planText",   planText);
+						String shape = PgPlanShape.shapeHash(planText); // Postgres plans (JSON / text): the plan shape, to merge with the GCP samples by shape
+						if (shape != null)
+							pm.put("shapeHash", shape);
 						plansFound.add(pm);
 					}
 				}
@@ -7552,6 +7573,155 @@ extends HttpServlet
 	private static double round2(double v)
 	{
 		return Math.round(v * 100.0) / 100.0;
+	}
+
+	// =========================================================================
+	// Cloud plan samples (GCP Cloud SQL Query Insights) of one statement
+	// =========================================================================
+
+	private static final int  CLOUD_PLANS_MAX_SAMPLES = 200;
+	private static final long CLOUD_PLANS_TIMEOUT_MS  = 8_000L;
+	private static final long CLOUD_PLANS_CACHE_TTL_MS = 3 * 60_000L;
+	private static final int  CLOUD_PLANS_CACHE_SIZE   = 50;
+
+	/** (query_id, window rounded to the minute) -> [createdMs, payload]: clicking around in the Inspector does not call GCP again */
+	private static final Map<String, Object[]> CLOUD_PLANS_CACHE = Collections.synchronizedMap(new LinkedHashMap<String, Object[]>(16, 0.75f, true)
+	{
+		private static final long serialVersionUID = 1L;
+		@Override protected boolean removeEldestEntry(Map.Entry<String, Object[]> eldest) { return size() > CLOUD_PLANS_CACHE_SIZE; }
+	});
+
+	private static final java.util.concurrent.ExecutorService CLOUD_PLANS_EXECUTOR = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+		Thread t = new Thread(r, "TopSqlServlet-CloudPlans");
+		t.setDaemon(true);
+		return t;
+	});
+
+	/**
+	 * The sampled execution plans of one Postgres statement (query_id) in [startTs, endTs], grouped by plan shape.
+	 * <pre>
+	 * { available, reason, truncated, source,
+	 *   plans:      [ { shapeHash, planText, samples, avgMs, maxMs, firstSeen, lastSeen } ],   (planText = the latest sample)
+	 *   executions: [ { startMs, elapsedMs, planId: "pgshape:&lt;hash&gt;", traceId } ] }
+	 * </pre>
+	 */
+	public static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, Timestamp startTs, Timestamp endTs)
+	{
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("available",  false);
+		res.put("reason",     "");
+		res.put("truncated",  false);
+		res.put("plans",      new ArrayList<>());
+		res.put("executions", new ArrayList<>());
+
+		if (provider == null || !provider.isAvailable())
+		{
+			res.put("reason", "No cloud plan source on this collector (GCP Cloud SQL Query Insights).");
+			return res;
+		}
+		long qid;
+		try { qid = Long.parseLong(StringUtil.hasValue(queryId) ? queryId.trim() : ""); }
+		catch (NumberFormatException ex)
+		{
+			res.put("reason", "Not a Postgres query_id: '" + queryId + "'.");
+			return res;
+		}
+		res.put("source", provider.getSourceName());
+
+		long nowMs   = System.currentTimeMillis();
+		long endMs   = endTs   != null ? Math.min(endTs.getTime(), nowMs) : nowMs;
+		long startMs = startTs != null ? startTs.getTime() : endMs - 3600_000L;
+		java.time.Duration retention = provider.getRetention();
+		if (retention != null)
+			startMs = Math.max(startMs, nowMs - retention.toMillis());
+		if (startMs >= endMs)
+		{
+			res.put("reason", "The period is older than what " + provider.getSourceName() + " keeps" + (retention != null ? " (" + retention.toDays() + " days)" : "") + ".");
+			return res;
+		}
+
+		String cacheKey = qid + "|" + (startMs / 60_000L) + "|" + (endMs / 60_000L);
+		Object[] cached = CLOUD_PLANS_CACHE.get(cacheKey);
+		if (cached != null && nowMs - (Long) cached[0] < CLOUD_PLANS_CACHE_TTL_MS)
+		{
+			@SuppressWarnings("unchecked")
+			Map<String, Object> payload = (Map<String, Object>) cached[1];
+			return payload;
+		}
+
+		final java.time.Instant since = java.time.Instant.ofEpochMilli(startMs);
+		final java.time.Instant until = java.time.Instant.ofEpochMilli(endMs);
+		List<CloudQueryPlan> samples;
+		java.util.concurrent.Future<List<CloudQueryPlan>> fut = CLOUD_PLANS_EXECUTOR.submit(() -> provider.fetchPlansForQuery(String.valueOf(qid), since, until, CLOUD_PLANS_MAX_SAMPLES));
+		try
+		{
+			samples = fut.get(CLOUD_PLANS_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+		}
+		catch (java.util.concurrent.TimeoutException ex)
+		{
+			fut.cancel(true);
+			res.put("reason", provider.getSourceName() + " did not answer within " + (CLOUD_PLANS_TIMEOUT_MS / 1000) + " seconds.");
+			return res;
+		}
+		catch (Exception ex)
+		{
+			Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+			_logger.info("TopSqlServlet: cloudPlans for query_id " + qid + " failed: " + cause.getMessage());
+			res.put("reason", provider.getSourceName() + ": " + cause.getMessage());
+			return res;
+		}
+
+		// Group the samples by plan shape (oldest first, so the latest sample's plan text wins)
+		List<CloudQueryPlan> sorted = new ArrayList<>(samples != null ? samples : Collections.<CloudQueryPlan>emptyList());
+		sorted.sort(Comparator.comparing(p -> p.getCapturedAt() != null ? p.getCapturedAt() : java.time.Instant.EPOCH));
+
+		Map<String, Map<String, Object>> byShape = new LinkedHashMap<>();
+		List<Map<String, Object>> executions = new ArrayList<>();
+		for (CloudQueryPlan p : sorted)
+		{
+			String shape = PgPlanShape.shapeHash(p.getPlanText());
+			if (shape == null)
+				continue;
+			long   atMs = p.getCapturedAt() != null ? p.getCapturedAt().toEpochMilli() : 0L;
+			double ms   = p.getExecutionTimeMs();
+
+			Map<String, Object> plan = byShape.computeIfAbsent(shape, k -> {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("shapeHash", k);
+				m.put("samples",   0);
+				m.put("sumMs",     0d);
+				m.put("maxMs",     0d);
+				m.put("firstSeen", atMs);
+				return m;
+			});
+			plan.put("planText", p.getPlanText());
+			plan.put("lastSeen", atMs);
+			plan.put("samples",  (Integer) plan.get("samples") + 1);
+			plan.put("sumMs",    (Double)  plan.get("sumMs") + ms);
+			plan.put("maxMs",    Math.max((Double) plan.get("maxMs"), ms));
+
+			Map<String, Object> e = new LinkedHashMap<>();
+			e.put("startMs",   atMs);
+			e.put("elapsedMs", ms);
+			e.put("planId",    "pgshape:" + shape);
+			e.put("traceId",   p.getTraceId());
+			executions.add(e);
+		}
+		List<Map<String, Object>> plans = new ArrayList<>();
+		for (Map<String, Object> plan : byShape.values())
+		{
+			double sumMs = (Double) plan.remove("sumMs");
+			int    cnt   = (Integer) plan.get("samples");
+			plan.put("avgMs", cnt > 0 ? sumMs / cnt : 0d);
+			plans.add(plan);
+		}
+
+		res.put("available",  true);
+		res.put("truncated",  sorted.size() >= CLOUD_PLANS_MAX_SAMPLES);
+		res.put("plans",      plans);
+		res.put("executions", executions);
+		CLOUD_PLANS_CACHE.put(cacheKey, new Object[] { nowMs, res });
+		return res;
 	}
 
 	private static Map<String, Object> errMap(String code, String message)

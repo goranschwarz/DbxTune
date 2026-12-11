@@ -362,6 +362,19 @@ public class GcpQueryInsightsPlanTest
 		assertEquals("d096a9f08a7c1c00", plans.get(0).getQueryHash(), "Extracted query_hash");
 		assertEquals(1, traceCalls.get(), "Exactly 1 trace HTTP call");
 
+		// One statement: Cloud Trace filter on the unsigned query_hash (a negative pg queryid becomes unsigned)
+		final String[] lastTraceUrl = { null };
+		GcpHttpClient urlHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			lastTraceUrl[0] = url;
+			return new GcpHttpClient.Response(200, tracesBody);
+		});
+		GcpTraceClient qClient = new GcpTraceClient(cfg, stubCreds, urlHttp);
+		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQuery("-1313181554608604141", Instant.now().minusSeconds(3600), Instant.now(), 200);
+		assertEquals(1, qPlans.size(), "fetchPlansForQuery: the DB plan trace");
+		assertTrue(lastTraceUrl[0] != null && lastTraceUrl[0].contains("filter=%2Bquery_hash%3A17133562519100947475"),
+			"fetchPlansForQuery: filter +query_hash:<unsigned> in the URL, was: " + lastTraceUrl[0]);
+		assertEquals(java.time.Duration.ofDays(30), qClient.getRetention(), "Cloud Trace retention 30 days");
+
 		Map<String, String> hashToSql = client.fetchRecentQueryHashToSqlMap(Instant.now().minusSeconds(600), Instant.now());
 		assertEquals("SELECT * FROM orders WHERE id = ?", hashToSql.get("d096a9f08a7c1c00"), "Monitoring hash->SQL bridge");
 
