@@ -1002,6 +1002,29 @@ ${activeAlarmsSummaryHtml}
 | `DiskForecast.warningThresholdDays`<br>**ADVANCED** |  | Space forecast engine: a time until full below this is classified WARNING.<br>*unit: days, restart required, since 2026-03-14* |
 | `DiskForecast.zeroValueThresholdMb`<br>**ADVANCED** |  | Space forecast: samples with free space at or below this (offline or invalid readings) are left out.<br>*unit: MB, restart required, since 2026-03-14* |
 
+### ExecPlanCache
+
+| Property | Default | Description |
+|---|---|---|
+| `ExecPlanCache.lowOnMememory.removeAgeInMinutes`<br>**ADVANCED** | `60` minutes | When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.<br>*since 2021-12-14* |
+
+### ExecPlanCacheAse
+
+| Property | Default | Description |
+|---|---|---|
+| `ExecPlanCacheAse.writeRejectTimeThreshold`<br>**ADVANCED** | `3600000` ms | How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.<br>*since 2018-07-05* |
+
+### ExecPlanCachePostgres
+
+| Property | Default | Description |
+|---|---|---|
+| `ExecPlanCachePostgres.cloudPlanLookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is missing from both memory and MonDdlStorage, fetch sampled execution plans asynchronously from the configured Cloud provider API (for example GCP Cloud SQL Query Insights / Cloud Trace).<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.initialLookbackSec`<br>**ADVANCED** | `900` seconds | Postgres plan cache: lookback window used on the very first batched Cloud API plan poll.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec`<br>**ADVANCED** | `300` seconds | Postgres plan cache: how long to suppress repeated Cloud API lookups for a query_id that had no sampled plan in the latest batch.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.pollIntervalSec`<br>**ADVANCED** | `60` seconds | Postgres plan cache: minimum seconds between batched Cloud API plan polls.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.monDdlStorage.lookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is not in memory (for example after a low-memory purge or restart), try to reload the plan from MonDdlStorage.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.planShapes.maxPerQueryId`<br>**ADVANCED** | `50` | Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).<br>*since 2026-12-11* |
+
 ### HostMonitor
 
 | Property | Default | Description |
@@ -1504,29 +1527,6 @@ ${activeAlarmsSummaryHtml}
 | `UserDefinedAlarmHandler.fallback.class.name`<br>**ADVANCED** |  | User Defined Alarm class used for a Counter Model that has no class of its own (full class name, in `UserDefinedAlarmHandler.source.dir`).<br>*restart required, since 2017-10-30* |
 | `UserDefinedAlarmHandler.packet.base.name`<br>**ADVANCED** |  | Java package of the User Defined Alarm classes: the class for a Counter Model is `<package>.<CmName>`, found in the matching subdirectory of `UserDefinedAlarmHandler.source.dir`. Default is the application name in lower case.<br>*restart required, since 2017-10-30* |
 | `UserDefinedAlarmHandler.source.dir`<br>**ADVANCED** | `${DBXTUNE_UD_ALARM_SOURCE_DIR:-}/resources/alarm-handler-src` | Directory with the Java source files of the User Defined Alarms (compiled at runtime). Environment variables are resolved; `DBXTUNE_UD_ALARM_SOURCE_DIR` defaults to the DbxTune user home directory.<br>*restart required, since 2017-10-30* |
-
-### XmlPlanCache
-
-| Property | Default | Description |
-|---|---|---|
-| `XmlPlanCache.lowOnMememory.removeAgeInMinutes`<br>**ADVANCED** | `60` minutes | When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.<br>*since 2021-12-14* |
-
-### XmlPlanCacheAse
-
-| Property | Default | Description |
-|---|---|---|
-| `XmlPlanCacheAse.writeRejectTimeThreshold`<br>**ADVANCED** | `3600000` ms | How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.<br>*since 2018-07-05* |
-
-### XmlPlanCachePostgres
-
-| Property | Default | Description |
-|---|---|---|
-| `XmlPlanCachePostgres.cloudPlanLookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is missing from both memory and MonDdlStorage, fetch sampled execution plans asynchronously from the configured Cloud provider API (for example GCP Cloud SQL Query Insights / Cloud Trace).<br>*since 2026-12-02* |
-| `XmlPlanCachePostgres.cloudPlanLookup.initialLookbackSec`<br>**ADVANCED** | `900` seconds | Postgres plan cache: lookback window used on the very first batched Cloud API plan poll.<br>*since 2026-12-02* |
-| `XmlPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec`<br>**ADVANCED** | `300` seconds | Postgres plan cache: how long to suppress repeated Cloud API lookups for a query_id that had no sampled plan in the latest batch.<br>*since 2026-12-02* |
-| `XmlPlanCachePostgres.cloudPlanLookup.pollIntervalSec`<br>**ADVANCED** | `60` seconds | Postgres plan cache: minimum seconds between batched Cloud API plan polls.<br>*since 2026-12-02* |
-| `XmlPlanCachePostgres.monDdlStorage.lookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is not in memory (for example after a low-memory purge or restart), try to reload the plan from MonDdlStorage.<br>*since 2026-12-02* |
-| `XmlPlanCachePostgres.planShapes.maxPerQueryId`<br>**ADVANCED** | `50` | Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).<br>*since 2026-12-11* |
 
 ## Java system properties (-Dkey=value)
 
