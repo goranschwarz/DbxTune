@@ -937,7 +937,8 @@ public class TopSqlServletTest
 		aseSpec.vendorKey      = "ase";
 		aseSpec.selectedSource = "cache";
 		TopSqlServlet.resolvePageSize(aseSpec, now, new int[1]);
-		assertEquals(Arrays.asList("lio"), aseSpec.pageAngles, "ASE: only logical IO gets a size (physical IO counts I/Os, not pages)");
+		assertEquals(Arrays.asList("lio", "pio"), aseSpec.pageAngles, "ASE: logical and physical IO get a size");
+		assertEquals(Arrays.asList("pio"), aseSpec.pageAnglesMin, "ASE: physical IO counts I/Os (a large I/O reads up to 8 pages): its size is the least, shown as '>='");
 
 		// regressed: 0xREG (9 ms * 100 = 900 ms extra), then 0xPLAN (avg 5.5 ms now vs 1 ms then: 4.5 ms * 100 = 450 ms extra)
 		req.rankBy = "regressed";
@@ -1864,7 +1865,7 @@ public class TopSqlServletTest
 		String html = ShowplanAseServlet.createShowplanOutput(multiPlanXmlWithPreamble, null, "Adaptive Server Enterprise", null, "PROD_A2_ASE", "PML", null, null, null, "12049999");
 		assertTrue(html.contains("/(?:<\\?xml\\b|<query(?:\\s|>))/i.test(plan)"), "ShowplanAseServlet uses preamble-tolerant XML regex");
 		assertTrue(html.contains("SELECT m.\\\"staff_id\\\""), "ShowplanAseServlet extracted SQL text from XML CDATA when sql param was null");
-		assertTrue(html.contains("aseShowplanSelectedPlanId = '12049999'"), "ShowplanAseServlet forwards selectedPlanId to showAseShowplanDialog");
+		assertTrue(html.contains("selectedPlanId: '12049999'"), "ShowplanAseServlet forwards selectedPlanId to showAseShowplanDialog");
 
 		conn.closeNoThrow();
 	}
