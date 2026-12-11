@@ -5358,12 +5358,15 @@ var DbxTopSql = (function () {
 
 			var waitStatsHtml = waitStatsSectionHtml(sel, detail, vendorKey, selectedSrc);
 
-			// Plan Samples chart (2+ plans, a source that records a plan id): when each plan ran and how fast it was.
+			// Plan Samples chart (2+ plans): when each plan ran and how fast it was.
 			// One dot per time bucket and plan; ASE SQL Capture: one dot per captured execution (detail.executions).
+			// Not gated on planChangeSupported: ASE's statement cache has no plan hash, but its cached copies (SSQLID) can still run at different speeds.
+			// One plan with captured executions (ASE SQL Capture): shown too, as the run time of each execution (no bucket series for 1 plan).
 			var psExecs = (detail && Array.isArray(detail.executions)) ? detail.executions : [];
 			if (pgCloudMode) psExecs = pgCloud.executions.map(function (e) { return [Number(e.startMs), Number(e.elapsedMs), 0, 0, e.planId]; }); // Postgres on GCP: one dot per Query Insights sample
-			var psShow  = obsPlans.length > 1 && (pgCloudMode || !!(state.data && state.data.planChangeSupported))
-				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; }));
+			var psSingle = obsPlans.length === 1 && !pgCloudMode && psExecs.length > 0;
+			var psShow  = psSingle || (obsPlans.length > 1
+				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; })));
 			var psSel   = state.planSampleSel[detailKey] || null; // the clicked dot: { planId, t }
 			var psSelPlanId = psSel ? psSel.planId : null;
 			if (!psSelPlanId && storedPlans.length > 1) {
@@ -5397,7 +5400,7 @@ var DbxTopSql = (function () {
 						psUsed[letter] = dup + 1;
 					});
 			}
-			var psExecMode = psShow && psExecs.length > 0 && (pgCloudMode || state.psMode !== 'bucket');
+			var psExecMode = psShow && psExecs.length > 0 && (pgCloudMode || psSingle || state.psMode !== 'bucket');
 			var planSamplesHtml = '';
 			if (psShow) {
 				var psMetrics = pgCloudMode
@@ -5411,10 +5414,10 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-ps-head">'
 					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (state.psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser)">'
 					+       '<i class="fa fa-caret-' + (state.psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
-					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + psPlans.length + ' ' + esc(pgCloudMode ? 'plan shapes' : planLabel()) + ' &middot; one dot per '
+					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + (psSingle ? '1 plan' : psPlans.length + ' ' + esc(pgCloudMode ? 'plan shapes' : planLabel())) + ' &middot; one dot per '
 					+         (pgCloudMode ? 'GCP Query Insights plan sample' + (pgCloud.truncated ? ', the first ' + psExecs.length + ' only' : '') : psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
 					+     (!state.psOpen ? '' : '<div class="tsq-ctrl-group">'
-					+       (psExecs.length > 0 && !pgCloudMode
+					+       (psExecs.length > 0 && !pgCloudMode && !psSingle
 							? '<div class="tsq-seg">'
 								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? ' active' : '') + '" data-ps-mode="exec" title="One dot per captured execution (SQL Capture)">Executions</button>'
 								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? '' : ' active') + '" data-ps-mode="bucket" title="One dot per time bucket and plan: the average of the executions in it">Buckets</button>'
@@ -5447,19 +5450,37 @@ var DbxTopSql = (function () {
 					+ '</div>';
 			} else if (pgCloudLoading) {
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;"><i class="fa fa-spinner fa-spin"></i> Loading GCP Query Insights plan samples...</div>';
-			} else if (pgCloud && pgCloud.available) {
-				// GCP answered, but no chart: not found, no sample in the period, or all samples are one plan shape
-				var pgN = Array.isArray(pgCloud.executions) ? pgCloud.executions.length : 0;
-				var pgFound = Array.isArray(pgCloud.cloudQueryIds) && pgCloud.cloudQueryIds.length > 0;
-				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)">'
-					+ (!pgFound
+			} else if (detail || pgCloud) { // while the detail loads, its executions are not known yet: no reason line
+				// No chart: a folded, greyed Plan Samples line that says why (the same place for every vendor and source)
+				var psNoReason = '', psNoTitle = 'There is nothing to draw in the Plan Samples chart for this statement';
+				if (pgCloud && pgCloud.available) {
+					// GCP answered, but no chart: not found, no sample in the period, or all samples are one plan shape
+					var pgN = Array.isArray(pgCloud.executions) ? pgCloud.executions.length : 0;
+					var pgFound = Array.isArray(pgCloud.cloudQueryIds) && pgCloud.cloudQueryIds.length > 0;
+					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)';
+					psNoReason = !pgFound
 						? 'GCP Query Insights: this statement was not found in the period.'
 						: pgN === 0
 						? 'GCP Query Insights: no plan samples of this statement in the period.'
-						: 'GCP Query Insights: ' + pgN + ' plan sample' + (pgN === 1 ? '' : 's') + ' in the period, all with the same plan shape.')
+						: 'GCP Query Insights: ' + pgN + ' plan sample' + (pgN === 1 ? '' : 's') + ' in the period, all with the same plan shape.';
+				} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
+					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights';
+					psNoReason = 'GCP plan samples: ' + pgCloud.reason;
+				} else if (obsPlans.length === 0) {
+					var psSrcHasPlans = !!(state.data && Array.isArray(state.data.statements)
+						&& state.data.statements.some(function (s) { return Array.isArray(s.plans) && s.plans.length > 0; }));
+					psNoReason = psSrcHasPlans
+						? 'No execution plan id was recorded for this statement.'
+						: 'This source records no plan id per statement, so its plans can\'t be told apart.';
+				} else if (obsPlans.length === 1) {
+					psNoReason = 'Only 1 ' + (planLabel() === 'cached copies' ? 'cached copy' : 'plan') + ' in this window: the Avg Elapsed / CPU / LIO cards above show its trend.';
+				} else {
+					psNoReason = 'No time data was recorded for the ' + planLabel() + ' of this statement in this window.';
+				}
+				planSamplesHtml = '<div class="tsq-ps tsq-ps-empty" title="' + esc(psNoTitle) + '">'
+					+ '<span class="tsq-ps-toggle"><i class="fa fa-caret-right"></i> Plan Samples</span> '
+					+ '<span style="font-size:11.5px;">' + esc(psNoReason) + '</span>'
 					+ '</div>';
-			} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
-				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights">GCP plan samples: ' + esc(pgCloud.reason) + '</div>';
 			}
 
 			// GCP has its own statement id ("Query ID" in the GCP Console), not the pg queryid: say which one was used

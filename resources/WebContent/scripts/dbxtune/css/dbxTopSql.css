@@ -551,6 +551,8 @@
 	cursor: pointer;
 }
 .tsq-ps-toggle .fa { width: 10px; }
+.tsq-ps-empty { padding: 4px 10px; color: var(--tsq-muted); }
+.tsq-ps-empty .tsq-ps-toggle { cursor: default; }
 .tsq-pc-list > summary { cursor: pointer; }
 .tsq-ps-chart svg { display: block; }
 .tsq-ps-pt { cursor: pointer; }
