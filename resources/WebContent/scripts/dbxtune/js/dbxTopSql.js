@@ -3787,6 +3787,85 @@ var DbxTopSql = (function () {
 			return { text: sql, warning: warning };
 		}
 
+		/**
+		 * The SQL preview of the statement tables (rows = what the table shows; tr data-rk or data-mkey = row.key):
+		 * hover = the whole statement, formatted (Format SQL) and highlighted, in a tooltip;
+		 * the open button = the SQL Text dialog (dbxSqlText.js: Format, Copy). A click on the row still selects it.
+		 */
+		var _sqlTip = null, _sqlTipTimer = null;
+		var SQL_TIP_MAX_LINES = 60;
+		function hideSqlTip() {
+			clearTimeout(_sqlTipTimer);
+			if (_sqlTip) _sqlTip.style.display = 'none';
+		}
+		function placeSqlTip(ev) {
+			if (!_sqlTip || _sqlTip.style.display === 'none') return;
+			var x = ev.clientX + 14, y = ev.clientY + 14;
+			var w = _sqlTip.offsetWidth, h = _sqlTip.offsetHeight;
+			if (x + w + 12 > window.innerWidth)  x = Math.max(12, ev.clientX - w - 14);
+			if (y + h + 12 > window.innerHeight) y = Math.max(12, window.innerHeight - h - 12);
+			_sqlTip.style.left = x + 'px';
+			_sqlTip.style.top  = y + 'px';
+		}
+		function wireSqlPreviews(tbody, rows) {
+			var vendorKey = (state.data && state.data.vendor) || (state.chatty && state.chatty.vendor) || '';
+			var byKey = {};
+			rows.forEach(function (r) { byKey[r.key] = r; });
+			if (!_sqlTip) {
+				_sqlTip = document.createElement('div');
+				_sqlTip.className = 'tsq-tableinfo-tip tsq-sql-tip';
+				document.body.appendChild(_sqlTip);
+				document.addEventListener('scroll',    hideSqlTip, true);
+				document.addEventListener('mousedown', hideSqlTip, true); // a click re-renders the table: no mouseleave
+			}
+			tbody.querySelectorAll('.tsq-sql-preview').forEach(function (div) {
+				var tr  = div.closest('tr');
+				var r   = tr && byKey[tr.getAttribute('data-rk') || tr.getAttribute('data-mkey')];
+				var sql = r && (r.sqlText || r.sqlTextPreview);
+				if (!sql) return;
+				div.removeAttribute('title');
+
+				if (window.dbxSqlText) {
+					var btn = document.createElement('button');
+					btn.type      = 'button';
+					btn.className = 'tsq-sql-open';
+					btn.title     = 'Open the SQL text in a dialog (Format, Copy)';
+					btn.innerHTML = '<i class="fa fa-up-right-from-square"></i>';
+					btn.addEventListener('click', function (ev) {
+						ev.stopPropagation(); // not the row's select
+						hideSqlTip();
+						window.dbxSqlText.open({
+							text:    sql,
+							title:   'SQL Text - ' + r.statementId + (r.dbname ? ' (' + r.dbname + ')' : ''),
+							dialect: sqlDialectForVendor(vendorKey),
+							format:  state.formatSql,
+							opener:  btn
+						});
+					});
+					div.insertBefore(btn, div.firstChild);
+				}
+
+				var mx = 0, my = 0; // the mouse, where the delayed tooltip shows
+				div.addEventListener('mouseenter', function (ev) {
+					clearTimeout(_sqlTipTimer);
+					mx = ev.clientX; my = ev.clientY;
+					_sqlTipTimer = setTimeout(function () { // a short delay: no flicker when the mouse moves down the list
+						var lines = (sql.length > 50000 ? sql : formatSqlForDisplay(sql, vendorKey).text).split('\n');
+						var more  = lines.length - SQL_TIP_MAX_LINES;
+						var text  = (more > 0 ? lines.slice(0, SQL_TIP_MAX_LINES) : lines).join('\n');
+						var code  = (window.Prism && Prism.languages.sql) ? Prism.highlight(text, Prism.languages.sql, 'sql') : esc(text);
+						_sqlTip.innerHTML = '<code class="language-sql">' + code + '</code>'
+							+ '<div class="tsq-tip-src">' + (more > 0 ? '... ' + more + ' more lines. ' : '')
+							+ (window.dbxSqlText ? 'The <i class="fa fa-up-right-from-square"></i> button opens it in a dialog (Format, Copy)' : '') + '</div>';
+						_sqlTip.style.display = 'block';
+						placeSqlTip({ clientX: mx, clientY: my });
+					}, 300);
+				});
+				div.addEventListener('mousemove',  function (ev) { mx = ev.clientX; my = ev.clientY; placeSqlTip(ev); });
+				div.addEventListener('mouseleave', hideSqlTip);
+			});
+		}
+
 		function getActivePeriodSpanMs() {
 			if (state.customStart) {
 				var s = parseTsLocalMs(state.customStart);
@@ -4280,6 +4359,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(r.rowsPerExec) + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 			applyTableWrapMaxHeight(el('tbody'));
 			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
 				tr.addEventListener('click', function () {
@@ -4430,6 +4510,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-mono">' + esc(r.lastSeen || '') + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 			applyTableWrapMaxHeight(el('tbody'));
 			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
 				tr.addEventListener('click', function () {
@@ -4533,6 +4614,7 @@ var DbxTopSql = (function () {
 					+ '<td><span class="tsq-jq-spark" data-rk="' + esc(r.key) + '">' + (hasJqSpark ? '' : sparkFallbackSvg(sparkVals)) + '</span></td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 
 			initJquerySparklines(rows);
 			applyTableWrapMaxHeight(el('tbody'));
@@ -6124,6 +6206,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('matBody'), rows);
 			applyTableWrapMaxHeight(el('matBody'));
 
 			el('matBody').querySelectorAll('tr[data-mkey]').forEach(function (tr) {
