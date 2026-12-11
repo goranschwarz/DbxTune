@@ -14,8 +14,10 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -198,6 +200,7 @@ public class TopSqlServletTest
 		assertEquals(2, q1.get("planCount"), "0xAAA1 saw 2 distinct plans across midnight");
 		assertEquals(Boolean.TRUE, q1.get("hasMultiplePlans"), "hasMultiplePlans true");
 		assertEquals(Boolean.TRUE, q1.get("planRegressed"), "planRegressed true (30ms vs 2ms)");
+		assertPlanSeries(q1, "0xAAA1");
 		assertTrue(((String) q1.get("sqlText")).contains("FROM dbo.orders"), "$dcc$ SQL text decompressed");
 
 		// Verify Inspector per-metric sparkSeries (core angles + extras)
@@ -339,6 +342,30 @@ public class TopSqlServletTest
 		assertEquals(1, aseCapStmts.size(), "ASE SqlCap row returned");
 		assertEquals("778899", aseCapStmts.get(0).get("statementId"), "ASE SqlCap falls back from NormJavaSqlHashCode=-1 to JavaSqlHashCode");
 		assertEquals("exec sp_trade @id = 42", aseCapStmts.get(0).get("sqlText"), "ASE MonSqlCapStatements$dcc$SQLText MD5 resolved");
+		assertTrue(aseCapStmts.get(0).get("plans") == null || ((List<Map<String, Object>>) aseCapStmts.get(0).get("plans")).get(0).get("series") == null,
+				"ASE SqlCap with 1 plan: no Plan Samples series");
+
+		// Plan Samples: the detail of an ASE SQL Capture statement has its executions [startMs, elapsedMs, cpuMs, lio, planId]
+		// (no MonSqlCapWaitInfo table here: the executions are still read)
+		TopSqlRequest aseDetReq = new TopSqlRequest();
+		aseDetReq.action      = "detail";
+		aseDetReq.source      = "sqlcap";
+		aseDetReq.startTs     = req.startTs;
+		aseDetReq.endTs       = req.endTs;
+		aseDetReq.dbname      = "trading";
+		aseDetReq.statementId = "778899";
+		Map<String, Object> aseDet = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", aseDetReq);
+		List<Object[]> aseExecs = (List<Object[]>) aseDet.get("executions");
+		assertTrue(aseExecs != null && aseExecs.size() == 1, "ASE SqlCap detail returns 1 execution, got " + (aseExecs == null ? "null" : aseExecs.size()));
+		if (aseExecs != null && aseExecs.size() == 1)
+		{
+			Object[] e = aseExecs.get(0);
+			assertEquals(java.sql.Timestamp.valueOf("2026-11-30 10:00:00").getTime(), e[0], "ASE execution startMs");
+			assertNear(800.0, ((Number) e[1]).doubleValue(), 0.01, "ASE execution elapsedMs");
+			assertNear(300.0, ((Number) e[2]).doubleValue(), 0.01, "ASE execution cpuMs");
+			assertEquals(9000L, e[3], "ASE execution lio");
+			assertEquals("101", e[4], "ASE execution planId = SSQLID when there is no PlanID column");
+		}
 
 		req.source = "cache";
 		Map<String, Object> aseCacheRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", req);
@@ -616,6 +643,7 @@ public class TopSqlServletTest
 		List<Map<String, Object>> qsPlanChanges = (List<Map<String, Object>>) q101.get("planChanges");
 		assertEquals(1, qsPlanChanges.size(), "Query Store detected mid-window plan change 201 -> 202");
 		assertTrue(((Number) qsPlanChanges.get(0).get("bucketIdx")).intValue() >= 0, "Query Store plan change has valid timeline bucketIdx >= 0");
+		assertPlanSeries(q101, "Query Store 101");
 		assertTrue(((String) q101.get("sqlText")).contains("FROM dbo.sales_orders"), "Query Store SQL text joined");
 
 		// Verify per-bucket sparkExecs populated for Timeline Execution Markers
@@ -799,6 +827,30 @@ public class TopSqlServletTest
 		assertTrue(srvCtx.contains("- [WARNING] cost threshold for parallelism: Value 5 is too low for OLTP & causes excessive parallelism.; Consider 50."),
 				"HTML stripped & entities decoded in config warning");
 		assertTrue(!srvCtx.contains("Program Files"), "Filesystem path warning excluded from LLM server context");
+	}
+
+	/** Plan Samples: each plan of a 2+ plan statement has a per-bucket series whose execs/elapsed add up to the plan's totals */
+	@SuppressWarnings("unchecked")
+	private static void assertPlanSeries(Map<String, Object> stmt, String what)
+	{
+		List<Map<String, Object>> plans = (List<Map<String, Object>>) stmt.get("plans");
+		assertTrue(plans != null && plans.size() > 1, what + ": 2+ plans");
+		for (Map<String, Object> p : plans)
+		{
+			List<Object[]> series = (List<Object[]>) p.get("series");
+			assertTrue(series != null && !series.isEmpty(), what + " plan " + p.get("planId") + ": has a Plan Samples series");
+			if (series == null)
+				continue;
+			long execs = 0; double elap = 0;
+			for (Object[] s : series)
+			{
+				assertEquals(5, s.length, what + ": series entry is [bucketIdx, execs, elapsedMs, cpuMs, lio]");
+				execs += ((Number) s[1]).longValue();
+				elap  += ((Number) s[2]).doubleValue();
+			}
+			assertEquals(((Number) p.get("execs")).longValue(), execs, what + " plan " + p.get("planId") + ": series execs = plan execs");
+			assertNear(((Number) p.get("elapsedMs")).doubleValue(), elap, 0.5, what + " plan " + p.get("planId") + ": series elapsed = plan elapsed");
+		}
 	}
 
 	/**
@@ -1737,6 +1789,27 @@ public class TopSqlServletTest
 		assertEquals("12044754", capPlanChanges.get(0).get("fromPlan"), "ASE planChange fromPlan=12044754");
 		assertEquals("12049999", capPlanChanges.get(0).get("toPlan"),   "ASE planChange toPlan=12049999");
 		assertEquals(true,       capPlanChanges.get(0).get("slower"),   "ASE planChange slower=true");
+
+		// Plan Samples: per-plan series, and the detail's executions carry the same plan ids as the list (so the chart can colour them)
+		assertPlanSeries(capRow, "ASE sqlcap");
+		TopSqlRequest capDetReq = new TopSqlRequest();
+		capDetReq.action      = "detail";
+		capDetReq.source      = "sqlcap";
+		capDetReq.startTs     = capReq.startTs;
+		capDetReq.endTs       = capReq.endTs;
+		capDetReq.dbname      = (String) capRow.get("dbname");
+		capDetReq.statementId = (String) capRow.get("statementId");
+		Map<String, Object> capDet = TopSqlServlet.executeStatementDetail(days, "AseTune", capDetReq);
+		List<Object[]> capExecs = (List<Object[]>) capDet.get("executions");
+		Set<String> obsPlanIds = new HashSet<>();
+		for (Map<String, Object> p : (List<Map<String, Object>>) capRow.get("plans"))
+			obsPlanIds.add(String.valueOf(p.get("planId")));
+		Set<String> execPlanIds = new HashSet<>();
+		long capExecCount = 0;
+		if (capExecs != null)
+			for (Object[] e : capExecs) { execPlanIds.add((String) e[4]); capExecCount++; }
+		assertEquals(((Number) capRow.get("execs")).longValue(), capExecCount, "ASE sqlcap detail: one execution per captured row");
+		assertEquals(obsPlanIds, execPlanIds, "ASE sqlcap detail: execution plan ids = the list's plan ids");
 
 		// B. ASE cache: storedPlanCount enrichment even when only 1 SSQLID exists
 		TopSqlRequest cacheReq = new TopSqlRequest();

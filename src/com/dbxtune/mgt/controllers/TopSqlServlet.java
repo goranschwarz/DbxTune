@@ -130,6 +130,7 @@ extends HttpServlet
 	private static final int SQL_PREVIEW_MAX_LEN = 400;
 	private static final int SQL_FULL_MAX_LEN    = 16384;
 	private static final int MAX_PLANS_PER_STMT  = 10;
+	private static final int MAX_ASE_EXECUTIONS  = 500; // ASE SQL Capture: executions sent for the Inspector's Plan Samples chart (more = it uses the buckets)
 
 	public static final List<String> ALL_ANGLES = Collections.unmodifiableList(Arrays.asList(
 			"share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs",
@@ -231,6 +232,8 @@ extends HttpServlet
 		boolean compiledInWindow;
 		final Map<Integer, Long>   bucketExecs  = new HashMap<>();
 		final Map<Integer, Double> bucketElapMs = new HashMap<>();
+		final Map<Integer, Double> bucketCpuMs  = new HashMap<>(); // the Inspector's Plan Samples chart
+		final Map<Integer, Long>   bucketLio    = new HashMap<>();
 
 		void add(long ex, double elap, double cpu, long l, long p, long tsMs, String handle)
 		{
@@ -385,6 +388,8 @@ extends HttpServlet
 				{
 					if (ex   > 0L) pa.bucketExecs .merge(bucketIdx, ex,   Long::sum);
 					if (elap > 0d) pa.bucketElapMs.merge(bucketIdx, elap, Double::sum);
+					if (cpu  > 0d) pa.bucketCpuMs .merge(bucketIdx, cpu,  Double::sum);
+					if (l    > 0L) pa.bucketLio   .merge(bucketIdx, l,    Long::sum);
 				}
 			}
 
@@ -458,6 +463,8 @@ extends HttpServlet
 					pa.compiledInWindow = true;
 				pa.bucketExecs .merge(b, ex,   Long::sum);
 				pa.bucketElapMs.merge(b, elap, Double::sum);
+				if (cpu > 0d) pa.bucketCpuMs.merge(b, cpu, Double::sum);
+				if (l   > 0L) pa.bucketLio  .merge(b, l,   Long::sum);
 			}
 		}
 
@@ -3876,6 +3883,18 @@ extends HttpServlet
 				pm.put("pio",          p.pio);
 				pm.put("firstSeen",    p.firstSeenMs < Long.MAX_VALUE ? tsFmt.format(new Date(p.firstSeenMs)) : "");
 				pm.put("lastSeen",     p.lastSeenMs  > Long.MIN_VALUE ? tsFmt.format(new Date(p.lastSeenMs))  : "");
+				// The Inspector's Plan Samples chart: [bucketIdx, execs, elapsedMs, cpuMs, lio] per bucket the plan ran in (2+ plans only, keeps the response small)
+				if (sa.planMap.size() > 1)
+				{
+					List<Object[]> series = new ArrayList<>();
+					for (Integer b : new TreeSet<>(p.bucketExecs.keySet()))
+					{
+						long ex = p.bucketExecs.getOrDefault(b, 0L);
+						if (ex > 0L)
+							series.add(new Object[] { b, ex, round1(p.bucketElapMs.getOrDefault(b, 0d)), round1(p.bucketCpuMs.getOrDefault(b, 0d)), p.bucketLio.getOrDefault(b, 0L) });
+					}
+					pm.put("series", series);
+				}
 				plansOut.add(pm);
 			}
 			if (planChangeSupported && sa.planMap.size() > 1 && minAvg > 0d && minAvg < Double.MAX_VALUE && (maxAvg / minAvg) >= 2.0)
@@ -4833,9 +4852,11 @@ extends HttpServlet
 		}
 
 		// ASE SQL Capture: on-demand SPID-correlated per-statement wait events from MonSqlCapWaitInfo (same method as DSR)
+		// ... and the executions themselves (one dot per execution in the Plan Samples chart), read by the same query
 		List<Map<String, Object>> aseWaitStats = null;
+		List<Object[]>            aseExecs     = new ArrayList<>();
 		if ("ase".equals(spec.vendorKey) && "sqlcap".equals(spec.selectedSource) && StringUtil.hasValue(req.statementId))
-			aseWaitStats = lookupAseSqlCapWaitStats(dayConns, req);
+			aseWaitStats = lookupAseSqlCapWaitStats(dayConns, req, aseExecs);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("vendor",        spec.vendorKey);
@@ -4853,6 +4874,13 @@ extends HttpServlet
 			out.put("waitStatsSource", "ASE SQL Capture (MonSqlCapWaitInfo)");
 			out.put("waitStatsNote",   "SPID-level waits from MonSqlCapWaitInfo correlated within +/-1s of statement execution (ASE monSysStatement does not record per-statement WaitEventIDs). Can include waits from other statements or idle time (e.g. [250]) on that SPID -- be skeptical and use as guidance only (avg is per wait event).");
 		}
+		if (aseExecs.size() > MAX_ASE_EXECUTIONS)
+			out.put("executionsTruncated", true);
+		else if (!aseExecs.isEmpty())
+		{
+			aseExecs.sort(Comparator.comparingLong(e -> (Long) e[0]));
+			out.put("executions", aseExecs); // [startMs, elapsedMs, cpuMs, lio, planId]
+		}
 		out.put("tables",        tablesFound);
 		out.put("ddlContext",    ddlContext != null ? ddlContext.trim() : "");
 		out.put("tableInfoHtml", tableInfoHtml != null ? tableInfoHtml.trim() : "");
@@ -4862,8 +4890,11 @@ extends HttpServlet
 	/**
 	 * Queries {@code MonSqlCapStatements} joined to {@code MonSqlCapWaitInfo} across resolved daily PCS files
 	 * for one statement key, matching {@link AseAbstract}'s DSR SPID-correlated wait event breakdown.
+	 * <p>
+	 * The executions read for that are also added to {@code outExecs} as {@code [startMs, elapsedMs, cpuMs, lio, planId]}
+	 * (at most {@link #MAX_ASE_EXECUTIONS} + 1, so the caller can see there were more), for the Plan Samples chart.
 	 */
-	private static List<Map<String, Object>> lookupAseSqlCapWaitStats(List<DayConnection> dayConns, TopSqlRequest req)
+	private static List<Map<String, Object>> lookupAseSqlCapWaitStats(List<DayConnection> dayConns, TopSqlRequest req, List<Object[]> outExecs)
 	{
 		if (dayConns == null || dayConns.isEmpty() || StringUtil.isNullOrBlank(req.statementId))
 			return Collections.emptyList();
@@ -4872,11 +4903,11 @@ extends HttpServlet
 		for (DayConnection dc : dayConns)
 		{
 			DbxConnection conn = dc.conn;
-			if (conn == null || !hasTable(conn, "MonSqlCapStatements") || !hasTable(conn, "MonSqlCapWaitInfo"))
+			if (conn == null || !hasTable(conn, "MonSqlCapStatements"))
 				continue;
 
 			Map<String, String> capCols = getTableColumnsCi(conn, "MonSqlCapStatements");
-			Map<String, String> wCols   = getTableColumnsCi(conn, "MonSqlCapWaitInfo");
+			Map<String, String> wCols   = hasTable(conn, "MonSqlCapWaitInfo") ? getTableColumnsCi(conn, "MonSqlCapWaitInfo") : Collections.emptyMap();
 			String spidCol  = col(capCols, "spid");
 			String kpidCol  = col(capCols, "kpid");
 			String stCol    = col(capCols, "starttime");
@@ -4890,9 +4921,18 @@ extends HttpServlet
 			String wCnt     = col(wCols,   "waits_diff");
 			String wTime    = col(wCols,   "waittime_diff");
 
-			if (spidCol == null || kpidCol == null || stCol == null || etCol == null
-					|| wSpid == null || wKpid == null || wSample == null || wEvId == null || wTime == null)
+			if (stCol == null)
 				continue;
+			boolean canWaits = spidCol != null && kpidCol != null && etCol != null
+					&& wSpid != null && wKpid != null && wSample != null && wEvId != null && wTime != null;
+
+			// the plan id as the Top SQL list has it (PlanID, else SSQLID), so the chart can match an execution to its plan
+			String elCol  = col(capCols, "elapsed_ms"),   cpuCol  = col(capCols, "cputime"),
+			       lioCol = col(capCols, "logicalreads"), planCol = col(capCols, "planid"), ssqlCol = col(capCols, "ssqlid");
+			String planExpr = (planCol != null && ssqlCol != null) ? "CASE WHEN cap." + planCol + " > 0 THEN cap." + planCol + " WHEN cap." + ssqlCol + " > 0 THEN cap." + ssqlCol + " ELSE 0 END"
+					: planCol != null ? "cap." + planCol
+					: ssqlCol != null ? "cap." + ssqlCol
+					: "0";
 
 			String n = col(capCols, "normjavasqlhashcode"), j = col(capCols, "javasqlhashcode"),
 			       h = col(capCols, "hashkey"),             p = col(capCols, "procname");
@@ -4906,7 +4946,12 @@ extends HttpServlet
 			// As one query (cap as a CTE) H2 drove the join from MonSqlCapWaitInfo and ran the cap filter (a CASE, no index) once per wait row:
 			// 27 million rows read for one statement of a 25K statement day, ~6 s with the DSR indexes, and it grows with (statements * waits)
 			boolean filterDb = StringUtil.hasValue(req.dbname) && dbCol != null;
-			String capSql = "SELECT cap." + spidCol + ", cap." + kpidCol + ", cap." + stCol + ", cap." + etCol
+			String capSql = "SELECT cap." + stCol + " AS [st]"
+					+ (canWaits ? ", cap." + spidCol + " AS [spid], cap." + kpidCol + " AS [kpid], cap." + etCol + " AS [et]" : "")
+					+ ", " + (elCol  != null ? "cap." + elCol  : "NULL") + " AS [el_ms]"
+					+ ", " + (cpuCol != null ? "cap." + cpuCol : "NULL") + " AS [cpu_ms]"
+					+ ", " + (lioCol != null ? "cap." + lioCol : "NULL") + " AS [lio]"
+					+ ", " + planExpr + " AS [plan_id]"
 					+ " FROM [MonSqlCapStatements] cap"
 					+ " WHERE cap." + stCol + " >= ? AND cap." + stCol + " <= ?"
 					+ "   AND (" + kExpr + ") = ?"
@@ -4929,10 +4974,20 @@ extends HttpServlet
 				{
 					while (rs.next())
 					{
-						capSpid.add(rs.getInt(1));
-						capKpid.add(rs.getInt(2));
-						capSt  .add(rs.getTimestamp(3));
-						capEt  .add(rs.getTimestamp(4));
+						Timestamp st = rs.getTimestamp("st");
+						if (canWaits)
+						{
+							capSpid.add(rs.getInt("spid"));
+							capKpid.add(rs.getInt("kpid"));
+							capSt  .add(st);
+							capEt  .add(rs.getTimestamp("et"));
+						}
+						if (outExecs != null && outExecs.size() <= MAX_ASE_EXECUTIONS && st != null)
+						{
+							String planId = rs.getString("plan_id");
+							outExecs.add(new Object[] { st.getTime(), round1(rs.getDouble("el_ms")), round1(rs.getDouble("cpu_ms")), rs.getLong("lio"),
+									(planId == null || "0".equals(planId)) ? "" : planId });
+						}
 					}
 				}
 			}

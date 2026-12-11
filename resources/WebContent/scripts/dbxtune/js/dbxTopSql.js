@@ -1734,6 +1734,7 @@ var DbxTopSql = (function () {
 			+     '<h6>More views</h6>'
 			+     '<ul>'
 			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, SAP ASE SQL Capture, Oracle, HANA).</li>'
+			+       '<li><b>Plan Samples</b>: when a statement ran with 2+ plans, the Statement Inspector shows when each plan ran and how fast it was: one dot per time bucket and plan (SAP ASE SQL Capture: one dot per captured execution), coloured by plan shape letter, with plan changes as dashed lines. Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow), view it, or compare it with another plan. Click a plan above the chart to hide/show it.</li>'
 			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
 			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
 			+     '</ul>'
@@ -1816,6 +1817,15 @@ var DbxTopSql = (function () {
 			detailLoading:     false,
 			selectedPlanIdx:   {},
 			planAnalysisCache: {},
+			planSampleSel:     {},                                       // Plan Samples chart: the clicked dot per statement { planId, t }
+			psHidden:          {},                                       // Plan Samples chart: plan ids hidden with the legend
+			psMetric:          loadPref('tsq.ps.metric', 'avg'),
+			psMode:            loadPref('tsq.ps.mode',   'exec'),        // exec | bucket (ASE SQL Capture only)
+			psLog:             loadPref('tsq.ps.psLog',  '0') === '1',
+			psSize:            loadPref('tsq.ps.psSize', '1') === '1',
+			psResizeObs:       null,
+			psOpen:            loadPref('tsq.ps.open', '1') === '1',     // Plan Samples card expanded
+			planChangesOpen:   loadPref('tsq.planChangesOpen', ''),      // '' = auto (open for up to 3 changes), '1' / '0' = last toggle
 			formatSql:         true,
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
 			waitOverrides:     loadWaitOverrides(),
@@ -3285,6 +3295,13 @@ var DbxTopSql = (function () {
 			q.set('markStartTime', fmtLocalTs(s0));
 			q.set('markEndTime',   fmtLocalTs(e0));
 			return '/graph.html?' + q.toString();
+		}
+
+		/** Is the Inspector's plan-change list open: as last toggled in this browser, else open for up to 3 changes */
+		function planChangesOpen(count) {
+			if (state.planChangesOpen === '1') return true;
+			if (state.planChangesOpen === '0') return false;
+			return count <= 3;
 		}
 
 		/** The worst plan change of a statement (the most extra time), null if none */
@@ -5208,6 +5225,87 @@ var DbxTopSql = (function () {
 
 			var waitStatsHtml = waitStatsSectionHtml(sel, detail, vendorKey, selectedSrc);
 
+			// Plan Samples chart (2+ plans, a source that records a plan id): when each plan ran and how fast it was.
+			// One dot per time bucket and plan; ASE SQL Capture: one dot per captured execution (detail.executions).
+			var psExecs = (detail && Array.isArray(detail.executions)) ? detail.executions : [];
+			var psShow  = obsPlans.length > 1 && !!(state.data && state.data.planChangeSupported)
+				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; }));
+			var psSel   = state.planSampleSel[detailKey] || null; // the clicked dot: { planId, t }
+			var psSelPlanId = psSel ? psSel.planId : null;
+			if (!psSelPlanId && storedPlans.length > 1) {
+				var psActObs = findMatchedObsForStoredIdx(activePlanIdx);
+				if (psActObs) psSelPlanId = String(psActObs.planId);
+			}
+			// Per plan: the Plan Compare shape letter ([A], [B]...) and its colour; the same shape under another plan id gets
+			// its own tag (A2, A3...) and marker (square, diamond, triangle), so the plans can still be told apart.
+			// Without a plan analysis (fewer than 2 stored plans) the letters are just the order the plans first ran in.
+			var PS_COLORS = ['#3b7ddd', '#e8590c', '#2f9e44', '#ae3ec9', '#0c8599', '#e03131', '#b08900', '#5c7cfa', '#d6336c', '#20c997'];
+			var psPlans = [];
+			if (psShow) {
+				var psUsed = {}, psSeq = 0;
+				obsPlans.slice().sort(function (a, b) { return String(a.firstSeen || '').localeCompare(String(b.firstSeen || '')); })
+					.forEach(function (p) {
+						var sIdx   = matchStoredPlanIdx(p);
+						var letter = planAnalysis && planAnalysis.plans
+							? ((sIdx >= 0 && planAnalysis.plans[sIdx] && planAnalysis.plans[sIdx].shapeLetter) || '?')
+							: String.fromCharCode(65 + (psSeq++ % 26));
+						var known  = letter !== '?';
+						var dup    = psUsed[letter] || 0;
+						psPlans.push({
+							obs:    p,
+							id:     String(p.planId),
+							sIdx:   sIdx,
+							letter: letter,
+							tag:    letter + (known && dup > 0 ? String(dup + 1) : ''),
+							color:  known ? PS_COLORS[(letter.charCodeAt(0) - 65) % PS_COLORS.length] : 'var(--tsq-muted)',
+							marker: ['circle', 'square', 'diamond', 'triangle'][dup % 4]
+						});
+						psUsed[letter] = dup + 1;
+					});
+			}
+			var psExecMode = psShow && psExecs.length > 0 && state.psMode !== 'bucket';
+			var planSamplesHtml = '';
+			if (psShow) {
+				var psMetrics = [['avg', 'Avg Elapsed', 'Elapsed time per execution'], ['cpu', 'Avg CPU', 'CPU time per execution'], ['lio', 'Avg LIO', 'Logical reads per execution']]
+					.concat(psExecMode ? [] : [['execs', 'Execs', 'Executions per time bucket']]);
+				var psMetric = psMetrics.some(function (m) { return m[0] === state.psMetric; }) ? state.psMetric : 'avg';
+				var psBucketMin = Math.round(((state.data && Number(state.data.bucketSec)) || 300) / 60);
+				planSamplesHtml = ''
+					+ '<div class="tsq-ps">'
+					+   '<div class="tsq-ps-head">'
+					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (state.psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser)">'
+					+       '<i class="fa fa-caret-' + (state.psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
+					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + psPlans.length + ' ' + esc(planLabel()) + ' &middot; one dot per '
+					+         (psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
+					+     (!state.psOpen ? '' : '<div class="tsq-ctrl-group">'
+					+       (psExecs.length > 0
+							? '<div class="tsq-seg">'
+								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? ' active' : '') + '" data-ps-mode="exec" title="One dot per captured execution (SQL Capture)">Executions</button>'
+								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? '' : ' active') + '" data-ps-mode="bucket" title="One dot per time bucket and plan: the average of the executions in it">Buckets</button>'
+								+ '</div>'
+							: '')
+					+       '<div class="tsq-seg">' + psMetrics.map(function (m) {
+								return '<button type="button" class="tsq-seg-btn' + (m[0] === psMetric ? ' active' : '') + '" data-ps-metric="' + m[0] + '" title="' + esc(m[2]) + '">' + m[1] + '</button>';
+							}).join('') + '</div>'
+					+       '<label class="tsq-ps-cb" title="Logarithmic y axis: for when one plan is many times slower than the other"><input type="checkbox" data-ps-opt="psLog"' + (state.psLog ? ' checked' : '') + '> Log</label>'
+					+       (psExecMode ? '' : '<label class="tsq-ps-cb" title="Dot size by the number of executions in the bucket"><input type="checkbox" data-ps-opt="psSize"' + (state.psSize ? ' checked' : '') + '> Size by execs</label>')
+					+     '</div>')
+					+   '</div>'
+					+   (!state.psOpen ? '' : '<div class="tsq-ps-legend">' + psPlans.map(function (pp) {
+							var avgMs = Number(pp.obs.avgElapsedMs) || 0;
+							return '<span class="tsq-ps-chip' + (state.psHidden[pp.id] ? ' off' : '') + (pp.id === psSelPlanId ? ' sel' : '') + '" data-ps-plan="' + esc(pp.id) + '" title="Click to hide/show this plan in the chart'
+									+ (pp.letter === '?' ? ' (no execution plan text was captured, so it has no shape letter)' : (pp.tag !== pp.letter ? ' (the same plan shape as [' + esc(pp.letter) + '], another plan id)' : '')) + '">'
+								+ '<span class="tsq-ps-mark ' + pp.marker + '" style="background:' + pp.color + ';"></span>'
+								+ '<b>[' + esc(pp.tag) + ']</b> <span class="tsq-mono">' + esc(pp.id) + '</span> '
+								+ '<span style="color:var(--tsq-muted);">' + fmtCount(pp.obs.execs) + ' execs, avg ' + fmtDurationMs(avgMs) + '</span>'
+								+ '</span>';
+						}).join('') + '</div>'
+					+   '<div class="tsq-ps-chart" id="' + uid + '_psChart"></div>'
+					+   '<div id="' + uid + '_psTip" class="tsq-tl-tooltip"></div>'
+					+   '<div class="tsq-ps-sel" id="' + uid + '_psSel"></div>')
+					+ '</div>';
+			}
+
 			var plansTableHtml = '';
 			if (obsPlans.length > 1) {
 				var anyObsMatched = canShowplanPage && obsPlans.some(function (p) { return matchStoredPlanIdx(p) >= 0; });
@@ -5224,7 +5322,7 @@ var DbxTopSql = (function () {
 					+       obsPlans.map(function (p) {
 								var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
 								var mIdx = anyObsMatched ? matchStoredPlanIdx(p) : -1;
-								var isSelPlan = (storedPlans.length > 1 && mIdx === activePlanIdx);
+								var isSelPlan = psSel ? (String(p.planId) === psSelPlanId) : (storedPlans.length > 1 && mIdx === activePlanIdx);
 								return '<tr class="tsq-tabular' + (isSelPlan ? ' tsq-row-selected' : '') + '">'
 									+ '<td class="tsq-mono">' + esc(p.planId) + '</td>'
 									+ '<td style="text-align:right;">' + fmtCount(p.execs) + '</td>'
@@ -5334,16 +5432,24 @@ var DbxTopSql = (function () {
 						+ '</div>'
 					: (state.data && state.data.compare && !sel.inFlight ? '<div class="tsq-then-line">Did not run in the Compare period.</div>' : ''))
 				+ ((sel.planChanges || []).length
-					? '<div class="tsq-then-line">' + sel.planChanges.map(function (c) {
+					? '<details class="tsq-then-line tsq-pc-list" id="' + uid + '_pcList"' + (planChangesOpen(sel.planChanges.length) ? ' open' : '') + '>'
+						+ '<summary title="Click to show/hide the plan changes (remembered in this browser)"><i class="fa fa-random"></i> <strong>' + sel.planChanges.length + ' plan change' + (sel.planChanges.length === 1 ? '' : 's') + '</strong>'
+						+ (function () {
+							var slower = sel.planChanges.filter(function (c) { return c.slower; }).length;
+							return slower ? ' (<span class="tsq-then-worse">' + slower + ' slower</span>)' : '';
+						})()
+						+ '</summary>'
+						+ sel.planChanges.map(function (c) {
 						return '<div><i class="fa fa-random"></i> ' + esc(fmtLocalTs(new Date(c.epochMs)).slice(5, 16)) + ': plan <code>' + esc(c.fromPlan) + '</code> \u2192 <code>' + esc(c.toPlan) + '</code>, avg '
 							+ fmtDurationMs(c.avgBeforeMs) + ' \u2192 <strong class="' + (c.slower ? 'tsq-then-worse' : '') + '">' + fmtDurationMs(c.avgAfterMs) + '</strong> (' + fmtCount(c.execsAfter) + ' execs after)</div>';
-					}).join('') + '</div>'
+					}).join('') + '</details>'
 					: '')
 				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
 				+   cardsHtml
 				+   extrasHtml
 				+ '</div>'
 				+ waitStatsHtml
+				+ planSamplesHtml
 				+ plansTableHtml
 				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true, paramsInfo)
 				+ (sampleSqlFmt ? sqlBoxHtml('sampleSql', 'Sample SQL with Literal Values (QuerySampleText)', sampleSqlFmt, false) : '')
@@ -5353,6 +5459,227 @@ var DbxTopSql = (function () {
 			if (sampleSqlFmt) wireSqlBox('sampleSql', sampleSqlFmt, renderInspector);
 			wireTableInfo(detail);
 			initInspectorSparklines(sel, detail);
+			var pcList = el('pcList');
+			// remember the user's click only: 'toggle' also fires when a list is rendered open (few changes), that is not a choice
+			if (pcList) pcList.querySelector('summary').addEventListener('click', function () { state.planChangesOpen = pcList.open ? '0' : '1'; savePref('tsq.planChangesOpen', state.planChangesOpen); });
+			if (psShow) wirePlanSamples();
+			else if (state.psResizeObs) { state.psResizeObs.disconnect(); state.psResizeObs = null; }
+
+			/** The Plan Samples chart: inline SVG sized to the Inspector width (redrawn when it changes), hover tooltip, click = select that plan */
+			function wirePlanSamples() {
+				box.querySelectorAll('[data-ps-toggle]').forEach(function (b) {
+					b.addEventListener('click', function () { state.psOpen = !state.psOpen; savePref('tsq.ps.open', state.psOpen ? '1' : '0'); renderInspector(); });
+				});
+				var host = el('psChart'), tip = el('psTip'), selBox = el('psSel');
+				if (!host) return; // collapsed
+				var tl       = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+				var bucketMs = ((state.data && Number(state.data.bucketSec)) || 300) * 1000;
+				var noPlan   = { id: '', letter: '?', tag: '?', color: 'var(--tsq-muted)', marker: 'circle', sIdx: -1, obs: null };
+				var byId = {};
+				psPlans.forEach(function (pp) { byId[pp.id] = pp; });
+
+				var pts = [];
+				if (psExecMode) {
+					psExecs.forEach(function (e) {
+						pts.push({ t: Number(e[0]), pp: byId[String(e[4])] || noPlan, execs: 1, avg: Number(e[1]) || 0, cpu: Number(e[2]) || 0, lio: Number(e[3]) || 0 });
+					});
+				} else {
+					psPlans.forEach(function (pp) {
+						(pp.obs.series || []).forEach(function (s) {
+							var b = tl[s[0]], ex = Number(s[1]) || 0;
+							if (!b || ex <= 0) return;
+							pts.push({ t: Number(b.epochMs) + bucketMs / 2, bStart: Number(b.epochMs), pp: pp, execs: ex,
+								avg: (Number(s[2]) || 0) / ex, cpu: (Number(s[3]) || 0) / ex, lio: (Number(s[4]) || 0) / ex });
+						});
+					});
+				}
+				function val(p)    { return psMetric === 'cpu' ? p.cpu : psMetric === 'lio' ? p.lio : psMetric === 'execs' ? p.execs : p.avg; }
+				function fmtVal(v) { return (psMetric === 'avg' || psMetric === 'cpu') ? fmtDurationMs(v) : fmtCount(v); }
+				function isHidden(p) { return !!state.psHidden[p.pp.id]; }
+				function hhmm(ms)  { var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+
+				var selIdx = -1;
+				if (psSel) pts.forEach(function (p, i) { if (p.pp.id === psSel.planId && Math.abs(p.t - psSel.t) < 1000) selIdx = i; });
+
+				// x axis: the time the statement ran (+ a bucket or 5% on each side), not the whole window: a statement that
+				// ran for 10 minutes of a day would be one pile of dots
+				var winT0 = tl.length ? Number(tl[0].epochMs) : -Infinity, winT1 = tl.length ? Number(tl[tl.length - 1].epochMs) + bucketMs : Infinity;
+				var t0 = Infinity, t1 = -Infinity;
+				pts.forEach(function (p) { if (p.t < t0) t0 = p.t; if (p.t > t1) t1 = p.t; });
+				(Array.isArray(sel.planChanges) ? sel.planChanges : []).forEach(function (c) { var ct = Number(c.epochMs); if (ct < t0) t0 = ct; if (ct > t1) t1 = ct; });
+				if (!isFinite(t0)) { t0 = winT0; t1 = winT1; }
+				var xPad = Math.max(psExecMode ? 60000 : bucketMs, (t1 - t0) * 0.05);
+				t0 = Math.max(winT0, t0 - xPad);
+				t1 = Math.min(winT1, t1 + xPad);
+				if (!(t1 > t0)) { t0 -= 60000; t1 += 60000; }
+
+				var lastW = -1;
+				function draw() {
+					var W = Math.max(320, Math.floor(host.clientWidth || 600));
+					if (W === lastW) return;
+					lastW = W;
+					var H = 165, L = 60, R = 12, T = 18, B = 22, plotH = H - T - B;
+					var vis = pts.filter(function (p) { return !isHidden(p); });
+					var vals = vis.map(val).filter(function (v) { return v > 0; });
+					var maxV = vals.length ? Math.max.apply(null, vals) : 1;
+					var minV = vals.length ? Math.min.apply(null, vals) : 1;
+					var lo, hi;
+					if (state.psLog) { lo = Math.pow(10, Math.floor(Math.log10(minV))); hi = Math.pow(10, Math.ceil(Math.log10(maxV * 1.05))); if (hi <= lo) hi = lo * 10; }
+					else             { lo = 0; hi = maxV * 1.12; }
+					function x(t) { return L + (t - t0) / (t1 - t0) * (W - L - R); }
+					function y(v) {
+						if (state.psLog) return T + (1 - (Math.log10(Math.max(v, lo)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * plotH;
+						return T + (1 - v / hi) * plotH;
+					}
+					var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Plan samples: ' + esc(psMetrics.filter(function (m) { return m[0] === psMetric; })[0][2]) + ' over time, per plan">';
+					// y grid + labels
+					var ticks = [];
+					if (state.psLog) { for (var v = lo; v <= hi * 1.0001; v *= 10) ticks.push(v); }
+					else             { for (var k = 0; k <= 4; k++) ticks.push(hi / 1.12 * k / 4); }
+					ticks.forEach(function (v) {
+						s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="var(--tsq-border)" stroke-opacity=".6"/>'
+							+ '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="var(--tsq-muted)">' + esc(fmtVal(v)) + '</text>';
+					});
+					// x ticks: a "round" step giving roughly one label per 90px
+					var stepMin = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].filter(function (m) { return (t1 - t0) / (m * 60000) <= (W - L - R) / 90; })[0] || 1440;
+					var stepMs = stepMin * 60000, tzOff = new Date(t0).getTimezoneOffset() * 60000;
+					for (var tt = Math.ceil((t0 - tzOff) / stepMs) * stepMs + tzOff; tt <= t1; tt += stepMs) {
+						var d = new Date(tt);
+						var lbl = (stepMin >= 1440 || (d.getHours() === 0 && d.getMinutes() === 0 && (t1 - t0) > 86400000)) ? (pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())) : hhmm(tt);
+						s += '<line x1="' + x(tt).toFixed(1) + '" x2="' + x(tt).toFixed(1) + '" y1="' + (H - B) + '" y2="' + (H - B + 4) + '" stroke="var(--tsq-border)"/>'
+							+ '<text x="' + x(tt).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10.5" fill="var(--tsq-muted)">' + lbl + '</text>';
+					}
+					s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' + (H - B) + '" stroke="var(--tsq-border)"/>';
+					// plan changes (as on the timeline): red = the new plan is slower
+					(Array.isArray(sel.planChanges) ? sel.planChanges : []).forEach(function (c, ci) {
+						var cx = x(Number(c.epochMs));
+						if (!(cx >= L && cx <= W - R)) return;
+						var col = c.slower ? 'var(--tsq-err-fg)' : 'var(--tsq-muted)';
+						var fromL = (byId[String(c.fromPlan)] || noPlan).tag, toL = (byId[String(c.toPlan)] || noPlan).tag;
+						var right = cx < W - 170;
+						var cText = fromL + '→' + toL + ' ' + fmtDurationMs(c.avgBeforeMs) + ' → ' + fmtDurationMs(c.avgAfterMs);
+						// the label only for the changes of the selected plan (with many changes all labels overlap); hover shows it for all
+						var labelIt = !!psSelPlanId && (String(c.fromPlan) === psSelPlanId || String(c.toPlan) === psSelPlanId);
+						s += '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="' + col + '" stroke-dasharray="4 3" stroke-width="1.4"/>'
+							+ '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="transparent" stroke-width="7"><title>'
+							+ esc('Plan change ' + fmtLocalTs(new Date(Number(c.epochMs))).slice(11, 16) + ': ' + cText) + '</title></line>'
+							+ (labelIt ? '<text x="' + (cx + (right ? 4 : -4)).toFixed(1) + '" y="' + (T - 5 + (ci % 2) * 11) + '" text-anchor="' + (right ? 'start' : 'end') + '" font-size="10.5" fill="' + col + '">' + esc(cText) + '</text>' : '');
+					});
+					// the clicked dot's time
+					if (selIdx >= 0 && !isHidden(pts[selIdx]))
+						s += '<line x1="' + x(pts[selIdx].t).toFixed(1) + '" x2="' + x(pts[selIdx].t).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--tsq-sel)" stroke-dasharray="2 3"/>';
+					// dots: the selected plan last (on top) and stronger
+					var maxEx = Math.max.apply(null, pts.map(function (p) { return p.execs; }).concat([1]));
+					var order = pts.map(function (p, i) { return i; }).filter(function (i) { return !isHidden(pts[i]); });
+					order.sort(function (a, b) { return (pts[a].pp.id === psSelPlanId ? 1 : 0) - (pts[b].pp.id === psSelPlanId ? 1 : 0); });
+					order.forEach(function (i) {
+						var p = pts[i], pp = p.pp, cx = x(p.t), cy = y(val(p));
+						var r = psExecMode ? 3.5 : (state.psSize ? 3 + 6 * Math.sqrt(p.execs / maxEx) : 4.5);
+						var strong = !psSelPlanId || pp.id === psSelPlanId;
+						var attrs = ' class="tsq-ps-pt" data-i="' + i + '" fill="' + pp.color + '" fill-opacity="' + (strong ? '.6' : '.25') + '" stroke="' + pp.color + '" stroke-opacity="' + (strong ? '1' : '.45') + '" stroke-width="1.2"';
+						if (pp.marker === 'square')
+							s += '<rect' + attrs + ' x="' + (cx - r * 0.9).toFixed(1) + '" y="' + (cy - r * 0.9).toFixed(1) + '" width="' + (1.8 * r).toFixed(1) + '" height="' + (1.8 * r).toFixed(1) + '"/>';
+						else if (pp.marker === 'diamond')
+							s += '<polygon' + attrs + ' points="' + [[cx, cy - r * 1.25], [cx + r * 1.25, cy], [cx, cy + r * 1.25], [cx - r * 1.25, cy]].map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '"/>';
+						else if (pp.marker === 'triangle')
+							s += '<polygon' + attrs + ' points="' + [[cx, cy - r * 1.3], [cx + r * 1.2, cy + r * 0.9], [cx - r * 1.2, cy + r * 0.9]].map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '"/>';
+						else
+							s += '<circle' + attrs + ' cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '"/>';
+						if (i === selIdx)
+							s += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (r + 4.5).toFixed(1) + '" fill="none" stroke="var(--tsq-sel)" stroke-width="2.2" pointer-events="none"/>';
+					});
+					if (!vis.length)
+						s += '<text x="' + ((L + W - R) / 2) + '" y="' + (T + plotH / 2) + '" text-anchor="middle" font-size="12" fill="var(--tsq-muted)">All plans are hidden: click a plan above to show it</text>';
+					host.innerHTML = s + '</svg>';
+				}
+
+				function pointText(p) {
+					var pp = p.pp;
+					return '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">[' + esc(pp.tag) + '] ' + esc(pp.id || 'no plan id recorded') + '</div>'
+						+ (psExecMode
+							? 'Execution at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg) + ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio)
+							: esc(hhmm(p.bStart)) + ' - ' + esc(hhmm(p.bStart + bucketMs)) + '<br>' + fmtCount(p.execs) + ' execs &middot; avg ' + fmtDurationMs(p.avg)
+								+ ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio))
+						+ (pp.id ? '<br><i style="opacity:.8;">click to select this plan</i>' : '');
+				}
+				host.addEventListener('mousemove', function (ev) {
+					var t = ev.target.closest ? ev.target.closest('.tsq-ps-pt') : null;
+					if (!t || !tip) { if (tip) tip.style.display = 'none'; return; }
+					var wrap = host.parentNode.getBoundingClientRect();
+					tip.innerHTML = pointText(pts[Number(t.getAttribute('data-i'))]);
+					tip.style.display = 'block';
+					var left = ev.clientX - wrap.left + 14;
+					if (left + tip.offsetWidth > wrap.width) left = Math.max(0, ev.clientX - wrap.left - tip.offsetWidth - 14);
+					tip.style.left = left + 'px';
+					tip.style.top  = (ev.clientY - wrap.top + 14) + 'px';
+				});
+				host.addEventListener('mouseleave', function () { if (tip) tip.style.display = 'none'; });
+				host.addEventListener('click', function (ev) {
+					var t = ev.target.closest ? ev.target.closest('.tsq-ps-pt') : null;
+					if (!t) return;
+					var p = pts[Number(t.getAttribute('data-i'))];
+					if (!p || !p.pp.id) return;
+					state.planSampleSel[detailKey] = { planId: p.pp.id, t: p.t };
+					if (p.pp.sIdx >= 0) state.selectedPlanIdx[detailKey] = p.pp.sIdx;
+					renderInspector();
+				});
+
+				// the selected dot: its values + View Plan / Compare (the pair preselected) / Graphs at that time
+				if (selBox) {
+					if (!psSel) {
+						selBox.innerHTML = '<span style="color:var(--tsq-muted);">Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow). Dashed line = plan change.</span>';
+					} else {
+						var sp = selIdx >= 0 ? pts[selIdx] : null;
+						var spp = byId[psSel.planId] || noPlan;
+						var other = psPlans.filter(function (q) { return q.sIdx >= 0 && q.id !== spp.id && q.letter !== spp.letter; })[0]
+							|| psPlans.filter(function (q) { return q.sIdx >= 0 && q.id !== spp.id; })[0];
+						var canCmp = planAnalysis && planAnalysis.validCount >= 2 && spp.sIdx >= 0 && other && typeof window.DbxPlanCompare !== 'undefined';
+						var gStart = sp ? (psExecMode ? sp.t - 60000 : sp.bStart) : 0, gEnd = sp ? (psExecMode ? sp.t + 60000 : sp.bStart + bucketMs) : 0;
+						selBox.innerHTML = ''
+							+ '<div class="tsq-ps-sel-head">'
+							+   '<div><b style="color:' + spp.color + ';">[' + esc(spp.tag) + ']</b> <span class="tsq-mono">' + esc(spp.id) + '</span>'
+							+     (sp ? ' &middot; ' + (psExecMode ? 'execution at <b>' + esc(fmtLocalTs(new Date(sp.t)).slice(11, 19)) + '</b>' : 'bucket <b>' + esc(hhmm(sp.bStart)) + ' - ' + esc(hhmm(sp.bStart + bucketMs)) + '</b>') : '')
+							+     (sp ? ': ' + (psExecMode ? 'elapsed ' : fmtCount(sp.execs) + ' execs, avg ') + fmtDurationMs(sp.avg) + ', CPU ' + fmtDurationMs(sp.cpu) + ', LIO ' + fmtCount(sp.lio) : '')
+							+   '</div>'
+							+   '<div class="tsq-ctrl-group">'
+							+     (spp.sIdx >= 0 && canShowplanPage ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="view" title="Open this plan in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>' : '<span class="tsq-badge" title="No execution plan text was captured for this plan">No Stored Plan</span>')
+							+     (canCmp ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="cmp" title="Compare this plan with another captured plan side-by-side"><i class="fa fa-columns"></i> Compare [' + esc(spp.tag) + '] with [' + esc(other.tag) + ']</button>' : '')
+							+     (sp ? '<a class="tsq-btn tsq-btn-xs" target="_blank" rel="noopener" href="' + esc(graphsUrl(fmtLocalTs(new Date(gStart)), fmtLocalTs(new Date(gEnd)))) + '" title="Open the graphs (graph.html) around this time (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs at ' + esc(hhmm(sp.t)) + '</a>' : '')
+							+     '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="clear" title="Clear the selected dot">&times; Clear</button>'
+							+   '</div>'
+							+ '</div>';
+						selBox.querySelectorAll('[data-ps-act]').forEach(function (b) {
+							b.addEventListener('click', function () {
+								var act = b.getAttribute('data-ps-act');
+								if (act === 'view')  openStoredPlanAt(spp.sIdx);
+								if (act === 'cmp')   openPlanCompare([spp.sIdx, other.sIdx]);
+								if (act === 'clear') { delete state.planSampleSel[detailKey]; renderInspector(); }
+							});
+						});
+					}
+				}
+
+				// the controls above the chart (remembered in this browser)
+				box.querySelectorAll('[data-ps-mode]').forEach(function (b) {
+					b.addEventListener('click', function () { state.psMode = b.getAttribute('data-ps-mode'); savePref('tsq.ps.mode', state.psMode); delete state.planSampleSel[detailKey]; renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-metric]').forEach(function (b) {
+					b.addEventListener('click', function () { state.psMetric = b.getAttribute('data-ps-metric'); savePref('tsq.ps.metric', state.psMetric); renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-opt]').forEach(function (cb) {
+					cb.addEventListener('change', function () { var k = cb.getAttribute('data-ps-opt'); state[k] = cb.checked; savePref('tsq.ps.' + k, cb.checked ? '1' : '0'); renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-plan]').forEach(function (c) {
+					c.addEventListener('click', function () { var id = c.getAttribute('data-ps-plan'); state.psHidden[id] = !state.psHidden[id]; renderInspector(); });
+				});
+
+				draw();
+				if (state.psResizeObs) state.psResizeObs.disconnect();
+				if (typeof ResizeObserver !== 'undefined') {
+					state.psResizeObs = new ResizeObserver(function () { if (host.isConnected) draw(); });
+					state.psResizeObs.observe(host);
+				}
+			}
 
 			function currentViewContext() {
 				var idx = rows.indexOf(sel);
@@ -5486,6 +5813,7 @@ var DbxTopSql = (function () {
 			if (planSel) {
 				planSel.addEventListener('change', function () {
 					state.selectedPlanIdx[detailKey] = Number(planSel.value) || 0;
+					delete state.planSampleSel[detailKey]; // the Plan Samples chart follows the list
 					renderInspector();
 				});
 			}
@@ -5497,10 +5825,10 @@ var DbxTopSql = (function () {
 				});
 			}
 
-			var comparePlansBtn = el('comparePlans');
-			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
-				comparePlansBtn.addEventListener('click', function () {
+			/** Plan Compare dialog; initialPair = the two stored plan indexes to show first (else its own default) */
+			function openPlanCompare(initialPair) {
 					window.DbxPlanCompare.openModal({
+						initialPair:     initialPair,
 						vendor:          vendorKey,
 						analysis:        planAnalysis,
 						title:           'Compare Execution Plans \u2014 ' + (sel.statementId || ''),
@@ -5517,7 +5845,10 @@ var DbxTopSql = (function () {
 						origin:          'Top SQL Explorer',
 						llmEnabled:      state.llmEnabled
 					});
-				});
+			}
+			var comparePlansBtn = el('comparePlans');
+			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
+				comparePlansBtn.addEventListener('click', function () { openPlanCompare(undefined); });
 			}
 
 			box.querySelectorAll('button[data-open-plan-idx]').forEach(function (btn) {
@@ -5525,6 +5856,7 @@ var DbxTopSql = (function () {
 					var idx = Number(btn.getAttribute('data-open-plan-idx'));
 					if (!isNaN(idx) && idx >= 0 && idx < storedPlans.length) {
 						state.selectedPlanIdx[detailKey] = idx;
+						delete state.planSampleSel[detailKey];
 						openStoredPlanAt(idx);
 					}
 				});
