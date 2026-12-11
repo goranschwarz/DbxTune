@@ -75,7 +75,7 @@ import org.jdesktop.swingx.decorator.ComponentAdapter;
 import org.jdesktop.swingx.decorator.HighlightPredicate;
 
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.config.dict.AseErrorMessageDictionary;
 import com.dbxtune.gui.AsePlanViewer;
 import com.dbxtune.gui.MainFrame;
@@ -657,9 +657,9 @@ implements ActionListener, ChangeListener//, MouseListener
 				{
 					_showplanSsName_txt.setText(procName);
 
-					if (XmlPlanCache.hasInstance())
+					if (ExecPlanCache.hasInstance())
 					{
-						String xmlPlan = XmlPlanCache.getInstance().getPlan(procName);
+						String xmlPlan = ExecPlanCache.getInstance().getPlan(procName);
 						_showplan_txt.setText(xmlPlan);
 						_showplan_txt.setCaretPosition(0);
 					}
@@ -1095,11 +1095,11 @@ implements ActionListener, ChangeListener//, MouseListener
 			{
 				_showplanSsName_txt.setText(procName);
 
-				if (XmlPlanCache.hasInstance())
+				if (ExecPlanCache.hasInstance())
 				{
 					if ( ! foundShowPlan )
 					{
-						String xmlPlan = XmlPlanCache.getInstance().getPlan(procName);
+						String xmlPlan = ExecPlanCache.getInstance().getPlan(procName);
 						_showplan_txt.setText(xmlPlan);
 						_showplan_txt.setCaretPosition(0);
 					}

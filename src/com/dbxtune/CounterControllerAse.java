@@ -47,8 +47,8 @@ import javax.swing.JOptionPane;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCacheAse;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCacheAse;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.ase.CmActiveObjects;
 import com.dbxtune.cm.ase.CmActiveStatements;
@@ -1057,7 +1057,7 @@ public class CounterControllerAse extends CounterControllerAbstract
 			
 			// ASE: 
 			// XML Plan Cache... maybe it's not the perfect place to initialize this...
-			XmlPlanCache.setInstance( new XmlPlanCacheAse( new ConnectionProvider()
+			ExecPlanCache.setInstance( new ExecPlanCacheAse( new ConnectionProvider()
 			{
 				@Override
 				public DbxConnection getNewConnection(String appname)

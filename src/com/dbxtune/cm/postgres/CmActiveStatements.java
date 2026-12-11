@@ -50,8 +50,8 @@ import com.dbxtune.alarm.events.AlarmEventBlockingLockAlarm;
 import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.AlarmEventLongRunningStatement;
 import com.dbxtune.alarm.events.AlarmEventLongRunningTransaction;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -757,7 +757,7 @@ extends CountersModel
 			
 		
 		// Set the CheckBox 'has_query_plan' to true if we got a SQL Statement
-		boolean setQueryPlan = true && XmlPlanCache.hasInstance();
+		boolean setQueryPlan = true && ExecPlanCache.hasInstance();
 		if (setQueryPlan)
 		{
 			int pos_query_id       = newSample.findColumn("query_id");
@@ -767,8 +767,8 @@ extends CountersModel
 			
 			if (pos_query_id != -1 && pos_has_query_plan != -1 && pos_query_plan != -1)
 			{
-				XmlPlanCache planCache = XmlPlanCache.getInstance();
-				XmlPlanCachePostgres pgPlanCache = (planCache instanceof XmlPlanCachePostgres) ? (XmlPlanCachePostgres) planCache : null;
+				ExecPlanCache planCache = ExecPlanCache.getInstance();
+				ExecPlanCachePostgres pgPlanCache = (planCache instanceof ExecPlanCachePostgres) ? (ExecPlanCachePostgres) planCache : null;
 
 				for (int rowId=0; rowId < newSample.getRowCount(); rowId++) 
 				{
@@ -783,7 +783,7 @@ extends CountersModel
 							pgPlanCache.registerQueryText(query_id, newSample.getValueAsString(rowId, pos_sql_text));
 
 						String query_plan = planCache.getPlan(query_id);
-//System.out.println("ActiveStatements::localCalculation(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", XmlPlanCache.size()=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().size()+"" : "-no-cache-") + ", queryId='" + query_id + "', query_plan=" + query_plan);
+//System.out.println("ActiveStatements::localCalculation(): ExecPlanCache.hasInstance()=" + ExecPlanCache.hasInstance() + ", ExecPlanCache.size()=" + (ExecPlanCache.hasInstance() ? ExecPlanCache.getInstance().size()+"" : "-no-cache-") + ", queryId='" + query_id + "', query_plan=" + query_plan);
 
 						if (StringUtil.hasValue(query_plan))
 						{

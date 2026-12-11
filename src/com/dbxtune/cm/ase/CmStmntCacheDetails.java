@@ -35,7 +35,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSybMessageHandler;
 import com.dbxtune.cm.CounterSample;
@@ -349,7 +349,7 @@ extends CountersModel
 			{
 				sql_hasXmlPlan = " HasXmlPlan    = convert(bit,1), \n";
 //				sql_doXmlPlan  = " xmlPlan       = show_cached_plan_in_xml(SSQLID, 0, "+xmlPlan_levelOfDetail+"), \n";
-				sql_doXmlPlan  = " xmlPlan       = convert(text, 'use:XmlPlanCache'), \n";
+				sql_doXmlPlan  = " xmlPlan       = convert(text, 'use:ExecPlanCache'), \n";
 			}
 		}
 		else
@@ -570,8 +570,8 @@ extends CountersModel
 			return;
 		}
 
-		// Get the XmlPlanCache
-		XmlPlanCache xmlPlanCache = XmlPlanCache.getInstance();
+		// Get the ExecPlanCache
+		ExecPlanCache xmlPlanCache = ExecPlanCache.getInstance();
 		
 		// Count how many records we need to do Physical Reads for
 		int cacheMissCount = 0;

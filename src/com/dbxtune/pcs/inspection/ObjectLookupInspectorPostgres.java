@@ -130,7 +130,7 @@ extends ObjectLookupInspectorAbstract
 			List<DdlDetails> storeList = new ArrayList<>();
 
 			// Statement-cache entries carry "<source>|<execPlan>" in qe._source (for example from
-			// "CmErrorLog", "GcpQueryInsights", or "XmlPlanCache" after midnight H2 rollover).
+			// "CmErrorLog", "GcpQueryInsights", or "ExecPlanCache" after midnight H2 rollover).
 			// No DBMS lookup is needed here -- store the payload directly in MonDdlStorage.extraInfoText.
 			String objectName  = qe._objectName;
 			int    dependLevel = qe._dependLevel;

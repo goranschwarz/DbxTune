@@ -39,8 +39,8 @@ import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
 
-public class XmlPlanCacheAse 
-extends XmlPlanCache
+public class ExecPlanCacheAse 
+extends ExecPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
@@ -54,13 +54,13 @@ extends XmlPlanCache
 	private static long _lastWriteRejectPlanTime = -1; // System.currentTimeMillis(); 
 
 	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.")
-	public static final String  PROPKEY_xmlPlan_writeRejectTimeThreshold   = "XmlPlanCacheAse.writeRejectTimeThreshold";
+	public static final String  PROPKEY_xmlPlan_writeRejectTimeThreshold   = "ExecPlanCacheAse.writeRejectTimeThreshold";
 	public static final int     DEFAULT_xmlPlan_writeRejectTimeThreshold   = 1 * 60 * 60 * 1000; // Write Message: Every Hour
 
-	public XmlPlanCacheAse(ConnectionProvider connProvider)
+	public ExecPlanCacheAse(ConnectionProvider connProvider)
 	{
 		super(connProvider);
-		_configRejectPlanTimeThreshold = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_xmlPlan_writeRejectTimeThreshold, DEFAULT_xmlPlan_writeRejectTimeThreshold);
+		_configRejectPlanTimeThreshold = Configuration.getCombinedConfiguration().getLongProperty(propKey(PROPKEY_xmlPlan_writeRejectTimeThreshold), DEFAULT_xmlPlan_writeRejectTimeThreshold);
 	}
 
 	/**

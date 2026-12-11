@@ -5682,7 +5682,7 @@ public class PersistWriterJdbc
 
 	/**
 	 * Read back {@code extraInfoText} from {@code MonDdlStorage} (for example an execution plan stored under
-	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code XmlPlanCache}
+	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code ExecPlanCache}
 	 * can recover entries after memory purges or mid-day collector restarts without re-querying the DBMS or Cloud API.
 	 * <p>
 	 * Gated by the O(1) in-memory {@link #isDdlDetailsStored(String, String)} set so cache misses execute 0 SQL.
