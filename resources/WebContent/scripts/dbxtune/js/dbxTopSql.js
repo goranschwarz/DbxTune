@@ -183,6 +183,18 @@ var DbxTopSql = (function () {
 		return h + 'h ' + rm + 'm';
 	}
 
+	/** Tooltip of a SQL Server statement with several texts (variants) of one query_hash: what literal SQL is and how to fix it */
+	function literalSqlTip(r, minVariants) {
+		var qs = r.queryIds && r.queryIds.length; // Query Store: exact; Plan Cache: the busiest day file (a distinct count can't be added over days)
+		return (qs ? '' : 'At least ') + fmtCount(r.variantCount) + ' different SQL texts with this query_hash in the window'
+			+ (qs ? ' (one query_id each)' : ' (one sql_handle each)') + ': the same statement with different constants.\n'
+			+ 'All numbers are for the variants together.\n'
+			+ (r.literalSql
+				? 'Literal SQL (at least ' + (minVariants || 10) + ' variants, as the Daily Summary Report): every variant is compiled and cached on its own.\n'
+					+ 'Fix: use parameters in the application (sp_executesql / prepared statements), or ALTER DATABASE ... SET PARAMETERIZATION FORCED, or a plan guide.'
+				: 'Below the Literal SQL threshold (' + (minVariants || 10) + ' variants, as the Daily Summary Report).');
+	}
+
 	function fmtCount(v) {
 		var n = Number(v) || 0;
 		if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
@@ -1710,6 +1722,7 @@ var DbxTopSql = (function () {
 			+     '<h6>4. Active In-Flight SQL &amp; New Rows Handling</h6>'
 			+     '<ul>'
 			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
+			+       '<li><b>Literal SQL (SQL Server)</b>: the same statement with different constants (<code>where id = 1</code>, <code>where id = 10</code> ...) has one text per variant but one <code>query_hash</code>. The Plan Cache source is one row per <code>query_hash</code>; in Query Store each text has its own <code>query_id</code>, and <b>Group literal variants</b> (on by default) makes it one row per <code>query_hash</code> too. A <span class="tsq-badge">N variants</span> badge shows how many texts a row holds; at the Daily Summary Report\'s threshold (<code>DailySummaryReport.SqlServerLiteralSql.minPlanCount</code>, 10) it says <span class="tsq-badge tsq-badge-warn">Literal SQL</span>. Note: SQL Server already parameterizes simple statements itself (they are one text with <code>@1</code>); with <i>optimize for ad hoc workloads</i> a variant\'s first run is only a plan stub without statistics; and the collector\'s filter (<code>CmExecQueryStats.sample.extraWhereClause</code>) can leave out cheap variants. Query Store has the first runs too, but its capture mode AUTO (the default) leaves out rare, cheap statements.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
 			+       '<li><b>Hide DbxTune SQL</b> (off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
@@ -1797,6 +1810,7 @@ var DbxTopSql = (function () {
 			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
+			groupVariants:     (opts.groupVariants || loadPref('tsq.groupVariants', 'true')) !== 'false', // SQL Server Query Store: one row per query_hash (literal SQL variants together)
 			compare:           opts.compare  || 'none', // none | 1d | 7d | custom: compare with 1d/7d ago or custom start time (equal duration)
 			cmpStart:          opts.cmpStart || '',
 			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
@@ -1897,6 +1911,9 @@ var DbxTopSql = (function () {
 			+         '</label>'
 			+         '<label class="tsq-btn" title="Leave out the SQL that DbxTune itself runs to monitor the server (statements with a comment like /* SqlServerTune:CmDatabases */)">'
 			+           '<input type="checkbox" id="' + uid + '_ownSql"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide DbxTune SQL'
+			+         '</label>'
+			+         '<label class="tsq-btn" id="' + uid + '_grpVarWrap" style="display:none;" title="Literal SQL: the same statement with different constants (where id = 1, where id = 10 ...) gets one query_id per text in Query Store, but they all have the same query_hash.\nChecked: one row per query_hash, its numbers are all variants together (the query_ids are listed in the Inspector).\nUnchecked: one row per query_id.">'
+			+           '<input type="checkbox" id="' + uid + '_grpVar"' + (state.groupVariants ? ' checked' : '') + '> Group literal variants'
 			+         '</label>'
 			+         '<select id="' + uid + '_newrows" class="tsq-select" title="Controls how first-seen rows in PCS _diff tables are handled:\n- Auto (Recommended): Skips old cached statements seen for the first time, but INCLUDES statements compiled inside this window (needed for ad-hoc / DW / RECOMPILE queries).\n- Strict Diff: Skips all first-seen rows (only counts deltas between 2+ samples).\n- Include All: Includes every row in _diff tables.">'
 			+           '<option value="auto" title="Include first-seen rows only if newly compiled inside the window; skip old cached plans">New Rows: Auto</option>'
@@ -2167,6 +2184,7 @@ var DbxTopSql = (function () {
 			if (state.viewMode !== 'workbench') params.set('view', state.viewMode);
 			if (state.dbname) params.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') params.set('source', state.source);
+			if (!state.groupVariants) params.set('groupVariants', 'false');
 			if (state.compare !== 'none') {
 				if (state.compare !== 'custom' || state.cmpStart) params.set('compare', state.compare);
 				if (state.compare === 'custom' && state.cmpStart) params.set('cmpStartTime', state.cmpStart);
@@ -3192,6 +3210,7 @@ var DbxTopSql = (function () {
 			qs.set('includeActive', String(state.includeActive));
 			qs.set('newRowsMode',   state.newRowsMode);
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
+			if (!state.groupVariants) qs.set('groupVariants', 'false');
 			if (state.dbname) qs.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
@@ -3349,6 +3368,9 @@ var DbxTopSql = (function () {
 
 		function populateDynamicDropdowns(data) {
 			if (!data) return;
+			// "Group literal variants": only SQL Server's Query Store has one row per text (query_id); the Plan Cache is grouped by query_hash anyway
+			var grpWrap = el('grpVarWrap');
+			if (grpWrap) grpWrap.style.display = (data.vendor === 'sqlserver' && data.selectedSource === 'querystore') ? '' : 'none';
 			var dbSel = el('db');
 			var dbs = Array.isArray(data.databases) ? data.databases : [];
 			var prevDb = state.dbname;
@@ -3543,7 +3565,8 @@ var DbxTopSql = (function () {
 					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
 					|| (r.objectName && r.objectName.toLowerCase().indexOf(q) >= 0)
 					|| (r.schemaOrUser && r.schemaOrUser.toLowerCase().indexOf(q) >= 0)
-					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0);
+					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0)
+					|| (Array.isArray(r.queryIds) && r.queryIds.indexOf(q) >= 0); // a query_id of a query_hash group (literal SQL)
 			});
 			rows.sort(function (a, b) {
 				var diff = rawSortMetric(b, state.rankBy, state.aggMode) - rawSortMetric(a, state.rankBy, state.aggMode);
@@ -4596,6 +4619,10 @@ var DbxTopSql = (function () {
 					+     (r.objectName ? '<span class="tsq-badge tsq-mono" title="Procedure / Package / Cached Object Name">' + esc(r.objectName) + '</span>' : '')
 					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
+					+     (Number(r.variantCount) > 1
+							? '<span class="tsq-badge' + (r.literalSql ? ' tsq-badge-warn' : '') + '" title="' + esc(literalSqlTip(r, state.data && state.data.literalSqlMin)) + '">'
+								+ (r.literalSql ? 'Literal SQL: ' : '') + fmtCount(r.variantCount) + ' variants</span>'
+							: '')
 					+     (r.inFlight ? '<span class="tsq-badge tsq-badge-err" title="Statement is actively executing right now (captured from CmActiveStatements)">IN-FLIGHT</span>' : '')
 					+     (r.newlyCompiled && !r.inFlight ? '<span class="tsq-badge" title="First-seen statement compiled inside this time window">new</span>' : '')
 					+     (Array.isArray(r.planChanges) && r.planChanges.length ? (function () {
@@ -5647,6 +5674,15 @@ var DbxTopSql = (function () {
 				+ waitStatsHtml
 				+ planSamplesHtml
 				+ plansTableHtml
+				+ (Number(sel.variantCount) > 1
+					? '<div class="tsq-variants-note" title="' + esc(literalSqlTip(sel, state.data && state.data.literalSqlMin)) + '"><i class="fa fa-clone"></i> '
+						+ 'One of ' + (state.data && state.data.selectedSource === 'querystore' ? '' : 'at least ') + fmtCount(sel.variantCount)
+						+ ' text variants of this query_hash' + (sel.literalSql ? ' (literal SQL)' : '') + ': the numbers are for all of them.'
+						+ (Array.isArray(sel.queryIds) && sel.queryIds.length
+							? ' <span class="tsq-mono">query_id ' + esc(sel.queryIds.slice(0, 10).join(', ')) + (Number(sel.variantCount) > 10 ? ' and ' + fmtCount(Number(sel.variantCount) - 10) + ' more' : '') + '</span>'
+							: '')
+						+ '</div>'
+					: '')
 				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true, paramsInfo)
 				+ (sampleSqlFmt ? sqlBoxHtml('sampleSql', 'Sample SQL with Literal Values (QuerySampleText)', sampleSqlFmt, false) : '')
 				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
@@ -6217,6 +6253,8 @@ var DbxTopSql = (function () {
 				});
 			}
 			if (handles.length > 0) bodyParams.set('planHandle', handles.join(','));
+			// SQL Server Query Store, one row per query_hash: its query_ids, for the plan and text lookups
+			if (Array.isArray(sel.queryIds) && sel.queryIds.length > 0) bodyParams.set('queryIds', sel.queryIds.join(','));
 			if (sel.objectName) bodyParams.set('objectName', sel.objectName);
 			var combinedSql = sel.sqlText || '';
 			if (sel.nPlusOne && sel.nPlusOne.parentSqlText) {
@@ -7243,6 +7281,12 @@ var DbxTopSql = (function () {
 			fetchTopSql();
 		});
 
+		el('grpVar').addEventListener('change', function () {
+			state.groupVariants = el('grpVar').checked;
+			savePref('tsq.groupVariants', String(state.groupVariants));
+			fetchTopSql();
+		});
+
 		el('newrows').addEventListener('change', function () {
 			state.newRowsMode = el('newrows').value;
 			fetchTopSql();
@@ -7386,6 +7430,7 @@ var DbxTopSql = (function () {
 			viewMode:     sp.get('view')      || 'workbench',
 			dbname:       sp.get('dbname')    || '',
 			source:       sp.get('source')       || 'auto',
+			groupVariants: sp.get('groupVariants') || '',
 			compare:      sp.get('compare')      || 'none',
 			cmpStart:     sp.get('cmpStartTime') || ''
 		});

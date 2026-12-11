@@ -1399,11 +1399,16 @@ public class McpHandler
 		}
 		ObjectNode stmt = null;
 		for (JsonNode st : top.path("statements"))
-			if (statementId.equals(st.path("statementId").asText()))
+		{
+			boolean inGroup = false; // SQL Server Query Store: a query_id of a query_hash group (literal SQL variants)
+			for (JsonNode qid : st.path("queryIds"))
+				if (statementId.equals(qid.asText())) { inGroup = true; break; }
+			if (statementId.equals(st.path("statementId").asText()) || inGroup)
 			{
 				stmt = (ObjectNode) st;
 				break;
 			}
+		}
 		result.put("startTime", top.path("startTime").asText());
 		result.put("endTime",   top.path("endTime").asText());
 		result.put("bucketSec", top.path("bucketSec").asInt());
@@ -1434,12 +1439,18 @@ public class McpHandler
 		String sqlTextHint = stmt == null ? "" : stmt.path("sqlText").asText("");
 		if (sqlTextHint.length() > 2000)
 			sqlTextHint = "";
+		// SQL Server Query Store, grouped by query_hash: the plans are looked up by the group's query_ids
+		StringBuilder queryIds = new StringBuilder();
+		if (stmt != null)
+			for (JsonNode qid : stmt.path("queryIds"))
+				queryIds.append(queryIds.length() > 0 ? "," : "").append(qid.asText());
 		JsonNode detail = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
 				"action",      "detail",
 				"startTime",   startTime,
 				"endTime",     endTime,
 				"dbname",      dbname,
 				"statementId", statementId,
+				"queryIds",    queryIds.toString(),
 				"planHandle",  planHandle,
 				"source",      source,
 				"sqlText",     sqlTextHint));

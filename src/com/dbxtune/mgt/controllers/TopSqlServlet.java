@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -85,6 +86,7 @@ import com.dbxtune.pcs.report.content.mysql.MySqlAbstract;
 import com.dbxtune.pcs.report.content.oracle.OracleAbstract;
 import com.dbxtune.pcs.report.content.postgres.PostgresAbstract;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerAbstract;
+import com.dbxtune.pcs.report.content.sqlserver.SqlServerLiteralSql;
 import com.dbxtune.sql.SqlParserUtils;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.showplan.postgres.PgPlanShape;
@@ -204,6 +206,8 @@ extends HttpServlet
 		public Timestamp cmpEndTs;
 		public boolean   cmpCustomAutoEnd = false;  // true when compare=custom omitted cmpEndTime -> cmpEndTs = cmpStartTs + (endTs - startTs)
 		public long      minExecsCmp      = 10L;    // 'regressed': at least this many executions in both periods (else it is noise)
+		public boolean   groupVariants    = true;   // SQL Server Query Store: one row per query_hash (literal SQL variants together), false = one row per query_id
+		public String    queryIds         = "";     // SQL Server Query Store detail of a query_hash group: its query_ids (comma separated)
 
 		/** The same request for another window (the compare period): no search, so all its statements are aggregated */
 		TopSqlRequest copyForWindow(Timestamp start, Timestamp end)
@@ -216,6 +220,7 @@ extends HttpServlet
 			c.source        = source;
 			c.newRowsMode   = newRowsMode;
 			c.excludeOwnSql = excludeOwnSql;
+			c.groupVariants = groupVariants;
 			c.includeActive = false;
 			return c;
 		}
@@ -319,6 +324,8 @@ extends HttpServlet
 		String  topPlanId   = "";   // a plan id of the statement (from the totals query), for the statement's planHandle
 		String  textHash    = "";   // the $dcc$ hash of the SQL text (the text is read for the top N only)
 		String  sampleHash  = "";   // the $dcc$ hash of the sample text (MySQL query sample, ASE normalized text)
+		long    variantCount;       // SQL Server: distinct texts (sql_handle / query_id) of this query_hash, i.e. literal SQL variants (0 = not counted)
+		final Set<String> variantIds = new LinkedHashSet<>(); // SQL Server Query Store, grouped by query_hash: the query_ids of the group
 		final Set<String>          compileKeys           = new HashSet<>();       // SQL Server: the plan_handle#plan_generation_num seen in the period
 		final Map<String, Integer> compileKeyFirstBucket = new LinkedHashMap<>(); // SQL Server: earliest bucket each plan_handle#pgn was seen in
 		final Set<Integer>         newRowBuckets         = new HashSet<>();       // buckets where a newly-compiled diff row (k_new > 0) appeared
@@ -757,6 +764,8 @@ extends HttpServlet
 		r.includeActive = !"false".equalsIgnoreCase(Helper.getParameter(req, "includeActive", "true").trim());
 		r.confirmLong   =  "true" .equalsIgnoreCase(Helper.getParameter(req, "confirmLong",   "false").trim());
 		r.excludeOwnSql =  "true" .equalsIgnoreCase(Helper.getParameter(req, "excludeOwnSql", "false").trim());
+		r.groupVariants = !"false".equalsIgnoreCase(Helper.getParameter(req, "groupVariants", "true").trim());
+		r.queryIds      = Helper.getParameter(req, "queryIds",      "").trim();
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
@@ -1216,6 +1225,8 @@ extends HttpServlet
 		long spanMs   = endMs - startMs;
 
 		VendorSpec spec = resolveVendorSpec(appName, req.source, dayConns);
+		if ("querystore".equals(spec.selectedSource) && req.groupVariants)
+			spec.idLabel = "query_hash"; // the literal SQL variants (query_ids) of a query_hash are one row
 
 		// A bucket is never shorter than how often the CM samples (SQL Server's CmExecQueryStats: every 10 minutes), else the timeline is zeros with spikes
 		int  sampleIntervalSec = "querystore".equals(spec.selectedSource) || spec.tableName == null ? 0 : resolveSampleIntervalSec(dayConns, spec, req);
@@ -1541,7 +1552,10 @@ extends HttpServlet
 		// The SQL text of the top N only (from the $dcc$ dictionary by hash)
 		long tText = System.currentTimeMillis();
 		for (Map.Entry<DayConnection, DaySql> e : daySqls.entrySet())
+		{
 			queryTopNTextsForDay(e.getKey().conn, e.getValue(), req, topList);
+			queryTopNVariantsForDay(e.getKey().conn, e.getValue(), req, topList);
+		}
 		timingsMs.put("texts", System.currentTimeMillis() - tText);
 
 		// Final safety pass on topN rows: resolve any remaining raw MD5/SHA dictionary hashes or missing ASE cache SQL texts
@@ -1643,6 +1657,11 @@ extends HttpServlet
 		resp.put("dbVendor",                 spec.dbVendorName);
 		resp.put("dbmsVersion",              resolveDbmsVersion(dayConns));
 		resp.put("idLabel",                  spec.idLabel);
+		if ("sqlserver".equals(spec.vendorKey))
+		{
+			resp.put("groupVariants",   "querystore".equals(spec.selectedSource) ? req.groupVariants : true); // the Plan Cache is always one row per query_hash
+			resp.put("literalSqlMin",   literalSqlMinVariants());
+		}
 		resp.put("sourceTable",              spec.tableName != null ? spec.tableName : "CmActiveStatements_abs");
 		resp.put("selectedSource",           spec.selectedSource);
 		resp.put("availableSources",         spec.availableSources);
@@ -2396,7 +2415,9 @@ extends HttpServlet
 						addCompMs  = (addCompCnt > 0 ? addCompCnt : 1L) * Math.max(0d, avgCompUs) / 1000.0;
 					}
 
-					String stmtId     = String.valueOf(qid);
+					// Literal SQL: every text has its own query_id, the variants share the query_hash (grouped unless the page turned it off)
+					boolean byHash    = req.groupVariants && StringUtil.hasValue(qHashHex) && !qHashHex.matches("(?i)(0x)?0*");
+					String stmtId     = byHash ? qHashHex : String.valueOf(qid);
 					String planIdStr  = String.valueOf(planIdNum);
 					String planHandle = "qsplan:" + planIdNum;
 					String sqlText    = sqlByTextId.getOrDefault(qTextId, "");
@@ -2404,6 +2425,11 @@ extends HttpServlet
 					StatementAgg sa = getOrCreateStmt(stmtMap, seenDatabases, dbName, stmtId, schemaName, objName, sqlText, "");
 					sa.recordSample(anchorMs, bIdx, execs, elapsedMs, cpuMs, waitMs, lio, pio, writes, sortSpill,
 							addCompCnt, addCompMs, rows, planIdStr, planHandle, false);
+					if (byHash)
+					{
+						sa.variantIds.add(String.valueOf(qid));
+						sa.variantCount = sa.variantIds.size();
+					}
 
 					if (StringUtil.hasValue(qHashHex))
 						sa.setExtraStrIfEmpty("queryHash", qHashHex);
@@ -2544,6 +2570,7 @@ extends HttpServlet
 		final Map<String, String> extraMax = new LinkedHashMap<>();
 		final Map<String, String> extraStr = new LinkedHashMap<>();
 		String       compileKeyExpr;                           // SQL Server: plan_handle + '#' + plan_generation_num (a new one = a compilation), null = none
+		String       variantExpr;                              // SQL Server: sql_handle (one per text), counted per query_hash for the top N; null = not counted
 		String       newRowFlag;                               // SQL boolean: a "new" diff row (its counters are absolute values), null = no such column
 		String       compiledInWinExpr;                        // CASE WHEN creation >= ? THEN 1 ELSE 0 END, null = no creation column
 		Timestamp    compiledInWinParam;
@@ -2621,6 +2648,7 @@ extends HttpServlet
 				String pgn   = col(cols, "plan_generation_num");
 				d.compileKeyExpr = (procs || d.handleExpr == null || pgn == null) ? null
 				                 : "CONCAT(RAWTOHEX(" + d.handleExpr + "), '#', CAST(" + pgn + " AS VARCHAR))";
+				d.variantExpr    = procs || !cols.containsKey("query_hash") ? null : col(cols, "sql_handle"); // literal SQL: one sql_handle per text
 				setText(d, conn, spec.dccBaseTable, cols, "sqltext", false);
 
 				String el  = div(col(cols, "total_elapsed_time"), 1000);
@@ -3332,6 +3360,43 @@ extends HttpServlet
 		readTexts(conn, d, req, topList, true);
 	}
 
+	/**
+	 * SQL Server Plan Cache, the top N: how many texts (sql_handle) each query_hash had in one day file, i.e. its literal SQL variants.
+	 * A distinct count can't be added up over days: the largest day is kept (so it is "at least").
+	 */
+	private static void queryTopNVariantsForDay(DbxConnection conn, DaySql d, TopSqlRequest req, List<StatementAgg> topList)
+	throws SQLException, IOException
+	{
+		if (d.variantExpr == null)
+			return;
+		Map<String, StatementAgg> top = keyedForQuery(topList);
+		if (top.isEmpty())
+			return;
+		String sql = "SELECT " + dbSel(d) + " AS [k_db], " + d.keyExpr + " AS [k_key], COUNT(DISTINCT " + d.variantExpr + ") AS [k_variants]"
+				+ " FROM " + d.table
+				+ " WHERE " + d.tsCol + " >= ? AND " + d.tsCol + " <= ?" + d.where
+				+ " GROUP BY " + groupKeys(d); // all keys (a few hundred rows): faster than an IN list of the top N, which costs H2 more than the scan
+		try (PreparedStatement ps = prepare(conn, sql))
+		{
+			int p = 1;
+			ps.setTimestamp(p++, req.startTs);
+			ps.setTimestamp(p++, req.endTs);
+			for (Object o : d.whereParams)     ps.setObject(p++, o);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				ColIndex idx = new ColIndex(rs.getMetaData());
+				while (rs.next())
+				{
+					String key = nullToEmpty(idx.getHexOrString(rs, "k_key"));
+					String db  = nullToEmpty(idx.getString(rs, "k_db"));
+					StatementAgg sa = top.get((StringUtil.hasValue(db) ? db + "|" : "") + key);
+					if (sa != null)
+						sa.variantCount = Math.max(sa.variantCount, idx.getLong(rs, "k_variants"));
+				}
+			}
+		}
+	}
+
 	private static void readTexts(DbxConnection conn, DaySql d, TopSqlRequest req, List<StatementAgg> topList, boolean sample)
 	throws SQLException, IOException
 	{
@@ -3800,12 +3865,22 @@ extends HttpServlet
 		    || containsCi(sa.dbname,       q)
 		    || containsCi(sa.schemaOrUser, q)
 		    || containsCi(sa.objectName,   q)
-		    || containsCi(sa.sqlText,      q);
+		    || containsCi(sa.sqlText,      q)
+		    || sa.variantIds.contains(q); // a query_id of a Query Store query_hash group (literal SQL variants)
 	}
 
 	private static boolean containsCi(String s, String qLower)
 	{
 		return s != null && !s.isEmpty() && s.toLowerCase(Locale.ROOT).contains(qLower);
+	}
+
+	/** The query_ids of a Query Store query_hash group sent to the page (the detail looks them up; the count is in variantCount) */
+	private static final int MAX_VARIANT_IDS = 50;
+
+	/** Literal SQL: this many texts (variants) per query_hash or more, the same threshold as the DSR's "Literal SQL" section */
+	private static int literalSqlMinVariants()
+	{
+		return Configuration.getCombinedConfiguration().getIntProperty(SqlServerLiteralSql.PROPKEY_minPlanCount, SqlServerLiteralSql.DEFAULT_minPlanCount);
 	}
 
 	private static Map<String, Object> serializeStatement(StatementAgg sa, int bucketCount, SimpleDateFormat tsFmt, boolean planChangeSupported)
@@ -3867,6 +3942,14 @@ extends HttpServlet
 		// Badges & Plans
 		int planCount = Math.max(1, sa.planMap.size());
 		m.put("planCount",        planCount);
+		if (sa.variantCount > 1)
+		{
+			// Literal SQL: the texts (variants) of this query_hash; at the DSR's "Literal SQL" threshold it is flagged
+			m.put("variantCount", sa.variantCount);
+			m.put("literalSql",   sa.variantCount >= literalSqlMinVariants());
+		}
+		if (!sa.variantIds.isEmpty()) // Query Store query_hash group (also of one): the detail looks its plans up by these
+			m.put("queryIds", sa.variantIds.stream().limit(MAX_VARIANT_IDS).collect(Collectors.toList()));
 		m.put("hasMultiplePlans", sa.planMap.size() > 1);
 		if (sa.storedPlanCount > 0)
 			m.put("storedPlanCount", sa.storedPlanCount);
@@ -4717,7 +4800,7 @@ extends HttpServlet
 			{
 				DbxConnection conn = dayConns.get(i).conn;
 				if (conn == null) continue;
-				lookupPlansInQueryStore(conn, req.dbname, req.statementId, req.planHandle, seenPlans, plansFound);
+				lookupPlansInQueryStore(conn, req.dbname, queryStoreIds(req), req.planHandle, seenPlans, plansFound);
 			}
 			// If Query Store detail request omitted sqlText (e.g. truncated GET fallback), load full query_sql_text from Query Store
 			if (isQueryStore && StringUtil.isNullOrBlank(req.sqlTextHint))
@@ -4726,7 +4809,7 @@ extends HttpServlet
 				{
 					DbxConnection conn = dayConns.get(i).conn;
 					if (conn == null) continue;
-					String qsTxt = lookupSqlTextInQueryStore(conn, req.dbname, req.statementId);
+					String qsTxt = lookupSqlTextInQueryStore(conn, req.dbname, queryStoreIds(req));
 					if (StringUtil.hasValue(qsTxt))
 						req.sqlTextHint = qsTxt;
 				}
@@ -5966,17 +6049,33 @@ extends HttpServlet
 		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
+	/**
+	 * The Query Store query_ids of a detail request: the statementId when it is a query_id, plus the 'queryIds' the page sent
+	 * for a query_hash group (literal SQL variants, see TopSqlRequest.groupVariants).
+	 */
+	private static Set<Long> queryStoreIds(TopSqlRequest req)
+	{
+		Set<Long> ids = new LinkedHashSet<>();
+		for (String part : (req.statementId + "," + req.queryIds).split(","))
+		{
+			String p = part.trim();
+			if (isPositiveNumeric(p))
+			{
+				try { ids.add(Long.parseLong(p)); }
+				catch (NumberFormatException ignored) {}
+			}
+		}
+		return ids;
+	}
+
 	private static void lookupPlansInQueryStore(
 			DbxConnection conn,
 			String dbname,
-			String statementId,
+			Set<Long> queryIds,
 			String planHandleHint,
 			Set<String> seenPlans,
 			List<Map<String, Object>> plansFound)
 	{
-		long queryId;
-		try { queryId = Long.parseLong(statementId.trim()); }
-		catch (NumberFormatException ex) { return; }
 
 		// Parse any observed qsplan:<id> handles so those exact plan_ids are prioritized even if a query has >10 historical plans
 		Set<Long> preferredPlanIds = new LinkedHashSet<>();
@@ -5992,6 +6091,9 @@ extends HttpServlet
 				}
 			}
 		}
+
+		if (queryIds.isEmpty() && preferredPlanIds.isEmpty())
+			return;
 
 		List<String> qsSchemas = listQueryStoreSchemas(conn);
 		for (String qsSch : qsSchemas)
@@ -6031,12 +6133,13 @@ extends HttpServlet
 					+ ", " + cLastComp
 					+ ", " + cPlanXml
 					+ " FROM " + qsTab(qsSch, "query_store_plan")
-					+ " WHERE " + cQueryId + " = ?"
+					// the query_ids (a query_hash group has several), or the plans seen in the window (a plan_id is unique in the database)
+					+ " WHERE " + (queryIds.isEmpty() ? "FALSE" : cQueryId + " IN (" + joinLongs(queryIds) + ")")
+					+ (preferredPlanIds.isEmpty() ? "" : " OR " + cPlanId + " IN (" + joinLongs(preferredPlanIds) + ")")
 					+ " ORDER BY " + orderPrefix + cPlanId + " DESC LIMIT 10");
 
 			try (PreparedStatement ps = conn.prepareStatement(sql))
 			{
-				ps.setLong(1, queryId);
 				try (ResultSet rs = ps.executeQuery())
 				{
 					while (rs.next())
@@ -6071,11 +6174,18 @@ extends HttpServlet
 		}
 	}
 
-	private static String lookupSqlTextInQueryStore(DbxConnection conn, String dbname, String statementId)
+	/** The numbers as a SQL IN list (numbers only: nothing to bind) */
+	private static String joinLongs(Set<Long> ids)
 	{
-		long queryId;
-		try { queryId = Long.parseLong(statementId.trim()); }
-		catch (NumberFormatException ex) { return ""; }
+		return ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+	}
+
+	/** The SQL text of the first of the query_ids (the variants of a query_hash group differ only in their literals) */
+	private static String lookupSqlTextInQueryStore(DbxConnection conn, String dbname, Set<Long> queryIds)
+	{
+		if (queryIds.isEmpty())
+			return "";
+		long queryId = queryIds.iterator().next();
 
 		for (String qsSch : listQueryStoreSchemas(conn))
 		{

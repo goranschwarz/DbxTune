@@ -634,7 +634,9 @@ public class TopSqlServletTest
 		List<Map<String, Object>> qsStmts = (List<Map<String, Object>>) qsRes.get("statements");
 		assertEquals(1, qsStmts.size(), "Query Store query 101 aggregated cleanly across days");
 		Map<String, Object> q101 = qsStmts.get(0);
-		assertEquals("101", q101.get("statementId"), "Query Store statementId is query_id 101");
+		assertEquals("0x1122334455667788", q101.get("statementId"), "Query Store statementId is the query_hash (literal SQL variants grouped by default)");
+		assertEquals(Arrays.asList("101"), q101.get("queryIds"), "Query Store query_hash group lists its one query_id (101)");
+		assertTrue(q101.get("variantCount") == null, "One query_id: no variantCount");
 		assertEquals(30L, q101.get("execs"), "Interval 10 deduplicated across days (20 + 10 = 30 execs, NOT 50)");
 		assertNear(900.0, ((Number) q101.get("elapsedMs")).doubleValue(), 0.5, "Query Store elapsed us->ms (100ms + 800ms)");
 		assertNear(630.0, ((Number) q101.get("waitMs")).doubleValue(),    0.5, "Query Store wait_stats ms (30ms + 600ms)");
@@ -656,7 +658,8 @@ public class TopSqlServletTest
 		qsDetReq.action      = "detail";
 		qsDetReq.source      = "querystore";
 		qsDetReq.dbname      = "SalesDB";
-		qsDetReq.statementId = "101";
+		qsDetReq.statementId = "0x1122334455667788";
+		qsDetReq.queryIds    = "101";
 		qsDetReq.sqlTextHint = (String) q101.get("sqlText");
 		Map<String, Object> qsDet = TopSqlServlet.executeStatementDetail(dr.dayConns, "SqlServerTune", qsDetReq);
 		List<Map<String, Object>> qsPlans = (List<Map<String, Object>>) qsDet.get("plans");
@@ -679,6 +682,113 @@ public class TopSqlServletTest
 		qsDay1.closeNoThrow();
 		qsDay2.closeNoThrow();
 		qsLive.closeNoThrow();
+	}
+
+	/** Literal SQL (SQL Server): the texts (variants) of one query_hash; Plan Cache counts them, Query Store groups them (or not) */
+	@SuppressWarnings("unchecked")
+	private static void testSqlServerLiteralSqlVariants() throws Exception
+	{
+		// --- Plan Cache: 12 texts (sql_handle) of 0xLIT1 = literal SQL, 2 texts of 0xTWO2, 1 text of 0xONE3
+		DbxConnection pc = openMemH2("tsq_ss_literal_pc");
+		try (Statement st = pc.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmExecQueryStats_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"dbname\" VARCHAR(128), \"object_name\" VARCHAR(128),"
+					+ "\"query_hash\" VARCHAR(64), \"query_plan_hash\" VARCHAR(64), \"sql_handle\" VARCHAR(64), \"plan_handle\" VARCHAR(64),"
+					+ "\"creation_time\" TIMESTAMP, \"SqlText\" CLOB, \"execution_count\" BIGINT,"
+					+ "\"total_elapsed_time\" BIGINT, \"total_worker_time\" BIGINT, \"total_logical_reads\" BIGINT,"
+					+ "\"total_physical_reads\" BIGINT, \"total_logical_writes\" BIGINT, \"total_spills\" BIGINT,"
+					+ "\"plan_generation_num\" BIGINT, \"total_rows\" BIGINT)");
+			for (int i = 1; i <= 12; i++)
+				st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:" + (10 + i) + ":00', 0, 'ShopDB', NULL, '0xLIT1', '0xPL1', '0xSH_LIT_" + i + "', '0xPH_LIT_" + i + "',"
+						+ " '2026-11-30 09:00:00', 'SELECT * FROM dbo.t1 j JOIN dbo.t2 k ON k.id = j.id WHERE j.id = " + i + "', 1, 1000, 800, 10, 0, 0, 0, 1, 1)");
+			for (int i = 1; i <= 2; i++)
+				st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:30:00', 0, 'ShopDB', NULL, '0xTWO2', '0xPL2', '0xSH_TWO_" + i + "', '0xPH_TWO_" + i + "',"
+						+ " '2026-11-30 09:00:00', 'SELECT name FROM dbo.t3 WHERE code = " + (1000 + i) + "', 5, 5000, 4000, 50, 0, 0, 0, 1, 5)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:40:00', 0, 'ShopDB', NULL, '0xONE3', '0xPL3', '0xSH_ONE', '0xPH_ONE',"
+					+ " '2026-11-30 09:00:00', 'SELECT COUNT(*) FROM dbo.t4 WHERE x = @p1', 50, 50000, 40000, 500, 0, 0, 0, 1, 50)");
+		}
+		TopSqlRequest pcReq = new TopSqlRequest();
+		pcReq.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		pcReq.endTs   = Timestamp.valueOf("2026-11-30 11:00:00");
+		pcReq.includeActive = false;
+		Map<String, Object> pcRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("2026-11-30", pc, false)), "SqlServerTune", pcReq);
+		assertEquals(10, ((Number) pcRes.get("literalSqlMin")).intValue(), "Literal SQL threshold = the DSR's minPlanCount (10)");
+		Map<String, Map<String, Object>> pcBy = new java.util.HashMap<>();
+		for (Map<String, Object> m : (List<Map<String, Object>>) pcRes.get("statements"))
+			pcBy.put((String) m.get("statementId"), m);
+		assertEquals(3, pcBy.size(), "Plan Cache: one row per query_hash (12 + 2 + 1 texts -> 3 rows)");
+		assertEquals(12L, ((Number) pcBy.get("0xLIT1").get("variantCount")).longValue(), "Plan Cache 0xLIT1: 12 variants (distinct sql_handle)");
+		assertEquals(12L, ((Number) pcBy.get("0xLIT1").get("execs")).longValue(), "Plan Cache 0xLIT1: the executions of all 12 variants");
+		assertEquals(Boolean.TRUE, pcBy.get("0xLIT1").get("literalSql"), "Plan Cache 0xLIT1: literal SQL (12 >= 10)");
+		assertEquals(2L, ((Number) pcBy.get("0xTWO2").get("variantCount")).longValue(), "Plan Cache 0xTWO2: 2 variants");
+		assertEquals(Boolean.FALSE, pcBy.get("0xTWO2").get("literalSql"), "Plan Cache 0xTWO2: below the threshold, not literal SQL");
+		assertTrue(pcBy.get("0xONE3").get("variantCount") == null, "Plan Cache 0xONE3: one text, no variantCount");
+		pc.closeNoThrow();
+
+		// --- Query Store: query_ids 111, 112, 113 share query_hash 0xaa.. (literal variants), 120 has its own
+		DbxConnection qs = openMemH2("tsq_ss_literal_qs");
+		try (Statement st = qs.createStatement())
+		{
+			st.execute("CREATE SCHEMA \"qs:ShopDB\"");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_query_text\" (\"query_text_id\" BIGINT, \"query_sql_text\" CLOB)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_query\" (\"query_id\" BIGINT, \"query_text_id\" BIGINT, \"schema_name\" VARCHAR(64), \"object_name\" VARCHAR(128),"
+					+ " \"query_hash\" VARBINARY(8), \"count_compiles\" BIGINT, \"avg_compile_duration\" DOUBLE)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_plan\" (\"plan_id\" BIGINT, \"query_id\" BIGINT, \"is_forced_plan\" BOOLEAN, \"last_compile_start_time\" TIMESTAMP, \"query_plan\" CLOB)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_runtime_stats_interval\" (\"runtime_stats_interval_id\" BIGINT, \"start_time\" TIMESTAMP, \"end_time\" TIMESTAMP)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_runtime_stats\" (\"runtime_stats_id\" BIGINT, \"plan_id\" BIGINT, \"runtime_stats_interval_id\" BIGINT, \"execution_type\" INT,"
+					+ " \"count_executions\" BIGINT, \"avg_duration\" DOUBLE, \"avg_cpu_time\" DOUBLE, \"avg_logical_io_reads\" DOUBLE, \"avg_physical_io_reads\" DOUBLE,"
+					+ " \"avg_logical_io_writes\" DOUBLE, \"avg_rowcount\" DOUBLE, \"avg_tempdb_space_used\" DOUBLE, \"avg_query_max_used_memory\" DOUBLE)");
+			st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_runtime_stats_interval\" VALUES (1, '2026-11-30 10:00:00', '2026-11-30 11:00:00')");
+			int n = 0;
+			for (int qid : new int[] { 111, 112, 113, 120 })
+			{
+				n++;
+				String hash = qid == 120 ? "X'BBBBBBBBBBBBBBBB'" : "X'AAAAAAAAAAAAAAAA'";
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_query_text\" VALUES (" + (500 + qid) + ", 'SELECT * FROM dbo.t1 j JOIN dbo.t2 k ON k.id = j.id WHERE j.id = " + qid + "')");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_query\" VALUES (" + qid + ", " + (500 + qid) + ", 'dbo', NULL, " + hash + ", 1, 1000.0)");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_plan\" VALUES (" + (200 + qid) + ", " + qid + ", FALSE, '2026-11-30 10:00:00', '<ShowPlanXML><Plan" + (200 + qid) + "/></ShowPlanXML>')");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_runtime_stats\" VALUES (" + n + ", " + (200 + qid) + ", 1, 0, 10, 2000.0, 1000.0, 10.0, 0.0, 0.0, 1.0, 0.0, 0.0)");
+			}
+		}
+		List<DayConnection> qsDays = Collections.singletonList(new DayConnection("2026-11-30", qs, false));
+		TopSqlRequest qsReq = new TopSqlRequest();
+		qsReq.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		qsReq.endTs   = Timestamp.valueOf("2026-11-30 11:00:00");
+		qsReq.source  = "querystore";
+		Map<String, Object> grouped = TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", qsReq);
+		List<Map<String, Object>> gStmts = (List<Map<String, Object>>) grouped.get("statements");
+		assertEquals("query_hash", grouped.get("idLabel"), "Query Store grouped: the id is the query_hash");
+		assertEquals(Boolean.TRUE, grouped.get("groupVariants"), "Query Store: groupVariants on by default");
+		assertEquals(2, gStmts.size(), "Query Store grouped: 4 query_ids -> 2 query_hash rows");
+		Map<String, Object> lit = gStmts.stream().filter(m -> "0xaaaaaaaaaaaaaaaa".equals(m.get("statementId"))).findFirst().orElse(null);
+		assertTrue(lit != null, "Query Store grouped: the query_hash 0xaa.. row");
+		assertEquals(3L, ((Number) lit.get("variantCount")).longValue(), "Query Store grouped: 3 variants (query_ids)");
+		assertEquals(Arrays.asList("111", "112", "113"), lit.get("queryIds"), "Query Store grouped: its query_ids");
+		assertEquals(30L, ((Number) lit.get("execs")).longValue(), "Query Store grouped: the executions of all 3 query_ids");
+		assertEquals(3, lit.get("planCount"), "Query Store grouped: one plan per query_id (3)");
+
+		TopSqlRequest searchReq = new TopSqlRequest();
+		searchReq.startTs = qsReq.startTs; searchReq.endTs = qsReq.endTs; searchReq.source = "querystore"; searchReq.search = "112";
+		List<Map<String, Object>> found = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", searchReq).get("statements");
+		assertTrue(found.stream().anyMatch(m -> "0xaaaaaaaaaaaaaaaa".equals(m.get("statementId"))), "Search by a query_id (112) finds its query_hash group");
+
+		TopSqlRequest detReq = new TopSqlRequest();
+		detReq.action = "detail"; detReq.source = "querystore"; detReq.dbname = "ShopDB";
+		detReq.statementId = "0xaaaaaaaaaaaaaaaa";
+		detReq.queryIds    = "111,112,113";
+		List<Map<String, Object>> detPlans = (List<Map<String, Object>>) TopSqlServlet.executeStatementDetail(qsDays, "SqlServerTune", detReq).get("plans");
+		assertEquals(3, detPlans.size(), "Query Store detail of a query_hash group: the plans of its 3 query_ids");
+
+		TopSqlRequest ungReq = new TopSqlRequest();
+		ungReq.startTs = qsReq.startTs; ungReq.endTs = qsReq.endTs; ungReq.source = "querystore"; ungReq.groupVariants = false;
+		Map<String, Object> ungrouped = TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", ungReq);
+		List<Map<String, Object>> uStmts = (List<Map<String, Object>>) ungrouped.get("statements");
+		assertEquals("query_id", ungrouped.get("idLabel"), "Query Store ungrouped: the id is the query_id");
+		assertEquals(4, uStmts.size(), "Query Store ungrouped: one row per query_id (4)");
+		assertTrue(uStmts.stream().allMatch(m -> m.get("variantCount") == null), "Query Store ungrouped: no variantCount");
+		assertTrue(uStmts.stream().anyMatch(m -> "112".equals(m.get("statementId"))), "Query Store ungrouped: query_id 112 is its own row");
+		qs.closeNoThrow();
 	}
 
 	@SuppressWarnings("unchecked")
@@ -2135,6 +2245,7 @@ public class TopSqlServletTest
 			testSqlServerMultiDayStitchingAndDetail();
 			testAllOtherVendorsAndLegacySchemas();
 			testSqlServerQueryStoreAndCoverage();
+			testSqlServerLiteralSqlVariants();
 			testEmbeddedJettyHttpAndTimestampParsing();
 			testLlmDetailTableInfoAndServerContext();
 			testCompareRegressedPlanChangesOwnSql();

@@ -553,6 +553,7 @@
 .tsq-ps-toggle .fa { width: 10px; }
 .tsq-ps-empty { padding: 4px 10px; color: var(--tsq-muted); }
 .tsq-ps-empty .tsq-ps-toggle { cursor: default; }
+.tsq-variants-note { margin-top: 8px; font-size: 11.5px; color: var(--tsq-muted); }
 .tsq-pc-list > summary { cursor: pointer; }
 .tsq-ps-chart svg { display: block; }
 .tsq-ps-pt { cursor: pointer; }
