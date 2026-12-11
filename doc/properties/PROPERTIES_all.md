@@ -757,7 +757,7 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `CmOsUptime.alarm.system.if.adjLoadAverage_15Min.gt`<br>**ADVANCED** | `2.0` | If 'adjLoadAverage_15Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
+| `CmOsUptime.alarm.system.if.adjLoadAverage_15Min.gt`<br>**ADVANCED** | `3.0` | If 'adjLoadAverage_15Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
 | `CmOsUptime.alarm.system.if.adjLoadAverage_1Min.gt`<br>**ADVANCED** | `99.0` | If 'adjLoadAverage_1Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
 | `CmOsUptime.alarm.system.if.adjLoadAverage_5Min.gt`<br>**ADVANCED** | `99.0` | If 'adjLoadAverage_5Min' is greater than ## then send 'AlarmEventOsLoadAverage'.<br>*since 2018-07-05* |
 
