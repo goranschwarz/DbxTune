@@ -5190,15 +5190,15 @@ var DbxTopSql = (function () {
 				storedPlans = storedPlans.map(function (sp) {
 					if (!sp || !sp.shapeHash) return sp;
 					var h = String(sp.shapeHash);
-					if (!pgShapes[h]) { pgShapes[h] = { stored: true, firstMs: Date.parse(String(sp.sampleTime || '').replace(' ', 'T')) || 0 }; pgOrder.push(h); }
-					return Object.assign({}, sp, { planId: 'pgshape:' + h, pgSource: 'Stored' });
+					if (!pgShapes[h]) { pgShapes[h] = { stored: true, src: sp.source, firstMs: Date.parse(String(sp.sampleTime || '').replace(' ', 'T')) || 0 }; pgOrder.push(h); }
+					return Object.assign({}, sp, { planId: 'pgshape:' + h, pgSource: 'DDL Storage (from ' + planSourceName(sp.source) + ')' });
 				});
 				pgCloud.plans.forEach(function (cp) {
 					var h = String(cp.shapeHash);
 					if (!pgShapes[h]) {
 						pgShapes[h] = { stored: false };
 						pgOrder.push(h);
-						storedPlans.push({ planKey: 'GCP sample ' + h, planId: 'pgshape:' + h, source: pgCloud.source || 'GcpQueryInsights', pgSource: 'GCP sample',
+						storedPlans.push({ planKey: 'GCP sample ' + h, planId: 'pgshape:' + h, source: pgCloud.source || 'GcpQueryInsights', pgSource: planSourceName(pgCloud.source) + ' (fetched now)', pgLive: true,
 							sampleTime: fmtLocalTs(new Date(Number(cp.lastSeen))), planText: cp.planText, shapeHash: h });
 					}
 					pgShapes[h].cloud = cp;
@@ -5208,7 +5208,9 @@ var DbxTopSql = (function () {
 					var t0 = cp ? Number(cp.firstSeen) : pgShapes[h].firstMs, t1 = cp ? Number(cp.lastSeen) : pgShapes[h].firstMs;
 					return { planId: 'pgshape:' + h, execs: cp ? Number(cp.samples) : 0, avgElapsedMs: cp ? Number(cp.avgMs) : 0, lio: 0,
 						firstSeen: t0 ? fmtLocalTs(new Date(t0)) : '', lastSeen: t1 ? fmtLocalTs(new Date(t1)) : '', series: [],
-						pgSamples: true, pgSource: pgShapes[h].stored ? (cp ? 'Stored + GCP sample' : 'Stored') : 'GCP sample' };
+						pgSamples: true, pgSource: pgShapes[h].stored
+							? 'DDL Storage (from ' + planSourceName(pgShapes[h].src) + ')' + (cp ? ' + ' + planSourceName(pgCloud.source) + ' (fetched now)' : '')
+							: planSourceName(pgCloud.source) + ' (fetched now)' };
 				});
 				pgCloudMode = true;
 			}
@@ -5313,6 +5315,7 @@ var DbxTopSql = (function () {
 					if (typeof sp.execCount === 'number' && sp.execCount >= 0) extraParts.push(fmtCount(sp.execCount) + 'x');
 				} else if (sp && sp.sampleTime) {
 					extraParts.push(String(sp.sampleTime).slice(5, 16));
+					if (vendorKey === 'postgres' && sp.source) extraParts.push('DDL Storage, from ' + planSourceName(sp.source));
 				}
 				return 'Plan ' + (idx + 1) + '/' + total + ' ' + shapeTag + key + (extraParts.length ? ' (' + extraParts.join(', ') + ')' : '');
 			}
@@ -5445,15 +5448,29 @@ var DbxTopSql = (function () {
 			} else if (pgCloudLoading) {
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;"><i class="fa fa-spinner fa-spin"></i> Loading GCP Query Insights plan samples...</div>';
 			} else if (pgCloud && pgCloud.available) {
-				// GCP answered, but no chart: no sample in the period, or all samples are one plan shape
+				// GCP answered, but no chart: not found, no sample in the period, or all samples are one plan shape
 				var pgN = Array.isArray(pgCloud.executions) ? pgCloud.executions.length : 0;
+				var pgFound = Array.isArray(pgCloud.cloudQueryIds) && pgCloud.cloudQueryIds.length > 0;
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)">'
-					+ (pgN === 0
+					+ (!pgFound
+						? 'GCP Query Insights: this statement was not found in the period.'
+						: pgN === 0
 						? 'GCP Query Insights: no plan samples of this statement in the period.'
 						: 'GCP Query Insights: ' + pgN + ' plan sample' + (pgN === 1 ? '' : 's') + ' in the period, all with the same plan shape.')
 					+ '</div>';
 			} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights">GCP plan samples: ' + esc(pgCloud.reason) + '</div>';
+			}
+
+			// GCP has its own statement id ("Query ID" in the GCP Console), not the pg queryid: say which one was used
+			if (pgCloud && pgCloud.available) {
+				var pgIds = Array.isArray(pgCloud.cloudQueryIds) ? pgCloud.cloudQueryIds : [];
+				planSamplesHtml += '<div class="tsq-ps-ids" style="color:var(--tsq-muted);font-size:11px;margin-top:2px;"'
+					+ ' title="GCP Query Insights has its own Query ID (query_hash), not the queryid of pg_stat_statements. DbxTune finds it by the statement\'s SQL text.">'
+					+ (pgIds.length
+						? 'GCP Query ID' + (pgIds.length > 1 ? 's' : '') + ': <b>' + pgIds.map(esc).join('</b>, <b>') + '</b> (found by SQL text; pg queryid ' + esc(sel.statementId) + ')'
+						: 'Looked up by SQL text: GCP has its own Query ID, not the pg queryid ' + esc(sel.statementId) + '.')
+					+ '</div>';
 			}
 
 			var plansTableHtml = '';
@@ -5508,6 +5525,14 @@ var DbxTopSql = (function () {
 			} else if (storedPlans.length === 1 && canShowplanPage) {
 				var sp0Src = (storedPlans[0] && storedPlans[0].source) ? (' from ' + storedPlans[0].source) : '';
 				planActionsHtml = '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the captured execution plan' + esc(sp0Src) + ' in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Execution Plan</button>';
+				if (vendorKey === 'postgres' && storedPlans[0]) {
+					var sp0 = storedPlans[0];
+					planActionsHtml += ' <span style="color:var(--tsq-muted);font-size:11.5px;">'
+						+ (sp0.pgLive
+							? 'from ' + esc(planSourceName(sp0.source)) + ' (fetched now)'
+							: 'from DDL Storage' + (sp0.sampleTime ? ' (stored ' + esc(String(sp0.sampleTime).slice(0, 16)) + ')' : '') + ', captured by ' + esc(planSourceName(sp0.source)))
+						+ '</span>';
+				}
 			} else if (storedPlans.length > 1 && canShowplanPage) {
 				var compareControlsHtml = '';
 				if (planAnalysis && planAnalysis.validCount >= 2) {
@@ -6113,12 +6138,25 @@ var DbxTopSql = (function () {
 			else renderInspector();
 		}
 
+		/** Where a stored plan came from (MonDdlStorage 'source'), in words: "GcpQueryInsights" -> "GCP Query Insights" */
+		function planSourceName(src) {
+			var s = String(src || '');
+			if (s === 'GcpQueryInsights') return 'GCP Query Insights';
+			if (s === 'CmErrorLog')       return 'auto_explain (server log)';
+			if (s === 'ExecPlanCache')    return 'DbxTune plan cache';
+			return s || 'unknown source';
+		}
+
 		/** Postgres on GCP Cloud SQL: the Query Insights plan samples of one statement in the window (action=cloudPlans), then re-render */
 		function fetchCloudPlans(sel, cacheKey) {
 			var qs = new URLSearchParams();
 			qs.set('srv', state.srv || '');
 			qs.set('action', 'cloudPlans');
 			qs.set('statementId', sel.statementId || '');
+			// GCP has its own statement id (not the pg queryid): the collector finds it by the SQL text
+			// (GCP keeps 1024 chars of it; a longer text matches by prefix)
+			qs.set('sqlText', String(sel.sqlText || '').slice(0, 1500));
+			if (sel.dbname) qs.set('dbname', sel.dbname);
 			if (state.customStart) {
 				qs.set('startTime', state.customStart);
 				qs.set('endTime',   state.customEnd || 'now');

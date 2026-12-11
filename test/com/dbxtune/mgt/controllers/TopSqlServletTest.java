@@ -2066,6 +2066,7 @@ public class TopSqlServletTest
 		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", String.format(seqPlan, "900"), "GcpQueryInsights", "t3", t0.plusSeconds(1200), 60.0));
 		final int[] calls = { 0 };
 		final String[] gotQid = { null };
+		final String[] gotSql = { null, null };
 
 		com.dbxtune.cloud.CloudQueryPlanProvider stub = new com.dbxtune.cloud.CloudQueryPlanProvider()
 		{
@@ -2073,7 +2074,13 @@ public class TopSqlServletTest
 			@Override public boolean isAvailable()   { return true; }
 			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchRecentPlans(java.time.Instant since, java.time.Instant until) { return new java.util.ArrayList<>(); }
 			@Override public java.time.Duration getRetention() { return java.time.Duration.ofDays(30); }
-			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchPlansForQuery(String qid, java.time.Instant since, java.time.Instant until, int max)
+			@Override public java.util.List<String> findQueryIdsBySql(String sqlText, String dbname, java.time.Instant since, java.time.Instant until)
+			{
+				gotSql[0] = sqlText;
+				gotSql[1] = dbname;
+				return sqlText.contains("orders") ? java.util.Arrays.asList("17133562519100947475") : new java.util.ArrayList<>();
+			}
+			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchPlansForQueryId(String qid, java.time.Instant since, java.time.Instant until, int max)
 			{
 				calls[0]++;
 				gotQid[0] = qid;
@@ -2083,9 +2090,13 @@ public class TopSqlServletTest
 
 		Timestamp start = new Timestamp(System.currentTimeMillis() - 3600_000L);
 		Timestamp end   = new Timestamp(System.currentTimeMillis());
-		Map<String, Object> res = TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", start, end);
+		String sql = "select * from orders where id = $1";
+		Map<String, Object> res = TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", sql, "postgres", start, end);
 		assertEquals(true, res.get("available"), "cloudPlans available");
-		assertEquals("-1313181554608604141", gotQid[0], "cloudPlans: provider gets the pg queryid");
+		assertEquals(sql,        gotSql[0], "cloudPlans: the cloud id is looked up by the SQL text");
+		assertEquals("postgres", gotSql[1], "cloudPlans: ... and the database");
+		assertEquals("17133562519100947475", gotQid[0], "cloudPlans: samples fetched by the cloud's own id, not the pg queryid");
+		assertEquals(java.util.Arrays.asList("17133562519100947475"), res.get("cloudQueryIds"), "cloudPlans: the cloud id is returned");
 		java.util.List<Map<String, Object>> plans = (java.util.List<Map<String, Object>>) res.get("plans");
 		java.util.List<Map<String, Object>> execs = (java.util.List<Map<String, Object>>) res.get("executions");
 		assertEquals(2, plans.size(), "cloudPlans: 2 shapes (2 seq scans with other costs = 1 shape)");
@@ -2096,16 +2107,24 @@ public class TopSqlServletTest
 		assertTrue(((String) seq.get("planText")).contains("900"), "cloudPlans: plan text of the latest sample");
 		assertEquals("pgshape:" + seq.get("shapeHash"), execs.get(2).get("planId"), "cloudPlans: execution planId = pgshape:<hash>");
 
-		TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", start, end);
+		TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", sql, "postgres", start, end);
 		assertEquals(1, calls[0], "cloudPlans: same window served from the cache");
 
-		Map<String, Object> old = TopSqlServlet.executeCloudPlans(stub, "42", new Timestamp(System.currentTimeMillis() - 60L * 86400_000L), new Timestamp(System.currentTimeMillis() - 40L * 86400_000L));
+		Map<String, Object> notFound = TopSqlServlet.executeCloudPlans(stub, "77", "select 1", "postgres", start, end);
+		assertEquals(true, notFound.get("available"), "cloudPlans: not found is still an answer");
+		assertEquals(0, ((java.util.List<?>) notFound.get("cloudQueryIds")).size(), "cloudPlans: not found -> no cloud id");
+		assertEquals(1, calls[0], "cloudPlans: not found -> no trace call");
+
+		Map<String, Object> noSql = TopSqlServlet.executeCloudPlans(stub, "78", "", "postgres", start, end);
+		assertEquals(false, noSql.get("available"), "cloudPlans: no SQL text -> not available");
+
+		Map<String, Object> old = TopSqlServlet.executeCloudPlans(stub, "42", sql, "", new Timestamp(System.currentTimeMillis() - 60L * 86400_000L), new Timestamp(System.currentTimeMillis() - 40L * 86400_000L));
 		assertEquals(false, old.get("available"), "cloudPlans: older than the retention -> not available");
 		assertEquals(1, calls[0], "cloudPlans: no call for a window older than the retention");
 
-		Map<String, Object> none = TopSqlServlet.executeCloudPlans(null, "42", start, end);
+		Map<String, Object> none = TopSqlServlet.executeCloudPlans(null, "42", sql, "", start, end);
 		assertEquals(false, none.get("available"), "cloudPlans: no provider -> not available");
-		Map<String, Object> bad = TopSqlServlet.executeCloudPlans(stub, "0x1234", start, end);
+		Map<String, Object> bad = TopSqlServlet.executeCloudPlans(stub, "0x1234", sql, "", start, end);
 		assertEquals(false, bad.get("available"), "cloudPlans: non-numeric id -> not available");
 	}
 

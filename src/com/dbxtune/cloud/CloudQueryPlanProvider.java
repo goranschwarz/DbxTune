@@ -56,14 +56,29 @@ public interface CloudQueryPlanProvider
 	List<CloudQueryPlan> fetchRecentPlans(Instant since, Instant until) throws IOException;
 
 	/**
-	 * Fetch the sampled execution plans of ONE statement in {@code [since, until]} (for the Top SQL Explorer, on the fly).
+	 * The provider's own ids of the statement with this SQL text, seen in {@code [since, until]} (for the Top SQL Explorer, on the fly).
+	 * <p>
+	 * The provider has its own statement id (GCP Query Insights: {@code query_hash}, "Query ID" in the GCP Console),
+	 * NOT the {@code queryid} of pg_stat_statements, so a statement is found by its normalized SQL text.
 	 *
-	 * @param pgQueryId  PostgreSQL {@code queryid} (signed int64, as pg_stat_statements has it)
-	 * @param maxSamples stop after this many plans
-	 * @return the plans, newest first is not guaranteed (never {@code null}); empty if not supported
+	 * @param dbname prefer the ids seen in this database (null or blank = any database)
+	 * @return the ids (never {@code null}); empty if not found or not supported
 	 * @throws IOException on transport or authentication error
 	 */
-	default List<CloudQueryPlan> fetchPlansForQuery(String pgQueryId, Instant since, Instant until, int maxSamples) throws IOException
+	default List<String> findQueryIdsBySql(String sqlText, String dbname, Instant since, Instant until) throws IOException
+	{
+		return Collections.emptyList();
+	}
+
+	/**
+	 * Fetch the sampled execution plans of ONE statement in {@code [since, until]}, by the provider's own id
+	 * (from {@link #findQueryIdsBySql}).
+	 *
+	 * @param maxSamples stop after this many plans
+	 * @return the plans, in no particular order (never {@code null}); empty if not supported
+	 * @throws IOException on transport or authentication error
+	 */
+	default List<CloudQueryPlan> fetchPlansForQueryId(String cloudQueryId, Instant since, Instant until, int maxSamples) throws IOException
 	{
 		return Collections.emptyList();
 	}

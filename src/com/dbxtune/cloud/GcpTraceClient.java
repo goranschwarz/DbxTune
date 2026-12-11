@@ -133,36 +133,103 @@ implements CloudQueryPlanProvider
 		return Duration.ofDays(30);
 	}
 
+	/** Cloud Monitoring pages (1000 series each) read when looking for a statement's query_hash by its SQL text */
+	private static final int QUERY_ID_LOOKUP_MAX_PAGES = 10;
+
 	/**
-	 * The sampled plans of one statement: Cloud Trace filter {@code +query_hash:"<unsigned decimal>"}
-	 * ({@code query_hash} is a label of the root span "Cloud SQL Query" only, verified on the sandbox 2026-12-11).
+	 * The Query Insights {@code query_hash} of a statement, found by its SQL text in the per-query metric series
+	 * ({@code perquery/execution_time}, labels {@code query_hash} + {@code querystring}; headers only, no data points).
 	 * <p>
-	 * The value is quoted: unquoted, Cloud Trace reads it as an int64 and a negative pg queryid (above 2^63 as unsigned)
-	 * gives HTTP 400 "Could not parse [...] into an int64"; a signed value is a syntax error. Quoted works for all (sandbox 2026-12-11).
+	 * GCP computes its own {@code query_hash} ("Query ID" in the GCP Console): it is NOT the pg_stat_statements {@code queryid}
+	 * (seen on the sandbox 2026-12-11: queryid 4561126129288862906 = Query ID 6569231375067037679).
 	 */
 	@Override
-	public List<CloudQueryPlan> fetchPlansForQuery(String pgQueryId, Instant since, Instant until, int maxSamples)
+	public List<String> findQueryIdsBySql(String sqlText, String dbname, Instant since, Instant until)
 	throws IOException
 	{
-		if (!isAvailable() || StringUtil.isNullOrBlank(pgQueryId))
+		String normSql = GcpTracePlanStitcher.normalizeSqlForMatching(sqlText);
+		if (!isAvailable() || StringUtil.isNullOrBlank(normSql))
 			return Collections.emptyList();
 
-		String unsignedHash;
-		try
+		Instant end   = (until != null) ? until : Instant.now();
+		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(3600);
+
+		String projectId  = _config.getProjectId();
+		String instanceId = _config.getInstanceId();
+		String databaseId = _config.getGcpDatabaseId();
+		String token      = _credentialsHelper.getAccessToken();
+		String filter     = "metric.type = \"" + PERQUERY_EXEC_TIME_METRIC + "\"";
+
+		List<String> inDb    = new ArrayList<>(); // seen in 'dbname'
+		List<String> otherDb = new ArrayList<>();
+		String pageToken = "";
+		int pages = 0;
+		do
 		{
-			unsignedHash = Long.toUnsignedString(Long.parseLong(pgQueryId.trim()));
+			String url = MONITORING_BASE_URL + encode(projectId) + "/timeSeries"
+				+ "?filter=" + encode(filter)
+				+ "&interval.startTime=" + encode(start.toString())
+				+ "&interval.endTime=" + encode(end.toString())
+				+ "&view=HEADERS&pageSize=1000"
+				+ (StringUtil.hasValue(pageToken) ? "&pageToken=" + encode(pageToken) : "");
+
+			GcpHttpClient.Response resp = _httpClient.get(url, token, Duration.ofSeconds(15));
+			if (resp.statusCode() != 200)
+				throw new IOException("Cloud Monitoring API returned HTTP " + resp.statusCode() + " for project '" + projectId + "': " + oneLine(resp.body(), 300));
+
+			JsonNode root = MAPPER.readTree(resp.body());
+			for (JsonNode ts : root.path("timeSeries"))
+			{
+				JsonNode resLabels = ts.path("resource").path("labels");
+				String resLabelsText = resLabels.toString();
+				if (StringUtil.hasValue(instanceId)
+					&& !resLabelsText.contains(databaseId)
+					&& !resLabelsText.contains("\"" + instanceId + "\"")
+					&& !resLabelsText.contains(":" + instanceId + "\""))
+				{
+					continue;
+				}
+				JsonNode metLabels = ts.path("metric").path("labels");
+				String queryHash = metLabels.path("query_hash").asText("").trim();
+				if (StringUtil.isNullOrBlank(queryHash)
+					|| !GcpTracePlanStitcher.normalizedSqlMatches(normSql, GcpTracePlanStitcher.normalizeSqlForMatching(metLabels.path("querystring").asText(""))))
+				{
+					continue;
+				}
+				String db = resLabels.path("database").asText("");
+				List<String> list = (StringUtil.isNullOrBlank(dbname) || dbname.equalsIgnoreCase(db)) ? inDb : otherDb;
+				if (!list.contains(queryHash))
+					list.add(queryHash);
+			}
+			pageToken = root.path("nextPageToken").asText("");
+			pages++;
 		}
-		catch (NumberFormatException ex)
-		{
+		while (StringUtil.hasValue(pageToken) && pages < QUERY_ID_LOOKUP_MAX_PAGES);
+
+		return inDb.isEmpty() ? otherDb : inDb;
+	}
+
+	/**
+	 * The sampled plans of one statement: Cloud Trace filter {@code +query_hash:"<Query Insights query_hash>"}
+	 * ({@code query_hash} is a label of the root span "Cloud SQL Query" only, verified on the sandbox 2026-12-11).
+	 * <p>
+	 * The value is quoted: unquoted, Cloud Trace reads it as an int64 and a value above 2^63
+	 * gives HTTP 400 "Could not parse [...] into an int64"; quoted works for all (sandbox 2026-12-11).
+	 */
+	@Override
+	public List<CloudQueryPlan> fetchPlansForQueryId(String cloudQueryId, Instant since, Instant until, int maxSamples)
+	throws IOException
+	{
+		// digits only: it goes into the filter
+		if (!isAvailable() || cloudQueryId == null || !cloudQueryId.trim().matches("\\d{1,20}"))
 			return Collections.emptyList();
-		}
 
 		Instant end   = (until != null) ? until : Instant.now();
 		Instant start = (since != null && since.isBefore(end)) ? since : end.minusSeconds(3600);
 		int     max   = Math.max(1, maxSamples);
 
 		// pageSize 50 -> enough pages for maxSamples (+1 for traces that do not stitch)
-		return fetchPlans(start, end, "+query_hash:\"" + unsignedHash + "\"", (max / 50) + 2, max);
+		return fetchPlans(start, end, "+query_hash:\"" + cloudQueryId.trim() + "\"", (max / 50) + 2, max);
 	}
 
 	private List<CloudQueryPlan> fetchPlans(Instant start, Instant end, String filter, int maxPages, int maxPlans)

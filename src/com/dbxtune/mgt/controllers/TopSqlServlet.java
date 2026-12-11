@@ -629,7 +629,7 @@ extends HttpServlet
 		// GCP Query Insights samples of one statement: a Cloud API call, nothing read from the recording
 		if ("cloudPlans".equalsIgnoreCase(params.action))
 		{
-			om.writeValue(out, executeCloudPlans(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.startTs, params.endTs));
+			om.writeValue(out, executeCloudPlans(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.sqlTextHint, params.dbname, params.startTs, params.endTs));
 			out.flush();
 			return;
 		}
@@ -7597,20 +7597,27 @@ extends HttpServlet
 		return t;
 	});
 
+	/** At most this many cloud ids of one statement are read (the same SQL text in several databases or by several users) */
+	private static final int  CLOUD_PLANS_MAX_IDS      = 3;
+
 	/**
 	 * The sampled execution plans of one Postgres statement (query_id) in [startTs, endTs], grouped by plan shape.
+	 * <p>
+	 * The cloud has its own statement id (GCP Query Insights: query_hash, "Query ID" in the GCP Console), not the pg queryid:
+	 * it is looked up by the statement's SQL text first, and returned in {@code cloudQueryIds} (empty = not found in the period).
 	 * <pre>
-	 * { available, reason, truncated, source,
+	 * { available, reason, truncated, source, cloudQueryIds: [ "&lt;id&gt;" ],
 	 *   plans:      [ { shapeHash, planText, samples, avgMs, maxMs, firstSeen, lastSeen } ],   (planText = the latest sample)
-	 *   executions: [ { startMs, elapsedMs, planId: "pgshape:&lt;hash&gt;", traceId } ] }
+	 *   executions: [ { startMs, elapsedMs, planId: "pgshape:&lt;hash&gt;", traceId, cloudQueryId } ] }
 	 * </pre>
 	 */
-	public static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, Timestamp startTs, Timestamp endTs)
+	public static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs)
 	{
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("available",  false);
 		res.put("reason",     "");
 		res.put("truncated",  false);
+		res.put("cloudQueryIds", new ArrayList<>());
 		res.put("plans",      new ArrayList<>());
 		res.put("executions", new ArrayList<>());
 
@@ -7627,6 +7634,11 @@ extends HttpServlet
 			return res;
 		}
 		res.put("source", provider.getSourceName());
+		if (StringUtil.isNullOrBlank(sqlText))
+		{
+			res.put("reason", "The SQL text of the statement is not known: it is needed to find the statement in " + provider.getSourceName() + ".");
+			return res;
+		}
 
 		long nowMs   = System.currentTimeMillis();
 		long endMs   = endTs   != null ? Math.min(endTs.getTime(), nowMs) : nowMs;
@@ -7651,11 +7663,23 @@ extends HttpServlet
 
 		final java.time.Instant since = java.time.Instant.ofEpochMilli(startMs);
 		final java.time.Instant until = java.time.Instant.ofEpochMilli(endMs);
-		List<CloudQueryPlan> samples;
-		java.util.concurrent.Future<List<CloudQueryPlan>> fut = CLOUD_PLANS_EXECUTOR.submit(() -> provider.fetchPlansForQuery(String.valueOf(qid), since, until, CLOUD_PLANS_MAX_SAMPLES));
+		final List<String>         cloudIds = Collections.synchronizedList(new ArrayList<>());
+		final List<CloudQueryPlan> samples  = Collections.synchronizedList(new ArrayList<>());
+		java.util.concurrent.Future<?> fut = CLOUD_PLANS_EXECUTOR.submit(() -> {
+			// the cloud's own id(s) of the statement, by its SQL text, then the samples of each
+			for (String id : provider.findQueryIdsBySql(sqlText, dbname, since, until))
+			{
+				if (cloudIds.size() >= CLOUD_PLANS_MAX_IDS || samples.size() >= CLOUD_PLANS_MAX_SAMPLES)
+					break;
+				cloudIds.add(id);
+				for (CloudQueryPlan p : provider.fetchPlansForQueryId(id, since, until, CLOUD_PLANS_MAX_SAMPLES - samples.size()))
+					samples.add(p);
+			}
+			return null;
+		});
 		try
 		{
-			samples = fut.get(CLOUD_PLANS_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+			fut.get(CLOUD_PLANS_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
 		}
 		catch (java.util.concurrent.TimeoutException ex)
 		{
@@ -7672,7 +7696,8 @@ extends HttpServlet
 		}
 
 		// Group the samples by plan shape (oldest first, so the latest sample's plan text wins)
-		List<CloudQueryPlan> sorted = new ArrayList<>(samples != null ? samples : Collections.<CloudQueryPlan>emptyList());
+		List<CloudQueryPlan> sorted;
+		synchronized (samples) { sorted = new ArrayList<>(samples); }
 		sorted.sort(Comparator.comparing(p -> p.getCapturedAt() != null ? p.getCapturedAt() : java.time.Instant.EPOCH));
 
 		Map<String, Map<String, Object>> byShape = new LinkedHashMap<>();
@@ -7705,6 +7730,7 @@ extends HttpServlet
 			e.put("elapsedMs", ms);
 			e.put("planId",    "pgshape:" + shape);
 			e.put("traceId",   p.getTraceId());
+			e.put("cloudQueryId", p.getQueryHash());
 			executions.add(e);
 		}
 		List<Map<String, Object>> plans = new ArrayList<>();
@@ -7717,6 +7743,7 @@ extends HttpServlet
 		}
 
 		res.put("available",  true);
+		synchronized (cloudIds) { res.put("cloudQueryIds", new ArrayList<>(cloudIds)); }
 		res.put("truncated",  sorted.size() >= CLOUD_PLANS_MAX_SAMPLES);
 		res.put("plans",      plans);
 		res.put("executions", executions);

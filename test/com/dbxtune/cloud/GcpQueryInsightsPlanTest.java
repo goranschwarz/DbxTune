@@ -362,20 +362,47 @@ public class GcpQueryInsightsPlanTest
 		assertEquals("d096a9f08a7c1c00", plans.get(0).getQueryHash(), "Extracted query_hash");
 		assertEquals(1, traceCalls.get(), "Exactly 1 trace HTTP call");
 
-		// One statement: Cloud Trace filter +query_hash:"<unsigned>", quoted (unquoted, a value above 2^63 is HTTP 400 "into an int64")
-		final String[] lastTraceUrl = { null };
+		// One statement: GCP has its own Query ID (query_hash), NOT the pg queryid (sandbox 2026-12-11:
+		// queryid 4561126129288862906 = Query ID 6569231375067037679), so it is found by the SQL text first
+		final List<String> urls = new java.util.ArrayList<>();
+		final String[] monPages = {
+			"{ \"timeSeries\": ["
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"postgres\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"111\", \"querystring\": \"select 1\" } } },"
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"other-proj:other-inst\", \"database\": \"app\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"999\", \"querystring\": \"SELECT * FROM orders WHERE id = ?\" } } }"
+			+ "], \"nextPageToken\": \"p2\" }",
+			"{ \"timeSeries\": ["
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"postgres\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"6569231375067037679\", \"querystring\": \"SELECT *  FROM orders WHERE id = ?\" } } },"
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"app\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"13998542600356745778\", \"querystring\": \"select * from orders where id = ?\" } } }"
+			+ "] }" };
 		GcpHttpClient urlHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
-			lastTraceUrl[0] = url;
+			urls.add(url);
+			if (url.contains("monitoring.googleapis.com"))
+				return new GcpHttpClient.Response(200, url.contains("pageToken=p2") ? monPages[1] : monPages[0]);
 			return new GcpHttpClient.Response(200, tracesBody);
 		});
 		GcpTraceClient qClient = new GcpTraceClient(cfg, stubCreds, urlHttp);
-		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQuery("9050063433828359248", Instant.now().minusSeconds(3600), Instant.now(), 200);
-		assertEquals(1, qPlans.size(), "fetchPlansForQuery: the DB plan trace");
-		assertTrue(lastTraceUrl[0] != null && lastTraceUrl[0].contains("filter=%2Bquery_hash%3A%229050063433828359248%22"),
-			"fetchPlansForQuery: filter +query_hash:\"<id>\" in the URL, was: " + lastTraceUrl[0]);
-		qClient.fetchPlansForQuery("-4448201473352805838", Instant.now().minusSeconds(3600), Instant.now(), 200);
-		assertTrue(lastTraceUrl[0].contains("filter=%2Bquery_hash%3A%2213998542600356745778%22"),
-			"fetchPlansForQuery: a negative queryid as quoted unsigned (above 2^63), was: " + lastTraceUrl[0]);
+		Instant qSince = Instant.now().minusSeconds(3600);
+		List<String> ids = qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "postgres", qSince, Instant.now());
+		assertEquals(java.util.Arrays.asList("6569231375067037679"), ids, "findQueryIdsBySql: matched by SQL text, this instance, 2 pages, the database first");
+		assertTrue(urls.get(0).contains("view=HEADERS"), "findQueryIdsBySql: series headers only, was: " + urls.get(0));
+		assertEquals(java.util.Arrays.asList("6569231375067037679", "13998542600356745778"), qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "", qSince, Instant.now()),
+			"findQueryIdsBySql: no database -> every database of the instance");
+		assertEquals(java.util.Arrays.asList("6569231375067037679", "13998542600356745778"), qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "nodb", qSince, Instant.now()),
+			"findQueryIdsBySql: not seen in that database -> the other databases");
+		assertEquals(0, qClient.findQueryIdsBySql("select 2", "postgres", qSince, Instant.now()).size(), "findQueryIdsBySql: other SQL text -> not found");
+
+		// Cloud Trace filter +query_hash:"<id>", quoted (unquoted, a value above 2^63 is HTTP 400 "into an int64")
+		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQueryId("13998542600356745778", qSince, Instant.now(), 200);
+		assertEquals(1, qPlans.size(), "fetchPlansForQueryId: the DB plan trace");
+		String lastUrl = urls.get(urls.size() - 1);
+		assertTrue(lastUrl.contains("filter=%2Bquery_hash%3A%2213998542600356745778%22"), "fetchPlansForQueryId: quoted filter in the URL, was: " + lastUrl);
+		int before = urls.size();
+		assertEquals(0, qClient.fetchPlansForQueryId("1\" OR x", qSince, Instant.now(), 200).size(), "fetchPlansForQueryId: not digits -> nothing");
+		assertEquals(before, urls.size(), "fetchPlansForQueryId: not digits -> no call");
 		assertEquals(java.time.Duration.ofDays(30), qClient.getRetention(), "Cloud Trace retention 30 days");
 
 		Map<String, String> hashToSql = client.fetchRecentQueryHashToSqlMap(Instant.now().minusSeconds(600), Instant.now());
