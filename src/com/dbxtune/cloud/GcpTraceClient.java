@@ -134,8 +134,11 @@ implements CloudQueryPlanProvider
 	}
 
 	/**
-	 * The sampled plans of one statement: Cloud Trace filter {@code +query_hash:<unsigned decimal>}
+	 * The sampled plans of one statement: Cloud Trace filter {@code +query_hash:"<unsigned decimal>"}
 	 * ({@code query_hash} is a label of the root span "Cloud SQL Query" only, verified on the sandbox 2026-12-11).
+	 * <p>
+	 * The value is quoted: unquoted, Cloud Trace reads it as an int64 and a negative pg queryid (above 2^63 as unsigned)
+	 * gives HTTP 400 "Could not parse [...] into an int64"; a signed value is a syntax error. Quoted works for all (sandbox 2026-12-11).
 	 */
 	@Override
 	public List<CloudQueryPlan> fetchPlansForQuery(String pgQueryId, Instant since, Instant until, int maxSamples)
@@ -159,7 +162,7 @@ implements CloudQueryPlanProvider
 		int     max   = Math.max(1, maxSamples);
 
 		// pageSize 50 -> enough pages for maxSamples (+1 for traces that do not stitch)
-		return fetchPlans(start, end, "+query_hash:" + unsignedHash, (max / 50) + 2, max);
+		return fetchPlans(start, end, "+query_hash:\"" + unsignedHash + "\"", (max / 50) + 2, max);
 	}
 
 	private List<CloudQueryPlan> fetchPlans(Instant start, Instant end, String filter, int maxPages, int maxPlans)

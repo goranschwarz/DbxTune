@@ -362,17 +362,20 @@ public class GcpQueryInsightsPlanTest
 		assertEquals("d096a9f08a7c1c00", plans.get(0).getQueryHash(), "Extracted query_hash");
 		assertEquals(1, traceCalls.get(), "Exactly 1 trace HTTP call");
 
-		// One statement: Cloud Trace filter on the unsigned query_hash (a negative pg queryid becomes unsigned)
+		// One statement: Cloud Trace filter +query_hash:"<unsigned>", quoted (unquoted, a value above 2^63 is HTTP 400 "into an int64")
 		final String[] lastTraceUrl = { null };
 		GcpHttpClient urlHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
 			lastTraceUrl[0] = url;
 			return new GcpHttpClient.Response(200, tracesBody);
 		});
 		GcpTraceClient qClient = new GcpTraceClient(cfg, stubCreds, urlHttp);
-		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQuery("-1313181554608604141", Instant.now().minusSeconds(3600), Instant.now(), 200);
+		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQuery("9050063433828359248", Instant.now().minusSeconds(3600), Instant.now(), 200);
 		assertEquals(1, qPlans.size(), "fetchPlansForQuery: the DB plan trace");
-		assertTrue(lastTraceUrl[0] != null && lastTraceUrl[0].contains("filter=%2Bquery_hash%3A17133562519100947475"),
-			"fetchPlansForQuery: filter +query_hash:<unsigned> in the URL, was: " + lastTraceUrl[0]);
+		assertTrue(lastTraceUrl[0] != null && lastTraceUrl[0].contains("filter=%2Bquery_hash%3A%229050063433828359248%22"),
+			"fetchPlansForQuery: filter +query_hash:\"<id>\" in the URL, was: " + lastTraceUrl[0]);
+		qClient.fetchPlansForQuery("-4448201473352805838", Instant.now().minusSeconds(3600), Instant.now(), 200);
+		assertTrue(lastTraceUrl[0].contains("filter=%2Bquery_hash%3A%2213998542600356745778%22"),
+			"fetchPlansForQuery: a negative queryid as quoted unsigned (above 2^63), was: " + lastTraceUrl[0]);
 		assertEquals(java.time.Duration.ofDays(30), qClient.getRetention(), "Cloud Trace retention 30 days");
 
 		Map<String, String> hashToSql = client.fetchRecentQueryHashToSqlMap(Instant.now().minusSeconds(600), Instant.now());
@@ -552,12 +555,17 @@ public class GcpQueryInsightsPlanTest
 			assertNull(cache.getPlan(qidA),       "Cold miss returns null immediately (non-blocking) and opens 0 PG conns");
 			assertNull(cache.getPlan(qidMissing), "Cold miss for un-sampled query returns null immediately");
 
-			// Wait for any async poll triggered by getPlan() to finish (deterministic, no race)
+			// Wait for the poll getPlan() queued: it sets 'in flight' only when it starts, so wait for the plan itself
+			// (a forced poll while the queued one runs is skipped: only poll here when none is running)
 			long deadline = System.currentTimeMillis() + 5000L;
+			while (!cache.isPlanCached(qidA) && System.currentTimeMillis() < deadline)
+			{
+				if (!cache.isPollInFlight())
+					cache.runCloudPlanPollNow(true);
+				Thread.sleep(10);
+			}
 			while (cache.isPollInFlight() && System.currentTimeMillis() < deadline)
 				Thread.sleep(10);
-			if (!cache.isPlanCached(qidA))
-				cache.runCloudPlanPollNow(true);
 
 			// Both plans must be stored in BOTH MonDdlStorage and L1 ExecPlanCache
 			assertTrue(cache.isPlanCached(qidA), "qidA in L1");

@@ -5444,6 +5444,14 @@ var DbxTopSql = (function () {
 					+ '</div>';
 			} else if (pgCloudLoading) {
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;"><i class="fa fa-spinner fa-spin"></i> Loading GCP Query Insights plan samples...</div>';
+			} else if (pgCloud && pgCloud.available) {
+				// GCP answered, but no chart: no sample in the period, or all samples are one plan shape
+				var pgN = Array.isArray(pgCloud.executions) ? pgCloud.executions.length : 0;
+				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)">'
+					+ (pgN === 0
+						? 'GCP Query Insights: no plan samples of this statement in the period.'
+						: 'GCP Query Insights: ' + pgN + ' plan sample' + (pgN === 1 ? '' : 's') + ' in the period, all with the same plan shape.')
+					+ '</div>';
 			} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
 				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;" title="Plan samples from GCP Cloud SQL Query Insights">GCP plan samples: ' + esc(pgCloud.reason) + '</div>';
 			}
