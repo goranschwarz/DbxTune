@@ -74,29 +74,29 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
-| `hostmon.udc.<UDC_NAME>.addDatetimeColumn.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: a date/time column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none). |
-| `hostmon.udc.<UDC_NAME>.addIntColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: an integer column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none). |
-| `hostmon.udc.<UDC_NAME>.addStatColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: a number column `<COL_NAME>` that is part of the average / sum calculation (numeric). Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text, precision=10, scale=1}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none). |
-| `hostmon.udc.<UDC_NAME>.addStrColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: a text column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text, length=N}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none). |
-| `hostmon.udc.<UDC_NAME>.allowRows.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: only keep the output lines where column `<COL_NAME>` matches this regular expression. |
-| `hostmon.udc.<UDC_NAME>.description` |  | User Defined Host Monitor Counter: what it shows (the tab's tooltip). |
-| `hostmon.udc.<UDC_NAME>.displayName` |  | User Defined Host Monitor Counter: the name shown on the tab and in DbxCentral (default: the name). |
-| `hostmon.udc.<UDC_NAME>.graph` |  | User Defined Host Monitor Counter: true = add a graph (see `graph.type` and `graph.data.*`). |
-| `hostmon.udc.<UDC_NAME>.graph.data.cols` |  | User Defined Host Monitor Counter graph: comma separated columns to draw (as many as in `graph.data.methods`). |
-| `hostmon.udc.<UDC_NAME>.graph.data.labels` |  | User Defined Host Monitor Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names). |
-| `hostmon.udc.<UDC_NAME>.graph.data.methods` |  | User Defined Host Monitor Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.<br>`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).<br>`byRow`: absVal, diffVal or rateVal. |
-| `hostmon.udc.<UDC_NAME>.graph.label` |  | User Defined Host Monitor Counter graph: the title of the graph (default: the counter name + ` Graph`). |
-| `hostmon.udc.<UDC_NAME>.graph.menuLabel`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: the text in the GUI's graph menu (default: the label). |
-| `hostmon.udc.<UDC_NAME>.graph.name`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: its internal name (default: the counter name + `Graph`). |
-| `hostmon.udc.<UDC_NAME>.graph.props`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: a JSON text with graph settings (axis scaling, labels). |
-| `hostmon.udc.<UDC_NAME>.graph.type` |  | User Defined Host Monitor Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used). |
-| `hostmon.udc.<UDC_NAME>.osCommand` |  | User Defined Host Monitor Counter: the OS command to run (mandatory), for example `iostat -xdzk 1`; each output line is split into fields (see `setParseRegexp`). Read when the collector starts: restart it after a change. |
-| `hostmon.udc.<UDC_NAME>.osCommand.isStreaming` |  | User Defined Host Monitor Counter: true = the command keeps running and writes a new block every interval (like `iostat 1`); false = it is run again at every sample (like `ls`). |
-| `hostmon.udc.<UDC_NAME>.setParseRegexp`<br>**ADVANCED** |  | User Defined Host Monitor Counter: the regular expression that splits an output line into fields (default: white space). |
-| `hostmon.udc.<UDC_NAME>.setPercentColumns`<br>**ADVANCED** |  | User Defined Host Monitor Counter: comma separated columns that are percentages. |
-| `hostmon.udc.<UDC_NAME>.setPkColumns` |  | User Defined Host Monitor Counter: comma separated columns that make a row unique (default: no primary key). |
-| `hostmon.udc.<UDC_NAME>.setSubSampleColumn`<br>**ADVANCED** |  | User Defined Host Monitor Counter: a column that gets the number of output lines the average / sum is based on. |
-| `hostmon.udc.<UDC_NAME>.skipRows.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: skip the output lines where column `<COL_NAME>` matches this regular expression (for example `Device:` = the repeated header line of `iostat`). |
+| `hostmon.udc.<UDC_NAME>.addDatetimeColumn.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: a date/time column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.addIntColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: an integer column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.addStatColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: a number column `<COL_NAME>` that is part of the average / sum calculation (numeric). Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text, precision=10, scale=1}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.addStrColumn.<COL_NAME>` |  | User Defined Host Monitor Counter: a text column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true\|false, description=text, length=N}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.allowRows.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: only keep the output lines where column `<COL_NAME>` matches this regular expression.<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.description` |  | User Defined Host Monitor Counter: what it shows (the tab's tooltip).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.displayName` |  | User Defined Host Monitor Counter: the name shown on the tab and in DbxCentral (default: the name).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph` |  | User Defined Host Monitor Counter: true = add a graph (see `graph.type` and `graph.data.*`).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.data.cols` |  | User Defined Host Monitor Counter graph: comma separated columns to draw (as many as in `graph.data.methods`).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.data.labels` |  | User Defined Host Monitor Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.data.methods` |  | User Defined Host Monitor Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.<br>`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).<br>`byRow`: absVal, diffVal or rateVal.<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.label` |  | User Defined Host Monitor Counter graph: the title of the graph (default: the counter name + ` Graph`).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.menuLabel`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: the text in the GUI's graph menu (default: the label).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.name`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: its internal name (default: the counter name + `Graph`).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.props`<br>**ADVANCED** |  | User Defined Host Monitor Counter graph: a JSON text with graph settings (axis scaling, labels).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.graph.type` |  | User Defined Host Monitor Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.osCommand` |  | User Defined Host Monitor Counter: the OS command to run (mandatory), for example `iostat -xdzk 1`; each output line is split into fields (see `setParseRegexp`). Read when the collector starts: restart it after a change.<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.osCommand.isStreaming` |  | User Defined Host Monitor Counter: true = the command keeps running and writes a new block every interval (like `iostat 1`); false = it is run again at every sample (like `ls`).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.setParseRegexp`<br>**ADVANCED** |  | User Defined Host Monitor Counter: the regular expression that splits an output line into fields (default: white space).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.setPercentColumns`<br>**ADVANCED** |  | User Defined Host Monitor Counter: comma separated columns that are percentages.<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.setPkColumns` |  | User Defined Host Monitor Counter: comma separated columns that make a row unique (default: no primary key).<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.setSubSampleColumn`<br>**ADVANCED** |  | User Defined Host Monitor Counter: a column that gets the number of output lines the average / sum is based on.<br>*since 2011-08-25* |
+| `hostmon.udc.<UDC_NAME>.skipRows.<COL_NAME>`<br>**ADVANCED** |  | User Defined Host Monitor Counter: skip the output lines where column `<COL_NAME>` matches this regular expression (for example `Device:` = the repeated header line of `iostat`).<br>*since 2011-08-25* |
 
 ### InMemoryCounterHandler
 
@@ -270,29 +270,29 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
-| `udc.<UDC_NAME>.description` |  | User Defined Counter: what it shows (the tab's tooltip). |
-| `udc.<UDC_NAME>.diff` |  | User Defined Counter: comma separated columns that are counters (they only grow): for these the difference and the rate per second are calculated. |
-| `udc.<UDC_NAME>.displayName` |  | User Defined Counter: the name shown on the tab and in DbxCentral (default: the name). |
-| `udc.<UDC_NAME>.graph` |  | User Defined Counter: true = add a graph (see `graph.type` and `graph.data.*`). |
-| `udc.<UDC_NAME>.graph.data.cols` |  | User Defined Counter graph: comma separated columns to draw (as many as in `graph.data.methods`). |
-| `udc.<UDC_NAME>.graph.data.labels` |  | User Defined Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names). |
-| `udc.<UDC_NAME>.graph.data.methods` |  | User Defined Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.<br>`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).<br>`byRow`: absVal, diffVal or rateVal. |
-| `udc.<UDC_NAME>.graph.label` |  | User Defined Counter graph: the title of the graph (default: the counter name + ` Graph`). |
-| `udc.<UDC_NAME>.graph.menuLabel`<br>**ADVANCED** |  | User Defined Counter graph: the text in the GUI's graph menu (default: the label). |
-| `udc.<UDC_NAME>.graph.name`<br>**ADVANCED** |  | User Defined Counter graph: its internal name (default: the counter name + `Graph`). |
-| `udc.<UDC_NAME>.graph.props`<br>**ADVANCED** |  | User Defined Counter graph: a JSON text with graph settings (axis scaling, labels). |
-| `udc.<UDC_NAME>.graph.type` |  | User Defined Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used). |
-| `udc.<UDC_NAME>.name` |  | User Defined Counter: its name, the same as `<UDC_NAME>` in the key (mandatory). At most 20 letters and digits, and it can not start with `Cm` (the built-in Counter Models): start it with `Udc`. The User Defined Counters are read when the collector starts: restart it after a change. |
-| `udc.<UDC_NAME>.needCeVersion`<br>**ADVANCED** |  | User Defined Counter: the lowest ASE Cluster Edition version (as one number) the counter needs. |
-| `udc.<UDC_NAME>.needConfig`<br>**ADVANCED** |  | User Defined Counter: comma separated DBMS configurations that must be on, otherwise the counter is not sampled. |
-| `udc.<UDC_NAME>.needRole`<br>**ADVANCED** |  | User Defined Counter: comma separated roles the login must have, otherwise the counter is not sampled. |
-| `udc.<UDC_NAME>.needVersion`<br>**ADVANCED** |  | User Defined Counter: the lowest DBMS version (as one number) the counter needs, otherwise it is not sampled. |
-| `udc.<UDC_NAME>.negativeDiffCountersToZero` |  | User Defined Counter: a counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead. |
-| `udc.<UDC_NAME>.pct`<br>**ADVANCED** |  | User Defined Counter: comma separated columns that are percentages (they must also be in `diff`). |
-| `udc.<UDC_NAME>.pk` |  | User Defined Counter: the primary key, comma separated column names that make a row unique (mandatory). Used to find the same row in the previous sample for the difference / rate. (The old `pkPos` is no longer supported.) |
-| `udc.<UDC_NAME>.sql` |  | User Defined Counter: the SQL that is run at every sample (mandatory), one row per primary key (`pk`).<br>A SQL on several lines: start the value with `\` and each line with `\` (that keeps the indent), end each line but the last with `\n\`, for example:<br>`udc.UdcX.sql = \`<br>`\    select a, b \n\`<br>`\    from t` |
-| `udc.<UDC_NAME>.sql.<VERSION>`<br>**ADVANCED** |  | User Defined Counter: a SQL for DBMS version `<VERSION>` and later (instead of `sql`); the highest version that the server has is used. `<VERSION>` is the version as one number. |
-| `udc.<UDC_NAME>.sqlClose`<br>**ADVANCED** |  | User Defined Counter: a SQL that is run when the counter is closed (to clean up what `sqlInit` made). |
-| `udc.<UDC_NAME>.sqlInit`<br>**ADVANCED** |  | User Defined Counter: a SQL that is run once, before the first sample (for example to create a helper object). |
-| `udc.<UDC_NAME>.toolTipMonTables`<br>**ADVANCED** |  | User Defined Counter: comma separated monitor tables whose column descriptions are used as tooltips for the columns. |
+| `udc.<UDC_NAME>.description` |  | User Defined Counter: what it shows (the tab's tooltip).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.diff` |  | User Defined Counter: comma separated columns that are counters (they only grow): for these the difference and the rate per second are calculated.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.displayName` |  | User Defined Counter: the name shown on the tab and in DbxCentral (default: the name).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph` |  | User Defined Counter: true = add a graph (see `graph.type` and `graph.data.*`).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.data.cols` |  | User Defined Counter graph: comma separated columns to draw (as many as in `graph.data.methods`).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.data.labels` |  | User Defined Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.data.methods` |  | User Defined Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.<br>`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).<br>`byRow`: absVal, diffVal or rateVal.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.label` |  | User Defined Counter graph: the title of the graph (default: the counter name + ` Graph`).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.menuLabel`<br>**ADVANCED** |  | User Defined Counter graph: the text in the GUI's graph menu (default: the label).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.name`<br>**ADVANCED** |  | User Defined Counter graph: its internal name (default: the counter name + `Graph`).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.graph.props`<br>**ADVANCED** |  | User Defined Counter graph: a JSON text with graph settings (axis scaling, labels).<br>*since 2019-06-19* |
+| `udc.<UDC_NAME>.graph.type` |  | User Defined Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.name` |  | User Defined Counter: its name, the same as `<UDC_NAME>` in the key (mandatory). At most 20 letters and digits, and it can not start with `Cm` (the built-in Counter Models): start it with `Udc`. The User Defined Counters are read when the collector starts: restart it after a change.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.needCeVersion`<br>**ADVANCED** |  | User Defined Counter: the lowest ASE Cluster Edition version (as one number) the counter needs.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.needConfig`<br>**ADVANCED** |  | User Defined Counter: comma separated DBMS configurations that must be on, otherwise the counter is not sampled.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.needRole`<br>**ADVANCED** |  | User Defined Counter: comma separated roles the login must have, otherwise the counter is not sampled.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.needVersion`<br>**ADVANCED** |  | User Defined Counter: the lowest DBMS version (as one number) the counter needs, otherwise it is not sampled.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.negativeDiffCountersToZero` |  | User Defined Counter: a counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.pct`<br>**ADVANCED** |  | User Defined Counter: comma separated columns that are percentages (they must also be in `diff`).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.pk` |  | User Defined Counter: the primary key, comma separated column names that make a row unique (mandatory). Used to find the same row in the previous sample for the difference / rate. (The old `pkPos` is no longer supported.)<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.sql` |  | User Defined Counter: the SQL that is run at every sample (mandatory), one row per primary key (`pk`).<br>A SQL on several lines: start the value with `\` and each line with `\` (that keeps the indent), end each line but the last with `\n\`, for example:<br>`udc.UdcX.sql = \`<br>`\    select a, b \n\`<br>`\    from t`<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.sql.<VERSION>`<br>**ADVANCED** |  | User Defined Counter: a SQL for DBMS version `<VERSION>` and later (instead of `sql`); the highest version that the server has is used. `<VERSION>` is the version as one number.<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.sqlClose`<br>**ADVANCED** |  | User Defined Counter: a SQL that is run when the counter is closed (to clean up what `sqlInit` made).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.sqlInit`<br>**ADVANCED** |  | User Defined Counter: a SQL that is run once, before the first sample (for example to create a helper object).<br>*since 2011-08-25* |
+| `udc.<UDC_NAME>.toolTipMonTables`<br>**ADVANCED** |  | User Defined Counter: comma separated monitor tables whose column descriptions are used as tooltips for the columns.<br>*since 2011-08-25* |
 

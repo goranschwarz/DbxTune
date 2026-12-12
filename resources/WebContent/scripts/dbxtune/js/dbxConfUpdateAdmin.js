@@ -684,12 +684,34 @@ var dbxConfUpdateAdmin = (function()
 			cm2.scrollIntoView({ line: first, ch: 0 });
 		}
 
-		/** Insert 'key = default' (keep a value already on the line), select the value, or the first placeholder of a pattern */
+		/**
+		 * Insert 'key = default' (keep a value already on the line), select the value, or the first placeholder of a pattern.
+		 * A new key line also gets its description as a '## ...' comment above it (one line per paragraph).
+		 */
 		function applyKey(cm2, data, c)
+		{
+			cm2.operation(function() { applyKeyOp(cm2, data, c); });   // one undo step: the comment and the key
+		}
+		function applyKeyOp(cm2, data, c)
 		{
 			var row = c.hit.row, lineNo = data.from.line;
 			var hasValue = /^\s*[=:]/.test(cm2.getLine(lineNo).substring(data.to.ch));
 			var def = row['default'] !== undefined ? String(row['default']) : '';
+			var indent = cm2.getLine(lineNo).substring(0, data.from.ch);
+			if (!hasValue && /^\s*$/.test(indent) && row.desc)
+			{
+				var comment = String(row.desc).replace(/\r/g, '').split('\n').map(function(p)
+				{
+					p = $.trim(p);
+					return indent + (p ? '## ' + p : '##');
+				});
+				if (lineNo === 0 || cm2.getLine(lineNo - 1) !== comment[comment.length - 1])   // not twice
+				{
+					cm2.replaceRange(comment.join('\n') + '\n', { line: lineNo, ch: 0 }, null, 'complete');
+					lineNo += comment.length;
+					data = { from: { line: lineNo, ch: data.from.ch }, to: { line: lineNo, ch: data.to.ch } };
+				}
+			}
 			cm2.replaceRange(row.key + (hasValue ? '' : ' = ' + def), data.from, data.to, 'complete');
 			var ph = HAS_PLACEHOLDER.exec(row.key);
 			if (ph)

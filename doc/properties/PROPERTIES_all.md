@@ -1100,13 +1100,13 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_DRYRUN`<br>**ADVANCED** |  | `1` or `true`: only print the java command line that would be run (with the marker `DBXTUNE_DRYRUN_CMD: `), do not start java. DbxCentral's server administration uses it to show a start command. |
+| `DBXTUNE_DRYRUN`<br>**ADVANCED** |  | `1` or `true`: only print the java command line that would be run (with the marker `DBXTUNE_DRYRUN_CMD: `), do not start java. DbxCentral's server administration uses it to show a start command.<br>*since 2026-11-29* |
 
 ### DBXTUNE_ENABLE_JFR
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_ENABLE_JFR`<br>**ADVANCED** |  | A number greater than 0: start the JVM with Java Flight Recorder enabled (then use `jcmd <pid> JFR.start ...`). Only bin/dbxtune.sh (Linux / Unix). |
+| `DBXTUNE_ENABLE_JFR`<br>**ADVANCED** |  | A number greater than 0: start the JVM with Java Flight Recorder enabled (then use `jcmd <pid> JFR.start ...`). Only bin/dbxtune.sh (Linux / Unix).<br>*since 2026-12-12* |
 
 ### DBXTUNE_HOME
 
@@ -1118,19 +1118,19 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_JAVA_HOME` |  | Where the Java to use is installed (its bin/ is put first in the PATH). Default: JAVA_HOME, else the java in the PATH.<br>*restart required* |
+| `DBXTUNE_JAVA_HOME` |  | Where the Java to use is installed (its bin/ is put first in the PATH). Default: JAVA_HOME, else the java in the PATH.<br>*restart required, since 2026-12-12* |
 
 ### DBXTUNE_JVM_GC_PARAMS
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_JVM_GC_PARAMS`<br>**ADVANCED** |  | Garbage collector switches for the JVM, for example `-XX:+UseG1GC`. Default: none.<br>*restart required* |
+| `DBXTUNE_JVM_GC_PARAMS`<br>**ADVANCED** |  | Garbage collector switches for the JVM, for example `-XX:+UseG1GC`. Default: none.<br>*restart required, since 2017-10-30* |
 
 ### DBXTUNE_JVM_MEMORY_PARAMS
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_JVM_MEMORY_PARAMS` |  | The JVM memory switches for the collector / DbxCentral, for example `-Xmx4096m -Xms64m`. Default: `-Xmx2048m -Xms64m` (dbxtune.bat: `-Xmx4096m -Xms64m`). Can also be stored in the DBXTUNE_JVM_PARAMETER_FILE.<br>*restart required* |
+| `DBXTUNE_JVM_MEMORY_PARAMS` |  | The JVM memory switches for the collector / DbxCentral, for example `-Xmx4096m -Xms64m`. Default: `-Xmx2048m -Xms64m` (dbxtune.bat: `-Xmx4096m -Xms64m`). Can also be stored in the DBXTUNE_JVM_PARAMETER_FILE.<br>*restart required, since 2017-10-30* |
 
 ### DBXTUNE_JVM_PARAMETER_FILE
 
@@ -1142,19 +1142,19 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_JVM_PARAMS`<br>**ADVANCED** |  | Other JVM switches; replaces the default `-XX:-UseGCOverheadLimit`. Only bin/dbxtune.sh (Linux / Unix).<br>*restart required* |
+| `DBXTUNE_JVM_PARAMS`<br>**ADVANCED** |  | Other JVM switches; replaces the default `-XX:-UseGCOverheadLimit`. Only bin/dbxtune.sh (Linux / Unix).<br>*restart required, since 2026-12-12* |
 
 ### DBXTUNE_JVM_SWITCHES
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_JVM_SWITCHES` |  | Extra switches added to the java command line, typically `-Dkey=value` properties, for example `-Dnogui.password.print=true`. Only bin/dbxtune.sh (Linux / Unix); on Windows use the collector switch `-Dkey=value`.<br>*restart required* |
+| `DBXTUNE_JVM_SWITCHES` |  | Extra switches added to the java command line, typically `-Dkey=value` properties, for example `-Dnogui.password.print=true`. Only bin/dbxtune.sh (Linux / Unix); on Windows use the collector switch `-Dkey=value`.<br>*restart required, since 2026-12-12* |
 
 ### DBXTUNE_QUIET
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_QUIET`<br>**ADVANCED** |  | `1` or `true`: the launcher does not print its start messages. |
+| `DBXTUNE_QUIET`<br>**ADVANCED** |  | `1` or `true`: the launcher does not print its start messages.<br>*since 2026-12-12* |
 
 ### DBXTUNE_SAVE_DIR
 
@@ -1166,7 +1166,7 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `DBXTUNE_USER_ENV_FILE` |  | A file the launcher reads first, to set environment variables for all tools. Default: `${HOME}/.dbxtune/DBXTUNE.env` (Windows: `%USERPROFILE%\.dbxtune\DBXTUNE.env.bat`). |
+| `DBXTUNE_USER_ENV_FILE` |  | A file the launcher reads first, to set environment variables for all tools. Default: `${HOME}/.dbxtune/DBXTUNE.env` (Windows: `%USERPROFILE%\.dbxtune\DBXTUNE.env.bat`).<br>*since 2026-12-12* |
 
 ### SQLW_CLONE_CONNECT_PROPS
 
