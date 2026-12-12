@@ -189,6 +189,8 @@ var dbxConfUpdateAdmin = (function()
 	var ASSIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: complete a key</span> (<code>*</code> = any text, <code>?words</code> = search the descriptions; after <code>=</code>: the value), hover a key to see what it means.'
 		+ ' <span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>: the Properties panel.</span>';
 
+	var SERVERLIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: a new server entry or <code>#FORMAT</code> row (empty line), the start scripts and the switches (field 4)</span>; hover a word to see what it means.';
+
 	var INTERNAL_NOTE = 'Internal: not one of the documented settings. It works, but it may change or go away in a later version: change it only if you know why (or were told to).';
 
 	var PANEL_PREFS_KEY = 'dbxConfEditor.propertiesPanel';   // localStorage: { open, width, q, adv, internal }
@@ -1072,6 +1074,356 @@ var dbxConfUpdateAdmin = (function()
 		};
 	}
 
+
+	// ======================================================================================================
+	// SERVER_LIST: Ctrl+Space (a new server entry, #FORMAT rows, the start scripts and the collector switches), hover help
+	// ======================================================================================================
+	var SERVER_ADMIN_URL = '/admin/server-admin';
+	var SL_DBMS_NAMES    = { ase: 'ASE', rs: 'Replication Server', sqlserver: 'SQL Server', postgres: 'Postgres', mysql: 'MySQL', oracle: 'Oracle', db2: 'Db2' };
+	var _serverListData  = null;   // Promise of { isWindows, ext, wrappers, types, switches } (the "Add server" dialog's own data)
+
+	var SL_FIELDS = [
+		'Field 1 - the server name: the connection info sent to the collector (<code>&lt;SRVNAME&gt;</code> in field 4). Must be unique. '
+			+ 'With <code>/ \\ : ;</code> in it (<code>host:port</code>, <code>HOST\\INSTANCE</code>, <code>host:port/SERVICE</code>) add <code>-A alias</code> in field 4.',
+		'Field 2 - <code>1</code> = enabled (DbxCentral starts the collector), <code>0</code> = disabled.',
+		'Field 3 - a description of the server (shown in DbxCentral).',
+		'Field 4 - the command that starts the collector: normally a start script in <code>${DBXTUNE_CENTRAL_BASE}/bin</code>, followed by <code>&lt;SRVNAME&gt;</code> and any switches.'
+	];
+	var SL_WORDS = {
+		'#FORMAT':    'A layout row for the DbxCentral landing page (not a server): <code>#FORMAT; GROUP; name; border=true</code> or <code>#FORMAT; LABEL; text</code>.',
+		'GROUP':      'The servers below this row are one group (a box on the landing page) until the next GROUP. '
+			+ 'The group name is also used by the alarm writers: the <code>${serverGroup}</code> variable, the "same group" active alarms summary and the group filter.',
+		'LABEL':      'A heading between the server buttons on the landing page (an empty text = just a new line).',
+		'border':     '<code>border=true</code> draws a border around the group\'s box on the landing page (default: no border).',
+		'<SRVNAME>':  'Replaced with the server name in field 1 when the collector is started.',
+		'${DBXTUNE_CENTRAL_BASE}': 'DbxCentral\'s base directory, normally <code>${HOME}/.dbxtune/dbxc</code> (the start scripts are in its <code>bin</code>).'
+	};
+
+	function loadServerListData()
+	{
+		if (!_serverListData)
+		{
+			_serverListData = Promise.all([
+				$.getJSON(SERVER_ADMIN_URL, { op: 'scripts' }),
+				$.getJSON(SERVER_ADMIN_URL, { op: 'switches' })
+			]).then(function(r)
+			{
+				var s = r[0] || {};
+				return { isWindows: !!s.isWindows, ext: s.isWindows ? '.bat' : '.sh', wrappers: s.wrappers || [], types: s.types || [], switches: (r[1] || {}).switches || [] };
+			}, function() { _serverListData = null; return null; });
+		}
+		return _serverListData;
+	}
+
+	/** The -A alias for a server name with / \ : ; (the same rules as the "Add server" dialog), '' if none is needed */
+	function serverListAlias(name)
+	{
+		if (!/[\/\\:;]/.test(name))
+			return '';
+		var alias = /:\d+\//.test(name) ? name.split(':')[0] + '-' + name.split('/').pop()   // host:port/SERVICE -> host-SERVICE
+			: (name.indexOf('\\') >= 0 ? name.replace(/\\/g, '__')                            // HOST\INSTANCE     -> HOST__INSTANCE
+			: name.split(':')[0]);                                                              // host:port         -> host
+		return alias.replace(/[^A-Za-z0-9_.-]/g, '_');
+	}
+
+	/** The fields of a SERVER_LIST line up to 'ch': { format: true|false, field: 0.., start: ch where the field starts } (an escaped \; is not a separator) */
+	function serverListField(line, ch)
+	{
+		var format = /^\s*#+\s*FORMAT\s*;/i.test(line), field = 0, start = 0;
+		for (var i = 0; i < ch; i++)
+		{
+			if (line.charAt(i) === '\\') { i++; continue; }
+			if (line.charAt(i) === ';') { field++; start = i + 1; }
+		}
+		return { format: format, field: field, start: start };
+	}
+
+	function attachServerListAssist(cm)
+	{
+		var data = null, $info = assistBox('info'), $tip = assistBox('tip');
+		loadServerListData().then(function(d) { data = d; });
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { complete(); } });
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();   // close the list, not the dialog
+		});
+
+		function complete()
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			if (!data)
+			{
+				$info.html('<i class="fa fa-spinner fa-spin"></i> Loading the start scripts and switches...');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 1500);
+				return;
+			}
+			cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[;]/ });
+		}
+
+		/** An item: text to insert (or hint fn), the label, a short note, the help for the info box */
+		function item(text, label, note, help, hintFn)
+		{
+			return {
+				text: text, help: help, hint: hintFn,
+				render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + label + '</span>' + (note ? '<span class="dbx-pa-def">' + esc(note) + '</span>' : ''); }
+			};
+		}
+
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor(), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);
+			var f = serverListField(line, cur.ch), list = [], from, to = cur;
+
+			if (f.format)
+			{
+				var word = /[^;\s]*$/.exec(before)[0];
+				from = { line: cur.line, ch: cur.ch - word.length };
+				if (f.field === 1)
+				{
+					list.push(item(' GROUP; ',  'GROUP',  'a box of servers', SL_WORDS.GROUP));
+					list.push(item(' LABEL; ',  'LABEL',  'a heading',        SL_WORDS.LABEL));
+				}
+				else if (f.field === 3 && /GROUP/i.test(line.split(';')[1] || ''))
+				{
+					list.push(item('border=true',  'border=true',  'a border around the group', SL_WORDS.border));
+					list.push(item('border=false', 'border=false', 'no border (default)',       SL_WORDS.border));
+				}
+				else
+					return showHelp(f.field === 2 ? 'The text: the group name or the label.' : SL_WORDS['#FORMAT']);
+			}
+			else if (/^\s*#/.test(before) && !/^\s*#+\s*[A-Za-z]*$/.test(before))
+				return null;   // comment text
+			else if (f.field === 0)
+			{
+				var m = /^(\s*)(.*)$/.exec(before), typed = m[2].replace(/^#+\s*/, '');
+				from = { line: cur.line, ch: 0 };
+				to   = { line: cur.line, ch: line.length };
+				if (/^#?\s*F?O?R?M?A?T?$/i.test(m[2]) && (m[2] === '' || m[2].charAt(0) === '#'))
+				{
+					list.push(item('#FORMAT; GROUP; Group Name; border=false', '<i class="fa fa-object-group"></i> #FORMAT; GROUP; ...', 'a box of servers', SL_WORDS.GROUP, insertSelecting('Group Name')));
+					list.push(item('#FORMAT; LABEL; Label Text',               '<i class="fa fa-font"></i> #FORMAT; LABEL; ...',        'a heading',        SL_WORDS.LABEL, insertSelecting('Label Text')));
+					if (m[2].charAt(0) === '#')
+						typed = '';
+				}
+				if (m[2].charAt(0) !== '#')
+					data.types.forEach(function(t) { entryItems(t, typed).forEach(function(it) { list.push(it); }); });
+			}
+			else if (f.field === 1)
+			{
+				from = { line: cur.line, ch: f.start };
+				to   = { line: cur.line, ch: line.indexOf(';', f.start) >= 0 ? line.indexOf(';', f.start) : line.length };
+				list.push(item(' 1 ', '1', 'enabled',  SL_FIELDS[1]));
+				list.push(item(' 0 ', '0', 'disabled', SL_FIELDS[1]));
+			}
+			else if (f.field === 2)
+				return showHelp(SL_FIELDS[2]);
+			else
+				return field4Hints(cur, line, before, f);
+
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: to };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html('<div class="dbx-pa-desc">' + (c.help || '') + '</div>');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		/** "New server entry" items for a DBMS type: one per start script of that type in bin/ (else the standard name) */
+		function entryItems(t, typed)
+		{
+			var scripts = data.wrappers.filter(function(w) { return w.dbmsType === t.key && w.usable !== false; }).map(function(w) { return w.name; });
+			var std = 'start_' + t.key + 'tune' + data.ext, missing = !scripts.length;
+			if (missing)
+				scripts = [std];
+			var hostStyle = t.key === 'oracle' || t.key === 'db2';
+			var name = typed || (hostStyle ? 'host:' + t.defaultPort + '/' + (t.key === 'oracle' ? 'SERVICE' : 'DBNAME') : 'SERVERNAME');
+			var alias = serverListAlias(name), dbms = SL_DBMS_NAMES[t.key] || t.key;
+			return scripts.map(function(script)
+			{
+				var text = name + ' ; 1 ; ' + dbms + ' ; ${DBXTUNE_CENTRAL_BASE}/bin/' + script + ' <SRVNAME>' + (alias ? ' -A ' + alias : '');
+				var help = '<div class="dbx-pa-key">New ' + esc(dbms) + ' server (' + esc(t.product) + ')</div>'
+					+ '<div class="dbx-pa-desc"><code>' + esc(text) + '</code>\n\n' + SL_FIELDS.join('\n') + '</div>'
+					+ (missing ? '<div class="dbx-pa-internal dbx-pa-err">bin/' + esc(std) + ' does not exist yet: create it with <b>Add server...</b> (DBMS Server Administration), which copies the template.</div>' : '')
+					+ (typed ? '' : '<div class="dbx-pa-meta">The name is selected: type the server name (the <code>-A</code> alias follows it).</div>');
+				return item(text, '<i class="fa fa-plus-circle"></i> New ' + esc(dbms) + ' server', script, help, typed ? null : insertSelecting(name, true));
+			});
+		}
+
+		/** A hint fn: insert the item's text, then select the placeholder in it (aliasFollows: the -A alias follows the typed server name) */
+		function insertSelecting(placeholder, aliasFollows)
+		{
+			return function(cm2, res, c)
+			{
+				cm2.replaceRange(c.text, res.from, res.to);
+				var at = c.text.indexOf(placeholder), ln = res.from.line;
+				cm2.setSelection({ line: ln, ch: res.from.ch + at }, { line: ln, ch: res.from.ch + at + placeholder.length });
+				if (aliasFollows)
+					followAlias(cm2, cm2.getLineHandle(ln));
+			};
+		}
+
+		/** While the cursor is on the new entry's line: a changed server name (field 1) gets the matching -A alias (added, changed or removed) */
+		function followAlias(cm2, lh)
+		{
+			function onChange()
+			{
+				var ln = cm2.getLineNumber(lh);
+				if (ln === null || cm2.getCursor().line !== ln)
+					return stop();
+				var line = lh.text, name = line.split(';')[0].trim(), alias = serverListAlias(name);
+				var m = /(\s+-A\s+\S+)?\s*$/.exec(line), want = alias ? ' -A ' + alias : '';
+				if ((m[1] || '') !== want)
+					cm2.replaceRange(want, { line: ln, ch: m.index }, { line: ln, ch: m.index + (m[1] || '').length }, '+followAlias');
+			}
+			function onCursor() { var ln = cm2.getLineNumber(lh); if (ln === null || cm2.getCursor().line !== ln) stop(); }
+			function stop() { cm2.off('changes', onChange); cm2.off('cursorActivity', onCursor); }
+			cm2.on('changes', onChange);
+			cm2.on('cursorActivity', onCursor);
+		}
+
+		/** Field 4: the start scripts, <SRVNAME>, ${DBXTUNE_CENTRAL_BASE} and the collector switches */
+		function field4Hints(cur, line, before, f)
+		{
+			var word = /[^\s;]*$/.exec(before)[0], from = { line: cur.line, ch: cur.ch - word.length }, list = [];
+			var rest = line.substring(f.start), lw = word.toLowerCase();
+			if (word.charAt(0) !== '-')
+			{
+				if (!/\S/.test(before.substring(f.start)) || /^[$\/]/.test(word))
+					data.wrappers.forEach(function(w)
+					{
+						var text = '${DBXTUNE_CENTRAL_BASE}/bin/' + w.name + ' <SRVNAME>';
+						if (!word || text.toLowerCase().indexOf(lw) === 0 || w.name.toLowerCase().indexOf(lw) >= 0)
+							list.push(item(text, esc('bin/' + w.name), w.dbmsType || '', 'A start script in DbxCentral\'s bin directory' + (w.cfgFile ? ' (it uses <code>' + esc(w.cfgFile) + '</code>)' : '') + ', followed by the server name.'));
+					});
+				['<SRVNAME>', '${DBXTUNE_CENTRAL_BASE}'].forEach(function(w)
+				{
+					if (rest.indexOf(w) < 0 || w.charAt(0) === '$')
+						if (!word || w.toLowerCase().indexOf(lw) === 0)
+							list.push(item(w, esc(w), '', SL_WORDS[w]));
+				});
+			}
+			var groupText = { common: '', other: '', direct: 'when field 4 starts the collector itself (a start script sets these)' };
+			data.switches.forEach(function(s)
+			{
+				var key = s.key, inLine = new RegExp('(^|\\s)(' + escRe(key) + (s['long'] ? '|' + escRe(s['long']) : '') + ')(\\s|=|$)').test(rest);
+				if (word && key.toLowerCase().indexOf(lw) !== 0 && !(s['long'] && s['long'].toLowerCase().indexOf(lw) === 0))
+					return;
+				if (!word && list.length && s.group === 'direct')
+					return;   // the direct-start switches only when asked for ('-')
+				var other = s['long'] && s['long'] !== key ? s['long'] : null;
+				list.push(item(key + (s.hasArg ? ' ' : ''), esc(key) + (other ? ' <span class="text-muted">' + esc(other) + '</span>' : '') + (inLine ? ' <span class="dbx-pa-in" title="Already in this line">&#10003;</span>' : ''),
+					s.desc, '<div class="dbx-pa-key">' + esc(key) + (other ? ', ' + esc(other) : '') + (s.hasArg ? ' &lt;value&gt;' : '') + '</div><div class="dbx-pa-desc">' + esc(s.desc) + '</div>'
+					+ (groupText[s.group] ? '<div class="dbx-pa-meta">' + esc(groupText[s.group]) + '</div>' : '')));
+			});
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: cur };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html('<div class="dbx-pa-desc">' + (c.help || '') + '</div>');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+		function showHelp(html)
+		{
+			$info.html('<div class="dbx-pa-desc">' + html + '</div>');
+			placeBox($info, cm.cursorCoords(true, 'window'), true);
+			setTimeout(function() { $info.hide(); }, 4000);
+			return null;
+		}
+
+		// ---- hover: #FORMAT, GROUP, LABEL, border, <SRVNAME>, ${DBXTUNE_CENTRAL_BASE}, a switch or a start script in field 4 ----
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		/** What the word at ch of the line means (HTML), null if nothing */
+		function wordHelp(line, ch)
+		{
+			var s = ch, e = ch;
+			while (s > 0 && /[^\s;=,]/.test(line.charAt(s - 1))) s--;
+			while (e < line.length && /[^\s;=,]/.test(line.charAt(e))) e++;
+			var w = line.substring(s, e), f = serverListField(line, ch), base;
+			if (!w)
+				return null;
+			if (f.format)
+			{
+				base = w.replace(/^#+/, '#');
+				var h = SL_WORDS[base.toUpperCase() === '#FORMAT' ? '#FORMAT' : (/^(GROUP|LABEL)$/i.test(w) ? w.toUpperCase() : (/^border$/i.test(w) ? 'border' : ''))];
+				return h ? { html: '<div class="dbx-pa-key">' + esc(w) + '</div><div class="dbx-pa-desc">' + h + '</div>', s: s, e: e } : null;
+			}
+			if (/^\s*#/.test(line))
+				return null;
+			if (f.field < 3)
+				return { html: '<div class="dbx-pa-desc">' + SL_FIELDS[f.field] + '</div>', s: s, e: e };
+			if (SL_WORDS[w])
+				return { html: '<div class="dbx-pa-key">' + esc(w) + '</div><div class="dbx-pa-desc">' + SL_WORDS[w] + '</div>', s: s, e: e };
+			if (w.indexOf('${DBXTUNE_CENTRAL_BASE}') === 0 || /start_\w+\.(sh|bat)$/.test(w))
+			{
+				var file = w.split(/[\/\\]/).pop(), wr = data && data.wrappers.filter(function(x) { return x.name === file; })[0];
+				return { html: '<div class="dbx-pa-key">' + esc(file) + '</div><div class="dbx-pa-desc">' + (wr
+					? 'A start script in DbxCentral\'s bin directory' + (wr.dbmsType ? ' for ' + esc(wr.dbmsType) : '') + (wr.cfgFile ? ', it uses <code>' + esc(wr.cfgFile) + '</code>' : '') + '.'
+					: (data ? '<span class="dbx-pa-err">Not found in DbxCentral\'s bin directory.</span>' : '')) + '</div>' + '<div class="dbx-pa-meta">' + SL_WORDS['${DBXTUNE_CENTRAL_BASE}'] + '</div>', s: s, e: e };
+			}
+			// -A, --serverAlias, -localHostMon (one dash, older rows), -Dname=value
+			var bare = /^-D./.test(w) ? 'D' : w.replace(/^-+/, '');
+			var sw = /^-/.test(w) && data && data.switches.filter(function(x) { return x.key.replace(/^-+/, '') === bare || (x['long'] && x['long'].replace(/^-+/, '') === bare); })[0];
+			if (sw)
+				return { html: '<div class="dbx-pa-key">' + esc(sw.key) + (sw['long'] && sw['long'] !== sw.key ? ', ' + esc(sw['long']) : '') + '</div><div class="dbx-pa-desc">' + esc(sw.desc) + '</div>', s: s, e: e };
+			return null;
+		}
+
+		function showTip(x, y)
+		{
+			if (!document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window'), line = cm.getLine(pos.line) || '';
+			var h = wordHelp(line, pos.ch);
+			if (!h)
+				return hideTip();
+			var a = cm.charCoords({ line: pos.line, ch: h.s }, 'window'), b = cm.charCoords({ line: pos.line, ch: h.e }, 'window');
+			if (x < a.left || x > b.left || y < a.top || y > a.bottom)
+				return hideTip();
+			$tip.html(h.html);
+			placeBox($tip, { left: a.left, top: a.top, right: b.left, bottom: a.bottom }, true);
+		}
+
+		return {
+			/** The help for the cursor's line (HTML): which field the cursor is in, or the #FORMAT row */
+			lineHelp: function()
+			{
+				var cur = cm.getCursor(), line = cm.getLine(cur.line) || '', f = serverListField(line, cur.ch);
+				if (f.format)
+					return SL_WORDS['#FORMAT'] + ' ' + (/GROUP/i.test(line) ? SL_WORDS.GROUP : (/LABEL/i.test(line) ? SL_WORDS.LABEL : ''));
+				if (/^\s*#/.test(line) || !/\S/.test(line))
+					return null;
+				return SL_FIELDS[Math.min(f.field, 3)];
+			}
+		};
+	}
+
 	/** Lightweight Java .properties / DbxTune .conf mode for CodeMirror 5 */
 	function registerPropertiesMode()
 	{
@@ -1645,6 +1997,7 @@ var dbxConfUpdateAdmin = (function()
 				+ '</ul>'
 				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
 				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP + '</div>' : '')
+				+   (d.kind === 'serverlist' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;">' + SERVERLIST_HELP + '</div>' : '')
 				+ '</div>'
 				+ '<div class="dbx-pfe-pane-diff" style="' + (st.tab === 'diff' ? '' : 'display:none;') + '"></div>'
 			);
@@ -1695,6 +2048,15 @@ var dbxConfUpdateAdmin = (function()
 									+ (doc.since ? ' &middot; since ' + esc(doc.since) : '')
 									+ (doc.restartRequired ? ' &middot; <span class="text-warning-emphasis">read at start (restart needed)</span>' : '')
 								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>'));
+					});
+				}
+				if (d.kind === 'serverlist')
+				{
+					var slAssist = attachServerListAssist(st.cm);
+					st.cm.on('cursorActivity', function()
+					{
+						var h = slAssist.lineHelp();
+						$e('dbx-pfe-keydoc').html(h ? h : SERVERLIST_HELP);
 					});
 				}
 				if (st.tab === 'diff')
