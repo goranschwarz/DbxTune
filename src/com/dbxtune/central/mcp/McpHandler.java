@@ -423,6 +423,8 @@ public class McpHandler
 					"search",      "string",  "Only statements whose SQL text, statement id, database or object name contains this", false,
 					"minExecs",    "integer", "Only statements executed at least this many times. Default: 0", false,
 					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true", false,
+					"users",       "string",  "Only these users, comma separated (the figures are theirs only). Postgres usename, SQL Server procedures schema, HANA user; see 'users' in the answer for the ones in the period", false,
+					"excludeUsers", "string", "Not these users, comma separated", false,
 					"compare",     "string",  "Compare with: '1d' = the same window a day earlier, '7d' = a week earlier, 'custom' = cmpStartTime/cmpEndTime. Default: none", false,
 					"cmpStartTime", "string", "With compare='custom': the start of the compare period (a timestamp, or relative to endTime like '-2d')", false,
 					"cmpEndTime",  "string",  "With compare='custom': the end of the compare period. Default: as long as the main period", false,
@@ -460,6 +462,8 @@ public class McpHandler
 					"search",        "string",  "Only statements whose SQL text or id contains this",              false,
 					"topN",          "integer", "Max statements. Default: 25",                                     false,
 					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true",           false,
+					"users",         "string",  "Only these users, comma separated (Postgres)",                    false,
+					"excludeUsers",  "string",  "Not these users, comma separated (Postgres)",                     false,
 					"maxSqlChars",   "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all", false,
 					"source",        "string",  TOP_SQL_SOURCE_DESC, false
 				)));
@@ -1181,6 +1185,8 @@ public class McpHandler
 		int     minExecsCmp    = getOptionalInt    (args, "minExecsCmp",    0);
 		int     maxSqlChars    = getOptionalInt    (args, "maxSqlChars",    1000);
 		String  source         = getOptionalString (args, "source",         "");
+		String  users          = getOptionalString (args, "users",          "");
+		String  excludeUsers   = getOptionalString (args, "excludeUsers",   "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1212,6 +1218,8 @@ public class McpHandler
 						"topN",          String.valueOf(topN),
 						"minExecs",      minExecs     > 0 ? String.valueOf(minExecs)    : "",
 						"excludeOwnSql", String.valueOf(excludeOwnSql),
+						"users",         users,
+						"excludeUsers",  excludeUsers,
 						"compare",       compare,
 						"cmpStartTime",  cmpStartTime,
 						"cmpEndTime",    cmpEndTime,
@@ -1492,6 +1500,8 @@ public class McpHandler
 		boolean excludeOwnSql = getOptionalBoolean(args, "excludeOwnSql", true);
 		int     maxSqlChars   = getOptionalInt    (args, "maxSqlChars",   1000);
 		String  source        = getOptionalString (args, "source",        "");
+		String  users         = getOptionalString (args, "users",         "");
+		String  excludeUsers  = getOptionalString (args, "excludeUsers",  "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1500,6 +1510,8 @@ public class McpHandler
 
 		JsonNode parsed = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
 				"action",        "chatty",
+				"users",         users,
+				"excludeUsers",  excludeUsers,
 				"source",        source,
 				"startTime",     startTime,
 				"endTime",       endTime,

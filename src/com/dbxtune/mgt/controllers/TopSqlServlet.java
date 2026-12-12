@@ -209,6 +209,8 @@ extends HttpServlet
 		public boolean   groupVariants    = true;   // SQL Server Query Store: one row per query_hash (literal SQL variants together), false = one row per query_id
 		public String    queryIds         = "";     // SQL Server Query Store detail of a query_hash group: its query_ids (comma separated)
 		public String    traceId          = "";     // action=cloudPlanSample: the GCP Query Insights sample (Cloud Trace id)
+		public List<String> users         = new ArrayList<>(); // only these users (the source's user column, see DaySql.userExpr): their figures only
+		public List<String> excludeUsers  = new ArrayList<>(); // not these users (a row without a user is kept)
 
 		/** The same request for another window (the compare period): no search, so all its statements are aggregated */
 		TopSqlRequest copyForWindow(Timestamp start, Timestamp end)
@@ -222,6 +224,8 @@ extends HttpServlet
 			c.newRowsMode   = newRowsMode;
 			c.excludeOwnSql = excludeOwnSql;
 			c.groupVariants = groupVariants;
+			c.users         = users;
+			c.excludeUsers  = excludeUsers;
 			c.includeActive = false;
 			return c;
 		}
@@ -776,6 +780,8 @@ extends HttpServlet
 		r.groupVariants = !"false".equalsIgnoreCase(Helper.getParameter(req, "groupVariants", "true").trim());
 		r.queryIds      = Helper.getParameter(req, "queryIds",      "").trim();
 		r.traceId       = Helper.getParameter(req, "traceId",       "").trim();
+		r.users         = StringUtil.parseCommaStrToList(Helper.getParameter(req, "users",        ""), true);
+		r.excludeUsers  = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeUsers", ""), true);
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
@@ -1291,6 +1297,7 @@ extends HttpServlet
 
 		// The vendor table's SQL per day file (the columns can differ between days, after an upgrade), used again for the top N texts
 		Map<DayConnection, DaySql> daySqls = new LinkedHashMap<>();
+		Map<String, Long>          usersInPeriod = new HashMap<>(); // the users to choose from (userFilterSupported)
 		Map<String, Long> timingsMs = new LinkedHashMap<>(); // where the time went (in the response, for the provenance line)
 
 		if ("querystore".equals(spec.selectedSource))
@@ -1340,6 +1347,12 @@ extends HttpServlet
 						long t0 = System.currentTimeMillis();
 						rowsScanned = queryDay(dc.conn, ds, req, spec, alignedStartMs, bucketSec, bucketCount, timeline, stmtMap, seenDatabases, isNextDay && !markedAtDayBoundary);
 						timingsMs.put("day:" + dc.dateKey, System.currentTimeMillis() - t0);
+						if (ds.userExpr != null && !ds.userExpr.equals(ds.dbExpr))
+						{
+							long t1 = System.currentTimeMillis();
+							queryDayUsers(dc.conn, ds, req, usersInPeriod);
+							timingsMs.merge("users", System.currentTimeMillis() - t1, Long::sum);
+						}
 					}
 				}
 				if (dc.conn != null && StringUtil.hasValue(dc.dateKey))
@@ -1698,6 +1711,18 @@ extends HttpServlet
 		}
 		resp.put("sampleIntervalSec",        sampleIntervalSec);
 		resp.put("excludeOwnSql",            req.excludeOwnSql);
+		resp.put("userFilterSupported",      spec.userFilterSupported);
+		resp.put("objectFilterSupported",    spec.objectFilterSupported);
+		if (spec.userFilterSupported)
+		{
+			List<Map<String, Object>> ul = new ArrayList<>();
+			usersInPeriod.entrySet().stream()
+				.sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+				.forEach(e -> { Map<String, Object> m = new LinkedHashMap<>(); m.put("name", e.getKey()); m.put("execs", e.getValue()); ul.add(m); });
+			resp.put("users",        ul);
+			resp.put("usersFilter",  req.users);
+			resp.put("excludeUsers", req.excludeUsers);
+		}
 		resp.put("timingsMs",                timingsMs);
 		if (cmpMap != null)
 		{
@@ -1794,6 +1819,8 @@ extends HttpServlet
 		Map<String, String> angleNotes       = new LinkedHashMap<>(); // angle -> why it is not available (shown as the tab's tooltip)
 		String              planLabel        = "plans";               // ASE statement cache: "cached copies" (SSQLID is not a plan hash)
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
+		boolean             userFilterSupported = false;              // the table has a user column of its own (not the database/schema): users / excludeUsers
+		boolean             objectFilterSupported = false;            // the table records the procedure / package of a statement (the page's Procedure / package filter)
 		Set<String>         recordedAngles   = new LinkedHashSet<>();     // the angles some day file records (buildDaySql)
 		List<String>        pageAngles       = new ArrayList<>();         // the angles counted in pages (or blocks) of the DBMS page size: shown in MB too
 		List<String>        pageAnglesMin    = new ArrayList<>();         // of those, the ones where one count can be several pages (ASE large I/O): the MB is the least, shown as ">="
@@ -2584,8 +2611,10 @@ extends HttpServlet
 		String       newRowFlag;                               // SQL boolean: a "new" diff row (its counters are absolute values), null = no such column
 		String       compiledInWinExpr;                        // CASE WHEN creation >= ? THEN 1 ELSE 0 END, null = no creation column
 		Timestamp    compiledInWinParam;
-		String       where = "";                               // activity + new rows + own SQL
+		String       where = "";                               // activity + new rows + own SQL + users
 		final List<Object> whereParams  = new ArrayList<>();
+		String       whereNoUser = "";                         // ... without the users filter: the list of users to choose from
+		final List<Object> whereNoUserParams = new ArrayList<>();
 		String       searchCase;                               // CASE WHEN <the SQL text matches 'search'> THEN 1 ELSE 0 END, null = no search
 		final List<Object> searchParams = new ArrayList<>();
 	}
@@ -2966,6 +2995,9 @@ extends HttpServlet
 		d.extraStr.values().removeIf(v -> v == null);
 		if (d.planExpr != null && ! "ase".equals(spec.vendorKey))
 			spec.planChangeSupported = true;
+		// ASE Statement Cache: its object name is the cache's own name (*ss0123_4567ss*), not a procedure
+		if (d.objExpr != null && ! ("ase".equals(spec.vendorKey) && ! "sqlcap".equals(spec.selectedSource)))
+			spec.objectFilterSupported = true;
 
 		// New diff rows: a statement that was not in the previous sample has its absolute counters as the "diff"
 		boolean hasNewRows = !"sqlcap".equals(spec.selectedSource);
@@ -3013,6 +3045,15 @@ extends HttpServlet
 				d.whereParams.add(req.startTs);
 				d.whereParams.add(req.endTs);
 			}
+		}
+		d.whereNoUser = w.toString();
+		d.whereNoUserParams.addAll(d.whereParams);
+
+		// Users: only when the table has a user column of its own (MySQL / Db2 have only the schema, which is the Database filter)
+		if (d.userExpr != null && !d.userExpr.equals(d.dbExpr))
+		{
+			spec.userFilterSupported = true;
+			w.append(userCond(d.userExpr, req, d.whereParams));
 		}
 		d.where = w.toString();
 
@@ -3176,6 +3217,52 @@ extends HttpServlet
 			}
 		}
 		return samples < 2 ? 0 : (int) ((maxMs - minMs) / 1000L / (samples - 1));
+	}
+
+	/**
+	 * " AND user IN (?,..) AND (user IS NULL OR user NOT IN (?,..))" for the request's users / excludeUsers, "" when none; the values are added to params
+	 */
+	private static String userCond(String userExpr, TopSqlRequest req, List<Object> params)
+	{
+		StringBuilder sb = new StringBuilder();
+		if (!req.users.isEmpty())
+		{
+			sb.append(" AND ").append(userExpr).append(" IN (").append(String.join(",", Collections.nCopies(req.users.size(), "?"))).append(")");
+			params.addAll(req.users);
+		}
+		if (!req.excludeUsers.isEmpty())
+		{
+			sb.append(" AND (").append(userExpr).append(" IS NULL OR ").append(userExpr).append(" NOT IN (").append(String.join(",", Collections.nCopies(req.excludeUsers.size(), "?"))).append("))");
+			params.addAll(req.excludeUsers);
+		}
+		return sb.toString();
+	}
+
+	/** The users of one day file in the period (without the users filter, so the page can offer all of them), with their executions */
+	private static void queryDayUsers(DbxConnection conn, DaySql d, TopSqlRequest req, Map<String, Long> users)
+	throws SQLException, IOException
+	{
+		String execs = d.m[M_EXECS] != null ? "SUM(" + d.m[M_EXECS] + ")" : "COUNT(*)";
+		String sql = "SELECT " + d.userExpr + " AS [k_user], " + execs + " AS [k_execs]"
+				+ " FROM " + d.table
+				+ " WHERE " + d.tsCol + " >= ? AND " + d.tsCol + " <= ?" + d.whereNoUser
+				+ " GROUP BY " + d.userExpr;
+		try (PreparedStatement ps = prepare(conn, sql))
+		{
+			int p = 1;
+			ps.setTimestamp(p++, req.startTs);
+			ps.setTimestamp(p++, req.endTs);
+			for (Object o : d.whereNoUserParams) ps.setObject(p++, o);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				while (rs.next())
+				{
+					String u = rs.getString(1);
+					if (StringUtil.hasValue(u))
+						users.merge(u, rs.getLong(2), Long::sum);
+				}
+			}
+		}
 	}
 
 	/**
@@ -3668,6 +3755,16 @@ extends HttpServlet
 						// Skip tiny sub-second active snapshots when merging on top of plan-cache CMs
 						if (!onlyActiveSource && elapMs < 1000d)
 							continue;
+
+						// the users filter: the session's user (sessions with no user column are kept, but not when only some users are asked for)
+						if (!req.users.isEmpty() || !req.excludeUsers.isEmpty())
+						{
+							String user = firstNonBlank(idx, rs, "usename", "login", "loginname", "username", "user_name");
+							if (!req.users.isEmpty() && (user == null || !req.users.contains(user)))
+								continue;
+							if (user != null && req.excludeUsers.contains(user))
+								continue;
+						}
 
 						String compositeKey = (StringUtil.hasValue(dbname) ? dbname + "|" : "") + stmtId;
 						if (!onlyActiveSource && stmtMap.containsKey(compositeKey))
@@ -4472,6 +4569,7 @@ extends HttpServlet
 		String  textBase;        // the CM name: the $dcc$ dictionary is <textBase>$dcc$<textCol>
 		String  textCol;
 		String  db;              // null = none
+		String  user;            // the user column (users / excludeUsers), null = none
 		String  key;
 		String  exec, rows, elapsedMs, roundTripMs, execPerSec;   // roundTripMs null = executions * roundTripMsPerExec
 		double  roundTripMsPerExec;
@@ -4503,6 +4601,7 @@ extends HttpServlet
 				c.textBase    = "CmPgStatements";
 				c.textCol     = "query";
 				c.db          = "[datname]";
+				c.user        = "[usename]";
 				c.key         = "[queryid]";
 				c.exec        = "[calls]";
 				c.rows        = "[rows]";
@@ -4628,6 +4727,8 @@ extends HttpServlet
 					? " AND NOT COALESCE(" + handle + " IN (SELECT " + handle + " FROM [" + c.table + "] WHERE [SessionSampleTime] >= ? AND [SessionSampleTime] <= ? AND " + ownCond + "), FALSE)"
 					: "";
 
+			List<Object> userParams = new ArrayList<>();
+			String userWhere = c.user != null && cols.containsKey(c.user.substring(1, c.user.length() - 1).toLowerCase(Locale.ROOT)) ? userCond(c.user, req, userParams) : "";
 			String sql = "SELECT [SessionSampleTime] AS [k_ts], " + (c.db != null ? c.db : "CAST(NULL AS VARCHAR)") + " AS [k_db], " + c.key + " AS [k_key]"
 					+ ", SUM(" + c.exec + ") AS [k_exec], SUM(" + c.rows + ") AS [k_rows]"
 					+ ", SUM(" + nz(elapsed) + ") AS [k_el]"
@@ -4639,17 +4740,20 @@ extends HttpServlet
 					+ (c.skipNewRows && rowState != null ? " AND " + dc.conn.toBitAnd(rowState, CountersModel.ROW_STATE__IS_DIFF_OR_RATE_ROW) + " = 0" : "")
 					+ (ownCond != null ? " AND NOT COALESCE(" + ownCond + ", FALSE)" : "")
 					+ ownBatch
+					+ userWhere
 					+ " GROUP BY [SessionSampleTime], " + (c.db != null ? c.db + ", " : "") + c.key;
 
 			try (PreparedStatement ps = prepare(dc.conn, sql))
 			{
 				ps.setTimestamp(1, req.startTs);
 				ps.setTimestamp(2, req.endTs);
+				int p = 3;
 				if (!ownBatch.isEmpty())
 				{
-					ps.setTimestamp(3, req.startTs);
-					ps.setTimestamp(4, req.endTs);
+					ps.setTimestamp(p++, req.startTs);
+					ps.setTimestamp(p++, req.endTs);
 				}
+				for (Object o : userParams) ps.setObject(p++, o);
 				try (ResultSet rs = ps.executeQuery())
 				{
 					ColIndex idx = new ColIndex(rs.getMetaData());

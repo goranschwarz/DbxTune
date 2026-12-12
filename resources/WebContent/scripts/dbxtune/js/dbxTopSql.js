@@ -127,6 +127,43 @@ var DbxTopSql = (function () {
 		try { window.localStorage.setItem(key, val); } catch (e) { /* not remembered */ }
 	}
 
+	// The Filter popover: users / excludeUsers / minExecs are sent to the collector (the figures are theirs only),
+	// object and "only" are applied to the loaded rows. One string form for the URL and the remembered setting.
+	function emptyFilter() { return { users: [], xusers: [], obj: '', objNot: false, only: [], minExecs: 0 }; }
+	function csvList(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x; }); }
+	/** @param get function(name) -> string|null (URLSearchParams.get or an object lookup) */
+	function filterFromParams(get) {
+		var f = emptyFilter();
+		f.users  = csvList(get('users'));
+		f.xusers = csvList(get('xusers'));
+		var o = String(get('obj') || '');
+		f.objNot = o.charAt(0) === '!';
+		f.obj    = f.objNot ? o.slice(1) : o;
+		f.only   = csvList(get('only')).filter(function (x) { return ['planchg', 'literal', 'inflight'].indexOf(x) >= 0; });
+		f.minExecs = Math.max(0, parseInt(get('minExecs'), 10) || 0);
+		return f;
+	}
+	/** @param set function(name, value): only the filters that are set */
+	function filterToParams(f, set) {
+		if (f.users.length)  set('users',  f.users.join(','));
+		if (f.xusers.length) set('xusers', f.xusers.join(','));
+		if (f.obj)           set('obj',    (f.objNot ? '!' : '') + f.obj);
+		if (f.only.length)   set('only',   f.only.join(','));
+		if (f.minExecs > 0)  set('minExecs', String(f.minExecs));
+	}
+	/** The remembered filter of one server (users are per server) */
+	function loadFilterPref(srv) {
+		try {
+			var o = JSON.parse(loadPref('tsq.filter.' + (srv || ''), '{}')) || {};
+			return filterFromParams(function (k) { return o[k] == null ? null : String(o[k]); });
+		} catch (e) { return emptyFilter(); }
+	}
+	function saveFilterPref(srv, f) {
+		var o = {};
+		filterToParams(f, function (k, v) { o[k] = v; });
+		savePref('tsq.filter.' + (srv || ''), JSON.stringify(o));
+	}
+
 	function fmtLocalTs(d) {
 		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
 			+ ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
@@ -1320,6 +1357,7 @@ var DbxTopSql = (function () {
 		if (viewCtx.rankAngleLabel) viewParts.push('Ranked by ' + viewCtx.rankAngleLabel + ' (' + (viewCtx.aggModeLabel || data.aggMode || 'total') + ')');
 		if (viewCtx.rankPos > 0)    viewParts.push('Rank #' + viewCtx.rankPos + ' of ' + (data.totalMatched || viewCtx.totalRows || '?') + ' matched statements');
 		if (viewCtx.dbFilter)       viewParts.push('Database filter: ' + viewCtx.dbFilter);
+		if (viewCtx.filterDesc)     viewParts.push('Filter: ' + viewCtx.filterDesc);
 		if (viewParts.length) {
 			rows.push({ k: 'Current View', n: viewParts.join('; ') });
 		}
@@ -1724,7 +1762,8 @@ var DbxTopSql = (function () {
 			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
 			+       '<li><b>Literal SQL (SQL Server)</b>: the same statement with different constants (<code>where id = 1</code>, <code>where id = 10</code> ...) has one text per variant but one <code>query_hash</code>. The Plan Cache source is one row per <code>query_hash</code>; in Query Store each text has its own <code>query_id</code>, and <b>Group literal variants</b> (on by default) makes it one row per <code>query_hash</code> too. A <span class="tsq-badge">N variants</span> badge shows how many texts a row holds; at the Daily Summary Report\'s threshold (<code>DailySummaryReport.SqlServerLiteralSql.minPlanCount</code>, 10) it says <span class="tsq-badge tsq-badge-warn">Literal SQL</span>. Note: SQL Server already parameterizes simple statements itself (they are one text with <code>@1</code>); with <i>optimize for ad hoc workloads</i> a variant\'s first run is only a plan stub without statistics; and the collector\'s filter (<code>CmExecQueryStats.sample.extraWhereClause</code>) can leave out cheap variants. Query Store has the first runs too, but its capture mode AUTO (the default) leaves out rare, cheap statements.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
-			+       '<li><b>Hide DbxTune SQL</b> (off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
+			+       '<li><b>Filter</b> (the line above the angle tabs): Database, user (Postgres; SQL Server procedures: schema; HANA): click a user once for <i>only this one</i>, again for <i>not this one</i>, again for off; Hide DbxTune SQL; procedure / package contains / does not contain (where the source records one); only statements with plan changes, Literal SQL or in-flight; minimum executions. Database, user, DbxTune SQL and minimum executions are done by the collector, so the figures are of those statements only. Each active filter is a button: click it to change it, &times; to remove it. They are in the URL; users and the others are remembered per server.</li>'
+			+       '<li><b>Hide DbxTune SQL</b> (in the Filter, off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
 			+     '<h6>Compare to: compare with an earlier period</h6>'
 			+     '<ul>'
@@ -1811,6 +1850,8 @@ var DbxTopSql = (function () {
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
 			groupVariants:     (opts.groupVariants || loadPref('tsq.groupVariants', 'true')) !== 'false', // SQL Server Query Store: one row per query_hash (literal SQL variants together)
+			filt:              opts.filter || loadFilterPref(opts.srv),   // the Filter popover (see emptyFilter): the URL's, else this server's remembered one
+			filtReload:        false,                                     // a collector filter (users, min executions) changed while the popover was open
 			compare:           opts.compare  || 'none', // none | 1d | 7d | custom: compare with 1d/7d ago or custom start time (equal duration)
 			cmpStart:          opts.cmpStart || '',
 			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
@@ -1874,8 +1915,6 @@ var DbxTopSql = (function () {
 			+       '<div class="tsq-ctrl-group">'
 			+         '<span class="tsq-label" title="Monitored DBMS collector instance to query">Server:</span>'
 			+         '<select id="' + uid + '_srv" class="tsq-select" title="Choose which monitored DBMS server to analyze"></select>'
-			+         '<span class="tsq-label" title="Filter statements to a single database, container, or schema">DB:</span>'
-			+         '<select id="' + uid + '_db" class="tsq-select" title="Filter to a specific database/schema (workload share % is recalculated within that database)"><option value="">All Databases</option></select>'
 			+         '<span id="' + uid + '_srcWrap" style="display:none;" class="tsq-ctrl-group">'
 			+           '<span class="tsq-label" title="Choose PCS statement source table">Source:</span>'
 			+           '<span class="tsq-src-dd">'
@@ -1910,9 +1949,6 @@ var DbxTopSql = (function () {
 			+         '</div>'
 			+         '<label class="tsq-btn" title="Include currently running (unfinished) SQL statements from CmActiveStatements so long-running queries that have not entered the plan-cache diff stats yet are visible with an IN-FLIGHT badge">'
 			+           '<input type="checkbox" id="' + uid + '_active" checked> + Active SQL'
-			+         '</label>'
-			+         '<label class="tsq-btn" title="Leave out the SQL that DbxTune itself runs to monitor the server (statements with a comment like /* SqlServerTune:CmDatabases */)">'
-			+           '<input type="checkbox" id="' + uid + '_ownSql"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide DbxTune SQL'
 			+         '</label>'
 			+         '<label class="tsq-btn" id="' + uid + '_grpVarWrap" style="display:none;" title="Literal SQL: the same statement with different constants (where id = 1, where id = 10 ...) gets one query_id per text in Query Store, but they all have the same query_hash.\nChecked: one row per query_hash, its numbers are all variants together (the query_ids are listed in the Inspector).\nUnchecked: one row per query_id.">'
 			+           '<input type="checkbox" id="' + uid + '_grpVar"' + (state.groupVariants ? ' checked' : '') + '> Group literal variants'
@@ -1984,6 +2020,11 @@ var DbxTopSql = (function () {
 			+       '<canvas id="' + uid + '_canvas" class="tsq-timeline-canvas"></canvas>'
 			+       '<div id="' + uid + '_tlTip" class="tsq-tl-tooltip"></div>'
 			+     '</div>'
+			+   '</div>'
+			+   '<div class="tsq-fbar">'
+			+     '<button type="button" id="' + uid + '_fltBtn" class="tsq-btn" aria-haspopup="dialog" aria-expanded="false" title="Filter the statements: database, user (only / not), DbxTune\'s own SQL, procedure / package, plan changed / Literal SQL / in-flight, minimum executions"><i class="fa fa-filter"></i> Filter<span id="' + uid + '_fltCnt" class="tsq-flt-cnt"></span></button>'
+			+     '<div id="' + uid + '_fltPop" class="tsq-src-menu tsq-flt-pop" role="dialog" aria-label="Filter"></div>'
+			+     '<span id="' + uid + '_fltChips" class="tsq-flt-chips"></span>'
 			+   '</div>'
 			+   '<div id="' + uid + '_angles" class="tsq-angle-bar"></div>'
 			+   '<div id="' + uid + '_wbView" class="tsq-workbench-grid">'
@@ -2187,6 +2228,7 @@ var DbxTopSql = (function () {
 			if (state.dbname) params.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') params.set('source', state.source);
 			if (!state.groupVariants) params.set('groupVariants', 'false');
+			filterToParams(state.filt, function (k, v) { params.set(k, v); });
 			if (state.compare !== 'none') {
 				if (state.compare !== 'custom' || state.cmpStart) params.set('compare', state.compare);
 				if (state.compare === 'custom' && state.cmpStart) params.set('cmpStartTime', state.cmpStart);
@@ -3213,6 +3255,9 @@ var DbxTopSql = (function () {
 			qs.set('newRowsMode',   state.newRowsMode);
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
 			if (!state.groupVariants) qs.set('groupVariants', 'false');
+			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
+			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
+			if (state.filt.minExecs > 0)  qs.set('minExecs',     String(state.filt.minExecs));
 			if (state.dbname) qs.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
@@ -3238,6 +3283,7 @@ var DbxTopSql = (function () {
 						state.data = json;
 						populateDynamicDropdowns(json);
 					}
+					renderFilterUi();
 					renderBody();
 				})
 				.catch(function (err) {
@@ -3270,6 +3316,8 @@ var DbxTopSql = (function () {
 			qs.set('action',        'chatty');
 			qs.set('topN',          String(state.topN));
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
+			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
+			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
 			if (state.dbname) qs.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
@@ -3373,20 +3421,6 @@ var DbxTopSql = (function () {
 			// "Group literal variants": only SQL Server's Query Store has one row per text (query_id); the Plan Cache is grouped by query_hash anyway
 			var grpWrap = el('grpVarWrap');
 			if (grpWrap) grpWrap.style.display = (data.vendor === 'sqlserver' && data.selectedSource === 'querystore') ? '' : 'none';
-			var dbSel = el('db');
-			var dbs = Array.isArray(data.databases) ? data.databases : [];
-			var prevDb = state.dbname;
-			dbSel.innerHTML = '<option value="">All Databases (' + dbs.length + ')</option>'
-				+ dbs.map(function (d) {
-					return '<option value="' + esc(d) + '">' + esc(d) + '</option>';
-				}).join('');
-			if (prevDb && dbs.indexOf(prevDb) >= 0) {
-				dbSel.value = prevDb;
-			} else if (prevDb) {
-				dbSel.innerHTML += '<option value="' + esc(prevDb) + '">' + esc(prevDb) + '</option>';
-				dbSel.value = prevDb;
-			}
-
 			var srcs = Array.isArray(data.availableSources) ? data.availableSources : [];
 			var srcWrap = el('srcWrap');
 			var srcBtn  = el('srcBtn');
@@ -3561,7 +3595,13 @@ var DbxTopSql = (function () {
 		function getVisibleRows() {
 			if (!state.data || !Array.isArray(state.data.statements)) return [];
 			var q = (state.search || '').trim().toLowerCase();
+			var f = state.filt, fObj = f.obj.trim().toLowerCase(), objUsed = state.data.objectFilterSupported !== false;
 			var rows = state.data.statements.filter(function (r) {
+				// the Filter popover's row filters (users and min executions are done by the collector)
+				if (fObj && objUsed && ((String(r.objectName || '').toLowerCase().indexOf(fObj) >= 0) === f.objNot)) return false;
+				if (f.only.indexOf('planchg')  >= 0 && !r.hasMultiplePlans) return false;
+				if (f.only.indexOf('literal')  >= 0 && !r.literalSql)       return false;
+				if (f.only.indexOf('inflight') >= 0 && !r.inFlight)         return false;
 				if (!q) return true;
 				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
 					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
@@ -5965,6 +6005,7 @@ var DbxTopSql = (function () {
 					rankAngleLabel:    getAngleLabel(state.rankBy),
 					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
 					dbFilter:       state.dbname || '',
+					filterDesc:     filterChips().map(function (c) { return c.label; }).join('; '),
 					waitOverrides:  state.waitOverrides
 				};
 			}
@@ -7038,7 +7079,9 @@ var DbxTopSql = (function () {
 				+ '</style></head><body>'
 				+ '<div class="card"><h2>' + esc(title) + '</h2>'
 				+ '<div><b>Vendor:</b> ' + esc(d.dbVendor || d.appName || '') + ' &middot; <b>Source:</b> ' + esc(d.sourceTable || '')
-				+ ' &middot; <b>Ranked by:</b> ' + esc(getAngleLabel(state.rankBy)) + ' (' + esc(state.aggMode) + ')</div></div>'
+				+ ' &middot; <b>Ranked by:</b> ' + esc(getAngleLabel(state.rankBy)) + ' (' + esc(state.aggMode) + ')</div>'
+				+ (filterChips().length ? '<div><b>Filter:</b> ' + esc(filterChips().map(function (c) { return c.label; }).join('; ')) + '</div>' : '')
+				+ '</div>'
 				+ '<div class="card"><table><thead><tr><th>#</th><th>Statement ID</th><th>DB</th><th>' + esc(getAngleLabel(state.rankBy)) + '</th><th>Execs</th><th>Avg Elapsed</th><th>Max Share</th></tr></thead><tbody>'
 				+ rows.map(function (r, idx) {
 					return '<tr><td>' + (idx + 1) + '</td><td><code>' + esc(r.statementId) + '</code></td><td>' + esc(r.dbname) + '</td>'
@@ -7107,6 +7150,8 @@ var DbxTopSql = (function () {
 		el('srv').addEventListener('change', function () {
 			closeSourceMenu();
 			state.srv             = el('srv').value;
+			state.filt            = loadFilterPref(state.srv);
+			renderFilterUi();
 			state.dbname          = '';
 			state.source          = 'auto';
 			state.selectedKey     = null;
@@ -7119,11 +7164,6 @@ var DbxTopSql = (function () {
 				state.customEnd   = '';
 				state.allRefined  = false;
 			}
-			fetchTopSql();
-		});
-
-		el('db').addEventListener('change', function () {
-			state.dbname = el('db').value;
 			fetchTopSql();
 		});
 
@@ -7333,12 +7373,6 @@ var DbxTopSql = (function () {
 			fetchTopSql();
 		});
 
-		el('ownSql').addEventListener('change', function () {
-			state.excludeOwnSql = el('ownSql').checked;
-			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
-			fetchTopSql();
-		});
-
 		el('grpVar').addEventListener('change', function () {
 			state.groupVariants = el('grpVar').checked;
 			savePref('tsq.groupVariants', String(state.groupVariants));
@@ -7354,6 +7388,222 @@ var DbxTopSql = (function () {
 			state.topN = Number(el('topn').value) || 25;
 			fetchTopSql();
 		});
+
+		// ---- Filter bar + popover (just above the angle tabs) -----------------------------------
+		function filterUserLabel() {
+			var d = state.data;
+			return d && d.vendor === 'sqlserver' ? 'Schema' : 'User';
+		}
+		function objFilterReason() {
+			var d = state.data;
+			if (!d || d.objectFilterSupported !== false) return '';
+			return 'not recorded by ' + (d.dbVendor || d.vendor || 'this source') + (d.selectedSource ? ' (' + d.selectedSource + ')' : '');
+		}
+		/** The active filters as chips: { key, label, exclude, off (kept, but this source does not use it), sec (the popover section) } */
+		function filterChips() {
+			var f = state.filt, out = [], d = state.data;
+			var usersOff = !!d && d.userFilterSupported === false;
+			if (state.dbname)        out.push({ key: 'db',     sec: 'db',   label: 'Database: ' + state.dbname });
+			if (f.users.length)      out.push({ key: 'users',  sec: 'user', label: filterUserLabel() + ': ' + f.users.join(', '), off: usersOff });
+			if (f.xusers.length)     out.push({ key: 'xusers', sec: 'user', label: filterUserLabel() + ' NOT: ' + f.xusers.join(', '), exclude: true, off: usersOff });
+			if (state.excludeOwnSql) out.push({ key: 'own',    sec: 'own',  label: 'Hide DbxTune SQL', exclude: true });
+			if (f.obj)               out.push({ key: 'obj',    sec: 'obj',  label: 'Procedure / package ' + (f.objNot ? 'NOT ' : '') + 'contains: ' + f.obj, exclude: f.objNot, off: !!objFilterReason() });
+			var onlyLbl = { planchg: 'Plan changed', literal: 'Literal SQL', inflight: 'In-flight' };
+			f.only.forEach(function (o) { out.push({ key: 'only:' + o, sec: 'only', label: 'Only: ' + onlyLbl[o] }); });
+			if (f.minExecs > 0)      out.push({ key: 'minExecs', sec: 'min', label: 'Min executions: ' + fmtCount(f.minExecs) });
+			return out;
+		}
+		function renderFilterUi() {
+			var chips = filterChips();
+			var cnt = el('fltCnt'), box = el('fltChips');
+			var used = chips.filter(function (c) { return !c.off; }).length;
+			if (cnt) cnt.textContent = used ? ' (' + used + ')' : '';
+			if (el('fltBtn')) el('fltBtn').classList.toggle('active', used > 0);
+			if (!box) return;
+			box.innerHTML = !chips.length
+				? '<span class="tsq-flt-none">No filter: all statements of the period</span>'
+				: chips.map(function (c) {
+					return '<span class="tsq-flt-chip' + (c.exclude ? ' exc' : '') + (c.off ? ' off' : '') + '" data-sec="' + c.sec + '" title="' + (c.off ? 'Not used by this source (kept for the sources that have it). ' : '') + 'Click to change it in the Filter popover">'
+						+ esc(c.label)
+						+ '<button type="button" data-chip="' + esc(c.key) + '" title="Remove this filter">&times;</button></span>';
+				}).join('')
+				+ (chips.length > 1 ? '<button type="button" class="tsq-flt-clear" data-chip="__all" title="Remove all filters">Clear all</button>' : '');
+		}
+		/** A filter changed: remember it, URL; reload = a collector filter (database, users, DbxTune SQL, min executions) */
+		function filterChanged(reload) {
+			saveFilterPref(state.srv, state.filt);
+			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
+			renderFilterUi();
+			if (reload) {
+				if (isFilterPopOpen()) { state.filtReload = true; return; } // when the popover closes
+				fetchTopSql();
+			} else {
+				syncUrlIfPage();
+				renderBody();
+			}
+		}
+		function isFilterPopOpen() { var p = el('fltPop'); return !!p && p.style.display === 'block'; }
+		function renderFilterPop() {
+			var pop = el('fltPop'), f = state.filt, d = state.data || {};
+			// Database
+			var dbs = Array.isArray(d.databases) ? d.databases.slice() : [];
+			if (state.dbname && dbs.indexOf(state.dbname) < 0) dbs.push(state.dbname);
+			var dbHtml = '<div class="tsq-flt-sec" data-sec="db"><div class="tsq-flt-h">Database</div>'
+				+ '<select class="tsq-select" data-f="db" style="width:100%;" title="Only this database / schema / container (the shares are of that database)">'
+				+ '<option value="">All Databases (' + (Array.isArray(d.databases) ? d.databases.length : 0) + ')</option>'
+				+ dbs.map(function (x) { return '<option value="' + esc(x) + '"' + (x === state.dbname ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('')
+				+ '</select></div>';
+			// Users
+			var users = Array.isArray(d.users) ? d.users.slice() : [];
+			// a chosen user that is not in the period any more is still listed (so it can be removed)
+			f.users.concat(f.xusers).forEach(function (u) { if (!users.some(function (x) { return x.name === u; })) users.push({ name: u, execs: 0 }); });
+			var uq = (pop.getAttribute('data-uq') || '').toLowerCase();
+			var userHtml = '<div class="tsq-flt-sec" data-sec="user">'
+				+ (d.userFilterSupported === false
+					? '<div class="tsq-flt-h tsq-flt-dis">User <span class="tsq-flt-hint">not recorded by ' + esc(d.dbVendor || d.vendor || 'this source') + (d.selectedSource ? ' (' + esc(d.selectedSource) + ')' : '') + '</span></div>'
+					: '<div class="tsq-flt-h">' + esc(filterUserLabel()) + ' <span class="tsq-flt-hint">click: only this one, again: not this one, again: off</span></div>'
+						+ (users.length > 10 ? '<input type="text" class="tsq-input tsq-flt-uq" data-f="uq" placeholder="Find ' + esc(filterUserLabel().toLowerCase()) + '..." value="' + esc(uq) + '">' : '')
+						+ '<div class="tsq-flt-users">'
+						+ (users.length === 0 ? '<span class="tsq-flt-hint">' + (state.data ? 'No ' + esc(filterUserLabel().toLowerCase()) + ' recorded in the period.' : 'Loading...') + '</span>' : '')
+						+ users.filter(function (u) { return !uq || u.name.toLowerCase().indexOf(uq) >= 0; }).map(function (u) {
+							var st = f.users.indexOf(u.name) >= 0 ? 'inc' : f.xusers.indexOf(u.name) >= 0 ? 'exc' : '';
+							return '<button type="button" class="tsq-flt-u ' + st + '" data-u="' + esc(u.name) + '" title="' + (st === 'inc' ? 'Only this one (click: not this one)' : st === 'exc' ? 'Not this one (click: off)' : 'Click: only this one') + '">'
+								+ '<span class="tsq-flt-mark">' + (st === 'inc' ? '&#10003;' : st === 'exc' ? '&#10007;' : '') + '</span>'
+								+ '<span class="tsq-flt-name">' + esc(u.name) + '</span>'
+								+ '<span class="tsq-flt-hint">' + (u.execs ? fmtCount(u.execs) + ' execs' : '') + '</span></button>';
+						}).join('')
+						+ '</div>')
+				+ '</div>';
+			// Procedure / package (only where the source records one)
+			var objWhy = objFilterReason();
+			var objHtml = '<div class="tsq-flt-sec" data-sec="obj"><div class="tsq-flt-h' + (objWhy ? ' tsq-flt-dis' : '') + '">Procedure / package' + (objWhy ? ' <span class="tsq-flt-hint">' + esc(objWhy) + '</span>' : '') + '</div>'
+				+ '<div class="tsq-flt-row"><select class="tsq-select" data-f="objNot"' + (objWhy ? ' disabled' : '') + '><option value="0"' + (f.objNot ? '' : ' selected') + '>contains</option><option value="1"' + (f.objNot ? ' selected' : '') + '>does not contain</option></select>'
+				+ '<input type="text" class="tsq-input" data-f="obj" value="' + esc(f.obj) + '" placeholder="procedure / package"' + (objWhy ? ' disabled' : '') + '></div></div>';
+			pop.innerHTML = dbHtml + userHtml
+				+ '<div class="tsq-flt-sec" data-sec="own"><div class="tsq-flt-h">DbxTune SQL</div>'
+				+   '<label class="tsq-flt-cb"><input type="checkbox" data-f="own"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide the SQL DbxTune itself runs to monitor the server <span class="tsq-flt-hint">(statements with a comment like /* ' + esc(d.appName || 'SqlServerTune') + ':CmXxx */)</span></label></div>'
+				+ objHtml
+				+ '<div class="tsq-flt-sec" data-sec="only"><div class="tsq-flt-h">Only statements</div>'
+				+   [['planchg', 'with plan changes (2+ plans)'], ['literal', 'with Literal SQL', d.vendor === 'sqlserver'], ['inflight', 'in-flight (running now)']]
+						.filter(function (o) { return o[2] !== false; })
+						.map(function (o) { return '<label class="tsq-flt-cb"><input type="checkbox" data-only="' + o[0] + '"' + (f.only.indexOf(o[0]) >= 0 ? ' checked' : '') + '> ' + o[1] + '</label>'; }).join('')
+				+ '</div>'
+				+ '<div class="tsq-flt-sec" data-sec="min"><div class="tsq-flt-h">Min executions</div>'
+				+   '<input type="number" min="0" step="1" class="tsq-input" data-f="minExecs" value="' + (f.minExecs || '') + '" placeholder="0" style="width:110px;"></div>'
+				+ '<div class="tsq-flt-foot"><span class="tsq-flt-hint">Database, ' + esc(filterUserLabel()) + ', DbxTune SQL and Min executions: the collector re-reads the period when this closes. The others filter the rows shown (the top ' + state.topN + ').</span>'
+				+   '<span><button type="button" class="tsq-btn tsq-btn-xs" data-act="clear">Clear all</button> <button type="button" class="tsq-btn tsq-btn-xs tsq-btn-primary" data-act="close">Close</button></span></div>';
+		}
+		/** @param sec optional: scroll to and mark that section (a chip was clicked) */
+		function openFilterPop(sec) {
+			var btn = el('fltBtn'), pop = el('fltPop');
+			pop.setAttribute('data-uq', '');
+			renderFilterPop();
+			pop.style.display = 'block';
+			btn.setAttribute('aria-expanded', 'true');
+			var pad = 8, r = btn.getBoundingClientRect();
+			pop.style.left = Math.round(Math.max(pad, Math.min(r.left, window.innerWidth - pop.offsetWidth - pad))) + 'px';
+			var top = r.bottom + 2;
+			if (top + pop.offsetHeight > window.innerHeight - pad && r.top - pop.offsetHeight - 2 >= pad) top = r.top - pop.offsetHeight - 2; // no room below: above the button
+			pop.style.top = Math.round(top) + 'px';
+			var s = sec ? pop.querySelector('[data-sec="' + sec + '"]') : null;
+			if (s) {
+				s.scrollIntoView({ block: 'nearest' });
+				s.classList.add('tsq-flt-hl');
+				setTimeout(function () { s.classList.remove('tsq-flt-hl'); }, 1200);
+			}
+		}
+		function closeFilterPop() {
+			var pop = el('fltPop');
+			if (!isFilterPopOpen()) return;
+			pop.style.display = 'none';
+			el('fltBtn').setAttribute('aria-expanded', 'false');
+			if (state.filtReload) { state.filtReload = false; fetchTopSql(); }
+		}
+		(function () {
+			var btn = el('fltBtn'), pop = el('fltPop');
+			btn.addEventListener('click', function () { if (isFilterPopOpen()) closeFilterPop(); else openFilterPop(); });
+			pop.addEventListener('click', function (ev) {
+				var f = state.filt;
+				var ub = ev.target.closest('[data-u]');
+				if (ub) { // off -> only -> not -> off
+					var u = ub.getAttribute('data-u');
+					if (f.users.indexOf(u) >= 0)       { f.users.splice(f.users.indexOf(u), 1); f.xusers.push(u); }
+					else if (f.xusers.indexOf(u) >= 0) { f.xusers.splice(f.xusers.indexOf(u), 1); }
+					else                               { f.users.push(u); }
+					renderFilterPop();
+					filterChanged(true);
+					return;
+				}
+				var ab = ev.target.closest('[data-act]');
+				if (ab && ab.getAttribute('data-act') === 'close') closeFilterPop();
+				if (ab && ab.getAttribute('data-act') === 'clear') {
+					var srvSide = f.users.length || f.xusers.length || f.minExecs > 0 || state.dbname || state.excludeOwnSql;
+					state.filt = emptyFilter();
+					state.dbname = '';
+					state.excludeOwnSql = false;
+					renderFilterPop();
+					filterChanged(srvSide);
+				}
+			});
+			pop.addEventListener('change', function (ev) {
+				var t = ev.target, f = state.filt, k = t.getAttribute('data-f');
+				if (t.hasAttribute('data-only')) {
+					var o = t.getAttribute('data-only');
+					f.only = f.only.filter(function (x) { return x !== o; });
+					if (t.checked) f.only.push(o);
+					filterChanged(false);
+				} else if (k === 'objNot') {
+					f.objNot = t.value === '1';
+					filterChanged(false);
+				} else if (k === 'minExecs') {
+					f.minExecs = Math.max(0, parseInt(t.value, 10) || 0);
+					filterChanged(true);
+				} else if (k === 'db') {
+					state.dbname = t.value;
+					filterChanged(true);
+				} else if (k === 'own') {
+					state.excludeOwnSql = t.checked;
+					filterChanged(true);
+				}
+			});
+			pop.addEventListener('input', function (ev) {
+				var t = ev.target;
+				if (t.getAttribute('data-f') === 'obj') { state.filt.obj = t.value; filterChanged(false); }
+				if (t.getAttribute('data-f') === 'uq') {
+					pop.setAttribute('data-uq', t.value);
+					var pos = t.selectionStart;
+					renderFilterPop();
+					var nq = pop.querySelector('[data-f="uq"]');
+					if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); }
+				}
+			});
+			el('fltChips').addEventListener('click', function (ev) {
+				var b = ev.target.closest('[data-chip]');
+				if (!b) { // the chip itself: open the popover at its section
+					var c = ev.target.closest('.tsq-flt-chip');
+					if (c) openFilterPop(c.getAttribute('data-sec'));
+					return;
+				}
+				var k = b.getAttribute('data-chip'), f = state.filt, reload = false;
+				if (k === '__all')          { reload = f.users.length || f.xusers.length || f.minExecs > 0 || state.dbname || state.excludeOwnSql; state.filt = emptyFilter(); state.dbname = ''; state.excludeOwnSql = false; }
+				else if (k === 'db')        { state.dbname = ''; reload = true; }
+				else if (k === 'own')       { state.excludeOwnSql = false; reload = true; }
+				else if (k === 'users')     { f.users  = []; reload = true; }
+				else if (k === 'xusers')    { f.xusers = []; reload = true; }
+				else if (k === 'minExecs')  { f.minExecs = 0; reload = true; }
+				else if (k === 'obj')       { f.obj = ''; f.objNot = false; }
+				else if (k.indexOf('only:') === 0) { var o = k.slice(5); f.only = f.only.filter(function (x) { return x !== o; }); }
+				if (isFilterPopOpen()) renderFilterPop();
+				filterChanged(!!reload);
+			});
+			document.addEventListener('mousedown', function (ev) {
+				if (isFilterPopOpen() && !btn.contains(ev.target) && !pop.contains(ev.target) && !el('fltChips').contains(ev.target)) closeFilterPop();
+			});
+			document.addEventListener('keydown', function (ev) {
+				if (ev.key === 'Escape' && isFilterPopOpen()) { closeFilterPop(); btn.focus(); }
+			});
+			renderFilterUi();
+		})();
 
 		el('search').addEventListener('input', function () {
 			state.search = el('search').value;
@@ -7489,6 +7739,7 @@ var DbxTopSql = (function () {
 			dbname:       sp.get('dbname')    || '',
 			source:       sp.get('source')       || 'auto',
 			groupVariants: sp.get('groupVariants') || '',
+			filter:       ['users', 'xusers', 'obj', 'only', 'minExecs'].some(function (k) { return sp.has(k); }) ? filterFromParams(function (k) { return sp.get(k); }) : null,
 			compare:      sp.get('compare')      || 'none',
 			cmpStart:     sp.get('cmpStartTime') || ''
 		});

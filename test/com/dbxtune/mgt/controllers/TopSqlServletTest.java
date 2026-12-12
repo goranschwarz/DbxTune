@@ -1605,6 +1605,7 @@ public class TopSqlServletTest
 		Map<String, Object> aseCapRes = TopSqlServlet.executeTopSql(aseDays, "AseTune", aseCapReq);
 		Map<String, Object> aseCapEx  = (Map<String, Object>) ((List<Map<String, Object>>) aseCapRes.get("statements")).get(0).get("extras");
 		assertNear(1024.0, ((Number) aseCapEx.get("memUsageKb")).doubleValue(), 0.1, "ASE sqlcap extras.memUsageKb = 1024");
+		assertEquals(Boolean.TRUE, aseCapRes.get("objectFilterSupported"), "Procedure / package filter: ASE SQL Capture has ProcName");
 
 		TopSqlRequest aseDetReq = new TopSqlRequest();
 		aseDetReq.action = "detail"; aseDetReq.source = "sqlcap"; aseDetReq.dbname = "prod"; aseDetReq.statementId = "777111";
@@ -2265,6 +2266,90 @@ public class TopSqlServletTest
 		assertEquals(callsBefore, calls[0], "cloudPlanSample: no provider -> no call");
 	}
 
+	/** users / excludeUsers: Postgres pg_stat_statements has one row per user; the figures are those users' only, the users list is all of them */
+	@SuppressWarnings("unchecked")
+	private static void testPostgresUserFilter() throws Exception
+	{
+		DbxConnection c = openMemH2("tsq_pg_users");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// queryid 111: app 10 calls (100 ms), batch 5 calls (500 ms); queryid 222: batch only; queryid 333: no user (NULL)
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'app',   111, 10, 100, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 111,  5, 500, 0, 0,  5, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 222,  3, 300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', NULL,    333,  2,  20, 0, 0,  2, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.HashMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+		java.util.function.Supplier<TopSqlRequest> newReq = () -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			return r;
+		};
+
+		// no filter: merged figures, the users list (by executions)
+		TopSqlRequest r0 = newReq.get();
+		Map<String, Object> res0 = TopSqlServlet.executeTopSql(days, "PostgresTune", r0);
+		assertEquals(Boolean.TRUE, res0.get("userFilterSupported"), "users: Postgres has a user column");
+		assertEquals(Boolean.FALSE, res0.get("objectFilterSupported"), "Procedure / package filter: Postgres records none");
+		List<Map<String, Object>> users = (List<Map<String, Object>>) res0.get("users");
+		assertEquals(2, users.size(), "users: 2 users (NULL left out)");
+		assertEquals("app",   users.get(0).get("name"),  "users: app first (10 execs)");
+		assertEquals(10L,     users.get(0).get("execs"), "users: app 10 execs");
+		assertEquals("batch", users.get(1).get("name"),  "users: batch (8 execs)");
+		Map<String, Map<String, Object>> m0 = byId.apply(newReq.get());
+		assertEquals(15L, ((Number) m0.get("111").get("execs")).longValue(), "users: no filter -> 111 merged (15 execs)");
+		assertEquals(3, m0.size(), "users: no filter -> 3 statements");
+
+		// only app
+		TopSqlRequest r1 = newReq.get(); r1.users = java.util.Arrays.asList("app");
+		Map<String, Object> res1 = TopSqlServlet.executeTopSql(days, "PostgresTune", r1);
+		Map<String, Map<String, Object>> m1 = byId.apply(r1);
+		assertEquals(10L, ((Number) m1.get("111").get("execs")).longValue(), "users=app -> 111 has app's 10 execs only");
+		assertNear(100.0, ((Number) m1.get("111").get("elapsedMs")).doubleValue(), 0.001, "users=app -> 111 app's elapsed only");
+		assertEquals(1, m1.size(), "users=app -> 222 (batch) and 333 (no user) left out");
+		assertEquals(2, ((List<?>) res1.get("users")).size(), "users=app -> the users list still has both (to choose from)");
+
+		// not app: batch + the row without a user
+		TopSqlRequest r2 = newReq.get(); r2.excludeUsers = java.util.Arrays.asList("app");
+		Map<String, Map<String, Object>> m2 = byId.apply(r2);
+		assertEquals(5L, ((Number) m2.get("111").get("execs")).longValue(), "excludeUsers=app -> 111 has batch's 5 execs");
+		assertTrue(m2.containsKey("222"), "excludeUsers=app -> 222 (batch) kept");
+		assertTrue(m2.containsKey("333"), "excludeUsers=app -> 333 (no user) kept");
+
+		// both: only batch, but not batch -> nothing
+		TopSqlRequest r3 = newReq.get(); r3.users = java.util.Arrays.asList("batch"); r3.excludeUsers = java.util.Arrays.asList("batch");
+		assertEquals(0, byId.apply(r3).size(), "users=batch + excludeUsers=batch -> nothing");
+
+		// the compare period gets the same filter
+		TopSqlRequest cw = r1.copyForWindow(r1.startTs, r1.endTs);
+		assertEquals(r1.users, cw.users, "copyForWindow keeps users");
+		assertEquals(r1.excludeUsers, cw.excludeUsers, "copyForWindow keeps excludeUsers");
+
+		// chatty (CmPgStatements_diff): the same filter
+		TopSqlRequest rc = newReq.get(); rc.action = "chatty"; rc.users = java.util.Arrays.asList("app");
+		List<Map<String, Object>> ch = (List<Map<String, Object>>) TopSqlServlet.executeChatty(days, "PostgresTune", rc).get("statements");
+		assertEquals(1, ch.size(), "chatty users=app -> 1 statement");
+		assertEquals("111", ch.get(0).get("statementId"), "chatty users=app -> 111");
+		TopSqlRequest rc0 = newReq.get(); rc0.action = "chatty";
+		assertEquals(3, ((List<?>) TopSqlServlet.executeChatty(days, "PostgresTune", rc0).get("statements")).size(), "chatty no filter -> 3 statements");
+		c.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -2282,6 +2367,7 @@ public class TopSqlServletTest
 			testAseMultiPlanBadgesSplittingAndShowplan();
 			testAseTableInformationAndDdlTransform();
 			testCloudPlansByShape();
+			testPostgresUserFilter();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}
