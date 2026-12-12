@@ -157,16 +157,13 @@ extends AbstractProcessor
 		if (type != null)                       sb.append(",\"type\":").append(q(type));
 		if (defVal != null)                     sb.append(",\"default\":").append(q(String.valueOf(defVal)));
 
-		// An INTERNAL key is listed (the coverage report knows it is handled), but its description is not published
-		if (pd.level() != PropDoc.Level.INTERNAL)
-		{
-			sb.append(",\"desc\":").append(q(pd.desc()));
-			if (pd.sensitive())                sb.append(",\"sensitive\":true");
-			if ( ! pd.unit().isEmpty() )       sb.append(",\"unit\":").append(q(pd.unit()));
-			if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));
-			if (pd.restartRequired())          sb.append(",\"restartRequired\":true");
-			if (pd.related().length > 0)       sb.append(",\"related\":").append(arr(pd.related()));
-		}
+		// Also for an INTERNAL key: the catalog hides it (lookup, docs, the dictionary page), only the .conf editor asks for it (with a disclaimer)
+		sb.append(",\"desc\":").append(q(pd.desc()));
+		if (pd.sensitive())                sb.append(",\"sensitive\":true");
+		if ( ! pd.unit().isEmpty() )       sb.append(",\"unit\":").append(q(pd.unit()));
+		if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));
+		if (pd.restartRequired())          sb.append(",\"restartRequired\":true");
+		if (pd.related().length > 0)       sb.append(",\"related\":").append(arr(pd.related()));
 		sb.append(",\"src\":").append(q(topLevelClassName(field)));
 		sb.append('}');
 		return sb.toString();

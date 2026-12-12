@@ -156,11 +156,499 @@ var dbxConfUpdateAdmin = (function()
 				{
 					registerPropertiesMode();
 					registerPlainFileModes();
-					return loadScriptOnce(CM_ACTIVE_JS_URL, function() { return true; });
+					ensureStylesheet(CM_HINT_CSS_URL);
+					return Promise.all([
+						loadScriptOnce(CM_ACTIVE_JS_URL, function() { return true; }),
+						loadScriptOnce(CM_HINT_JS_URL,   function() { return typeof window.CodeMirror.showHint === 'function'; })
+					]);
 				})
 				.catch(function(err) { _cmLibsPromise = null; throw err; });
 		}
 		return _cmLibsPromise;
+	}
+
+	// =====================================================================
+	// Property assist for the .conf editors, from the property dictionary (/api/property-catalog, only this file's tool):
+	//   Ctrl+Space    a key: 'CmSumm' = starts with, '*alarm*lock' = contains these, in this order, '?words' = search the descriptions;
+	//                 after the '=': the value (true / false, the default)
+	//   hover a key   what it means
+	//   unknown key   a yellow underline (a typo?)
+	// =====================================================================
+	var CATALOG_API_URL = '/api/property-catalog';
+	var CM_HINT_JS_URL  = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.js';
+	var CM_HINT_CSS_URL = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.css';
+	var MAX_HINTS       = 300;
+	var _catalogs       = {};   // tool ('' = all tools) -> Promise of the catalog (null if it could not be read)
+
+	var HAS_PLACEHOLDER  = /<[A-Za-z_]+>|\{[A-Za-z_]+\}/;   // as PropertyCatalog.PLACEHOLDER
+	var CM_PLACEHOLDERS  = ['<CM_NAME>', '<CMNAME>'];
+	var KEY_LINE_RE      = /^(\s*#*\s*)([A-Za-z_][\w.<>{}$\-]*)(\s*[=:])/;   // [1] indent + '#', [2] key: also a commented-out key
+	var KEY_CHARS_RE     = /[\w.<>{}*$\-]/;
+
+	var ASSIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: complete a key</span> (<code>*</code> = any text, <code>?words</code> = search the descriptions; after <code>=</code>: the value), hover a key to see what it means.';
+
+	var INTERNAL_NOTE = 'Internal: not one of the documented settings. It works, but it may change or go away in a later version: change it only if you know why (or were told to).';
+
+	var TOOL_NAMES = { ase: 'AseTune', sqlserver: 'SqlServerTune', postgres: 'PostgresTune', oracle: 'OracleTune', mysql: 'MySqlTune', db2: 'Db2Tune',
+		hana: 'HanaTune', iq: 'IqTune', rs: 'RsTune', rax: 'RaxTune', central: 'DbxCentral' };
+
+	function loadPropertyCatalog(tool)
+	{
+		tool = tool || '';
+		if (!_catalogs[tool])
+		{
+			_catalogs[tool] = new Promise(function(resolve)
+			{
+				$.ajax({ url: CATALOG_API_URL, data: tool ? { tool: tool, internal: true } : { internal: true }, dataType: 'json' })
+					.done(function(rows) { resolve(buildCatalog(rows || [], tool)); })
+					.fail(function() { delete _catalogs[tool]; resolve(null); });
+			});
+		}
+		return _catalogs[tool];
+	}
+
+	/** "<CM_NAME>.postponeTime" -> /^[^.]+\.postponeTime$/ (as PropertyCatalog.toPattern: a placeholder at the end may hold dots) */
+	function patternRegExp(key)
+	{
+		var rx = /<[A-Za-z_]+>|\{[A-Za-z_]+\}/g, re = '', last = 0, m;
+		while ((m = rx.exec(key)) !== null)
+		{
+			re += key.substring(last, m.index).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (m.index + m[0].length === key.length ? '.+' : '[^.]+');
+			last = m.index + m[0].length;
+		}
+		return new RegExp('^' + re + key.substring(last).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
+	}
+
+	/** The rows of /api/property-catalog: one row per key (this tool's own entry first), the patterns, the CM names, lookup() */
+	function buildCatalog(rows, tool)
+	{
+		var byKey = {}, list = [], patterns = [], cmNames = {};
+		rows.forEach(function(r)
+		{
+			var prev = byKey[r.key];
+			if (prev && !(tool && r.tools && r.tools.indexOf(tool) >= 0 && !(prev.tools && prev.tools.indexOf(tool) >= 0)))
+				return;
+			if (prev)
+				list[list.indexOf(prev)] = r;
+			else
+				list.push(r);
+			byKey[r.key] = r;
+		});
+		list.forEach(function(r)
+		{
+			if (HAS_PLACEHOLDER.test(r.key))
+				patterns.push({ row: r, re: patternRegExp(r.key), literal: r.key.replace(/<[A-Za-z_]+>|\{[A-Za-z_]+\}/g, '').length });
+			else
+			{
+				var m = /^(Cm[A-Z][A-Za-z0-9_]*)\./.exec(r.key);
+				if (m)
+					cmNames[m[1]] = true;
+			}
+		});
+		patterns.sort(function(a, b) { return b.literal - a.literal; });   // the most specific pattern first
+		list.sort(function(a, b) { return a.key.toLowerCase() < b.key.toLowerCase() ? -1 : 1; });
+		return {
+			tool:    tool,
+			rows:    list,
+			cmNames: Object.keys(cmNames).sort(),
+			lookup:  function(key)
+			{
+				if (byKey[key] && !HAS_PLACEHOLDER.test(key))
+					return byKey[key];
+				for (var i = 0; i < patterns.length; i++)
+					if (patterns[i].re.test(key))
+						return patterns[i].row;
+				return byKey[key] || null;
+			}
+		};
+	}
+
+	/**
+	 * How a typed word matches a row: null = no match, otherwise { score, ranges (in the key), words (the ?words) }.
+	 * 'CmSumm' = the key starts with it, '*alarm*lock' = the key contains 'alarm' and then 'lock', '?blocking time' = every word in the key or the description
+	 */
+	function matchRow(query, row)
+	{
+		var lk = row.key.toLowerCase();
+		if (query.charAt(0) === '?')
+		{
+			var words = query.substring(1).toLowerCase().split(/\s+/).filter(Boolean);
+			var desc = (row.desc || '').toLowerCase(), inKey = 0, ranges = [];
+			for (var i = 0; i < words.length; i++)
+			{
+				var k = lk.indexOf(words[i]);
+				if (k >= 0)
+				{
+					inKey++;
+					ranges.push([k, k + words[i].length]);
+				}
+				else if (desc.indexOf(words[i]) < 0)
+					return null;
+			}
+			return { score: inKey, ranges: ranges, words: words };
+		}
+		var parts = query.toLowerCase().split('*'), pos = 0, rngs = [];
+		if (parts.length === 1)
+			return lk.indexOf(parts[0]) === 0 ? { score: 0, ranges: parts[0] ? [[0, parts[0].length]] : [], words: [] } : null;
+		for (var p = 0; p < parts.length; p++)
+		{
+			if (!parts[p])
+				continue;
+			var at = lk.indexOf(parts[p], pos);
+			if (at < 0 || (p === 0 && at !== 0))   // no leading '*': the key starts with the first part
+				return null;
+			rngs.push([at, at + parts[p].length]);
+			pos = at + parts[p].length;
+		}
+		return { score: 0, ranges: rngs, words: [] };
+	}
+
+	/** text as HTML, the ranges ([from, to]) wrapped in <tag> */
+	function markRanges(text, ranges, tag)
+	{
+		var rs = ranges.slice().sort(function(a, b) { return a[0] - b[0]; }), html = '', pos = 0;
+		rs.forEach(function(r)
+		{
+			if (r[1] <= pos)
+				return;
+			var from = Math.max(r[0], pos);
+			html += esc(text.substring(pos, from)) + '<' + tag + '>' + esc(text.substring(from, r[1])) + '</' + tag + '>';
+			pos = r[1];
+		});
+		return html + esc(text.substring(pos));
+	}
+
+	/** Every place of the words in the text (for <mark>) */
+	function wordRanges(text, words)
+	{
+		var lt = (text || '').toLowerCase(), ranges = [];
+		(words || []).forEach(function(w)
+		{
+			for (var at = lt.indexOf(w); w && at >= 0; at = lt.indexOf(w, at + w.length))
+				ranges.push([at, at + w.length]);
+		});
+		return ranges;
+	}
+
+	/** A row as HTML for the info box and the hover: key, badges, description, default, unit, since, read at start */
+	function assistRowHtml(row, words, extra)
+	{
+		var internal = row.level === 'INTERNAL';
+		var desc = row.desc || (internal ? 'No description.' : '');
+		var meta = [];
+		if (row['default'] !== undefined && row['default'] !== '') meta.push('default: <code>' + esc(row['default']) + '</code>');
+		if (row.unit)            meta.push('unit: ' + esc(row.unit));
+		if (row.type)            meta.push('type: ' + esc(row.type));
+		if (row.since)           meta.push('since ' + esc(row.since));
+		if (row.restartRequired) meta.push('<span class="text-warning-emphasis">read at start: a restart is needed</span>');
+		return '<div class="dbx-pa-key">' + esc(row.key)
+			+ (row.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
+			+ (internal ? ' <span class="badge text-bg-warning">internal</span>' : '')
+			+ (row.sensitive ? ' <span class="badge text-bg-light border">secret</span>' : '') + '</div>'
+			+ (internal ? '<div class="dbx-pa-internal">' + esc(INTERNAL_NOTE) + '</div>' : '')
+			+ (HAS_PLACEHOLDER.test(row.key) ? '<div class="dbx-pa-meta"><i>A pattern: the part in brackets is a name (a Counter Model, a provider, ...).</i></div>' : '')
+			+ '<div class="dbx-pa-desc">' + (words && words.length ? markRanges(desc, wordRanges(desc, words), 'mark') : propDocText(desc)) + '</div>'
+			+ (meta.length ? '<div class="dbx-pa-meta">' + meta.join(' &middot; ') + '</div>' : '')
+			+ (extra || '');
+	}
+
+	/** A floating box (one per name) for the completion info and the hover */
+	function assistBox(name)
+	{
+		var $b = $('#dbx-pa-' + name);
+		if (!$b.length)
+			$b = $('<div id="dbx-pa-' + name + '" class="dbx-pa-box" style="display:none;"></div>').appendTo(document.body);
+		return $b;
+	}
+
+	/** Put the box beside a rectangle (right of it, or left if there is no room), inside the window */
+	function placeBox($b, rect, below)
+	{
+		$b.css({ left: 0, top: 0 }).show();
+		var w = $b.outerWidth(), h = $b.outerHeight(), left, top;
+		if (below)
+		{
+			left = Math.min(rect.left, window.innerWidth - w - 4);
+			top  = rect.bottom + 4 + h < window.innerHeight ? rect.bottom + 4 : rect.top - h - 4;
+		}
+		else
+		{
+			left = rect.right + 4 + w < window.innerWidth ? rect.right + 4 : rect.left - w - 4;
+			top  = Math.min(rect.top, window.innerHeight - h - 4);
+		}
+		$b.css({ left: Math.max(4, left), top: Math.max(4, top) });
+	}
+
+	/** The keys that are set (not commented out) in the editor: key -> line number */
+	function keysInEditor(cm)
+	{
+		var keys = {};
+		cm.eachLine(function(lh)
+		{
+			var m = KEY_LINE_RE.exec(lh.text);
+			if (m && m[1].indexOf('#') < 0 && keys[m[2]] === undefined)
+				keys[m[2]] = cm.getLineNumber(lh);
+		});
+		return keys;
+	}
+
+	/**
+	 * Adds Ctrl+Space completion, the hover and the unknown-key underline to the CodeMirror editor of a .conf file.
+	 * @param tool  the dictionary's tool of the file ('ase', 'central', ...), '' = not known (all tools)
+	 * @return { lookup(key) }: the dictionary entry of a key (null while the dictionary is loading, or for an unknown key); 'ready' is triggered on cm when it is loaded
+	 */
+	function attachPropertyAssist(cm, tool)
+	{
+		var cat = null, toolText = tool ? (TOOL_NAMES[tool] || tool) : 'all tools';
+		var $info = assistBox('info'), $tip = assistBox('tip');
+
+		loadPropertyCatalog(tool).then(function(c)
+		{
+			cat = c;
+			markUnknownKeys();
+			window.CodeMirror.signal(cm, 'cursorActivity', cm);   // the cursor-line help, now with the dictionary
+		});
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { complete(); } });
+		// Escape closes the list only, not the modal dialog around the editor
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();
+		});
+
+		function complete()
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			if (!cat)
+			{
+				$info.html('<i class="fa fa-spinner fa-spin"></i> Loading the property dictionary...');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 1500);
+				return;
+			}
+			cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[()\[\]{};>,]/ });
+		}
+
+		// ---- what is before the cursor: a key (or *wildcard / ?words), or a value ----
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor('from'), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);   // 'from': a selected value is replaced, not a filter
+			var vm = /^\s*#*\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]\s*/.exec(before);
+			if (vm)
+				return valueHints(vm[1], { line: cur.line, ch: vm[0].length }, { line: cur.line, ch: line.length }, before.substring(vm[0].length));
+
+			var km = /^(\s*(?:#+\s*)?)(.*)$/.exec(before), text = km[2];
+			if (text.charAt(0) !== '?' && !/^[\w.<>{}*$\-]*$/.test(text))
+				return null;   // comment text
+			var end = cur.ch;
+			while (text.charAt(0) !== '?' && end < line.length && KEY_CHARS_RE.test(line.charAt(end)))
+				end++;   // Ctrl+Space in the middle of a key: replace all of it
+			return keyHints(text, { line: cur.line, ch: km[1].length }, { line: cur.line, ch: end });
+		}
+		hintAtCursor.supportsSelection = true;   // Ctrl+Space on the selected default value (after a pick): the value list
+
+		function keyHints(query, from, to)
+		{
+			var inFile = keysInEditor(cm), hits = [];
+			cat.rows.forEach(function(r)
+			{
+				var m = matchRow(query, r);
+				if (m)
+					hits.push({ row: r, m: m, line: inFile[r.key] });
+			});
+			// not yet in the file first, the internal keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
+			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+			var shown = hits.slice(0, MAX_HINTS);
+			var data = {
+				from: from,
+				to:   to,
+				list: shown.map(function(h)
+				{
+					return {
+						text:   h.row.key,
+						hit:    h,
+						hint:   applyKey,
+						render: function(el)
+						{
+							var def = h.row['default'] !== undefined ? String(h.row['default']) : '';
+							el.innerHTML = '<span class="dbx-pa-hk">' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
+								+ (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
+								+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="Internal: not one of the documented settings">int</span>' : '')
+								+ (h.line !== undefined ? '<span class="dbx-pa-in" title="Already set in this file (line ' + (h.line + 1) + ')">&#10003;</span>' : '')
+								+ '<span class="dbx-pa-def">' + esc(def) + '</span>';
+							if (h.line !== undefined)
+								el.className += ' dbx-pa-infile';
+						}
+					};
+				})
+			};
+			var foot = '<div class="dbx-pa-foot">' + (hits.length > shown.length ? 'First ' + shown.length + ' of ' : '') + hits.length + ' of ' + cat.rows.length + ' ' + esc(toolText) + ' keys'
+				+ ' &middot; <code>*</code> = any text &middot; <code>?words</code> = search the descriptions &middot; <span class="dbx-pa-adv dbx-pa-int">int</span> = internal (last)</div>';
+			if (!hits.length)
+			{
+				$info.html(foot + '<div class="dbx-pa-meta">No key matches <code>' + esc(query) + '</code>.</div>');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 2500);
+				return null;
+			}
+			window.CodeMirror.on(data, 'select', function(c, el)
+			{
+				$info.html(foot + assistRowHtml(c.hit.row, c.hit.m.words,
+					c.hit.line !== undefined ? '<div class="dbx-pa-meta">&#10003; Already set in this file, line ' + (c.hit.line + 1) + '.</div>' : ''));
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+			return data;
+		}
+
+		/** Insert 'key = default' (keep a value already on the line), select the value, or the first placeholder of a pattern */
+		function applyKey(cm2, data, c)
+		{
+			var row = c.hit.row, lineNo = data.from.line;
+			var hasValue = /^\s*[=:]/.test(cm2.getLine(lineNo).substring(data.to.ch));
+			var def = row['default'] !== undefined ? String(row['default']) : '';
+			cm2.replaceRange(row.key + (hasValue ? '' : ' = ' + def), data.from, data.to, 'complete');
+			var ph = HAS_PLACEHOLDER.exec(row.key);
+			if (ph)
+			{
+				var pFrom = { line: lineNo, ch: data.from.ch + ph.index }, pTo = { line: lineNo, ch: data.from.ch + ph.index + ph[0].length };
+				cm2.setSelection(pFrom, pTo);
+				if (CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 && cat.cmNames.length)
+					setTimeout(function() { cmNameHints(pFrom); }, 0);
+			}
+			else if (!hasValue && def)
+			{
+				var vFrom = data.from.ch + row.key.length + 3;
+				cm2.setSelection({ line: lineNo, ch: vFrom }, { line: lineNo, ch: vFrom + def.length });
+			}
+		}
+
+		/** The CM names of this tool, for a <CM_NAME> placeholder that starts at 'from' */
+		function cmNameHints(from)
+		{
+			function hint(cm2)
+			{
+				var to = cm2.getCursor('to');
+				if (to.line !== from.line || to.ch < from.ch)
+					return null;
+				var typed = cm2.getRange(from, to);
+				if (CM_PLACEHOLDERS.indexOf(typed) >= 0)
+					typed = '';
+				var list = cat.cmNames.filter(function(n) { return n.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
+				if (!list.length)
+					return null;
+				var data = { from: from, to: to, list: list };
+				window.CodeMirror.on(data, 'select', function(c, el)
+				{
+					$info.html('<div class="dbx-pa-foot">' + list.length + ' Counter Models in ' + esc(toolText) + '</div>');
+					placeBox($info, el.parentNode.getBoundingClientRect(), false);
+				});
+				window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+				return data;
+			}
+			hint.supportsSelection = true;   // the placeholder is selected (show-hint does nothing on a selection otherwise)
+			cm.showHint({ completeSingle: false, closeCharacters: /[\s.=]/, hint: hint });
+		}
+
+		/** After the '=': true / false for a boolean, the default */
+		function valueHints(key, from, to, typed)
+		{
+			var row = cat.lookup(key);
+			if (!row)
+				return null;
+			var def  = row['default'] !== undefined ? String(row['default']) : null;
+			var vals = /^boolean$/i.test(row.type || '') ? ['true', 'false'] : [];
+			if (def !== null && def !== '' && vals.indexOf(def) < 0)
+				vals.unshift(def);
+			vals = vals.filter(function(v) { return v.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
+			if (!vals.length)
+				return null;
+			var data = {
+				from: from,
+				to:   to,
+				list: vals.map(function(v) { return { text: v, displayText: v + (v === def ? '   (default)' : '') }; })
+			};
+			window.CodeMirror.on(data, 'select', function(c, el)
+			{
+				$info.html(assistRowHtml(row));
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+			return data;
+		}
+
+		// ---- hover: what the key under the mouse means ----
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		function showTip(x, y)
+		{
+			if (!cat || !document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window');
+			var m = KEY_LINE_RE.exec(cm.getLine(pos.line) || '');
+			if (!m)
+				return hideTip();
+			var kFrom = cm.charCoords({ line: pos.line, ch: m[1].length }, 'window');
+			var kTo   = cm.charCoords({ line: pos.line, ch: m[1].length + m[2].length }, 'window');
+			if (x < kFrom.left || x > kTo.left || y < kFrom.top || y > kFrom.bottom)
+				return hideTip();
+			var row = cat.lookup(m[2]);
+			if (!row && m[1].indexOf('#') >= 0)
+				return hideTip();   // comment text, not a commented-out key
+			$tip.html(row ? assistRowHtml(row) : unknownText(m[2]));
+			placeBox($tip, { left: kFrom.left, top: kFrom.top, right: kTo.left, bottom: kFrom.bottom }, true);
+		}
+
+		/** Why a key is underlined (plain text: the hover and the underline's own title say the same) */
+		function unknownPlain()
+		{
+			return 'Unknown to the property dictionary for ' + toolText + ': maybe a typo, but it can still be valid (an internal, user-defined or version-specific key).';
+		}
+
+		function unknownText(key)
+		{
+			return '<div class="dbx-pa-key">' + esc(key) + '</div><div class="dbx-pa-desc">' + esc(unknownPlain()) + '</div>'
+				+ '<div class="dbx-pa-meta">Ctrl+Space lists the known keys.</div>';
+		}
+
+		// ---- unknown keys (set, not commented out): a yellow underline ----
+		var marks = [], markTimer = null;
+		function markUnknownKeys()
+		{
+			marks.forEach(function(mk) { mk.clear(); });
+			marks = [];
+			if (!cat)
+				return;
+			cm.eachLine(function(lh)
+			{
+				var m = KEY_LINE_RE.exec(lh.text);
+				if (!m || m[1].indexOf('#') >= 0 || cat.lookup(m[2]))
+					return;
+				var ln = cm.getLineNumber(lh);
+				marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
+					{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+			});
+		}
+		cm.on('change', function()
+		{
+			clearTimeout(markTimer);
+			markTimer = setTimeout(markUnknownKeys, 500);
+		});
+
+		return { lookup: function(key) { return cat ? cat.lookup(key) : null; } };
 	}
 
 	/** Lightweight Java .properties / DbxTune .conf mode for CodeMirror 5 */
@@ -390,7 +878,32 @@ var dbxConfUpdateAdmin = (function()
 			+ 'table.dbx-sbs mark.dbx-sbs-w-del { background: rgba(220, 53, 69, 0.35); padding: 0; color: inherit; }'
 			+ 'table.dbx-sbs mark.dbx-sbs-w-add { background: rgba(25, 135, 84, 0.38); padding: 0; color: inherit; }'
 			+ 'table.dbx-sbs tr.dbx-sbs-skip td { text-align: center; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); font-family: var(--bs-body-font-family); font-size: 0.75rem; }'
-			+ 'table.dbx-sbs tr.dbx-sbs-cur td { outline: 2px solid #0d6efd; outline-offset: -2px; }';
+			+ 'table.dbx-sbs tr.dbx-sbs-cur td { outline: 2px solid #0d6efd; outline-offset: -2px; }'
+			// Property assist: the completion list (in <body>, above the modal), its info box, the hover, the unknown-key underline
+			+ 'ul.CodeMirror-hints { z-index: 2100; font-family: "Courier New", Consolas, monospace; font-size: 0.8rem; max-height: 22em; max-width: 46em; }'
+			+ 'li.CodeMirror-hint { display: flex; align-items: baseline; gap: 0.5em; padding: 1px 6px; }'
+			+ '.CodeMirror-hint .dbx-pa-hk { white-space: nowrap; }'
+			+ '.CodeMirror-hint .dbx-pa-adv { font-family: var(--bs-body-font-family); font-size: 0.65rem; border: 1px solid #adb5bd; border-radius: 3px; padding: 0 3px; opacity: 0.8; }'
+			+ '.CodeMirror-hint .dbx-pa-in { color: #198754; font-weight: bold; }'
+			+ 'li.CodeMirror-hint-active .dbx-pa-in { color: #fff; }'
+			+ '.CodeMirror-hint .dbx-pa-def { margin-left: auto; padding-left: 1.5em; opacity: 0.65; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }'
+			+ '.CodeMirror-hint.dbx-pa-infile .dbx-pa-hk { opacity: 0.6; }'
+			+ 'html[data-theme="dark"] ul.CodeMirror-hints { background: #212529; color: #dee2e6; border-color: #495057; }'
+			+ 'html[data-theme="dark"] li.CodeMirror-hint { color: #dee2e6; }'
+			+ 'html[data-theme="dark"] li.CodeMirror-hint-active { background: #0d6efd; color: #fff; }'
+			+ '.dbx-pa-box { position: fixed; z-index: 2110; max-width: 440px; padding: 6px 9px; font-size: 0.8rem; line-height: 1.35; background: #fff; color: #212529;'
+			+ '  border: 1px solid #ced4da; border-radius: 4px; box-shadow: 0 3px 12px rgba(0,0,0,0.18); pointer-events: none; }'
+			+ 'html[data-theme="dark"] .dbx-pa-box { background: #2b3035; color: #dee2e6; border-color: #495057; }'
+			+ '.dbx-pa-box .dbx-pa-key { font-family: var(--bs-font-monospace); font-weight: 600; overflow-wrap: anywhere; margin-bottom: 2px; }'
+			+ '.dbx-pa-box .dbx-pa-desc { white-space: pre-line; }'
+			+ '.dbx-pa-box .dbx-pa-meta { opacity: 0.75; margin-top: 3px; }'
+			+ '.dbx-pa-box .dbx-pa-internal { margin: 3px 0; padding: 2px 6px; border-left: 3px solid #e0a800; background: rgba(255, 193, 7, 0.12); font-size: 0.75rem; }'
+			+ '.dbx-pa-int { border-color: #e0a800 !important; color: #997404; }'
+			+ '[data-theme="dark"] .dbx-pa-int, [data-bs-theme="dark"] .dbx-pa-int { color: #ffda6a; }'
+			+ '.dbx-pa-box .dbx-pa-foot { opacity: 0.7; font-size: 0.72rem; border-bottom: 1px solid rgba(128,128,128,0.3); padding-bottom: 3px; margin-bottom: 4px; }'
+			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
+			+ 'html[data-theme="dark"] .dbx-pa-box mark { background: #806600; }'
+			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }';
 
 		var style = document.createElement('style');
 		style.type = 'text/css';
@@ -683,7 +1196,7 @@ var dbxConfUpdateAdmin = (function()
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
 				+ '</ul>'
 				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
-				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i></div>' : '')
+				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP + '</div>' : '')
 				+ '</div>'
 				+ '<div class="dbx-pfe-pane-diff" style="' + (st.tab === 'diff' ? '' : 'display:none;') + '"></div>'
 			);
@@ -713,19 +1226,21 @@ var dbxConfUpdateAdmin = (function()
 					$e('dbx-pfe-dirty').toggle(st.dirty);
 					notifyState();
 				});
-				// What the key on the cursor's line means (from the property catalog)
+				// What the key on the cursor's line means (the property dictionary: Ctrl+Space, hover; the servlet's propDocs until it is loaded)
 				if (d.kind === 'conf')
 				{
+					var assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name));
 					st.cm.on('cursorActivity', function()
 					{
 						var line = st.cm.getLine(st.cm.getCursor().line) || '';
 						var m = /^\s*#?\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]/.exec(line);
-						var doc = m && (d.propDocs || {})[m[1]];
+						var doc = m && (assist.lookup(m[1]) || (d.propDocs || {})[m[1]]);
 						$e('dbx-pfe-keydoc').html(!m
-							? '<i>Put the cursor on a line with a key to see what it means.</i>'
+							? '<i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP
 							: (doc
-								? '<code>' + esc(m[1]) + '</code>' + (doc.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '') + ': '
-									+ '<span style="white-space:pre-line;">' + propDocText(doc.desc) + '</span>'
+								? '<code>' + esc(m[1]) + '</code>' + (doc.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
+									+ (doc.level === 'INTERNAL' ? ' <span class="badge text-bg-warning" title="' + esc(INTERNAL_NOTE) + '">internal</span>' : '') + ': '
+									+ '<span style="white-space:pre-line;">' + propDocText(doc.desc || (doc.level === 'INTERNAL' ? 'No description.' : '')) + '</span>'
 									+ (doc['default'] !== undefined && !doc.sensitive ? ' &middot; default: <code>' + esc(doc['default']) + '</code>' : '')
 									+ (doc.unit ? ' &middot; unit: ' + esc(doc.unit) : '')
 									+ (doc.since ? ' &middot; since ' + esc(doc.since) : '')
@@ -2654,7 +3169,8 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			}
 
-			$pane.html(head + '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>');
+			$pane.html(head + '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>'
+				+ '<div class="small text-muted mt-1">' + ASSIST_HELP + '</div>');
 			var ta = $pane.find('.dbx-cu-cm-textarea')[0];
 			ta.value = txt;
 			loadCodeMirrorLibs().then(function()
@@ -2670,6 +3186,7 @@ var dbxConfUpdateAdmin = (function()
 					lineWrapping:    false
 				});
 				state.cmInstance.on('change', function() { setResult(normNl(state.cmInstance.getValue()), { from: 'editor' }); });
+				attachPropertyAssist(state.cmInstance, catalogTool(p.templateFile));
 			});
 		}
 

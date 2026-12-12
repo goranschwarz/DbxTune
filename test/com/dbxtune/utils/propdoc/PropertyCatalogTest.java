@@ -295,7 +295,8 @@ public class PropertyCatalogTest
 		assertTrue(pc.lookup("CmWho.postponeTime", "sqlserver") != null, "prefix <CM_NAME>.");
 		assertTrue(pc.lookupAnyLevel("x.secret", null) != null, "INTERNAL listed");
 		String text = new String(Files.readAllBytes(jsonl.toPath()), StandardCharsets.UTF_8);
-		assertTrue( ! text.contains("secret text"), "INTERNAL: no desc in the file");
+		assertTrue(text.contains("secret text"), "INTERNAL: the desc is in the file (the config file editor shows it, with a disclaimer)");
+		assertTrue(pc.lookup("x.secret", null) == null, "INTERNAL: still hidden from lookup()");
 		assertEquals("abc", pc.getDefault("x.secret", "sqlserver"), "INTERNAL: the default is kept (Configuration uses it)");
 		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
 		assertEquals("provider max tokens", pc.lookup("llm.claude.maxTokens", null).desc,       "repeated @PropDoc: 1st");
