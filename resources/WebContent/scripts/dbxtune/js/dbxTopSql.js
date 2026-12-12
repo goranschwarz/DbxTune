@@ -1935,6 +1935,7 @@ var DbxTopSql = (function () {
 			+           '<button type="button" id="' + uid + '_dtNow" class="tsq-btn" style="height:25px;padding:1px 6px;" title="Set the To field to the current date/time (click Apply to load)">Now</button>'
 			+           '<button type="button" id="' + uid + '_dtApply" class="tsq-btn tsq-btn-primary" style="height:25px;padding:1px 8px;" title="Apply custom start and end timestamps">Apply</button>'
 			+         '</span>'
+			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
 			+         (isPanel ? '<button type="button" id="' + uid + '_syncGraph" class="tsq-btn" title="Sync Server and Time Window from the currently visible graph.html charts / History View sample"><i class="fa fa-arrows-h"></i> Graph Range</button>' : '')
 			+       '</div>'
 			+       '<div class="tsq-ctrl-group">'
@@ -1958,7 +1959,6 @@ var DbxTopSql = (function () {
 			+           '<option value="strict" title="Only include rows diffed across at least two samples (CmRowState diff flag = 0)">New Rows: Strict Diff</option>'
 			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
 			+         '</select>'
-			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
 			+         '<button type="button" id="' + uid + '_slShow" class="tsq-btn" title="Show / hide the Server Load charts (OS and DBMS graphs on the same time axis as the SQL Activity Timeline)"><i class="fa fa-area-chart"></i> Server Load</button>'
 			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
 			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
