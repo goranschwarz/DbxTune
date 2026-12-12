@@ -131,6 +131,36 @@ public class DbxEnvironment
 	@PropDoc(kind = Kind.SYSTEM_PROPERTY, level = Level.INTERNAL, desc = "Debug: print the command line arguments at start.")
 	public static final String DBXTUNE_PRINT_INPUT_ARGS    = "dbxtune.print.input.args";
 
+	//---------------------------------------------------------------------------------
+	// Read only by the launchers bin/dbxtune.sh / bin/dbxtune.bat (documented here, so the property dictionary and the start script editor know them)
+	//---------------------------------------------------------------------------------
+	@PropDoc(kind = Kind.ENV, restartRequired = true, desc = "The JVM memory switches for the collector / DbxCentral, for example `-Xmx4096m -Xms64m`. Default: `-Xmx2048m -Xms64m` (dbxtune.bat: `-Xmx4096m -Xms64m`). Can also be stored in the DBXTUNE_JVM_PARAMETER_FILE.")
+	public static final String DBXTUNE_JVM_MEMORY_PARAMS   = "DBXTUNE_JVM_MEMORY_PARAMS";
+
+	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, restartRequired = true, desc = "Garbage collector switches for the JVM, for example `-XX:+UseG1GC`. Default: none.")
+	public static final String DBXTUNE_JVM_GC_PARAMS       = "DBXTUNE_JVM_GC_PARAMS";
+
+	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, restartRequired = true, desc = "Other JVM switches; replaces the default `-XX:-UseGCOverheadLimit`. Only bin/dbxtune.sh (Linux / Unix).")
+	public static final String DBXTUNE_JVM_PARAMS          = "DBXTUNE_JVM_PARAMS";
+
+	@PropDoc(kind = Kind.ENV, restartRequired = true, desc = "Extra switches added to the java command line, typically `-Dkey=value` properties, for example `-Dnogui.password.print=true`. Only bin/dbxtune.sh (Linux / Unix); on Windows use the collector switch `-Dkey=value`.")
+	public static final String DBXTUNE_JVM_SWITCHES        = "DBXTUNE_JVM_SWITCHES";
+
+	@PropDoc(kind = Kind.ENV, restartRequired = true, desc = "Where the Java to use is installed (its bin/ is put first in the PATH). Default: JAVA_HOME, else the java in the PATH.")
+	public static final String DBXTUNE_JAVA_HOME           = "DBXTUNE_JAVA_HOME";
+
+	@PropDoc(kind = Kind.ENV, desc = "A file the launcher reads first, to set environment variables for all tools. Default: `${HOME}/.dbxtune/DBXTUNE.env` (Windows: `%USERPROFILE%\\.dbxtune\\DBXTUNE.env.bat`).")
+	public static final String DBXTUNE_USER_ENV_FILE       = "DBXTUNE_USER_ENV_FILE";
+
+	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, desc = "`1` or `true`: the launcher does not print its start messages.")
+	public static final String DBXTUNE_QUIET               = "DBXTUNE_QUIET";
+
+	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, desc = "`1` or `true`: only print the java command line that would be run (with the marker `DBXTUNE_DRYRUN_CMD: `), do not start java. DbxCentral's server administration uses it to show a start command.")
+	public static final String DBXTUNE_DRYRUN              = "DBXTUNE_DRYRUN";
+
+	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, desc = "A number greater than 0: start the JVM with Java Flight Recorder enabled (then use `jcmd <pid> JFR.start ...`). Only bin/dbxtune.sh (Linux / Unix).")
+	public static final String DBXTUNE_ENABLE_JFR          = "DBXTUNE_ENABLE_JFR";
+
 	@PropDoc(kind = Kind.ENV, level = Level.INTERNAL, desc = "Old name for DBXTUNE_HOME.")
 	public static final String APPL_HOME                   = "APPL_HOME";
 }

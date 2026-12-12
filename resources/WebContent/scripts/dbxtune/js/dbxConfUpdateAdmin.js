@@ -1424,6 +1424,195 @@ var dbxConfUpdateAdmin = (function()
 		};
 	}
 
+
+	// ======================================================================================================
+	// Start scripts (.sh / .bat): Ctrl+Space (the collector switches, -Dkey= properties, environment variables), hover help
+	// ======================================================================================================
+	var SCRIPT_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: after <code>-</code> the collector switches, after <code>-D</code> a property (<code>*</code> / <code>?words</code> as in .conf files),'
+		+ ' after <code>$</code> / <code>%</code> or on a name an environment variable</span>; hover a switch, property or variable to see what it means.';
+
+	/** The catalog tool of a start script: start_sqlservertune_PROD.sh -> 'sqlserver', start_dbxcentral.bat -> 'central' */
+	function scriptTool(fileName)
+	{
+		var n = String(fileName || '').toLowerCase().split(/[\/\\]/).pop(), m = /^start_([a-z0-9]+?)tune/.exec(n);
+		if (/^start_dbxcentral/.test(n))
+			return 'central';
+		return m && catalogTool(m[1] + '.conf') ? m[1] : '';
+	}
+
+	function attachScriptAssist(cm, fileName, isBat)
+	{
+		var tool = scriptTool(fileName), cat = null, allCat = null, switches = [], $info = assistBox('info'), $tip = assistBox('tip');
+		loadPropertyCatalog(tool).then(function(c) { cat = c; });
+		loadPropertyCatalog('').then(function(c) { allCat = c; });   // the environment variables of all tools (a collector's script also uses DBXTUNE_CENTRAL_BASE)
+		loadServerListData().then(function(d) { switches = d ? d.switches : []; });
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { if (!cm.getOption('readOnly')) cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[\s"'=;]/ }); } });
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();   // close the list, not the dialog
+		});
+
+		/** The variables set in the script: name -> line ("name=", "export name=", "set name=", 'set "name=') */
+		function scriptVars()
+		{
+			var vars = {};
+			cm.eachLine(function(lh)
+			{
+				var m = (isBat ? /^\s*(?:if\s+not\s+defined\s+\w+\s+)?set\s+"?([A-Za-z_]\w*)=/i : /^\s*(?:export\s+)?([A-Za-z_]\w*)=/).exec(lh.text);
+				if (m && vars[m[1]] === undefined)
+					vars[m[1]] = cm.getLineNumber(lh);
+			});
+			return vars;
+		}
+
+		/** The environment variables of the dictionary (ENV, and the SYSTEM_PROPERTY ones that are DBXTUNE_* names, also read from the environment) */
+		function envRows()
+		{
+			return allCat ? allCat.rows.filter(function(r) { return r.kind === 'ENV' || (r.kind === 'SYSTEM_PROPERTY' && /^[A-Z][A-Z0-9_]+$/.test(r.key)); }) : [];
+		}
+
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor(), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);
+			var w = /(-D[^\s"'=]*|--?[A-Za-z]*|\$\{?[A-Za-z_0-9]*|%[A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*)$/.exec(before);
+			var word = w ? w[1] : '', from = { line: cur.line, ch: cur.ch - word.length }, list = [];
+			if (!word)
+			{
+				$info.html('<div class="dbx-pa-desc">' + SCRIPT_HELP + '</div>');
+				placeBox($info, cm2.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 4000);
+				return null;
+			}
+
+			if (/^-D/.test(word) && cat)   // a property: -Dkey=value (a .conf key also works as a -D property)
+			{
+				var q = word.substring(2), hits = [];
+				cat.rows.forEach(function(r)
+				{
+					var m = (r.kind === 'PROPERTY' || r.kind === 'SYSTEM_PROPERTY' || !r.kind) && matchRow(q, r);
+					if (m)
+						hits.push({ row: r, m: m });
+				});
+				hits.sort(function(a, b) { return ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+				hits.slice(0, MAX_HINTS).forEach(function(h)
+				{
+					var def = h.row['default'] !== undefined && !h.row.sensitive ? String(h.row['default']) : '';
+					list.push({ text: '-D' + h.row.key + '=' + (/\s/.test(def) ? '' : def), help: assistRowHtml(h.row, h.m.words),
+						render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">-D' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
+							+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int">int</span>' : (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : ''))
+							+ '<span class="dbx-pa-def">' + esc(def) + '</span>'; } });
+				});
+			}
+			else if (word.charAt(0) === '-')   // a collector switch
+			{
+				var lw = word.toLowerCase();
+				switches.forEach(function(s)
+				{
+					var other = s['long'] && s['long'] !== s.key ? s['long'] : null;
+					if (s.key.toLowerCase().indexOf(lw) !== 0 && !(other && other.toLowerCase().indexOf(lw) === 0))
+						return;
+					var text = (lw.indexOf('--') === 0 && other ? other : s.key) + (s.hasArg ? ' ' : '');
+					list.push({ text: text, help: switchHtml(s),
+						render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + esc(s.key) + (other ? ' <span class="text-muted">' + esc(other) + '</span>' : '') + '</span><span class="dbx-pa-def">' + esc(s.desc) + '</span>'; } });
+				});
+			}
+			else   // an environment variable: ${NAME} / %NAME% after $ / %, else the bare name
+			{
+				var sigil = /^\$|^%/.test(word), q2 = word.replace(/^\$\{?|^%/, '').toUpperCase(), seen = {}, vars = scriptVars();
+				var add = function(name, help, note)
+				{
+					if (seen[name] || name.toUpperCase().indexOf(q2) !== 0)
+						return;
+					seen[name] = true;
+					var text = !sigil ? name : (isBat ? '%' + name + '%' : '${' + name + '}');
+					list.push({ text: text, help: help, render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + esc(text) + '</span><span class="dbx-pa-def">' + esc(note) + '</span>'; } });
+				};
+				envRows().forEach(function(r) { add(r.key, assistRowHtml(r), r.kind === 'ENV' ? 'environment' : 'environment / -D'); });
+				Object.keys(vars).forEach(function(v) { add(v, '<div class="dbx-pa-key">' + esc(v) + '</div><div class="dbx-pa-desc">Set in this script, line ' + (vars[v] + 1) + '.</div>', 'line ' + (vars[v] + 1)); });
+			}
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: cur };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html(c.help || '');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		function switchHtml(s)
+		{
+			var other = s['long'] && s['long'] !== s.key ? s['long'] : null;
+			return '<div class="dbx-pa-key">' + esc(s.key) + (other ? ', ' + esc(other) : '') + (s.hasArg ? ' &lt;value&gt;' : '') + '</div><div class="dbx-pa-desc">' + esc(s.desc) + '</div>';
+		}
+
+		/** What the word at ch means (HTML + its range), null if nothing known */
+		function wordHelp(line, ch)
+		{
+			var s = ch, e = ch;
+			while (s > 0 && /[^\s"'=;()|]/.test(line.charAt(s - 1))) s--;
+			while (e < line.length && /[^\s"'=;()|]/.test(line.charAt(e))) e++;
+			var w = line.substring(s, e), m, row;
+			if (!w)
+				return null;
+			if ((m = /^-D([^=]+)/.exec(w)) && cat && (row = cat.lookup(m[1])))
+				return { html: assistRowHtml(row), s: s, e: e };
+			if (w.charAt(0) === '-')
+			{
+				var sw = switches.filter(function(x) { return x.key === w || x['long'] === w || '--' + w.replace(/^-+/, '') === x.key; })[0]
+					|| (/^-[A-Za-z]./.test(w) && switches.filter(function(x) { return x.hasArg && x.key === w.substring(0, 2); })[0]);   // -U${dbmsUser}
+				return sw ? { html: switchHtml(sw), s: s, e: e } : null;
+			}
+			var name = (m = /\$\{?([A-Za-z_]\w*)|%([A-Za-z_]\w*)%|^([A-Za-z_]\w*)$/.exec(w)) ? (m[1] || m[2] || m[3]) : null;
+			if (!name && (m = /^(?:export\s+|set\s+"?)?([A-Za-z_]\w*)$/.exec(line.substring(s, e))))
+				name = m[1];
+			if (!name)
+				return null;
+			row = envRows().filter(function(r) { return r.key === name; })[0];
+			var vars = scriptVars();
+			if (!row && vars[name] === undefined)
+				return null;
+			return { html: (row ? assistRowHtml(row) : '<div class="dbx-pa-key">' + esc(name) + '</div>')
+				+ (vars[name] !== undefined ? '<div class="dbx-pa-meta">Set in this script, line ' + (vars[name] + 1) + '.</div>' : ''), s: s, e: e };
+		}
+
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		function showTip(x, y)
+		{
+			if (!document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window'), h = wordHelp(cm.getLine(pos.line) || '', pos.ch);
+			if (!h)
+				return hideTip();
+			var a = cm.charCoords({ line: pos.line, ch: h.s }, 'window'), b = cm.charCoords({ line: pos.line, ch: h.e }, 'window');
+			if (x < a.left || x > b.left || y < a.top || y > a.bottom)
+				return hideTip();
+			$tip.html(h.html);
+			placeBox($tip, { left: a.left, top: a.top, right: b.left, bottom: a.bottom }, true);
+		}
+
+		return {
+			/** The help for the word at the cursor (HTML), null if nothing known */
+			cursorHelp: function() { var c = cm.getCursor(), h = wordHelp(cm.getLine(c.line) || '', c.ch); return h ? h.html : null; }
+		};
+	}
+
 	/** Lightweight Java .properties / DbxTune .conf mode for CodeMirror 5 */
 	function registerPropertiesMode()
 	{
@@ -1998,6 +2187,7 @@ var dbxConfUpdateAdmin = (function()
 				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
 				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP + '</div>' : '')
 				+   (d.kind === 'serverlist' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;">' + SERVERLIST_HELP + '</div>' : '')
+				+   (d.kind === 'sh' || d.kind === 'bat' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;">' + SCRIPT_HELP + '</div>' : '')
 				+ '</div>'
 				+ '<div class="dbx-pfe-pane-diff" style="' + (st.tab === 'diff' ? '' : 'display:none;') + '"></div>'
 			);
@@ -2049,6 +2239,11 @@ var dbxConfUpdateAdmin = (function()
 									+ (doc.restartRequired ? ' &middot; <span class="text-warning-emphasis">read at start (restart needed)</span>' : '')
 								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>'));
 					});
+				}
+				if (d.kind === 'sh' || d.kind === 'bat')
+				{
+					var scAssist = attachScriptAssist(st.cm, d.name, d.kind === 'bat');
+					st.cm.on('cursorActivity', function() { $e('dbx-pfe-keydoc').html(scAssist.cursorHelp() || SCRIPT_HELP); });
 				}
 				if (d.kind === 'serverlist')
 				{
