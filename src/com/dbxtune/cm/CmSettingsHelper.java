@@ -363,6 +363,12 @@ public class CmSettingsHelper
 		return true;
 	}
 	
+	/** The validator of this setting (InputValidatorBasic = the data type check) */
+	public InputValidator getInputValidator()
+	{
+		return _inputValidator;
+	}
+
 	public String getInputValidatorClassName()
 	{
 		if (_inputValidator == null)

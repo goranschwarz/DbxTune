@@ -49,6 +49,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.MandatoryPropertyException;
 import com.dbxtune.utils.PropPropEntry;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class HostMonitorMetaData
@@ -1331,6 +1332,35 @@ implements ResultSetMetaData
 	
 	
 	
+	//-------------------------------------------------------
+	// User Defined Host Monitor Counters: hostmon.udc.<UDC_NAME>.xxx (parsed in create(); displayName, description and graph.* are in CounterControllerAbstract)
+	// Also as hostmon.udc.<UDC_NAME>.<OS_NAME>.xxx: used instead when the host's OS name matches.
+	//-------------------------------------------------------
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: the OS command to run (mandatory), for example `iostat -xdzk 1`; each output line is split into fields (see `setParseRegexp`). Read when the collector starts: restart it after a change.")
+	public static final String HOSTMON_UDC_osCommand          = "osCommand";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: true = the command keeps running and writes a new block every interval (like `iostat 1`); false = it is run again at every sample (like `ls`).")
+	public static final String HOSTMON_UDC_osCommandStreaming = "osCommand.isStreaming";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: a text column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true|false, description=text, length=N}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).")
+	public static final String HOSTMON_UDC_addStrColumn       = "addStrColumn.<COL_NAME>";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: an integer column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).")
+	public static final String HOSTMON_UDC_addIntColumn       = "addIntColumn.<COL_NAME>";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: a date/time column `<COL_NAME>`. Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true|false, description=text}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).")
+	public static final String HOSTMON_UDC_addDatetimeColumn  = "addDatetimeColumn.<COL_NAME>";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: a number column `<COL_NAME>` that is part of the average / sum calculation (numeric). Its value: `{sqlColumnNumber=N, parseColumnNumber=N, isNullable=true|false, description=text, precision=10, scale=1}` (sqlColumnNumber = the column's position in the table, parseColumnNumber = the field in the command's output line, 0 = none).")
+	public static final String HOSTMON_UDC_addStatColumn      = "addStatColumn.<COL_NAME>";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: comma separated columns that make a row unique (default: no primary key).")
+	public static final String HOSTMON_UDC_setPkColumns       = "setPkColumns";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: comma separated columns that are percentages.")
+	public static final String HOSTMON_UDC_setPercentColumns  = "setPercentColumns";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: a column that gets the number of output lines the average / sum is based on.")
+	public static final String HOSTMON_UDC_setSubSampleColumn = "setSubSampleColumn";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: the regular expression that splits an output line into fields (default: white space).")
+	public static final String HOSTMON_UDC_setParseRegexp     = "setParseRegexp";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: skip the output lines where column `<COL_NAME>` matches this regular expression (for example `Device:` = the repeated header line of `iostat`).")
+	public static final String HOSTMON_UDC_skipRows           = "skipRows.<COL_NAME>";
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = PropDoc.Level.ADVANCED, desc = "User Defined Host Monitor Counter: only keep the output lines where column `<COL_NAME>` matches this regular expression.")
+	public static final String HOSTMON_UDC_allowRows          = "allowRows.<COL_NAME>";
+
 	//-------------------------------------------------------
 	// BEGIN - Parse Properties
 	//-------------------------------------------------------

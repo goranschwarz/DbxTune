@@ -142,6 +142,9 @@ public class PropCatalogHarvest
 			n.put("desc", desc);
 			if (sh.getDataType() != null)
 				n.put("type", sh.getDataType().getSimpleName());
+			// The check of a value (RegExpInputValidator, ...): DbxCentral's config file editor runs the same class (the type check is InputValidatorBasic)
+			if (sh.getInputValidator() != null && ! (sh.getInputValidator() instanceof CmSettingsHelper.InputValidatorBasic))
+				n.put("validator", sh.getInputValidator().getClass().getName());
 
 			// A default that holds a path of the machine that ran the harvest does not belong in the catalog
 			String def = sh.getDefaultValue();

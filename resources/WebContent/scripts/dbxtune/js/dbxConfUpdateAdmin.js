@@ -175,6 +175,7 @@ var dbxConfUpdateAdmin = (function()
 	//   unknown key   a yellow underline (a typo?)
 	// =====================================================================
 	var CATALOG_API_URL = '/api/property-catalog';
+	var VALIDATE_URL    = '/admin/property-validate';   // DbxCentral checks the values with the collectors' own checks (PropertyValidateServlet)
 	var CM_HINT_JS_URL  = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.js';
 	var CM_HINT_CSS_URL = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.css';
 	var MAX_HINTS       = 300;
@@ -185,9 +186,13 @@ var dbxConfUpdateAdmin = (function()
 	var KEY_LINE_RE      = /^(\s*#*\s*)([A-Za-z_][\w.<>{}$\-]*)(\s*[=:])/;   // [1] indent + '#', [2] key: also a commented-out key
 	var KEY_CHARS_RE     = /[\w.<>{}*$\-]/;
 
-	var ASSIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: complete a key</span> (<code>*</code> = any text, <code>?words</code> = search the descriptions; after <code>=</code>: the value), hover a key to see what it means.';
+	var ASSIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: complete a key</span> (<code>*</code> = any text, <code>?words</code> = search the descriptions; after <code>=</code>: the value), hover a key to see what it means.'
+		+ ' <span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>: the Properties panel.</span>';
 
 	var INTERNAL_NOTE = 'Internal: not one of the documented settings. It works, but it may change or go away in a later version: change it only if you know why (or were told to).';
+
+	var PANEL_PREFS_KEY = 'dbxConfEditor.propertiesPanel';   // localStorage: { open, width, q, adv, internal }
+	var PANEL_DEFAULT_W = 380, PANEL_MIN_W = 240, PANEL_MAX_ROWS = 200;
 
 	var TOOL_NAMES = { ase: 'AseTune', sqlserver: 'SqlServerTune', postgres: 'PostgresTune', oracle: 'OracleTune', mysql: 'MySqlTune', db2: 'Db2Tune',
 		hana: 'HanaTune', iq: 'IqTune', rs: 'RsTune', rax: 'RaxTune', central: 'DbxCentral' };
@@ -339,6 +344,7 @@ var dbxConfUpdateAdmin = (function()
 		if (row['default'] !== undefined && row['default'] !== '') meta.push('default: <code>' + esc(row['default']) + '</code>');
 		if (row.unit)            meta.push('unit: ' + esc(row.unit));
 		if (row.type)            meta.push('type: ' + esc(row.type));
+		if (row.check)           meta.push('checked as: ' + esc(row.check === 'RegExp' ? 'a regular expression (Java)' : row.check));
 		if (row.since)           meta.push('since ' + esc(row.since));
 		if (row.restartRequired) meta.push('<span class="text-warning-emphasis">read at start: a restart is needed</span>');
 		return '<div class="dbx-pa-key">' + esc(row.key)
@@ -379,17 +385,146 @@ var dbxConfUpdateAdmin = (function()
 		$b.css({ left: Math.max(4, left), top: Math.max(4, top) });
 	}
 
+	/**
+	 * fn(lineHandle, match) for every line: match = KEY_LINE_RE on the line, null on a value's continuation line
+	 * (the line before ends with an odd number of '\': "    where a = 1" in a SQL is not a key)
+	 */
+	function eachKeyLine(cm, fn)
+	{
+		var cont = false;
+		cm.eachLine(function(lh)
+		{
+			var t = lh.text, bs = /\\+$/.exec(t);
+			var m = cont ? null : KEY_LINE_RE.exec(t);
+			var comment = !cont && /^\s*[#!]/.test(t);   // a comment line does not continue
+			cont = !comment && !!bs && bs[0].length % 2 === 1;
+			fn(lh, m);
+		});
+	}
+
+	/** The key of line 'ln' (KEY_LINE_RE match), null when the line continues the value of the line before */
+	function keyLineMatch(cm, ln)
+	{
+		var n = 0, bs;
+		while (ln - n - 1 >= 0 && (bs = /\\+$/.exec(cm.getLine(ln - n - 1))) && bs[0].length % 2 === 1)
+			n++;
+		if (n > 0 && !/^\s*[#!]/.test(cm.getLine(ln - n)))   // the first of the lines ending with '\' is not a comment
+			return null;
+		return KEY_LINE_RE.exec(cm.getLine(ln) || '');
+	}
+
 	/** The keys that are set (not commented out) in the editor: key -> line number */
 	function keysInEditor(cm)
 	{
 		var keys = {};
-		cm.eachLine(function(lh)
+		eachKeyLine(cm, function(lh, m)
 		{
-			var m = KEY_LINE_RE.exec(lh.text);
 			if (m && m[1].indexOf('#') < 0 && keys[m[2]] === undefined)
 				keys[m[2]] = cm.getLineNumber(lh);
 		});
 		return keys;
+	}
+
+	// ---- User Defined Counters (udc.<UDC_NAME>.xxx) ----
+	var UDC_KEY_RE = /^(hostmon\.)?udc\.([^.]+)\./;
+
+	/** The UDC names in the editor (udc.X.... or, with host = true, hostmon.udc.X....) */
+	function udcNamesInEditor(cm, host)
+	{
+		var names = {};
+		eachKeyLine(cm, function(lh, m)
+		{
+			var u = m && m[1].indexOf('#') < 0 && UDC_KEY_RE.exec(m[2]);
+			if (u && !!u[1] === !!host && !HAS_PLACEHOLDER.test(u[2]))
+				names[u[2]] = true;
+		});
+		return Object.keys(names).sort();
+	}
+
+	/** What is wrong with a UDC name: { error: true } = the collector refuses it (CountersModel.checkForValidCmName), a hint, or null */
+	function udcNameProblem(name)
+	{
+		if (/^cm/i.test(name))              return { error: true, text: 'The collector refuses this name: "Cm" at the start is only for the built-in Counter Models. Start it with "Udc".' };
+		if (name.length > 20)               return { error: true, text: 'The collector refuses this name: at most 20 characters (it has ' + name.length + ').' };
+		if (!/^[A-Za-z0-9]+$/.test(name))   return { error: true, text: 'The collector refuses this name: only letters and digits.' };
+		if (!/^Udc/.test(name))             return { error: false, text: 'Works, but User Defined Counter names start with "Udc" (UdcMyCounter): then they are easy to tell from the built-in "Cm" ones.' };
+		return null;
+	}
+
+	/** A User Defined Counter that works on the tool's DBMS (one row per pk; diff = counters; a graph of the rate) */
+	var UDC_EXAMPLES = {
+		ase:       { name: 'UdcSysWaits',   displayName: 'System Waits (UDC)',          description: 'What the ASE server waits on (master..monSysWaits)',
+		             sql: ['select WaitEventID, Waits, WaitTime', 'from master..monSysWaits'], pk: 'WaitEventID', diff: 'Waits, WaitTime',
+		             needRole: 'mon_role', toolTipMonTables: 'monSysWaits', graph: { label: 'System Wait Time (UDC)', cols: 'WaitTime', methods: 'rateSum', labels: 'Wait time per second' } },
+		sqlserver: { name: 'UdcWaitStats',  displayName: 'Wait Statistics (UDC)',       description: 'What the SQL Server waits on (sys.dm_os_wait_stats)',
+		             sql: ['select wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms', 'from sys.dm_os_wait_stats', 'where waiting_tasks_count > 0'],
+		             pk: 'wait_type', diff: 'waiting_tasks_count, wait_time_ms, signal_wait_time_ms',
+		             graph: { label: 'Wait Time per second (UDC)', cols: 'wait_time_ms, signal_wait_time_ms', methods: 'rateSum, rateSum', labels: 'Wait time ms, Signal wait time ms' } },
+		postgres:  { name: 'UdcDbXacts',    displayName: 'Database Transactions (UDC)', description: 'Commits, rollbacks and block reads per database (pg_stat_database)',
+		             sql: ['select datname, xact_commit, xact_rollback, blks_read, blks_hit', 'from pg_stat_database', 'where datname is not null'],
+		             pk: 'datname', diff: 'xact_commit, xact_rollback, blks_read, blks_hit',
+		             graph: { label: 'Transactions per second (UDC)', cols: 'xact_commit, xact_rollback', methods: 'rateSum, rateSum', labels: 'Commits, Rollbacks' } },
+		oracle:    { name: 'UdcSysEvents',  displayName: 'System Events (UDC)',         description: 'What the Oracle instance waits on (v$system_event, no idle events)',
+		             sql: ['select event, total_waits, time_waited_micro', 'from v$system_event', "where wait_class <> 'Idle'"], pk: 'event', diff: 'total_waits, time_waited_micro',
+		             graph: { label: 'Wait Time per second (UDC)', cols: 'time_waited_micro', methods: 'rateSum', labels: 'Wait time us' } },
+		mysql:     { name: 'UdcWaitEvents', displayName: 'Wait Events (UDC)',           description: 'Wait events (performance_schema.events_waits_summary_global_by_event_name)',
+		             sql: ['select EVENT_NAME, COUNT_STAR, SUM_TIMER_WAIT', 'from performance_schema.events_waits_summary_global_by_event_name', 'where COUNT_STAR > 0'],
+		             pk: 'EVENT_NAME', diff: 'COUNT_STAR, SUM_TIMER_WAIT',
+		             graph: { label: 'Waits per second (UDC)', cols: 'COUNT_STAR', methods: 'rateSum', labels: 'Waits' } },
+		db2:       { name: 'UdcDbActivity', displayName: 'Database Activity (UDC)',     description: 'Commits, rollbacks and rows read per member (MON_GET_DATABASE)',
+		             sql: ['select MEMBER, TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS, ROWS_READ', 'from TABLE(MON_GET_DATABASE(-2))'],
+		             pk: 'MEMBER', diff: 'TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS, ROWS_READ',
+		             graph: { label: 'Commits per second (UDC)', cols: 'TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS', methods: 'rateSum, rateSum', labels: 'Commits, Rollbacks' } },
+		other:     { name: 'UdcMyCounter',  displayName: 'My Counter (UDC)',            description: 'Replace the SQL, pk and diff with your own',
+		             sql: ['select my_key_column, my_counter_column', 'from my_table'], pk: 'my_key_column', diff: 'my_counter_column',
+		             graph: { label: 'My Counter per second (UDC)', cols: 'my_counter_column', methods: 'rateSum', labels: 'My counter' } }
+	};
+
+	/** The UDC example block (as the native GUI's wizard writes it) for a tool, with 'name' as the counter name */
+	function udcExampleText(tool, name)
+	{
+		var x = UDC_EXAMPLES[tool] || UDC_EXAMPLES.other, p = 'udc.' + name + '.', lines = [];
+		function kv(k, v) { lines.push((p + k + '                              ').substring(0, p.length + 27) + '= ' + v); }
+		lines.push('### ================================================================================');
+		lines.push('### BEGIN: UDC(User Defined Counter) - ' + name);
+		lines.push('### --------------------------------------------------------------------------------');
+		lines.push('## name: at most 20 letters and digits, not starting with "Cm" (the built-in counters): start it with "Udc".');
+		lines.push('## The collector reads its User Defined Counters when it starts: restart it after a change.');
+		kv('name', name);
+		kv('displayName', x.displayName);
+		kv('description', x.description);
+		lines.push('## sql: one row per pk. On several lines: start the value with \\, each line with \\ (that keeps the indent), end each line but the last with \\n\\');
+		kv('sql', '\\');
+		x.sql.forEach(function(s, i) { lines.push('\\    ' + s + (i < x.sql.length - 1 ? ' \\n\\' : '')); });
+		lines.push('## pk: the columns that make a row unique. diff: the counters (only growing): their difference and rate per second are calculated');
+		kv('pk', x.pk);
+		kv('diff', x.diff);
+		kv('negativeDiffCountersToZero', 'true');
+		if (x.needRole)         kv('needRole', x.needRole);
+		if (x.toolTipMonTables) kv('toolTipMonTables', x.toolTipMonTables);
+		lines.push('## graph (optional): byCol = one line per column (rateSum = the rate of all rows added together), byRow = one line per row');
+		kv('graph', 'true');
+		kv('graph.type', 'byCol');
+		kv('graph.label', x.graph.label);
+		kv('graph.data.cols', x.graph.cols);
+		kv('graph.data.methods', x.graph.methods);
+		kv('graph.data.labels', x.graph.labels);
+		lines.push('### ================================================================================');
+		lines.push('### END: UDC(User Defined Counter) - ' + name);
+		lines.push('### --------------------------------------------------------------------------------');
+		lines.push('');   // an empty line before what follows
+		return lines.join('\n');
+	}
+
+	/** Before a save: the values the collector would not accept, true = save anyway (or nothing wrong) */
+	function confirmValueProblems(assist)
+	{
+		var list = assist ? assist.problems() : [];
+		if (!list.length)
+			return true;
+		var lines = list.slice(0, 10).map(function(p) { return '  line ' + (p.line + 1) + ': ' + p.key + ' = ' + p.value + '\n      ' + p.error; });
+		return confirm(list.length + ' value(s) the collector would not accept:\n\n' + lines.join('\n')
+			+ (list.length > 10 ? '\n  ...and ' + (list.length - 10) + ' more' : '') + '\n\nSave anyway?');
 	}
 
 	/**
@@ -452,6 +587,13 @@ var dbxConfUpdateAdmin = (function()
 		function keyHints(query, from, to)
 		{
 			var inFile = keysInEditor(cm), hits = [];
+			// a new User Defined Counter (an example): on an empty line, or for 'u', 'ud', 'udc', 'new' (not in DBX_CENTRAL.conf)
+			var udcItem = tool !== 'central' && (query === '' || /^(u|ud|udc|n|ne|new)$/i.test(query)) ? {
+				text:   '',
+				udc:    true,
+				hint:   insertUdcExample,
+				render: function(el) { el.innerHTML = '<span class="dbx-pa-hk"><i class="fa fa-plus-circle"></i> New User Defined Counter (an example)</span><span class="dbx-pa-def">udc.Udc...</span>'; }
+			} : null;
 			cat.rows.forEach(function(r)
 			{
 				var m = matchRow(query, r);
@@ -464,7 +606,7 @@ var dbxConfUpdateAdmin = (function()
 			var data = {
 				from: from,
 				to:   to,
-				list: shown.map(function(h)
+				list: (udcItem ? [udcItem] : []).concat(shown.map(function(h)
 				{
 					return {
 						text:   h.row.key,
@@ -482,11 +624,11 @@ var dbxConfUpdateAdmin = (function()
 								el.className += ' dbx-pa-infile';
 						}
 					};
-				})
+				}))
 			};
 			var foot = '<div class="dbx-pa-foot">' + (hits.length > shown.length ? 'First ' + shown.length + ' of ' : '') + hits.length + ' of ' + cat.rows.length + ' ' + esc(toolText) + ' keys'
 				+ ' &middot; <code>*</code> = any text &middot; <code>?words</code> = search the descriptions &middot; <span class="dbx-pa-adv dbx-pa-int">int</span> = internal (last)</div>';
-			if (!hits.length)
+			if (!hits.length && !udcItem)
 			{
 				$info.html(foot + '<div class="dbx-pa-meta">No key matches <code>' + esc(query) + '</code>.</div>');
 				placeBox($info, cm.cursorCoords(true, 'window'), true);
@@ -495,12 +637,41 @@ var dbxConfUpdateAdmin = (function()
 			}
 			window.CodeMirror.on(data, 'select', function(c, el)
 			{
+				if (c.udc)
+				{
+					$info.html(foot + '<div class="dbx-pa-key">New User Defined Counter</div>'
+						+ '<div class="dbx-pa-desc">Inserts an example that works on ' + esc(toolText === 'all tools' ? 'a DBMS (replace the SQL)' : toolText + "'s DBMS")
+						+ ': the SQL, the primary key, the counters (diff) and a graph, each with a short help line, as the native GUI\'s wizard writes it.\n'
+						+ 'The name is selected in every line: type the new one (it starts with <code>Udc</code>).</div>'
+						+ '<div class="dbx-pa-meta">The collector reads its User Defined Counters when it starts: restart it after a change.</div>');
+					placeBox($info, el.parentNode.getBoundingClientRect(), false);
+					return;
+				}
 				$info.html(foot + assistRowHtml(c.hit.row, c.hit.m.words,
 					c.hit.line !== undefined ? '<div class="dbx-pa-meta">&#10003; Already set in this file, line ' + (c.hit.line + 1) + '.</div>' : ''));
 				placeBox($info, el.parentNode.getBoundingClientRect(), false);
 			});
 			window.CodeMirror.on(data, 'close', function() { $info.hide(); });
 			return data;
+		}
+
+		/** The UDC example on the line, its name selected in every line (typing renames it everywhere) */
+		function insertUdcExample(cm2, data)
+		{
+			var x = UDC_EXAMPLES[tool] || UDC_EXAMPLES.other, used = udcNamesInEditor(cm2, false), name = x.name, n = 1;
+			while (used.indexOf(name) >= 0)
+				name = x.name + (++n);
+			var text = udcExampleText(tool, name), first = data.from.line;
+			cm2.replaceRange(text, { line: first, ch: 0 }, { line: data.to.line, ch: cm2.getLine(data.to.line).length }, 'complete');
+			var sels = [];
+			text.split('\n').forEach(function(l, i)
+			{
+				for (var at = l.indexOf(name); at >= 0; at = l.indexOf(name, at + name.length))
+					sels.push({ anchor: { line: first + i, ch: at }, head: { line: first + i, ch: at + name.length } });
+			});
+			cm2.setSelections(sels, 0);
+			cm2.scrollIntoView({ line: first + text.split('\n').length - 1, ch: 0 });
+			cm2.scrollIntoView({ line: first, ch: 0 });
 		}
 
 		/** Insert 'key = default' (keep a value already on the line), select the value, or the first placeholder of a pattern */
@@ -515,8 +686,11 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var pFrom = { line: lineNo, ch: data.from.ch + ph.index }, pTo = { line: lineNo, ch: data.from.ch + ph.index + ph[0].length };
 				cm2.setSelection(pFrom, pTo);
-				if (CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 && cat.cmNames.length)
-					setTimeout(function() { cmNameHints(pFrom); }, 0);
+				var names = CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 ? cat.cmNames
+					: (ph[0] === '<UDC_NAME>' ? udcNamesInEditor(cm2, /^hostmon\./.test(row.key)) : []);
+				var what  = ph[0] === '<UDC_NAME>' ? 'User Defined Counters in this file' : 'Counter Models in ' + toolText;
+				if (names.length)
+					setTimeout(function() { nameHints(pFrom, ph[0], names, what); }, 0);
 			}
 			else if (!hasValue && def)
 			{
@@ -525,8 +699,8 @@ var dbxConfUpdateAdmin = (function()
 			}
 		}
 
-		/** The CM names of this tool, for a <CM_NAME> placeholder that starts at 'from' */
-		function cmNameHints(from)
+		/** A list of names (the CMs of this tool, the UDCs in the file) for the placeholder 'ph' that starts at 'from' */
+		function nameHints(from, ph, names, what)
 		{
 			function hint(cm2)
 			{
@@ -534,15 +708,15 @@ var dbxConfUpdateAdmin = (function()
 				if (to.line !== from.line || to.ch < from.ch)
 					return null;
 				var typed = cm2.getRange(from, to);
-				if (CM_PLACEHOLDERS.indexOf(typed) >= 0)
+				if (typed === ph)
 					typed = '';
-				var list = cat.cmNames.filter(function(n) { return n.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
+				var list = names.filter(function(n) { return n.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
 				if (!list.length)
 					return null;
 				var data = { from: from, to: to, list: list };
 				window.CodeMirror.on(data, 'select', function(c, el)
 				{
-					$info.html('<div class="dbx-pa-foot">' + list.length + ' Counter Models in ' + esc(toolText) + '</div>');
+					$info.html('<div class="dbx-pa-foot">' + list.length + ' ' + esc(what) + '</div>');
 					placeBox($info, el.parentNode.getBoundingClientRect(), false);
 				});
 				window.CodeMirror.on(data, 'close', function() { $info.hide(); });
@@ -598,17 +772,23 @@ var dbxConfUpdateAdmin = (function()
 			if (!cat || !document.body.contains(cm.getWrapperElement()))
 				return hideTip();
 			var pos = cm.coordsChar({ left: x, top: y }, 'window');
-			var m = KEY_LINE_RE.exec(cm.getLine(pos.line) || '');
+			var m = keyLineMatch(cm, pos.line);
 			if (!m)
 				return hideTip();
 			var kFrom = cm.charCoords({ line: pos.line, ch: m[1].length }, 'window');
 			var kTo   = cm.charCoords({ line: pos.line, ch: m[1].length + m[2].length }, 'window');
-			if (x < kFrom.left || x > kTo.left || y < kFrom.top || y > kFrom.bottom)
+			var lineEnd = cm.charCoords({ line: pos.line, ch: (cm.getLine(pos.line) || '').length }, 'window');
+			var right   = valueProblems[pos.line] ? lineEnd.left : kTo.left;   // a wrong value: the tip also over the value
+			if (x < kFrom.left || x > right || y < kFrom.top || y > kFrom.bottom)
 				return hideTip();
 			var row = cat.lookup(m[2]);
 			if (!row && m[1].indexOf('#') >= 0)
 				return hideTip();   // comment text, not a commented-out key
-			$tip.html(row ? assistRowHtml(row) : unknownText(m[2]));
+			var u = row && m[1].indexOf('#') < 0 && /^udc\./.test(m[2]) && UDC_KEY_RE.exec(m[2]), up = u && udcNameProblem(u[2]);
+			var vp = row && m[1].indexOf('#') < 0 && valueProblems[pos.line];
+			$tip.html(row ? assistRowHtml(row, null,
+				  (up ? '<div class="dbx-pa-internal' + (up.error ? ' dbx-pa-err' : '') + '">' + esc(up.text) + '</div>' : '')
+				+ (vp ? '<div class="dbx-pa-internal dbx-pa-err">Not accepted by the collector: ' + esc(vp.error) + '</div>' : '')) : unknownText(m[2]));
 			placeBox($tip, { left: kFrom.left, top: kFrom.top, right: kTo.left, bottom: kFrom.bottom }, true);
 		}
 
@@ -632,23 +812,264 @@ var dbxConfUpdateAdmin = (function()
 			marks = [];
 			if (!cat)
 				return;
-			cm.eachLine(function(lh)
+			var udcSeen = {};
+			eachKeyLine(cm, function(lh, m)
 			{
-				var m = KEY_LINE_RE.exec(lh.text);
-				if (!m || m[1].indexOf('#') >= 0 || cat.lookup(m[2]))
+				if (!m || m[1].indexOf('#') >= 0)
 					return;
 				var ln = cm.getLineNumber(lh);
-				marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
-					{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+				if (!cat.lookup(m[2]))
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
+						{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+					return;
+				}
+				// a User Defined Counter's name: checked at its first key
+				var u = /^udc\./.test(m[2]) && UDC_KEY_RE.exec(m[2]), up = u && !udcSeen[u[2]] && udcNameProblem(u[2]);
+				if (u)
+					udcSeen[u[2]] = true;
+				if (up)
+				{
+					var at = m[1].length + 4;   // after 'udc.'
+					marks.push(cm.markText({ line: ln, ch: at }, { line: ln, ch: at + u[2].length },
+						{ className: up.error ? 'dbx-pa-error' : 'dbx-pa-hint', title: up.text }));
+				}
 			});
 		}
 		cm.on('change', function()
 		{
 			clearTimeout(markTimer);
 			markTimer = setTimeout(markUnknownKeys, 500);
+			clearTimeout(checkTimer);
+			checkTimer = setTimeout(checkValues, 1200);
 		});
 
-		return { lookup: function(key) { return cat ? cat.lookup(key) : null; } };
+		// ---- the values: DbxCentral checks them as the collector would (type, regular expression, URL, cron, ...): a red underline ----
+		var valueProblems = {}, valueMarks = [], checkTimer = null, checkSeq = 0;
+		function checkValues()
+		{
+			var seq = ++checkSeq, text = cm.getValue();
+			$.ajax({ url: VALIDATE_URL, method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ tool: tool || '', text: text }) })
+				.done(function(list)
+				{
+					if (seq !== checkSeq || cm.getValue() !== text)
+						return;   // the text changed meanwhile: a newer check comes
+					valueMarks.forEach(function(mk) { mk.clear(); });
+					valueMarks = [];
+					valueProblems = {};
+					(list || []).forEach(function(p)
+					{
+						var m = keyLineMatch(cm, p.line);
+						if (!m)
+							return;
+						valueProblems[p.line] = p;
+						var line = cm.getLine(p.line), from = m[0].length;
+						while (from < line.length && /\s/.test(line.charAt(from)))
+							from++;
+						var end = p.line;   // a value continued on the next lines (ends with a '\'): underline all of it
+						while (end + 1 < cm.lineCount() && /(^|[^\\])(\\\\)*\\$/.test(cm.getLine(end)))
+							end++;
+						valueMarks.push(cm.markText({ line: p.line, ch: from }, { line: end, ch: Math.max(end > p.line ? 0 : from + 1, cm.getLine(end).length) },
+							{ className: 'dbx-pa-error', title: 'The collector would not accept this value: ' + p.error }));
+					});
+				});   // no answer (not logged in as admin, an old DbxCentral): no check
+		}
+		loadPropertyCatalog(tool).then(function() { checkValues(); });
+
+		// ---- the Properties side panel (the Properties button, Ctrl+Shift+Space): search in the keys and descriptions, Insert, jump to a key in the file ----
+		var $wrap = $(cm.getWrapperElement()).parent(), $panel = null, panelTimer = null;
+		cm.addKeyMap({ 'Shift-Ctrl-Space': function() { togglePanel(); } });
+
+		function panelPrefs()
+		{
+			try { return JSON.parse(localStorage.getItem(PANEL_PREFS_KEY)) || {}; } catch (e) { return {}; }
+		}
+		function savePanelPrefs(change)
+		{
+			try { localStorage.setItem(PANEL_PREFS_KEY, JSON.stringify($.extend(panelPrefs(), change))); } catch (e) { /* private mode */ }
+		}
+
+		function togglePanel(open)
+		{
+			open = open === undefined ? !$panel : !!open;
+			if (open === !!$panel)
+				return;
+			savePanelPrefs({ open: open });
+			if (!open)
+			{
+				$wrap.removeClass('dbx-pa-split').children('.dbx-pa-splitter, .dbx-pa-panel').remove();
+				$panel = null;
+				syncButton();
+				cm.refresh();
+				cm.focus();
+				return;
+			}
+			var p = panelPrefs();
+			$wrap.addClass('dbx-pa-split');
+			$panel = $('<div class="dbx-pa-panel"><div class="dbx-pa-pin">'
+				+ '<div class="dbx-pa-phead">'
+				+   '<input type="search" class="form-control form-control-sm dbx-pa-q" placeholder="Search keys and descriptions...">'
+				+   '<button type="button" class="btn-close btn-sm dbx-pa-pclose" title="Close the panel (Ctrl+Shift+Space)"></button>'
+				+ '</div>'
+				+ '<div class="dbx-pa-popts small">'
+				+   '<label><input type="checkbox" class="dbx-pa-adv-cb"' + (p.adv === false ? '' : ' checked') + '> Advanced</label>'
+				+   '<label title="' + esc(INTERNAL_NOTE) + '"><input type="checkbox" class="dbx-pa-int-cb"' + (p.internal ? ' checked' : '') + '> Internal</label>'
+				+   '<span class="dbx-pa-pcount ms-auto"></span>'
+				+ '</div>'
+				+ '<div class="dbx-pa-plist"></div>'
+				+ '</div></div>');
+			$panel.css('width', Math.max(PANEL_MIN_W, p.width || PANEL_DEFAULT_W) + 'px');
+			$wrap.append('<div class="dbx-pa-splitter" title="Drag to change the width (double click: default width)"></div>').append($panel);
+			syncButton();
+			cm.refresh();
+			renderPanel();
+			$panel.find('.dbx-pa-q').val(p.q || '').trigger('focus');
+
+			$panel.on('input', '.dbx-pa-q', function()
+			{
+				clearTimeout(panelTimer);
+				panelTimer = setTimeout(renderPanel, 150);
+			});
+			$panel.on('change', '.dbx-pa-adv-cb, .dbx-pa-int-cb', renderPanel);
+			$panel.on('keydown', '.dbx-pa-q', function(ev)
+			{
+				if (ev.key === ' ' && ev.ctrlKey && ev.shiftKey)   // as in the editor
+				{
+					ev.preventDefault();
+					togglePanel(false);
+				}
+				else if (ev.key === 'Escape' && this.value)
+				{
+					ev.stopPropagation();   // clear the search, not close the dialog
+					this.value = '';
+					renderPanel();
+				}
+			});
+			$panel.on('click', '.dbx-pa-pclose', function() { togglePanel(false); });
+			$panel.on('click', '.dbx-pa-pdesc', function() { $(this).toggleClass('dbx-pa-open'); });
+			$panel.on('click', '.dbx-pa-pins', function()
+			{
+				var row = cat && cat.rows[+$(this).closest('.dbx-pa-prow').attr('data-i')];
+				if (row)
+					insertRow(row);
+			});
+			$panel.on('click', '.dbx-pa-pjump', function()
+			{
+				var ln = +$(this).attr('data-line');
+				cm.focus();
+				cm.setCursor({ line: ln, ch: 0 });
+				cm.scrollIntoView({ line: ln, ch: 0 }, cm.getScrollInfo().clientHeight / 3);
+			});
+
+			// the splitter: drag = width, double click = the default width
+			$wrap.children('.dbx-pa-splitter').on('pointerdown', function(ev)
+			{
+				ev.preventDefault();
+				var startX = ev.clientX, startW = $panel.outerWidth(), maxW = Math.max(PANEL_MIN_W, $wrap.width() * 0.7);
+				this.setPointerCapture(ev.pointerId);
+				$(this).on('pointermove.pa', function(mv)
+				{
+					$panel.css('width', Math.round(Math.min(maxW, Math.max(PANEL_MIN_W, startW + startX - mv.clientX))) + 'px');
+				}).on('pointerup.pa pointercancel.pa', function()
+				{
+					$(this).off('.pa');
+					savePanelPrefs({ width: $panel.outerWidth() });
+					cm.refresh();
+				});
+			}).on('dblclick', function()
+			{
+				$panel.css('width', PANEL_DEFAULT_W + 'px');
+				savePanelPrefs({ width: PANEL_DEFAULT_W });
+				cm.refresh();
+			});
+		}
+
+		function renderPanel()
+		{
+			if (!$panel)
+				return;
+			var $list = $panel.find('.dbx-pa-plist');
+			if (!cat)
+			{
+				$list.html('<div class="text-muted small p-2"><i class="fa fa-spinner fa-spin"></i> Loading the property dictionary...</div>');
+				return;
+			}
+			var q = $.trim($panel.find('.dbx-pa-q').val() || ''), adv = $panel.find('.dbx-pa-adv-cb').prop('checked'), internal = $panel.find('.dbx-pa-int-cb').prop('checked');
+			savePanelPrefs({ q: q, adv: adv, internal: internal });
+			var inFile = keysInEditor(cm), hits = [];
+			cat.rows.forEach(function(r, i)
+			{
+				if ((!adv && r.level === 'ADVANCED') || (!internal && r.level === 'INTERNAL'))
+					return;
+				var m = q ? matchRow('?' + q, r) : { score: 0, ranges: [], words: [] };
+				if (m)
+					hits.push({ row: r, i: i, m: m });
+			});
+			hits.sort(function(a, b) { return (b.m.score - a.m.score) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')); });
+			var shown = hits.slice(0, PANEL_MAX_ROWS);
+			$panel.find('.dbx-pa-pcount').text(hits.length + ' of ' + cat.rows.length + ' ' + toolText + ' keys');
+			$list.html(shown.map(function(h)
+			{
+				var r = h.row, line = inFile[r.key], desc = r.desc || (r.level === 'INTERNAL' ? 'No description.' : '');
+				var def = r['default'] !== undefined && r['default'] !== '' ? String(r['default']) : null;
+				return '<div class="dbx-pa-prow' + (line !== undefined ? ' dbx-pa-infile' : '') + '" data-i="' + h.i + '">'
+					+ '<div class="dbx-pa-pkey">'
+					+   '<span class="dbx-pa-hk">' + markRanges(r.key, h.m.ranges, 'mark') + '</span>'
+					+   (r.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
+					+   (r.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="' + esc(INTERNAL_NOTE) + '">int</span>' : '')
+					+   (line !== undefined ? '<a href="#" class="dbx-pa-pjump" data-line="' + line + '" title="In this file: line ' + (line + 1) + ' (click to go there)" onclick="return false;">&#10003; ' + (line + 1) + '</a>' : '')
+					+   '<button type="button" class="btn btn-outline-primary dbx-pa-pins" title="Insert ' + esc(r.key) + (def !== null ? ' = ' + esc(def) : '') + ' at the cursor (on its own line)">Insert</button>'
+					+ '</div>'
+					+ '<div class="dbx-pa-pdesc" title="Click: show all / less">' + markRanges(desc, wordRanges(desc, h.m.words), 'mark') + '</div>'
+					+ (def !== null ? '<div class="dbx-pa-pmeta">default: <code>' + esc(def) + '</code>' + (r.unit ? ' &middot; ' + esc(r.unit) : '') + '</div>' : '')
+					+ '</div>';
+			}).join('')
+				+ (hits.length > shown.length ? '<div class="text-muted small p-2">The first ' + shown.length + ' of ' + hits.length + ': type more words to narrow the list.</div>' : '')
+				+ (!hits.length ? '<div class="text-muted small p-2">No key or description has all of <b>' + esc(q) + '</b>.</div>' : ''));
+		}
+
+		/** key = default on the cursor's line if it is empty, otherwise on a new line below it (then as a pick in the Ctrl+Space list) */
+		function insertRow(row)
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			var ln = cm.getCursor().line, text = cm.getLine(ln);
+			if ($.trim(text) !== '')
+			{
+				cm.replaceRange('\n', { line: ln, ch: text.length });
+				ln++;
+			}
+			cm.focus();
+			applyKey(cm, { from: { line: ln, ch: 0 }, to: { line: ln, ch: cm.getLine(ln).length } }, { hit: { row: row } });
+			cm.scrollIntoView(null, 60);
+		}
+
+		var $button = $();
+		function syncButton()
+		{
+			$button.toggleClass('active', !!$panel).attr('aria-pressed', !!$panel);
+		}
+
+		cm.on('change', function()   // the ✓ (in the file) of the rows
+		{
+			if ($panel)
+			{
+				clearTimeout(panelTimer);
+				panelTimer = setTimeout(renderPanel, 600);
+			}
+		});
+		loadPropertyCatalog(tool).then(function() { renderPanel(); });
+		if (panelPrefs().open)
+			setTimeout(function() { togglePanel(true); }, 0);
+
+		return {
+			lookup:      function(key) { return cat ? cat.lookup(key) : null; },
+			/** The values the collector would not accept (the last check): [{ line, key, value, error }] */
+			problems:    function() { return Object.keys(valueProblems).map(function(k) { return valueProblems[k]; }); },
+			togglePanel: togglePanel,
+			/** The button that opens / closes the panel (shown pressed while it is open) */
+			setButton:   function($b) { $button = $b; $b.on('click', function() { togglePanel(); }); syncButton(); }
+		};
 	}
 
 	/** Lightweight Java .properties / DbxTune .conf mode for CodeMirror 5 */
@@ -897,8 +1318,34 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-pa-box .dbx-pa-key { font-family: var(--bs-font-monospace); font-weight: 600; overflow-wrap: anywhere; margin-bottom: 2px; }'
 			+ '.dbx-pa-box .dbx-pa-desc { white-space: pre-line; }'
 			+ '.dbx-pa-box .dbx-pa-meta { opacity: 0.75; margin-top: 3px; }'
+			+ '.dbx-pa-error { text-decoration: underline wavy #dc3545; text-decoration-skip-ink: none; text-underline-offset: 3px; }'
+			+ '.dbx-pa-hint { text-decoration: underline dotted #6c8ebf; text-underline-offset: 3px; }'
+			+ '.dbx-pa-box .dbx-pa-internal.dbx-pa-err { border-left-color: #dc3545; background: rgba(220, 53, 69, 0.12); }'
 			+ '.dbx-pa-box .dbx-pa-internal { margin: 3px 0; padding: 2px 6px; border-left: 3px solid #e0a800; background: rgba(255, 193, 7, 0.12); font-size: 0.75rem; }'
 			+ '.dbx-pa-int { border-color: #e0a800 !important; color: #997404; }'
+			+ '.dbx-confupd-cm-wrap.dbx-pa-split { display: flex; align-items: stretch; }'
+			+ '.dbx-confupd-cm-wrap.dbx-pa-split > .CodeMirror { flex: 1 1 auto; min-width: 0; }'
+			+ '.dbx-pa-splitter { flex: 0 0 6px; cursor: col-resize; touch-action: none; }'
+			+ '.dbx-pa-splitter:hover { background: var(--bs-secondary-bg); }'
+			+ '.dbx-pa-panel { flex: 0 0 auto; position: relative; min-width: 240px; border: 1px solid var(--bs-border-color); border-radius: 4px; background: var(--bs-body-bg); }'
+			+ '.dbx-pa-pin { position: absolute; inset: 0; display: flex; flex-direction: column; }'   /* the editor sets the height, not the list */
+			+ '.dbx-pa-phead { display: flex; align-items: center; gap: 6px; padding: 6px 6px 2px; }'
+			+ '.dbx-pa-popts { display: flex; align-items: center; gap: 10px; padding: 0 8px 4px; border-bottom: 1px solid var(--bs-border-color); }'
+			+ '.dbx-pa-popts label { display: flex; align-items: center; gap: 3px; margin: 0; }'
+			+ '.dbx-pa-pcount { opacity: 0.7; white-space: nowrap; }'
+			+ '.dbx-pa-plist { flex: 1 1 auto; overflow: auto; min-height: 0; }'
+			+ '.dbx-pa-prow { padding: 4px 8px; border-bottom: 1px solid var(--bs-border-color-translucent); font-size: 0.78rem; }'
+			+ '.dbx-pa-prow:hover { background: var(--bs-tertiary-bg); }'
+			+ '.dbx-pa-prow.dbx-pa-infile .dbx-pa-hk { opacity: 0.6; }'
+			+ '.dbx-pa-pkey { display: flex; align-items: center; gap: 5px; }'
+			+ '.dbx-pa-pkey .dbx-pa-hk { font-family: "Courier New", Consolas, monospace; font-weight: 600; word-break: break-all; flex: 1 1 auto; }'
+			+ '.dbx-pa-pkey .dbx-pa-adv { font-size: 0.65rem; border: 1px solid #adb5bd; border-radius: 3px; padding: 0 3px; opacity: 0.8; }'
+			+ '.dbx-pa-pjump { white-space: nowrap; text-decoration: none; color: var(--bs-success); }'
+			+ '.dbx-pa-pins { font-size: 0.7rem; padding: 0 6px; line-height: 1.5; }'
+			+ '.dbx-pa-pdesc { white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: pointer; opacity: 0.85; }'
+			+ '.dbx-pa-pdesc.dbx-pa-open { -webkit-line-clamp: unset; }'
+			+ '.dbx-pa-pmeta { opacity: 0.65; font-size: 0.72rem; }'
+			+ '.dbx-pa-panel mark { padding: 0; background: rgba(255, 193, 7, 0.45); color: inherit; }'
 			+ '[data-theme="dark"] .dbx-pa-int, [data-bs-theme="dark"] .dbx-pa-int { color: #ffda6a; }'
 			+ '.dbx-pa-box .dbx-pa-foot { opacity: 0.7; font-size: 0.72rem; border-bottom: 1px solid rgba(128,128,128,0.3); padding-bottom: 3px; margin-bottom: 4px; }'
 			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
@@ -1194,6 +1641,7 @@ var dbxConfUpdateAdmin = (function()
 				  '<ul class="nav nav-tabs nav-tabs-sm mb-2 dbx-pfe-tabs">'
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'edit' ? 'active' : '') + '" href="#" data-tab="edit"><i class="fa fa-pencil"></i> Edit</a></li>'
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
+				+   (d.kind === 'conf' ? '<li class="nav-item ms-auto dbx-pfe-props-li"' + (st.tab === 'edit' ? '' : ' style="display:none;"') + '>' + '<button type="button" class="btn btn-sm btn-outline-secondary py-0 dbx-pfe-props" title="Search the property dictionary: keys and descriptions, Insert (Ctrl+Shift+Space)"><i class="fa fa-book"></i> Properties</button>' + '</li>' : '')
 				+ '</ul>'
 				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
 				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP + '</div>' : '')
@@ -1229,11 +1677,12 @@ var dbxConfUpdateAdmin = (function()
 				// What the key on the cursor's line means (the property dictionary: Ctrl+Space, hover; the servlet's propDocs until it is loaded)
 				if (d.kind === 'conf')
 				{
-					var assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name));
+					var assist = st.assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name));
+					assist.setButton($e('dbx-pfe-props'));
 					st.cm.on('cursorActivity', function()
 					{
-						var line = st.cm.getLine(st.cm.getCursor().line) || '';
-						var m = /^\s*#?\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]/.exec(line);
+						var km  = keyLineMatch(st.cm, st.cm.getCursor().line);   // not on a value's continuation line (a SQL)
+						var m   = km && /^\s*#?\s*$/.test(km[1]) ? [km[0], km[2]] : null;
 						var doc = m && (assist.lookup(m[1]) || (d.propDocs || {})[m[1]]);
 						$e('dbx-pfe-keydoc').html(!m
 							? '<i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP
@@ -1332,6 +1781,8 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			if (!st.dirty && !confirm("No changes in '" + d.name + "'. Save it anyway?"))
 				return;
+			if (d.kind === 'conf' && !confirmValueProblems(st.assist))
+				return;
 
 			$e('dbx-pfe-save').prop('disabled', true);
 			st.saving = true;
@@ -1374,6 +1825,7 @@ var dbxConfUpdateAdmin = (function()
 			$e('dbx-pfe-tabs').find('[data-tab="' + tab + '"]').addClass('active');
 			$e('dbx-pfe-pane-edit').toggle(tab === 'edit');
 			$e('dbx-pfe-pane-diff').toggle(tab === 'diff');
+			$e('dbx-pfe-props-li').toggle(tab === 'edit');
 			if (tab === 'diff')
 				renderDiff();
 			else if (st.cm)
@@ -3156,6 +3608,7 @@ var dbxConfUpdateAdmin = (function()
 					? '<i class="fa fa-pencil text-warning"></i> You are editing the result: it is written when you press <b>' + (state.mode === 'create' ? 'Create Config File' : 'Apply') + '</b>.'
 					: 'The complete result (' + toLines(txt).lines.length + ' lines)' + (state.manualEdited ? ', with your changes.' : ', as the template merge made it.')) + '</span>'
 				+ '<div class="ms-auto d-flex gap-2">'
+				+   (state.editEnabled ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-props" title="Search the property dictionary: keys and descriptions, Insert (Ctrl+Shift+Space)"><i class="fa fa-book"></i> Properties</button>' : '')
 				+   (state.manualEdited ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-discard-edit"><i class="fa fa-undo"></i> Discard all your changes</button>' : '')
 				+   (state.editEnabled ? '' : (canEditResult()
 						? '<button type="button" class="btn btn-sm btn-outline-primary dbx-cu-enable-edit"><i class="fa fa-pencil"></i> Edit the result</button>'
@@ -3186,7 +3639,8 @@ var dbxConfUpdateAdmin = (function()
 					lineWrapping:    false
 				});
 				state.cmInstance.on('change', function() { setResult(normNl(state.cmInstance.getValue()), { from: 'editor' }); });
-				attachPropertyAssist(state.cmInstance, catalogTool(p.templateFile));
+				state.assist = attachPropertyAssist(state.cmInstance, catalogTool(p.templateFile));
+				state.assist.setButton($pane.find('.dbx-cu-props'));
 			});
 		}
 
@@ -3197,6 +3651,8 @@ var dbxConfUpdateAdmin = (function()
 		{
 			var p = state.preview;
 			if (!p)
+				return;
+			if (state.editEnabled && state.cmInstance && !confirmValueProblems(state.assist))
 				return;
 
 			var targetName = (state.mode === 'create') ? ($el('dbx-cu-inp-out').val() || '').trim() : state.currentFile;

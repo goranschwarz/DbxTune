@@ -92,6 +92,7 @@ public class PropertyCatalog
 		public boolean      restartRequired;
 		public List<String> related = new ArrayList<>();
 		public String       src;
+		public String       validator;   // the class that checks a value (CmSettingsHelper.RegExpInputValidator, ...), null = only the type
 		/** A PROPKEY_ constant without a @PropDoc (listed by the processor: INTERNAL, but its default is known) */
 		public boolean      undocumented;
 
@@ -118,6 +119,7 @@ public class PropertyCatalog
 			if ( ! tools.isEmpty() )         m.put("tools", tools);
 			m.put("desc", desc);
 			if (type         != null) m.put("type", type);
+			if (validator    != null) m.put("check", validator.replaceAll(".*[.$]", "").replace("InputValidator", "").replace("Validator", ""));   // RegExp, Url, Json, CronTimeRange, ...
 			if (defaultValue != null && ! sensitive) m.put("default", defaultValue); // a secret's default is not shown
 			if (sensitive)            m.put("sensitive", true);
 			if (unit         != null) m.put("unit", unit);
@@ -214,6 +216,7 @@ public class PropertyCatalog
 			e.kind            = n.has("kind")  ? text(n, "kind")  : "PROPERTY";
 			e.desc            = text(n, "desc");
 			e.type            = text(n, "type");
+			e.validator       = text(n, "validator");
 			e.defaultValue    = text(n, "default");
 			e.sensitive       = n.path("sensitive").asBoolean(false);
 			e.unit            = text(n, "unit");
