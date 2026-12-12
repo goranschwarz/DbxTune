@@ -1747,7 +1747,7 @@ var DbxTopSql = (function () {
 			+     '<h6>More views</h6>'
 			+     '<ul>'
 			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, SAP ASE SQL Capture, Oracle, HANA).</li>'
-			+       '<li><b>Plan Samples</b>: when a statement ran with 2+ plans, the Statement Inspector shows when each plan ran and how fast it was: one dot per time bucket and plan (SAP ASE SQL Capture: one dot per captured execution), coloured by plan shape letter, with plan changes as dashed lines. Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow), view it, or compare it with another plan. Click a plan above the chart to hide/show it.</li>'
+			+       '<li><b>Plan Samples</b>: when a statement ran with 2+ plans, the Statement Inspector shows when each plan ran and how fast it was: one dot per time bucket and plan (SAP ASE SQL Capture: one dot per captured execution), coloured by plan shape letter, with plan changes as dashed lines. Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow), view it, or compare it with another plan. Click a plan above the chart to hide/show it. Postgres on GCP Cloud SQL: one dot per GCP Query Insights plan sample, also for one plan shape (folded by default); click a dot to view the plan of that sample.</li>'
 			+       '<li><b>Plan Samples, Postgres on GCP Cloud SQL</b>: the Query Insights plan samples of the statement in the period are fetched from GCP (Cloud Trace keeps them 30 days) and merged with the stored plans by plan shape (the same plan with other costs or row counts is one shape). One dot per sample (elapsed time only), the grey line is the pg_stat_statements average of all executions. The collector also stores each new plan shape it sees (max 50 per statement and day, <code>ExecPlanCachePostgres.planShapes.maxPerQueryId</code>).</li>'
 			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
 			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
@@ -1832,6 +1832,7 @@ var DbxTopSql = (function () {
 			detailLoading:     false,
 			cloudPlansCache:   {},                                       // Postgres on GCP: Query Insights plan samples per statement and window
 			cloudPlansAttempted: {},
+			cloudSampleCache:  {},                                       // Postgres on GCP: one sample with its own plan text, per trace id (the clicked dot)
 			selectedPlanIdx:   {},
 			planAnalysisCache: {},
 			planSampleSel:     {},                                       // Plan Samples chart: the clicked dot per statement { planId, t }
@@ -1842,6 +1843,7 @@ var DbxTopSql = (function () {
 			psSize:            loadPref('tsq.ps.psSize', '1') === '1',
 			psResizeObs:       null,
 			psOpen:            loadPref('tsq.ps.open', '1') === '1',     // Plan Samples card expanded
+			psOpenGcp1:        loadPref('tsq.ps.openGcp1', '0') === '1', // ... Postgres on GCP with one plan shape: folded by default (its own choice)
 			planChangesOpen:   loadPref('tsq.planChangesOpen', ''),      // '' = auto (open for up to 3 changes), '1' / '0' = last toggle
 			formatSql:         true,
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
@@ -5390,9 +5392,12 @@ var DbxTopSql = (function () {
 			// Not gated on planChangeSupported: ASE's statement cache has no plan hash, but its cached copies (SSQLID) can still run at different speeds.
 			// One plan with captured executions (ASE SQL Capture): shown too, as the run time of each execution (no bucket series for 1 plan).
 			var psExecs = (detail && Array.isArray(detail.executions)) ? detail.executions : [];
-			if (pgCloudMode) psExecs = pgCloud.executions.map(function (e) { return [Number(e.startMs), Number(e.elapsedMs), 0, 0, e.planId]; }); // Postgres on GCP: one dot per Query Insights sample
+			if (pgCloudMode) psExecs = pgCloud.executions.map(function (e) { return [Number(e.startMs), Number(e.elapsedMs), 0, 0, e.planId, e.traceId || '', e.cloudQueryId || '']; }); // Postgres on GCP: one dot per Query Insights sample
 			var psSingle = obsPlans.length === 1 && !pgCloudMode && psExecs.length > 0;
-			var psShow  = psSingle || (obsPlans.length > 1
+			// Postgres on GCP: drawn for one plan shape too (folded by default), so the samples can be checked against GCP Query Insights
+			var psGcp1  = pgCloudMode && obsPlans.length === 1 && psExecs.length > 0;
+			var psOpen  = psGcp1 ? state.psOpenGcp1 : state.psOpen;
+			var psShow  = psSingle || psGcp1 || (obsPlans.length > 1
 				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; })));
 			var psSel   = state.planSampleSel[detailKey] || null; // the clicked dot: { planId, t }
 			var psSelPlanId = psSel ? psSel.planId : null;
@@ -5439,11 +5444,11 @@ var DbxTopSql = (function () {
 				planSamplesHtml = ''
 					+ '<div class="tsq-ps">'
 					+   '<div class="tsq-ps-head">'
-					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (state.psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser)">'
-					+       '<i class="fa fa-caret-' + (state.psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
-					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + (psSingle ? '1 plan' : psPlans.length + ' ' + esc(pgCloudMode ? 'plan shapes' : planLabel())) + ' &middot; one dot per '
+					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser' + (psGcp1 ? ', for one plan shape on its own' : '') + ')">'
+					+       '<i class="fa fa-caret-' + (psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
+					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + (pgCloudMode ? fmtCount(psExecs.length) + ' sample' + (psExecs.length === 1 ? '' : 's') + ' &middot; ' + psPlans.length + ' plan shape' + (psPlans.length === 1 ? '' : 's') : psSingle ? '1 plan' : psPlans.length + ' ' + esc(planLabel())) + ' &middot; one dot per '
 					+         (pgCloudMode ? 'GCP Query Insights plan sample' + (pgCloud.truncated ? ', the first ' + psExecs.length + ' only' : '') : psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
-					+     (!state.psOpen ? '' : '<div class="tsq-ctrl-group">'
+					+     (!psOpen ? '' : '<div class="tsq-ctrl-group">'
 					+       (psExecs.length > 0 && !pgCloudMode && !psSingle
 							? '<div class="tsq-seg">'
 								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? ' active' : '') + '" data-ps-mode="exec" title="One dot per captured execution (SQL Capture)">Executions</button>'
@@ -5457,7 +5462,7 @@ var DbxTopSql = (function () {
 					+       (psExecMode ? '' : '<label class="tsq-ps-cb" title="Dot size by the number of executions in the bucket"><input type="checkbox" data-ps-opt="psSize"' + (state.psSize ? ' checked' : '') + '> Size by execs</label>')
 					+     '</div>')
 					+   '</div>'
-					+   (!state.psOpen ? '' : '<div class="tsq-ps-legend">' + psPlans.map(function (pp) {
+					+   (!psOpen ? '' : '<div class="tsq-ps-legend">' + psPlans.map(function (pp) {
 							var avgMs = Number(pp.obs.avgElapsedMs) || 0;
 							return '<span class="tsq-ps-chip' + (state.psHidden[pp.id] ? ' off' : '') + (pp.id === psSelPlanId ? ' sel' : '') + '" data-ps-plan="' + esc(pp.id) + '" title="Click to hide/show this plan in the chart'
 									+ (pp.letter === '?' ? ' (no execution plan text was captured, so it has no shape letter)' : (pp.tag !== pp.letter ? ' (the same plan shape as [' + esc(pp.letter) + '], another plan id)' : '')) + '">'
@@ -5482,14 +5487,11 @@ var DbxTopSql = (function () {
 				var psNoReason = '', psNoTitle = 'There is nothing to draw in the Plan Samples chart for this statement';
 				if (pgCloud && pgCloud.available) {
 					// GCP answered, but no chart: not found, no sample in the period, or all samples are one plan shape
-					var pgN = Array.isArray(pgCloud.executions) ? pgCloud.executions.length : 0;
 					var pgFound = Array.isArray(pgCloud.cloudQueryIds) && pgCloud.cloudQueryIds.length > 0;
 					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)';
 					psNoReason = !pgFound
 						? 'GCP Query Insights: this statement was not found in the period.'
-						: pgN === 0
-						? 'GCP Query Insights: no plan samples of this statement in the period.'
-						: 'GCP Query Insights: ' + pgN + ' plan sample' + (pgN === 1 ? '' : 's') + ' in the period, all with the same plan shape.';
+						: 'GCP Query Insights: no plan samples of this statement in the period.';
 				} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
 					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights';
 					psNoReason = 'GCP plan samples: ' + pgCloud.reason;
@@ -5700,7 +5702,11 @@ var DbxTopSql = (function () {
 			/** The Plan Samples chart: inline SVG sized to the Inspector width (redrawn when it changes), hover tooltip, click = select that plan */
 			function wirePlanSamples() {
 				box.querySelectorAll('[data-ps-toggle]').forEach(function (b) {
-					b.addEventListener('click', function () { state.psOpen = !state.psOpen; savePref('tsq.ps.open', state.psOpen ? '1' : '0'); renderInspector(); });
+					b.addEventListener('click', function () {
+						if (psGcp1) { state.psOpenGcp1 = !state.psOpenGcp1; savePref('tsq.ps.openGcp1', state.psOpenGcp1 ? '1' : '0'); }
+						else        { state.psOpen     = !state.psOpen;     savePref('tsq.ps.open',     state.psOpen     ? '1' : '0'); }
+						renderInspector();
+					});
 				});
 				var host = el('psChart'), tip = el('psTip'), selBox = el('psSel');
 				if (!host) return; // collapsed
@@ -5713,7 +5719,7 @@ var DbxTopSql = (function () {
 				var pts = [];
 				if (psExecMode) {
 					psExecs.forEach(function (e) {
-						pts.push({ t: Number(e[0]), pp: byId[String(e[4])] || noPlan, execs: 1, avg: Number(e[1]) || 0, cpu: Number(e[2]) || 0, lio: Number(e[3]) || 0 });
+						pts.push({ t: Number(e[0]), pp: byId[String(e[4])] || noPlan, execs: 1, avg: Number(e[1]) || 0, cpu: Number(e[2]) || 0, lio: Number(e[3]) || 0, trace: e[5] || '', cloudQid: e[6] || '' });
 					});
 				} else {
 					psPlans.forEach(function (pp) {
@@ -5731,7 +5737,7 @@ var DbxTopSql = (function () {
 				function hhmm(ms)  { var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
 
 				var selIdx = -1;
-				if (psSel) pts.forEach(function (p, i) { if (p.pp.id === psSel.planId && Math.abs(p.t - psSel.t) < 1000) selIdx = i; });
+				if (psSel) pts.forEach(function (p, i) { if (p.pp.id === psSel.planId && (psSel.trace ? p.trace === psSel.trace : Math.abs(p.t - psSel.t) < 1000)) selIdx = i; });
 
 				// x axis: the time the statement ran (+ a bucket or 5% on each side), not the whole window: a statement that
 				// ran for 10 minutes of a day would be one pile of dots
@@ -5847,7 +5853,7 @@ var DbxTopSql = (function () {
 							? 'Execution at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg) + ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio)
 							: esc(hhmm(p.bStart)) + ' - ' + esc(hhmm(p.bStart + bucketMs)) + '<br>' + fmtCount(p.execs) + ' execs &middot; avg ' + fmtDurationMs(p.avg)
 								+ ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio))
-						+ (pp.id ? '<br><i style="opacity:.8;">click to select this plan</i>' : '');
+						+ (pp.id ? '<br><i style="opacity:.8;">' + (pgCloudMode && p.trace ? 'click to see the plan of this sample' : 'click to select this plan') + '</i>' : '');
 				}
 				host.addEventListener('mousemove', function (ev) {
 					var t = ev.target.closest ? ev.target.closest('.tsq-ps-pt') : null;
@@ -5866,7 +5872,7 @@ var DbxTopSql = (function () {
 					if (!t) return;
 					var p = pts[Number(t.getAttribute('data-i'))];
 					if (!p || !p.pp.id) return;
-					state.planSampleSel[detailKey] = { planId: p.pp.id, t: p.t };
+					state.planSampleSel[detailKey] = { planId: p.pp.id, t: p.t, trace: p.trace || '' };
 					if (p.pp.sIdx >= 0) state.selectedPlanIdx[detailKey] = p.pp.sIdx;
 					renderInspector();
 				});
@@ -5874,7 +5880,9 @@ var DbxTopSql = (function () {
 				// the selected dot: its values + View Plan / Compare (the pair preselected) / Graphs at that time
 				if (selBox) {
 					if (!psSel) {
-						selBox.innerHTML = '<span style="color:var(--tsq-muted);">Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow). Dashed line = plan change.</span>';
+						selBox.innerHTML = '<span style="color:var(--tsq-muted);">' + (pgCloudMode
+							? 'Click a dot to see the plan of that GCP sample (its own actual times and rows, as GCP Query Insights shows it).'
+							: 'Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow). Dashed line = plan change.') + '</span>';
 					} else {
 						var sp = selIdx >= 0 ? pts[selIdx] : null;
 						var spp = byId[psSel.planId] || noPlan;
@@ -5882,6 +5890,13 @@ var DbxTopSql = (function () {
 							|| psPlans.filter(function (q) { return q.sIdx >= 0 && q.id !== spp.id; })[0];
 						var canCmp = planAnalysis && planAnalysis.validCount >= 2 && spp.sIdx >= 0 && other && typeof window.DbxPlanCompare !== 'undefined';
 						var gStart = sp ? (psExecMode ? sp.t - 60000 : sp.bStart) : 0, gEnd = sp ? (psExecMode ? sp.t + 60000 : sp.bStart + bucketMs) : 0;
+						// Postgres on GCP: the clicked sample's own plan (actual times and rows of that execution), as GCP Query Insights shows it
+						var gcpTrace = pgCloudMode && sp && sp.trace ? sp.trace : '';
+						var gcpSample = gcpTrace ? state.cloudSampleCache[gcpTrace] : null;
+						if (gcpTrace && !gcpSample) {
+							state.cloudSampleCache[gcpTrace] = gcpSample = { loading: true };
+							fetchCloudSample(sel, gcpTrace);
+						}
 						selBox.innerHTML = ''
 							+ '<div class="tsq-ps-sel-head">'
 							+   '<div><b style="color:' + spp.color + ';">[' + esc(spp.tag) + ']</b> <span class="tsq-mono">' + esc(spp.id) + '</span>'
@@ -5889,16 +5904,29 @@ var DbxTopSql = (function () {
 							+     (sp ? ': ' + (psExecMode ? 'elapsed ' : fmtCount(sp.execs) + ' execs, avg ') + fmtDurationMs(sp.avg) + (pgCloudMode ? '' : ', CPU ' + fmtDurationMs(sp.cpu) + ', LIO ' + fmtCount(sp.lio)) : '')
 							+   '</div>'
 							+   '<div class="tsq-ctrl-group">'
-							+     (spp.sIdx >= 0 && canShowplanPage ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="view" title="Open this plan in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>' : '<span class="tsq-badge" title="No execution plan text was captured for this plan">No Stored Plan</span>')
+							+     (gcpTrace
+									? (gcpSample.loading ? '<span style="color:var(--tsq-muted);"><i class="fa fa-spinner fa-spin"></i> Loading the sample plan...</span>'
+										: gcpSample.available ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="sample" title="Open the plan of this GCP sample (its own actual times and rows) in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Sample Plan</button>'
+										: '<span class="tsq-badge" title="' + esc(gcpSample.reason || '') + '">No Sample Plan</span>')
+									: '')
+							+     (gcpTrace ? '' : spp.sIdx >= 0 && canShowplanPage ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="view" title="Open this plan in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>' : '<span class="tsq-badge" title="No execution plan text was captured for this plan">No Stored Plan</span>')
 							+     (canCmp ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="cmp" title="Compare this plan with another captured plan side-by-side"><i class="fa fa-columns"></i> Compare [' + esc(spp.tag) + '] with [' + esc(other.tag) + ']</button>' : '')
 							+     (sp ? '<a class="tsq-btn tsq-btn-xs" target="_blank" rel="noopener" href="' + esc(graphsUrl(fmtLocalTs(new Date(gStart)), fmtLocalTs(new Date(gEnd)))) + '" title="Open the graphs (graph.html) around this time (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs at ' + esc(hhmm(sp.t)) + '</a>' : '')
 							+     '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="clear" title="Clear the selected dot">&times; Clear</button>'
 							+   '</div>'
-							+ '</div>';
+							+ '</div>'
+							+ (gcpTrace
+								? '<div style="color:var(--tsq-muted);font-size:11.5px;margin-top:3px;">GCP Query ID <span class="tsq-mono">' + esc(sp.cloudQid || gcpSample.cloudQueryId || '') + '</span>'
+									+ ' &middot; trace <span class="tsq-mono">' + esc(gcpTrace) + '</span>'
+									+ ' <button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="copytrace" title="Copy the trace id (to find this sample in the GCP Console: Query Insights or Trace Explorer)"><i class="fa fa-copy"></i></button></div>'
+								: '');
 						selBox.querySelectorAll('[data-ps-act]').forEach(function (b) {
 							b.addEventListener('click', function () {
 								var act = b.getAttribute('data-ps-act');
 								if (act === 'view')  openStoredPlanAt(spp.sIdx);
+								if (act === 'sample' && gcpSample && gcpSample.planText)
+									openStoredPlanAt(-1, { planId: spp.id, planText: gcpSample.planText });
+								if (act === 'copytrace' && navigator.clipboard) navigator.clipboard.writeText(gcpTrace);
 								if (act === 'cmp')   openPlanCompare([spp.sIdx, other.sIdx]);
 								if (act === 'clear') { delete state.planSampleSel[detailKey]; renderInspector(); }
 							});
@@ -5946,10 +5974,11 @@ var DbxTopSql = (function () {
 				return state.data.coverageEndTime || state.data.endTime || '';
 			}
 
-			function openStoredPlanAt(pIdx) {
-				if (!storedPlans.length) return;
+			/** @param plan optional: open this plan ({ planId, planText }) instead of storedPlans[pIdx] (a GCP sample's own plan) */
+			function openStoredPlanAt(pIdx, plan) {
+				if (!plan && !storedPlans.length) return;
 				var idx = (typeof pIdx === 'number' && pIdx >= 0 && pIdx < storedPlans.length) ? pIdx : 0;
-				var sp  = storedPlans[idx];
+				var sp  = plan || storedPlans[idx];
 				var detForPlan = (detail && sp && Array.isArray(sp.planParams) && sp.planParams.length > 0)
 					? Object.assign({}, detail, { planParams: sp.planParams })
 					: detail;
@@ -6230,6 +6259,35 @@ var DbxTopSql = (function () {
 				})
 				.catch(function (err) {
 					state.cloudPlansCache[cacheKey] = { available: false, reason: (err && err.message) ? err.message : 'Network error' };
+					renderActiveInspector();
+				});
+		}
+
+		/** Postgres on GCP: one Query Insights sample with its own plan text (action=cloudPlanSample), then re-render */
+		function fetchCloudSample(sel, traceId) {
+			var qs = new URLSearchParams();
+			qs.set('srv', state.srv || '');
+			qs.set('action', 'cloudPlanSample');
+			qs.set('traceId', traceId);
+			qs.set('statementId', sel.statementId || '');
+			qs.set('sqlText', String(sel.sqlText || '').slice(0, 1500)); // to fetch the samples again when the collector no longer has them
+			if (sel.dbname) qs.set('dbname', sel.dbname);
+			if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json().catch(function () { return { available: false, reason: 'HTTP ' + r.status }; }); })
+				.then(function (json) {
+					if (!json || typeof json !== 'object') json = { available: false, reason: 'No answer' };
+					if (json.error) json = { available: false, reason: json.message || json.error };
+					state.cloudSampleCache[traceId] = json;
+					renderActiveInspector();
+				})
+				.catch(function (err) {
+					state.cloudSampleCache[traceId] = { available: false, reason: (err && err.message) ? err.message : 'Network error' };
 					renderActiveInspector();
 				});
 		}

@@ -208,6 +208,7 @@ extends HttpServlet
 		public long      minExecsCmp      = 10L;    // 'regressed': at least this many executions in both periods (else it is noise)
 		public boolean   groupVariants    = true;   // SQL Server Query Store: one row per query_hash (literal SQL variants together), false = one row per query_id
 		public String    queryIds         = "";     // SQL Server Query Store detail of a query_hash group: its query_ids (comma separated)
+		public String    traceId          = "";     // action=cloudPlanSample: the GCP Query Insights sample (Cloud Trace id)
 
 		/** The same request for another window (the compare period): no search, so all its statements are aggregated */
 		TopSqlRequest copyForWindow(Timestamp start, Timestamp end)
@@ -641,6 +642,14 @@ extends HttpServlet
 			return;
 		}
 
+		// One GCP Query Insights sample (by its trace id) with its own plan text: the Plan Samples chart's clicked dot
+		if ("cloudPlanSample".equalsIgnoreCase(params.action))
+		{
+			om.writeValue(out, executeCloudPlanSample(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.sqlTextHint, params.dbname, params.startTs, params.endTs, params.traceId));
+			out.flush();
+			return;
+		}
+
 		// Single-statement 'detail' lookups do indexed reads in MonDdlStorage and do not contend for the full-period scan lock
 		if ("detail".equalsIgnoreCase(params.action))
 		{
@@ -766,6 +775,7 @@ extends HttpServlet
 		r.excludeOwnSql =  "true" .equalsIgnoreCase(Helper.getParameter(req, "excludeOwnSql", "false").trim());
 		r.groupVariants = !"false".equalsIgnoreCase(Helper.getParameter(req, "groupVariants", "true").trim());
 		r.queryIds      = Helper.getParameter(req, "queryIds",      "").trim();
+		r.traceId       = Helper.getParameter(req, "traceId",       "").trim();
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
@@ -7707,6 +7717,14 @@ extends HttpServlet
 		return t;
 	});
 
+	/** trace id -> the sample (with its own plan text: actual times and rows), for {@link #executeCloudPlanSample}. Filled by executeCloudPlans, LRU */
+	private static final int  CLOUD_SAMPLES_CACHE_SIZE = 1000;
+	static final Map<String, CloudQueryPlan> CLOUD_SAMPLES_CACHE = Collections.synchronizedMap(new LinkedHashMap<String, CloudQueryPlan>(16, 0.75f, true)
+	{
+		private static final long serialVersionUID = 1L;
+		@Override protected boolean removeEldestEntry(Map.Entry<String, CloudQueryPlan> eldest) { return size() > CLOUD_SAMPLES_CACHE_SIZE; }
+	});
+
 	/** At most this many cloud ids of one statement are read (the same SQL text in several databases or by several users) */
 	private static final int  CLOUD_PLANS_MAX_IDS      = 3;
 
@@ -7722,6 +7740,12 @@ extends HttpServlet
 	 * </pre>
 	 */
 	public static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs)
+	{
+		return executeCloudPlans(provider, queryId, sqlText, dbname, startTs, endTs, true);
+	}
+
+	/** @param useCache false: ask the cloud again even if the answer is cached (a sample's plan text was dropped from CLOUD_SAMPLES_CACHE) */
+	private static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs, boolean useCache)
 	{
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("available",  false);
@@ -7764,7 +7788,7 @@ extends HttpServlet
 
 		String cacheKey = qid + "|" + (startMs / 60_000L) + "|" + (endMs / 60_000L);
 		Object[] cached = CLOUD_PLANS_CACHE.get(cacheKey);
-		if (cached != null && nowMs - (Long) cached[0] < CLOUD_PLANS_CACHE_TTL_MS)
+		if (useCache && cached != null && nowMs - (Long) cached[0] < CLOUD_PLANS_CACHE_TTL_MS)
 		{
 			@SuppressWarnings("unchecked")
 			Map<String, Object> payload = (Map<String, Object>) cached[1];
@@ -7840,6 +7864,8 @@ extends HttpServlet
 			e.put("elapsedMs", ms);
 			e.put("planId",    "pgshape:" + shape);
 			e.put("traceId",   p.getTraceId());
+			if (StringUtil.hasValue(p.getTraceId()))
+				CLOUD_SAMPLES_CACHE.put(p.getTraceId(), p);
 			e.put("cloudQueryId", p.getQueryHash());
 			executions.add(e);
 		}
@@ -7858,6 +7884,52 @@ extends HttpServlet
 		res.put("plans",      plans);
 		res.put("executions", executions);
 		CLOUD_PLANS_CACHE.put(cacheKey, new Object[] { nowMs, res });
+		return res;
+	}
+
+	/**
+	 * One GCP Query Insights sample of a statement, by its trace id, with its own plan text (actual times and rows of that execution).
+	 * The samples come from {@link #executeCloudPlans}; when it is not in the cache any more, they are fetched again for the period.
+	 * <pre>
+	 * { available, reason, traceId, cloudQueryId, capturedAt (ms), elapsedMs, shapeHash, source, planText }
+	 * </pre>
+	 */
+	public static Map<String, Object> executeCloudPlanSample(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs, String traceId)
+	{
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("available", false);
+		res.put("reason",    "");
+		res.put("traceId",   traceId);
+		if (StringUtil.isNullOrBlank(traceId))
+		{
+			res.put("reason", "No trace id given.");
+			return res;
+		}
+
+		CloudQueryPlan p = CLOUD_SAMPLES_CACHE.get(traceId);
+		if (p == null)
+		{
+			// not cached: the answer for the period may still be (its samples were pushed out of CLOUD_SAMPLES_CACHE), so ask the cloud again
+			Map<String, Object> all = executeCloudPlans(provider, queryId, sqlText, dbname, startTs, endTs, false);
+			if (!Boolean.TRUE.equals(all.get("available")))
+			{
+				res.put("reason", all.get("reason"));
+				return res;
+			}
+			p = CLOUD_SAMPLES_CACHE.get(traceId);
+		}
+		if (p == null)
+		{
+			res.put("reason", "The sample " + traceId + " is not in the period any more.");
+			return res;
+		}
+		res.put("available",    true);
+		res.put("cloudQueryId", p.getQueryHash());
+		res.put("capturedAt",   p.getCapturedAt() != null ? p.getCapturedAt().toEpochMilli() : 0L);
+		res.put("elapsedMs",    p.getExecutionTimeMs());
+		res.put("shapeHash",    PgPlanShape.shapeHash(p.getPlanText()));
+		res.put("source",       p.getSource());
+		res.put("planText",     p.getPlanText());
 		return res;
 	}
 

@@ -2220,6 +2220,7 @@ public class TopSqlServletTest
 		TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", sql, "postgres", start, end);
 		assertEquals(1, calls[0], "cloudPlans: same window served from the cache");
 
+
 		Map<String, Object> notFound = TopSqlServlet.executeCloudPlans(stub, "77", "select 1", "postgres", start, end);
 		assertEquals(true, notFound.get("available"), "cloudPlans: not found is still an answer");
 		assertEquals(0, ((java.util.List<?>) notFound.get("cloudQueryIds")).size(), "cloudPlans: not found -> no cloud id");
@@ -2236,6 +2237,32 @@ public class TopSqlServletTest
 		assertEquals(false, none.get("available"), "cloudPlans: no provider -> not available");
 		Map<String, Object> bad = TopSqlServlet.executeCloudPlans(stub, "0x1234", sql, "", start, end);
 		assertEquals(false, bad.get("available"), "cloudPlans: non-numeric id -> not available");
+
+		// cloudPlanSample: one sample by its trace id, with its own plan text
+		Map<String, Object> s1 = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "t1");
+		assertEquals(true, s1.get("available"), "cloudPlanSample t1 available");
+		assertTrue(((String) s1.get("planText")).contains("100"), "cloudPlanSample: the sample's own plan text (not the latest of its shape)");
+		assertNear(40.0, (Double) s1.get("elapsedMs"), 0.001, "cloudPlanSample: elapsed ms");
+		assertEquals("17133562519100947475", s1.get("cloudQueryId"), "cloudPlanSample: the GCP Query ID");
+		assertEquals(seq.get("shapeHash"), s1.get("shapeHash"), "cloudPlanSample: shape hash of the sample");
+		assertEquals(t0.toEpochMilli(), s1.get("capturedAt"), "cloudPlanSample: captured at");
+		assertEquals(1, calls[0], "cloudPlanSample: served from the samples cache (no cloud call)");
+
+		TopSqlServlet.CLOUD_SAMPLES_CACHE.clear(); // pushed out of the samples cache, while the cloudPlans answer is still cached
+		Map<String, Object> s2 = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "t2");
+		assertEquals(true, s2.get("available"), "cloudPlanSample: not cached -> fetched again");
+		assertTrue(((String) s2.get("planText")).contains("orders_pk"), "cloudPlanSample t2: index scan plan");
+		assertEquals(2, calls[0], "cloudPlanSample: not cached -> one cloud call (the cached cloudPlans answer is bypassed)");
+
+		Map<String, Object> sX = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "tX");
+		assertEquals(false, sX.get("available"), "cloudPlanSample: unknown trace id -> not available");
+		assertTrue(String.valueOf(sX.get("reason")).contains("tX"), "cloudPlanSample: unknown trace id -> says which");
+		Map<String, Object> sE = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "");
+		assertEquals(false, sE.get("available"), "cloudPlanSample: no trace id -> not available");
+		int callsBefore = calls[0];
+		Map<String, Object> sN = TopSqlServlet.executeCloudPlanSample(null, "-1313181554608604141", sql, "postgres", start, end, "t9");
+		assertEquals(false, sN.get("available"), "cloudPlanSample: no provider -> not available");
+		assertEquals(callsBefore, calls[0], "cloudPlanSample: no provider -> no call");
 	}
 
 	public static void main(String[] args)
