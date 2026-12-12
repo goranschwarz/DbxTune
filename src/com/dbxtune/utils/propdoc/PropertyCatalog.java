@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -148,6 +149,8 @@ public class PropertyCatalog
 	private final Map<String, List<Entry>> _exact   = new LinkedHashMap<>();
 	/** pattern entries, the most specific (longest literal part) first */
 	private final List<Entry>              _patterns = new ArrayList<>();
+	/** The Counter Models of the tools (kind CM, key = the CM name, desc = its display name): not keys, kept apart from them */
+	private final List<Entry>              _cms      = new ArrayList<>();
 	/** class name -> its class level @PropDoc */
 	private final Map<String, Entry>       _classDocs = new LinkedHashMap<>();
 	/** The key of a class level @PropDoc line */
@@ -211,6 +214,17 @@ public class PropertyCatalog
 		{
 			JsonNode n = _om.readTree(line);
 			Entry e = new Entry();
+			// A CM name line from the harvest: {"cm":"CmXxx","tools":[...],"desc":"display name"}
+			if (n.has("cm"))
+			{
+				e.key   = text(n, "cm");
+				e.kind  = "CM";
+				e.level = "INTERNAL";
+				e.desc  = text(n, "desc");
+				for (JsonNode t : n.path("tools")) e.tools.add(t.asText());
+				_cms.add(e);
+				return;
+			}
 			e.key             = text(n, "key");
 			e.level           = n.has("level") ? text(n, "level") : "PUBLIC";
 			e.kind            = n.has("kind")  ? text(n, "kind")  : "PROPERTY";
@@ -411,6 +425,22 @@ public class PropertyCatalog
 				e.since = _since.getProperty(e.key);
 		}
 		return Collections.unmodifiableList(all);
+	}
+
+	/**
+	 * The Counter Models of a tool, also those without settings of their own (for <code>&lt;CM_NAME&gt;</code> in the config file editor)
+	 * @param tool  ase, sqlserver, ..., central (null = all)
+	 * @return entries of kind CM: key = the CM name, desc = its display name; sorted by name
+	 */
+	public List<Entry> getCounterModels(String tool)
+	{
+		Map<String, Entry> byName = new TreeMap<>();
+		for (Entry e : _cms)
+		{
+			if (e.isForTool(tool))
+				byName.putIfAbsent(e.key, e);
+		}
+		return new ArrayList<>(byName.values());
 	}
 
 	public int size()

@@ -40,7 +40,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * <ul>
  *   <li><code>/property-catalog</code>: a page with a searchable table (optional <code>?tool=sqlserver&amp;q=postpone</code>)</li>
  *   <li><code>/api/property-catalog</code>: the same as JSON (optional <code>?tool=sqlserver</code>;
- *       <code>&amp;internal=true</code> also gives the INTERNAL keys, for the config file editor: it shows them with a disclaimer)</li>
+ *       <code>&amp;internal=true</code> also gives the INTERNAL keys, for the config file editor: it shows them with a disclaimer,
+ *       and the tool's Counter Models as rows of kind CM)</li>
  * </ul>
  */
 public class PropertyCatalogServlet
@@ -140,6 +141,12 @@ extends HttpServlet
 		for (PropertyCatalog.Entry e : entries)
 		{
 			if ((e.isVisible() || (internal && "INTERNAL".equals(e.level))) && e.isForTool(tool))
+				rows.add(e.toMap());
+		}
+		// The config file editor (internal) also gets the tool's Counter Models (kind CM): for <CM_NAME> and to check a CM name in a key
+		if (internal)
+		{
+			for (PropertyCatalog.Entry e : PropertyCatalog.getInstance().getCounterModels(tool))
 				rows.add(e.toMap());
 		}
 		return rows;

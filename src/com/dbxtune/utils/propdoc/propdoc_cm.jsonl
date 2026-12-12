@@ -1069,3 +1069,272 @@
 {"key":"ReportSenderToMail.ssl.use","level":"PUBLIC","desc":"Sets whether SSL/TLS encryption should be enabled for the SMTP transport upon connection (SMTPS/POPS)","type":"Boolean","default":"false","src":"ReportSender:ReportSenderToMail"}
 {"key":"ReportSenderToMail.start.tls","level":"PUBLIC","desc":"Set required STARTTLS encryption.","type":"Boolean","default":"false","src":"ReportSender:ReportSenderToMail"}
 {"key":"ReportSenderToMail.to","level":"PUBLIC","desc":"Who gets the mail. Either a comma separated list of mail addresses (everybody gets every alarm), or a JSON array of rules, for example:\n[\n {\"name\":\"DBA\", \"serverName\":\"PROD_.*\", \"to\":\"dba@acme.com\"},\n {\"name\":\"ERP team\", \"serverName\":\"PROD_ERP\", \"alarmName\":\"(FullTranLog|SrvDown)\",\n \"severity\":\"ERROR\", \"to\":\"erp@acme.com\", \"cc\":\"erp-lead@acme.com\"},\n {\"fallback\":true, \"to\":\"dba@acme.com\"}\n]\nA rule matches when ALL its conditions match (regexp, full match, same as the filters). The conditions:\n- `serverName`, `alarmName`, `category`, `severity`, `state`\n- `serverGroup`: the DbxCentral group of the server\n- `action`: RAISE or CANCEL\n- `time`: a cron, checked on the time the alarm was raised (a leading `!` means NOT within)\nOther keys: `to`, `cc`, `name`, `enabled` (true/false), `comment`.\nSeveral rules match: the recipients of ALL of them are combined. A `fallback` rule is only used when no other rule matched.\nSkip alarms for some people (the filters `AlarmWriterToMail.filter.*` are checked BEFORE the rules, and skip an alarm for everybody). Example: the Analytics team gets all alarms of its servers, even INFO; everyone else gets all servers, but no INFO:\n[\n {\"name\":\"Analytics\", \"serverName\":\"ANALYTICS_.*\", \"to\":\"analytics@acme.com\"},\n {\"name\":\"Everyone\", \"serverName\":\".*\", \"severity\":\"(?!INFO).*\", \"to\":\"everyone@acme.com\"}\n]\nNotes: a `fallback` rule gets the alarms that no rule matched (here the INFO alarms of other servers), so give it the same `severity` or leave it out. `(?!INFO).*` means everything but INFO; `WARNING|ERROR` would also skip `UNKNOWN`. For a DbxCentral group use `serverGroup` instead of `serverName`.\nA faulty rule (unknown key, bad regexp or cron) is ignored, and logged as an ERROR. The other rules still work.\nDaily Summary Report: rules with an alarm condition (alarmName, category, severity, state, action, time) are skipped.\nTip: in a configuration file a long value can be split over several lines, end each line (except the last) with a backslash.","type":"String","validator":"com.dbxtune.cm.CmSettingsHelper$MailRoutingInputValidator","default":"","src":"ReportSender:ReportSenderToMail"}
+{"cm":"CmActiveObjects","tools":["ase"],"desc":"Active Objects"}
+{"cm":"CmActiveStPlanStats","tools":["sqlserver"],"desc":"Active Stmnts Plan Stat"}
+{"cm":"CmActiveStatements","tools":["ase","sqlserver","postgres","oracle","mysql","db2","hana"],"desc":"Active Statements"}
+{"cm":"CmAdminDiskSpace","tools":["rs"],"desc":"Partitions"}
+{"cm":"CmAdminStats","tools":["rs"],"desc":"RS Counters"}
+{"cm":"CmAdminStatsAobj","tools":["rs"],"desc":"Active Objects"}
+{"cm":"CmAdminStatsBacklog","tools":["rs"],"desc":"Stats Backlog"}
+{"cm":"CmAdminStatsCm","tools":["rs"],"desc":"Connection Manager"}
+{"cm":"CmAdminStatsDist","tools":["rs"],"desc":"Distributor"}
+{"cm":"CmAdminStatsDsi","tools":["rs"],"desc":"Data Server Interface"}
+{"cm":"CmAdminStatsDsiExec","tools":["rs"],"desc":"DSI Executor"}
+{"cm":"CmAdminStatsDsiHq","tools":["rs"],"desc":"DSI-HQ"}
+{"cm":"CmAdminStatsRepAgent","tools":["rs"],"desc":"RepAgent Thread"}
+{"cm":"CmAdminStatsRsh","tools":["rs"],"desc":"RSH"}
+{"cm":"CmAdminStatsRsi","tools":["rs"],"desc":"Replication Server Interface"}
+{"cm":"CmAdminStatsRsiUser","tools":["rs"],"desc":"RSI User"}
+{"cm":"CmAdminStatsServ","tools":["rs"],"desc":"Replication Server Global"}
+{"cm":"CmAdminStatsSqm","tools":["rs"],"desc":"Stable Queue Manager"}
+{"cm":"CmAdminStatsSqmr","tools":["rs"],"desc":"SQM Reader"}
+{"cm":"CmAdminStatsSqt","tools":["rs"],"desc":"SQM Transaction Manager"}
+{"cm":"CmAdminStatsSts","tools":["rs"],"desc":"System Table Services"}
+{"cm":"CmAdminStatsSync","tools":["rs"],"desc":"Thread Synchronization"}
+{"cm":"CmAdminStatsSyncEle","tools":["rs"],"desc":"SYNC Element"}
+{"cm":"CmAdminWhoDist","tools":["rs"],"desc":"Dist"}
+{"cm":"CmAdminWhoDsi","tools":["rs"],"desc":"DSI"}
+{"cm":"CmAdminWhoRsi","tools":["rs"],"desc":"RSI"}
+{"cm":"CmAdminWhoSqm","tools":["rs"],"desc":"SQM"}
+{"cm":"CmAdminWhoSqt","tools":["rs"],"desc":"SQT"}
+{"cm":"CmAlwaysOn","tools":["sqlserver"],"desc":"AlwaysOn"}
+{"cm":"CmArchiveDest","tools":["oracle"],"desc":"Archive Dest"}
+{"cm":"CmBackups","tools":["db2"],"desc":"Backups"}
+{"cm":"CmBlocking","tools":["ase"],"desc":"Blocking"}
+{"cm":"CmBufferPool","tools":["oracle"],"desc":"Buffer Cache"}
+{"cm":"CmCachePools","tools":["ase"],"desc":"Pools"}
+{"cm":"CmCachedObjects","tools":["ase"],"desc":"Cached Objects"}
+{"cm":"CmCachedProcs","tools":["ase"],"desc":"Cached Procedures"}
+{"cm":"CmCachedProcsSum","tools":["ase"],"desc":"Cached Procedures Sum"}
+{"cm":"CmChattyStatements","tools":["ase","sqlserver","oracle","mysql","db2"],"desc":"Chatty Stmnts"}
+{"cm":"CmColumnstore","tools":["sqlserver"],"desc":"Columnstore"}
+{"cm":"CmConnectionSummary","tools":["db2"],"desc":"Connection Summary"}
+{"cm":"CmCsTables","tools":["hana"],"desc":"Column Tables"}
+{"cm":"CmDataCaches","tools":["ase"],"desc":"Caches"}
+{"cm":"CmDataFiles","tools":["oracle"],"desc":"Data Files"}
+{"cm":"CmDataGuard","tools":["oracle"],"desc":"Data Guard"}
+{"cm":"CmDatabases","tools":["sqlserver"],"desc":"Databases"}
+{"cm":"CmDbIo","tools":["sqlserver"],"desc":"DB IO's"}
+{"cm":"CmDbQueueSizeInRssd","tools":["rs"],"desc":"DB Queue Size"}
+{"cm":"CmDeadlock","tools":["ase"],"desc":"Deadlock"}
+{"cm":"CmDeadlocks","tools":["sqlserver","oracle","mysql","db2"],"desc":"Deadlocks"}
+{"cm":"CmDeltaMerge","tools":["hana"],"desc":"Delta Merge"}
+{"cm":"CmDeviceIo","tools":["ase","sqlserver"],"desc":"Devices"}
+{"cm":"CmDeviceSegIO","tools":["ase"],"desc":"Segment IO"}
+{"cm":"CmDeviceSegUsage","tools":["ase"],"desc":"Segment Usage"}
+{"cm":"CmEngines","tools":["ase"],"desc":"Engines"}
+{"cm":"CmErrorLog","tools":["ase","sqlserver","postgres","db2"],"desc":"Errorlog"}
+{"cm":"CmErrorLog","tools":["oracle"],"desc":"Alert Log"}
+{"cm":"CmErrorLog","tools":["mysql"],"desc":"Error Log"}
+{"cm":"CmExecCursors","tools":["sqlserver"],"desc":"Cursors"}
+{"cm":"CmExecFunctionStats","tools":["sqlserver"],"desc":"Functions"}
+{"cm":"CmExecProcedureStats","tools":["sqlserver"],"desc":"Procedures"}
+{"cm":"CmExecQueryStatPerDb","tools":["sqlserver"],"desc":"Query Stat/DB"}
+{"cm":"CmExecQueryStats","tools":["sqlserver"],"desc":"Query Stat"}
+{"cm":"CmExecTriggerStats","tools":["sqlserver"],"desc":"Triggers"}
+{"cm":"CmExecutionTime","tools":["ase"],"desc":"Execution Time"}
+{"cm":"CmExecutionTime","tools":["oracle"],"desc":"Time Model"}
+{"cm":"CmGlobalStatus","tools":["mysql"],"desc":"Global Status"}
+{"cm":"CmHadr","tools":["db2"],"desc":"HADR"}
+{"cm":"CmIndexMissing","tools":["sqlserver"],"desc":"Index Missing"}
+{"cm":"CmIndexOpStat","tools":["sqlserver"],"desc":"Index Operational"}
+{"cm":"CmIndexOpStatSum","tools":["sqlserver"],"desc":"Index Op Sum"}
+{"cm":"CmIndexPhysical","tools":["sqlserver"],"desc":"Index Physical"}
+{"cm":"CmIndexUnused","tools":["sqlserver"],"desc":"Index Unused"}
+{"cm":"CmIndexUsage","tools":["sqlserver","oracle"],"desc":"Index Usage"}
+{"cm":"CmInnoDbMetrics","tools":["mysql"],"desc":"InnoDB Metrics"}
+{"cm":"CmInnodbBpStats","tools":["mysql"],"desc":"InnoDB Buffer Pool Stat"}
+{"cm":"CmInvalidObjects","tools":["oracle"],"desc":"Invalid Objects"}
+{"cm":"CmIoControllers","tools":["ase"],"desc":"IO Controllers"}
+{"cm":"CmIoQueue","tools":["ase"],"desc":"IO Queue"}
+{"cm":"CmIoQueueSum","tools":["ase"],"desc":"IO Sum"}
+{"cm":"CmIoStat","tools":["hana"],"desc":"IO Perf Stat"}
+{"cm":"CmIoStatFile","tools":["oracle"],"desc":"IO by File"}
+{"cm":"CmIoStatFunction","tools":["oracle"],"desc":"IO by Function"}
+{"cm":"CmIqCache2","tools":["iq"],"desc":"caches"}
+{"cm":"CmIqConnection","tools":["iq"],"desc":"connections"}
+{"cm":"CmIqContext","tools":["iq"],"desc":"context"}
+{"cm":"CmIqDbspace","tools":["iq"],"desc":"dbspaces"}
+{"cm":"CmIqDiskActivity2","tools":["iq"],"desc":"disk activity"}
+{"cm":"CmIqFile","tools":["iq"],"desc":"files"}
+{"cm":"CmIqLocks","tools":["iq"],"desc":"locks"}
+{"cm":"CmIqMpxIncStatistics","tools":["iq"],"desc":"sp_iqmpxincstatistics"}
+{"cm":"CmIqMpxInfo","tools":["iq"],"desc":"sp_iqmpxinfo"}
+{"cm":"CmIqStatistics","tools":["iq"],"desc":"statistics"}
+{"cm":"CmIqStatus","tools":["iq"],"desc":"status"}
+{"cm":"CmIqTransaction","tools":["iq"],"desc":"transaction"}
+{"cm":"CmIqVersionUse","tools":["iq"],"desc":"version use"}
+{"cm":"CmJobScheduler","tools":["sqlserver"],"desc":"Job Scheduler"}
+{"cm":"CmLatch","tools":["oracle"],"desc":"Latches and Mutexes"}
+{"cm":"CmLibraryCache","tools":["oracle"],"desc":"Library Cache"}
+{"cm":"CmLockStat","tools":["hana"],"desc":"RW Locks"}
+{"cm":"CmLockTimeout","tools":["ase"],"desc":"Lock Timeout"}
+{"cm":"CmLockWait","tools":["hana"],"desc":"Lock Waits"}
+{"cm":"CmLocks","tools":["ase","oracle"],"desc":"Locks"}
+{"cm":"CmLongOps","tools":["oracle"],"desc":"Long Ops"}
+{"cm":"CmMemory","tools":["mysql","db2"],"desc":"Memory"}
+{"cm":"CmMemoryAdvice","tools":["oracle"],"desc":"Memory Advice"}
+{"cm":"CmMemoryClerks","tools":["sqlserver"],"desc":"Memory"}
+{"cm":"CmMemoryGrants","tools":["sqlserver"],"desc":"Memory Grants"}
+{"cm":"CmMemoryGrantsSum","tools":["sqlserver"],"desc":"Memory Grants Sum"}
+{"cm":"CmMemoryUsage","tools":["ase"],"desc":"Memory Usage"}
+{"cm":"CmMissingStats","tools":["ase"],"desc":"Missing Statistics"}
+{"cm":"CmMonGetBufferPool","tools":["db2"],"desc":"BufferPool"}
+{"cm":"CmMonGetConnection","tools":["db2"],"desc":"Connection Activity"}
+{"cm":"CmMonGetIndex","tools":["db2"],"desc":"Index Activity"}
+{"cm":"CmMonGetTable","tools":["db2"],"desc":"Table Activity"}
+{"cm":"CmObjectActivity","tools":["ase"],"desc":"Objects"}
+{"cm":"CmOpenCursors","tools":["oracle"],"desc":"Open Cursors"}
+{"cm":"CmOpenDatabases","tools":["ase"],"desc":"Databases"}
+{"cm":"CmOpenTransactions","tools":["sqlserver"],"desc":"Open Transactions"}
+{"cm":"CmOptimizer","tools":["sqlserver"],"desc":"Optimizer Info"}
+{"cm":"CmOsDiskSpace","desc":"OS Disk Space Usage(df)"}
+{"cm":"CmOsIostat","desc":"OS Disk Stat(iostat)"}
+{"cm":"CmOsLatchStats","tools":["sqlserver"],"desc":"Latch Stats"}
+{"cm":"CmOsMeminfo","desc":"OS Memory Info"}
+{"cm":"CmOsMpstat","desc":"OS CPU(mpstat)"}
+{"cm":"CmOsNwInfo","desc":"Network Stat"}
+{"cm":"CmOsPs","desc":"OS Top Process(ps)"}
+{"cm":"CmOsUptime","desc":"OS Load Average(uptime)"}
+{"cm":"CmOsVmstat","desc":"OS CPU(vmstat)"}
+{"cm":"CmPCacheMemoryUsage","tools":["ase"],"desc":"Proc Cache Memory Usage"}
+{"cm":"CmPCacheModuleUsage","tools":["ase"],"desc":"Proc Cache Module Usage"}
+{"cm":"CmPdbs","tools":["oracle"],"desc":"Containers"}
+{"cm":"CmPerfCounters","tools":["sqlserver"],"desc":"Perf Counters"}
+{"cm":"CmPgActivity","tools":["postgres"],"desc":"Processes"}
+{"cm":"CmPgArchiver","tools":["postgres"],"desc":"Wal Archiver"}
+{"cm":"CmPgAutovacuumScores","tools":["postgres"],"desc":"Autovacuum Scores"}
+{"cm":"CmPgBgWriter","tools":["postgres"],"desc":"BG Writer"}
+{"cm":"CmPgBufferCacheACnt","tools":["postgres"],"desc":"Buffer Cache Access"}
+{"cm":"CmPgBufferCacheDet","tools":["postgres"],"desc":"Buffer Cache Details"}
+{"cm":"CmPgBufferCacheSum","tools":["postgres"],"desc":"Buffer Cache Sum"}
+{"cm":"CmPgDatabase","tools":["postgres"],"desc":"Databases"}
+{"cm":"CmPgFunctions","tools":["postgres"],"desc":"Function Info"}
+{"cm":"CmPgIndexes","tools":["postgres"],"desc":"Index Info"}
+{"cm":"CmPgIndexesIo","tools":["postgres"],"desc":"Index IO Info"}
+{"cm":"CmPgIo","tools":["postgres"],"desc":"IO Activity"}
+{"cm":"CmPgLockStats","tools":["postgres"],"desc":"Lock Stats"}
+{"cm":"CmPgLocks","tools":["postgres"],"desc":"Locks"}
+{"cm":"CmPgPidWait","tools":["postgres"],"desc":"PID Wait"}
+{"cm":"CmPgProgAnalyze","tools":["postgres"],"desc":"Analyze"}
+{"cm":"CmPgProgBaseBackup","tools":["postgres"],"desc":"Base Backup"}
+{"cm":"CmPgProgCluster","tools":["postgres"],"desc":"Cluster"}
+{"cm":"CmPgProgCopy","tools":["postgres"],"desc":"Copy"}
+{"cm":"CmPgProgIndex","tools":["postgres"],"desc":"Index"}
+{"cm":"CmPgProgVacuum","tools":["postgres"],"desc":"Vacuum"}
+{"cm":"CmPgRepSlotStats","tools":["postgres"],"desc":"Rep Slot Stats"}
+{"cm":"CmPgRepSlots","tools":["postgres"],"desc":"Rep Slots"}
+{"cm":"CmPgReplication","tools":["postgres"],"desc":"Rep Stats"}
+{"cm":"CmPgSequencesIo","tools":["postgres"],"desc":"Sequences IO Info"}
+{"cm":"CmPgSlru","tools":["postgres"],"desc":"SLRU Caches"}
+{"cm":"CmPgSrvWait","tools":["postgres"],"desc":"Server Wait"}
+{"cm":"CmPgStatements","tools":["postgres"],"desc":"Statements"}
+{"cm":"CmPgStatementsSumDb","tools":["postgres"],"desc":"Statements by DB"}
+{"cm":"CmPgSubscription","tools":["postgres"],"desc":"Subscriptions"}
+{"cm":"CmPgTableBloat","tools":["postgres"],"desc":"Table Bloat"}
+{"cm":"CmPgTableSize","tools":["postgres"],"desc":"Table Size"}
+{"cm":"CmPgTables","tools":["postgres"],"desc":"Table Info"}
+{"cm":"CmPgTablesIo","tools":["postgres"],"desc":"Table IO Info"}
+{"cm":"CmPgWal","tools":["postgres"],"desc":"Wal Info"}
+{"cm":"CmPgWalReceiver","tools":["postgres"],"desc":"WAL Receiver"}
+{"cm":"CmPgaStat","tools":["oracle"],"desc":"PGA"}
+{"cm":"CmPlanCacheDetails","tools":["hana"],"desc":"Statement Cache Details"}
+{"cm":"CmPlanCacheHistory","tools":["sqlserver"],"desc":"Plan Cache History"}
+{"cm":"CmPlanCacheOverview","tools":["hana"],"desc":"Statement Cache"}
+{"cm":"CmProcCacheLoad","tools":["ase"],"desc":"Procedure Cache Load"}
+{"cm":"CmProcCallStack","tools":["ase"],"desc":"Procedure Call Stack"}
+{"cm":"CmProcElc","tools":["ase"],"desc":"Engine Local Proc Cache"}
+{"cm":"CmProcedureStats","tools":["sqlserver"],"desc":"Procedure Stats"}
+{"cm":"CmProcessActivity","tools":["ase"],"desc":"Processes"}
+{"cm":"CmQpMetrics","tools":["ase"],"desc":"QP Metrics"}
+{"cm":"CmQueryTransformStat","tools":["sqlserver"],"desc":"Query Transformation"}
+{"cm":"CmRaLogActivity","tools":["ase"],"desc":"Log Activity"}
+{"cm":"CmRaMemoryStat","tools":["ase"],"desc":"Memory Statistics"}
+{"cm":"CmRaScanners","tools":["ase"],"desc":"Log Scanners"}
+{"cm":"CmRaScannersTime","tools":["ase"],"desc":"Log Scanners Time"}
+{"cm":"CmRaSenders","tools":["ase"],"desc":"Rep Senders"}
+{"cm":"CmRaStatistics","tools":["rax"],"desc":"RA Statistics"}
+{"cm":"CmRaStreamStats","tools":["ase"],"desc":"Stream Stat"}
+{"cm":"CmRaSyncTaskStats","tools":["ase"],"desc":"Sync Task Stat"}
+{"cm":"CmRaSysmon","tools":["ase"],"desc":"RepAgent Sysmon"}
+{"cm":"CmRaTruncPoint","tools":["ase"],"desc":"RA Trunc Point"}
+{"cm":"CmRecoveryArea","tools":["oracle"],"desc":"Recovery Area"}
+{"cm":"CmRedoLog","tools":["oracle"],"desc":"Redo Log"}
+{"cm":"CmReplication","tools":["mysql"],"desc":"Replication"}
+{"cm":"CmResourceLimit","tools":["oracle"],"desc":"Resource Limits"}
+{"cm":"CmResourceManager","tools":["oracle"],"desc":"Resource Manager"}
+{"cm":"CmRestorePoints","tools":["oracle"],"desc":"Restore Points"}
+{"cm":"CmRmanBackup","tools":["oracle"],"desc":"RMAN Backups"}
+{"cm":"CmRsMemory","tools":["rs"],"desc":"Memory"}
+{"cm":"CmRsSrcToDest","tools":["rs"],"desc":"Source To Dest"}
+{"cm":"CmSaConnActivity","tools":["iq"],"desc":"recent SQL statements (sa)"}
+{"cm":"CmSaConnInfo","tools":["iq"],"desc":"connection info (sa)"}
+{"cm":"CmSaConnProperties","tools":["iq"],"desc":"connection properties (sa)"}
+{"cm":"CmSaDbProperties","tools":["iq"],"desc":"db properties (sa)"}
+{"cm":"CmSaEngProperties","tools":["iq"],"desc":"engine properties (sa)"}
+{"cm":"CmSchedulerJobs","tools":["oracle"],"desc":"Jobs"}
+{"cm":"CmSchedulers","tools":["sqlserver"],"desc":"Schedulers"}
+{"cm":"CmSegmentSize","tools":["oracle"],"desc":"Segment Size"}
+{"cm":"CmSegmentStats","tools":["oracle"],"desc":"Segment Activity"}
+{"cm":"CmServiceMemory","tools":["hana"],"desc":"Services Memory"}
+{"cm":"CmServiceStats","tools":["oracle"],"desc":"Services"}
+{"cm":"CmSessionActivity","tools":["mysql"],"desc":"Session Activity"}
+{"cm":"CmSessions","tools":["sqlserver","oracle"],"desc":"Sessions"}
+{"cm":"CmSgaStat","tools":["oracle"],"desc":"SGA"}
+{"cm":"CmSpMonitorConfig","tools":["ase"],"desc":"sp_monitorconfig"}
+{"cm":"CmSpidCpuWait","tools":["ase"],"desc":"SPID Activity"}
+{"cm":"CmSpidWait","tools":["ase","sqlserver"],"desc":"SPID Wait"}
+{"cm":"CmSpinlockActivity","tools":["ase"],"desc":"Spinlock Act"}
+{"cm":"CmSpinlockSum","tools":["ase"],"desc":"Spinlock Sum"}
+{"cm":"CmSpinlocks","tools":["sqlserver"],"desc":"Spinlock Info"}
+{"cm":"CmSqlDynamic","tools":["ase"],"desc":"Dynamic SQL"}
+{"cm":"CmSqlStatement","tools":["ase"],"desc":"SQL Statements"}
+{"cm":"CmSqlStatementPerDb","tools":["ase"],"desc":"SQL Statements/DB"}
+{"cm":"CmSqlStats","tools":["oracle"],"desc":"SQL Stats"}
+{"cm":"CmStatementCache","tools":["ase"],"desc":"Statement Cache"}
+{"cm":"CmStatements","tools":["mysql","db2"],"desc":"Statements"}
+{"cm":"CmStmntCacheDetails","tools":["ase"],"desc":"Statement Cache Details"}
+{"cm":"CmStmntCacheHistory","tools":["ase"],"desc":"Statement Cache History"}
+{"cm":"CmStoragePaths","tools":["db2"],"desc":"Storage Paths"}
+{"cm":"CmSummary","tools":["ase","sqlserver","postgres","oracle","mysql","db2","hana","iq","rs","rax"],"desc":"Summary"}
+{"cm":"CmSysDiskIo","tools":["mysql"],"desc":"Disk IO"}
+{"cm":"CmSysIndexStats","tools":["mysql"],"desc":"Index Stats"}
+{"cm":"CmSysLoad","tools":["ase"],"desc":"System Load"}
+{"cm":"CmSysMetric","tools":["oracle"],"desc":"System Metrics"}
+{"cm":"CmSysSession","tools":["mysql"],"desc":"Sessions"}
+{"cm":"CmSysStat","tools":["oracle"],"desc":"SysStat"}
+{"cm":"CmSysTableStats","tools":["mysql"],"desc":"Table Stats"}
+{"cm":"CmSysWaits","tools":["ase"],"desc":"Waits"}
+{"cm":"CmSysmon","tools":["ase"],"desc":"Sysmon Raw"}
+{"cm":"CmSystemEvent","tools":["oracle"],"desc":"System Events"}
+{"cm":"CmSystemResourses","tools":["db2"],"desc":"System Resources"}
+{"cm":"CmTableCompression","tools":["ase"],"desc":"Table Compression"}
+{"cm":"CmTableSize","tools":["sqlserver","mysql","db2"],"desc":"Table Size"}
+{"cm":"CmTableSpace","tools":["db2"],"desc":"Table Space Size"}
+{"cm":"CmTableSpaceAll","tools":["db2"],"desc":"Table Space IO"}
+{"cm":"CmTableStatistics","tools":["ase"],"desc":"Table Statistics"}
+{"cm":"CmTablespaces","tools":["oracle"],"desc":"Tablespaces"}
+{"cm":"CmTempSegUsage","tools":["oracle"],"desc":"Temp Usage"}
+{"cm":"CmTempdbActivity","tools":["ase"],"desc":"Temp Db"}
+{"cm":"CmTempdbSpidUsage","tools":["sqlserver"],"desc":"Tempdb SPID Usage"}
+{"cm":"CmTempdbUsage","tools":["sqlserver"],"desc":"Tempdb Usage"}
+{"cm":"CmThreads","tools":["ase"],"desc":"Threads"}
+{"cm":"CmThresholdEvent","tools":["ase"],"desc":"Resource Governor"}
+{"cm":"CmTimeSpent","tools":["db2"],"desc":"Time Spent"}
+{"cm":"CmTransactionLog","tools":["db2"],"desc":"Transaction Log"}
+{"cm":"CmTransactions","tools":["ase"],"desc":"Transactions"}
+{"cm":"CmUndoStat","tools":["oracle"],"desc":"Undo"}
+{"cm":"CmUserAccounts","tools":["oracle"],"desc":"Accounts"}
+{"cm":"CmUserStatus","tools":["mysql"],"desc":"User Status"}
+{"cm":"CmUtilities","tools":["db2"],"desc":"Utilities"}
+{"cm":"CmVersionStore","tools":["sqlserver"],"desc":"Version Store"}
+{"cm":"CmWaitStats","tools":["sqlserver"],"desc":"Srv Wait"}
+{"cm":"CmWaitStatsPerDb","tools":["sqlserver"],"desc":"DB Wait"}
+{"cm":"CmWaitingTasks","tools":["sqlserver"],"desc":"Waiting Tasks"}
+{"cm":"CmWaits","tools":["mysql"],"desc":"Wait Events"}
+{"cm":"CmWho","tools":["sqlserver"],"desc":"Who"}
+{"cm":"CmWhoIsActive","tools":["sqlserver"],"desc":"WhoIsActive"}
+{"cm":"CmWorkQueues","tools":["ase"],"desc":"Work Queues"}
+{"cm":"CmWorkerThread","tools":["ase"],"desc":"Workers"}
+{"cm":"CmWorkers","tools":["sqlserver"],"desc":"Workers"}
+{"cm":"CmWsRepLatency","tools":["rs"],"desc":"WarmStandby Latency"}

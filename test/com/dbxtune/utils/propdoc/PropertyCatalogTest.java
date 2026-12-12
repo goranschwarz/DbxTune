@@ -130,6 +130,16 @@ public class PropertyCatalogTest
 		pc.addJsonLine("{\"key\":\"x.password\",\"sensitive\":true,\"default\":\"s3cret\",\"desc\":\"pwd\"}");
 		assertTrue( ! pc.lookup("x.password", null).toMap().containsKey("default"), "toMap: no default for a secret");
 
+		// CM name lines (harvest): kept apart from the keys, per tool
+		int before = pc.size();
+		pc.addJsonLine("{\"cm\":\"CmNoSettings\",\"tools\":[\"ase\"],\"desc\":\"No settings\"}");
+		pc.addJsonLine("{\"cm\":\"CmOsVmstat\",\"desc\":\"OS vmstat\"}");
+		assertEquals(before, pc.size(), "CM names: not keys");
+		assertEquals(null, pc.lookupAnyLevel("CmNoSettings", "ase"), "CM names: no lookup");
+		assertEquals(2, pc.getCounterModels("ase").size(),     "CM names: ase has its own + the host monitor CM");
+		assertEquals(1, pc.getCounterModels("central").size(), "CM names: DbxCentral only the host monitor CM");
+		assertEquals("CM", pc.getCounterModels("ase").get(0).toMap().get("kind"), "CM names: kind CM in the API");
+
 		// The processor's tool rules (PropDocProcessor.toolsFor)
 		assertEquals("[sqlserver]",  Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune",              "CounterControllerSqlServer")), "toolsFor: class name suffix");
 		assertEquals("[db2]",        Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.config.dbms", "Db2Config")),                  "toolsFor: class name prefix");

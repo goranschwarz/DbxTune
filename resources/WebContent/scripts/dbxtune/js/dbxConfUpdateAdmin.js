@@ -229,9 +229,16 @@ var dbxConfUpdateAdmin = (function()
 	/** The rows of /api/property-catalog: one row per key (this tool's own entry first), the patterns, the CM names, lookup() */
 	function buildCatalog(rows, tool)
 	{
-		var byKey = {}, list = [], patterns = [], cmNames = {};
+		var byKey = {}, list = [], patterns = [], cmNames = {}, cms = null;
 		rows.forEach(function(r)
 		{
+			if (r.kind === 'CM')   // the tool's Counter Models (also those without settings): not keys
+			{
+				cms = cms || {};
+				cms[r.key] = r;
+				cmNames[r.key] = true;
+				return;
+			}
 			var prev = byKey[r.key];
 			if (prev && !(tool && r.tools && r.tools.indexOf(tool) >= 0 && !(prev.tools && prev.tools.indexOf(tool) >= 0)))
 				return;
@@ -258,6 +265,7 @@ var dbxConfUpdateAdmin = (function()
 			tool:    tool,
 			rows:    list,
 			cmNames: Object.keys(cmNames).sort(),
+			cms:     cms,   // name -> { key, desc: the display name }; null = an older DbxCentral: no CM name check
 			lookup:  function(key)
 			{
 				if (byKey[key] && !HAS_PLACEHOLDER.test(key))
@@ -688,9 +696,9 @@ var dbxConfUpdateAdmin = (function()
 			{
 				var pFrom = { line: lineNo, ch: data.from.ch + ph.index }, pTo = { line: lineNo, ch: data.from.ch + ph.index + ph[0].length };
 				cm2.setSelection(pFrom, pTo);
-				var names = CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 ? cat.cmNames
+				var names = CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 ? cat.cmNames.concat(udcNamesInEditor(cm2, false), udcNamesInEditor(cm2, true))
 					: (ph[0] === '<UDC_NAME>' ? udcNamesInEditor(cm2, /^hostmon\./.test(row.key)) : []);
-				var what  = ph[0] === '<UDC_NAME>' ? 'User Defined Counters in this file' : 'Counter Models in ' + toolText;
+				var what  = ph[0] === '<UDC_NAME>' ? 'User Defined Counters in this file' : 'Counter Models in ' + toolText + ' (and the User Defined Counters in this file)';
 				if (names.length)
 					setTimeout(function() { nameHints(pFrom, ph[0], names, what); }, 0);
 			}
@@ -718,7 +726,9 @@ var dbxConfUpdateAdmin = (function()
 				var data = { from: from, to: to, list: list };
 				window.CodeMirror.on(data, 'select', function(c, el)
 				{
-					$info.html('<div class="dbx-pa-foot">' + list.length + ' ' + esc(what) + '</div>');
+					var cmRow = cat.cms && cat.cms[c];
+					$info.html((cmRow && cmRow.desc ? '<div class="dbx-pa-desc"><b>' + esc(c) + '</b>: ' + esc(cmRow.desc) + '</div>' : '')
+						+ '<div class="dbx-pa-foot">' + list.length + ' ' + esc(what) + '</div>');
 					placeBox($info, el.parentNode.getBoundingClientRect(), false);
 				});
 				window.CodeMirror.on(data, 'close', function() { $info.hide(); });
@@ -788,10 +798,36 @@ var dbxConfUpdateAdmin = (function()
 				return hideTip();   // comment text, not a commented-out key
 			var u = row && m[1].indexOf('#') < 0 && /^udc\./.test(m[2]) && UDC_KEY_RE.exec(m[2]), up = u && udcNameProblem(u[2]);
 			var vp = row && m[1].indexOf('#') < 0 && valueProblems[pos.line];
+			var uc = row && m[1].indexOf('#') < 0 && unknownCmName(m[2], row, null);
 			$tip.html(row ? assistRowHtml(row, null,
-				  (up ? '<div class="dbx-pa-internal' + (up.error ? ' dbx-pa-err' : '') + '">' + esc(up.text) + '</div>' : '')
+				  (uc ? '<div class="dbx-pa-internal">' + esc(unknownCmPlain(uc)) + '</div>' : '')
+				+ (up ? '<div class="dbx-pa-internal' + (up.error ? ' dbx-pa-err' : '') + '">' + esc(up.text) + '</div>' : '')
 				+ (vp ? '<div class="dbx-pa-internal dbx-pa-err">Not accepted by the collector: ' + esc(vp.error) + '</div>' : '')) : unknownText(m[2]));
 			placeBox($tip, { left: kFrom.left, top: kFrom.top, right: kTo.left, bottom: kFrom.bottom }, true);
+		}
+
+		var CM_KEY_RE = /^<CM_?NAME>\./;
+		/**
+		 * A &lt;CM_NAME&gt; key (CmXxx.postponeTime) whose CM is not one of the tool's and not a User Defined Counter in the file: the name, else null
+		 * @param udcs  the UDC names in the file (name -> true), null = look them up now
+		 */
+		function unknownCmName(key, row, udcs)
+		{
+			if (!row || !cat.cms || !CM_KEY_RE.test(row.key))
+				return null;
+			var name = key.substring(0, key.indexOf('.'));
+			if (cat.cms[name])
+				return null;
+			if (!udcs)
+			{
+				udcs = {};
+				udcNamesInEditor(cm, false).concat(udcNamesInEditor(cm, true)).forEach(function(n) { udcs[n] = true; });
+			}
+			return udcs[name] ? null : name;
+		}
+		function unknownCmPlain(name)
+		{
+			return toolText + ' has no Counter Model \'' + name + '\': maybe a typo (a User Defined Counter must have its udc. keys in this file).';
 		}
 
 		/** Why a key is underlined (plain text: the hover and the underline's own title say the same) */
@@ -814,16 +850,25 @@ var dbxConfUpdateAdmin = (function()
 			marks = [];
 			if (!cat)
 				return;
-			var udcSeen = {};
+			var udcSeen = {}, udcs = {};
+			udcNamesInEditor(cm, false).concat(udcNamesInEditor(cm, true)).forEach(function(n) { udcs[n] = true; });
 			eachKeyLine(cm, function(lh, m)
 			{
 				if (!m || m[1].indexOf('#') >= 0)
 					return;
 				var ln = cm.getLineNumber(lh);
-				if (!cat.lookup(m[2]))
+				var row = cat.lookup(m[2]);
+				if (!row)
 				{
 					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
 						{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+					return;
+				}
+				var uc = unknownCmName(m[2], row, udcs);   // CmSummaryy.postponeTime: the CM name
+				if (uc)
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + uc.length },
+						{ className: 'dbx-pa-unknown', title: unknownCmPlain(uc) }));
 					return;
 				}
 				// a User Defined Counter's name: checked at its first key
