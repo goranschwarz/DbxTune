@@ -101,9 +101,9 @@ public class PropCatalogHarvest
 		}
 		try { add(entries, DailySummaryReportFactory      .getAvailableSettings(), null, "DailySummaryReport",                    "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: DailySummaryReportFactory: " + ex); }
 		try { add(entries, new ReportSenderToMail()       .getAvailableSettings(), null, "ReportSender:ReportSenderToMail",       "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: ReportSenderToMail: "        + ex); }
-		try { add(entries, new PersistWriterToDbxCentral().getAvailableSettings(), null, "PersistWriter:PersistWriterToDbxCentral", "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToDbxCentral: " + ex); }
-		try { add(entries, new PersistWriterToHttpJson()  .getAvailableSettings(), null, "PersistWriter:PersistWriterToHttpJson",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToHttpJson: "   + ex); }
-		try { add(entries, new PersistWriterToInfluxDb()  .getAvailableSettings(), null, "PersistWriter:PersistWriterToInfluxDb",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToInfluxDb: "   + ex); }
+		try { add(entries, new PersistWriterToDbxCentral().getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToDbxCentral", "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToDbxCentral: " + ex); }
+		try { add(entries, new PersistWriterToHttpJson()  .getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToHttpJson",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToHttpJson: "   + ex); }
+		try { add(entries, new PersistWriterToInfluxDb()  .getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToInfluxDb",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToInfluxDb: "   + ex); }
 
 		StringBuilder sb = new StringBuilder();
 		for (ObjectNode n : entries.values())
@@ -131,7 +131,7 @@ public class PropCatalogHarvest
 				continue;
 
 			// Writers (and CmOsXxx) are for all tools, but some texts name the tool ("starting SqlServerTune with -D..."): one text for all
-			if (tool == null && Version.getAppName() != null)
+			if ((tool == null || PropertyCatalog.COLLECTORS.equals(tool)) && Version.getAppName() != null)
 				desc = desc.replace(Version.getAppName(), "XxxTune");
 
 			ObjectNode n = _om.createObjectNode();

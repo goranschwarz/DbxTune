@@ -105,7 +105,7 @@ extends HttpServlet
 		out.println("  var q = document.getElementById('q').value.toLowerCase(), tool = document.getElementById('tool').value, adv = document.getElementById('adv').checked;");
 		out.println("  var html = [], n = 0;");
 		out.println("  ROWS.forEach(function(r) {");
-		out.println("    if (tool && r.tools && r.tools.indexOf(tool) < 0) return;");
+		out.println("    if (tool && r.tools && r.tools.indexOf(tool) < 0 && (tool === 'central' || r.tools.indexOf('collectors') < 0)) return; // 'collectors' = every tool but DbxCentral");
 		out.println("    if (!adv && r.level === 'ADVANCED') return;");
 		out.println("    if (q && r.key.toLowerCase().indexOf(q) < 0 && (r.desc || '').toLowerCase().indexOf(q) < 0) return;");
 		out.println("    n++;");

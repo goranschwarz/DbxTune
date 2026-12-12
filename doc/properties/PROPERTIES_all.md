@@ -19,24 +19,6 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `AlarmEventMissingH2DbFile.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long the alarm for a missing H2 database file (a one time event) is kept active (not canceled) after it was raised.<br>*since 2025-11-30* |
 
-### AlarmEventPgInsufficientResources
-
-| Property | Default | Description |
-|---|---|---|
-| `AlarmEventPgInsufficientResources.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres Insufficient Resources error (SQLSTATE class 53, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
-
-### AlarmEventPgInternalError
-
-| Property | Default | Description |
-|---|---|---|
-| `AlarmEventPgInternalError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres Internal Error (SQLSTATE class XX, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
-
-### AlarmEventPgSystemError
-
-| Property | Default | Description |
-|---|---|---|
-| `AlarmEventPgSystemError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres System Error (SQLSTATE class 58, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
-
 ### AlarmHandler
 
 | Property | Default | Description |
@@ -675,32 +657,6 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `AseConnectionUtils.getShowplan.useLongOption`<br>**ADVANCED** | `true` | ASE 16 and later: call `sp_showplan` with the `'long'` option.<br>*since 2018-07-05* |
 
-### AseDbSize
-
-| Property | Default | Description |
-|---|---|---|
-| `AseDbSize.alarm.DaysToFull.data.error` | `7` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `AseDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
-| `AseDbSize.alarm.DaysToFull.data.warning` | `14` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
-| `AseDbSize.alarm.DaysToFull.enable` | `true` | Daily Summary Report, database space forecast: raise an alarm for each database predicted to be full within the CRITICAL days. `false` = only shown in the report.<br>*since 2026-03-14* |
-| `AseDbSize.alarm.DaysToFull.log.error` | `7` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `AseDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
-| `AseDbSize.alarm.DaysToFull.log.warning` | `14` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
-| `AseDbSize.alarm.DaysToFull.skip.dbnames` |  | Daily Summary Report, database space forecast: comma separated database names (regexp allowed) that never raise a space full alarm. Empty = none skipped.<br>*since 2026-03-14* |
-| `AseDbSize.dbxCentral.DaysToFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
-| `AseDbSize.dbxCentral.DaysToFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
-
-### AseTopSlowNormalizedSql
-
-| Property | Default | Description |
-|---|---|---|
-| `AseTopSlowNormalizedSql.showplan.maxLinks`<br>**ADVANCED** | `10` | Daily Summary Report, top slow normalized SQL: max number of View Execution Plan links shown per normalized statement.<br>*since 2026-09-04* |
-
-### AseTune
-
-| Property | Default | Description |
-|---|---|---|
-| `AseTune.onPcsDatabaseRollover.captureBackupHistory` | `true` | Before the recording database rolls over: copy the backup history (`master.dbo.sysdumphist`) from ASE into the recording, for the Daily Summary Report. Needs `sp_configure 'enable dump history'`.<br>*since 2026-03-14* |
-| `AseTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy` | `14` days | How many days of backup history are copied at rollover. -1 = all.<br>*since 2026-03-14* |
-
 ### CmOsDiskSpace
 
 | Property | Default | Description |
@@ -770,36 +726,6 @@ ${activeAlarmsSummaryHtml}
 | `CmOsVmstat.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500...<br>*since 2026-06-20* |
 | `CmOsVmstat.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000...<br>*since 2026-06-20* |
 
-### conn
-
-| Property | Default | Description |
-|---|---|---|
-| `conn.dbms.cloud.credentialsFile` |  | GCP credentials JSON file used for IAM database authentication to the monitored Postgres. Blank = the cloud host monitor's credentials file (`conn.hostmon.cloud.credentialsFile`), else Application Default Credentials.<br>*since 2026-11-20* |
-| `conn.dbms.cloud.iamAuth` |  | Log in to the monitored Postgres (GCP Cloud SQL) with IAM database authentication: when the password is empty (or `iam`/`gcp-iam`), a GCP OAuth2 access token is used as the password.<br>*since 2026-11-20* |
-| `conn.dbmsDisplayName` |  | The name DbxCentral shows on the server's button on the start page. Same as the command line switch `-N, --displayName`.<br>*since 2023-01-20* |
-| `conn.dbmsHost` |  | The DBMS host name (with `conn.dbmsPort`). Normally the command line switch `-S, --server host:port`.<br>*since 2018-07-05* |
-| `conn.dbmsHostPort` |  | The DBMS host and port as `host:port` (several: `host1:port1,host2:port2`). Normally the command line switch `-S, --server`.<br>*since 2018-07-05* |
-| `conn.dbmsName` |  | The DBMS server name (as in the interfaces file / sql.ini for ASE). Normally the command line switch `-S, --server`.<br>*since 2018-07-05* |
-| `conn.dbmsPassword` |  | The DBMS password. Normally not set: the password is read from `${HOME}/.passwd.enc` (maintained with dbxPassword.sh / dbxPassword.bat), or the command line switch `-P, --passwd`.<br>*secret, since 2018-07-05* |
-| `conn.dbmsPort` |  | The DBMS port number (with `conn.dbmsHost`).<br>*since 2018-07-05* |
-| `conn.dbmsServerAlias` |  | An alternate name for the server, used in the recording and in DbxCentral instead of the host name. Same as the command line switch `-A, --serverAlias`.<br>*since 2018-07-05* |
-| `conn.dbmsUsername` |  | The DBMS user the collector logs in with. Normally the command line switch `-U, --user`.<br>*since 2018-07-05* |
-| `conn.hostmon.cloud.cacheTtlSec`<br>**ADVANCED** | `30` seconds | How long a cloud host monitoring snapshot (metrics fetched from the cloud provider) is reused before it is fetched again.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.credentialsFile` |  | GCP credentials JSON file (service account, gcloud ADC, ...) used for Cloud Monitoring and Cloud Logging. Blank = Application Default Credentials.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.instance` |  | Cloud instance id of the monitored database instance, or a shorthand like `project:region:instance` or `project:instance`.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.logFilter`<br>**ADVANCED** |  | Extra Cloud Logging filter expression, added with `AND (...)` to the filter that reads the Postgres error log of the instance.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.logResourceNames`<br>**ADVANCED** |  | Cloud Logging resource names to read the error log from (comma separated), for example a central log view `projects/<p>/locations/<region>/buckets/<b>/views/<v>`. `{project}`, `{region}` and `{instance}` are replaced. Blank = auto-detect.<br>*restart required, since 2026-11-26* |
-| `conn.hostmon.cloud.maxLogRowsPerSample`<br>**ADVANCED** | `500` rows | Max number of cloud error log entries read per sample.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.project` |  | Cloud project id of the monitored database instance (GCP). Blank = taken from the credentials file, an IAM user name (`sa@project.iam`) or the environment.<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.provider` | `GCP` | Cloud provider for cloud host monitoring and the cloud error log: `GCP` (Google Cloud SQL), `AWS` (Amazon RDS / Aurora) or `AZURE` (Azure Database).<br>*restart required, since 2026-11-20* |
-| `conn.hostmon.cloud.region` |  | Cloud region of the monitored database instance, for example `europe-north1`. Optional.<br>*restart required, since 2026-11-20* |
-| `conn.jdbcUrlOptions`<br>**ADVANCED** |  | Extra options added to the JDBC URL of the DBMS connection.<br>*since 2018-07-05* |
-| `conn.sshHostname` |  | Host Monitoring (SSH): the host to connect to. Normally the command line switch `-s, --sshServer`. Not set, but a user is: the DBMS host is used.<br>*since 2011-08-25* |
-| `conn.sshKeyFile` |  | Host Monitoring (SSH): a private key file to log in with, instead of a password. Same as the command line switch `-k, --sshKeyFile`.<br>*since 2018-11-01* |
-| `conn.sshPassword` |  | Host Monitoring (SSH): the password. Normally not set: read from `${HOME}/.passwd.enc` (dbxPassword.sh / dbxPassword.bat), or the command line switch `-p, --sshPasswd`.<br>*secret, since 2011-08-25* |
-| `conn.sshPort` |  | Host Monitoring (SSH): the port (default 22).<br>*since 2011-08-25* |
-| `conn.sshUsername` |  | Host Monitoring (OS counters, with SSH): the user to log in with. Normally the command line switch `-u, --sshUser`.<br>*since 2011-08-25* |
-
 ### CounterCollector
 
 | Property | Default | Description |
@@ -813,60 +739,30 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `CounterController.isClosed.timeout`<br>**ADVANCED** | `3` seconds | Query timeout for the SQL that checks if the monitor connection is still alive.<br>*since 2016-11-06* |
 
-### CounterControllerPostgres
-
-| Property | Default | Description |
-|---|---|---|
-| `CounterControllerPostgres.ipToHostCache.ttl.ms`<br>**ADVANCED** | `600000` ms | How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.<br>*restart required, since 2022-11-26* |
-
-### CounterControllerSqlServer
-
-| Property | Default | Description |
-|---|---|---|
-| `CounterControllerSqlServer.deadlock.blitzLock.force`<br>**ADVANCED** | `false` | At rollover: run `sp_BlitzLock` to report the deadlocks of the period, also when CmDeadlocks already saves them in the recording.<br>*since 2026-11-15* |
-| `CounterControllerSqlServer.disable.LastQueryPlanStats`<br>**ADVANCED** |  | SQL Server 2019 and later: do not use Actual-Query-Plans (trace flag 2451 or `LAST_QUERY_PLAN_STATS`), get the estimated plans from `sys.dm_exec_query_plan` instead.<br>*since 2021-02-14* |
-
 ### CounterModel
 
 | Property | Default | Description |
 |---|---|---|
 | `CounterModel.ase.error.2714.action.threshold`<br>**ADVANCED** | `5` count | ASE: after this many 'Msg 2714, There is already an object named #xxx' errors in a Counter Model, the DBMS connection is marked to be re-connected.<br>*restart required, since 2017-10-30* |
 
-### CounterSet
-
-| Property | Default | Description |
-|---|---|---|
-| `CounterSet.template.default` | `NOT_SET` | The template level (SMALL, MEDIUM, LARGE, ALL) this file was made for. A Counter Model that is not in this file (for example one added in a newer release) is recorded when it is part of this level.<br>*since 2026-06-20* |
-
 ### DailySummaryReport
 
 | Property | Default | Description |
 |---|---|---|
 | `DailySummaryReport.AlarmHistory.accepted.listEachRaise` | `false` | Alarm History: list ACCEPTED alarms (property '&lt;AlarmEventClass&gt;.action=accepted') one row per raise. false = only in the Summary table and the counts.<br>*since 2026-12-01* |
-| `DailySummaryReport.AseStmntCacheHistory.top.rows` | `50` rows | Daily Summary Report, Statement Cache history: number of rows shown in the table.<br>*since 2025-10-05* |
-| `DailySummaryReport.AseWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
-| `DailySummaryReport.AseWaitStats.top.count` | `20` | Daily Summary Report, wait statistics: number of wait events in the top list for the whole period.<br>*since 2020-11-03* |
 | `DailySummaryReport.chart.image.jpeg.quality`<br>**ADVANCED** | `0.75` | JPEG quality of the XChart chart images, 0.0 - 1.0: higher is sharper but makes a bigger report.<br>*since 2026-11-21* |
 | `DailySummaryReport.chart.image.renderer`<br>**ADVANCED** | `xchart` | How the report's chart images are drawn: `xchart` (the newer look) or `jfreechart` (the old look). The interactive Chart.js charts in the full report are not affected.<br>*since 2026-11-21* |
 | `DailySummaryReport.chartJs.maxPoints`<br>**ADVANCED** | `1500` points | Max data points per series in the full report's Chart.js charts; more points are downsampled (min and max per bucket, so peaks stay). 0 = all points.<br>*since 2026-11-20* |
 | `DailySummaryReport.create` | `false` | Create a Daily Summary Report when the recording database rolls over to a new day (normally at midnight).<br>*since 2018-11-01* |
-| `DailySummaryReport.Db2LongRunningStmnts.minBlockingInSec` | `10` seconds | Daily Summary Report, Db2 long running statements: list connections that blocked others (the root cause) for at least this long.<br>*since 2026-10-24* |
-| `DailySummaryReport.Db2LongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, Db2 long running statements: list statements that ran for at least this long.<br>*since 2026-10-24* |
-| `DailySummaryReport.Db2LongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, Db2 long running statements: list idle open transactions (a unit of work holding locks while the connection waits for the client) that waited at least this long.<br>*since 2026-10-24* |
-| `DailySummaryReport.Db2TimeSpent.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Db2 time spent: the chart sums the time per metric into periods of this many minutes.<br>*since 2026-10-24* |
 | `DailySummaryReport.ddl.maxlen.table`<br>**ADVANCED** | `8192` characters | Table information texts (DDL, columns, sp_help like text) in the report's table details are truncated after this length. 0 = no limit.<br>*since 2026-09-04* |
 | `DailySummaryReport.ddl.maxlen.trigger`<br>**ADVANCED** | `4096` characters | Trigger texts in the report's table details are truncated after this length. 0 = no limit.<br>*since 2026-09-04* |
 | `DailySummaryReport.filter.keep.serverName` |  | Only create the report for server names that match this regexp (empty = all servers).<br>*since 2018-11-01* |
 | `DailySummaryReport.filter.skip.serverName` |  | Do NOT create the report for server names that match this regexp (empty = skip none).<br>*since 2018-11-01* |
-| `DailySummaryReport.IndexAnalysis.unused.minDays` | `7` days | Daily Summary Report, index analysis: indexes are only reported as unused when the usage counters cover at least this many days (server running time, counter or index age), else they say too little.<br>*since 2026-11-05* |
+| `DailySummaryReport.IndexAnalysis.unused.minDays` | `7` days | Daily Summary Report, index analysis (all DBMS types): indexes are only reported as unused when the usage counters cover at least this many days (server running time, counter or index age), else they say too little.<br>*since 2026-11-05* |
 | `DailySummaryReport.llm.digest.enabled` | `true` | Write an LLM digest (numbers and names, no SQL text) into the full report, and add the `LLM/AI Analysis` button that opens DbxCentral's AI review of the report. `false` = neither.<br>*since 2026-11-21* |
 | `DailySummaryReport.llm.digest.section.maxChars`<br>**ADVANCED** | `4000` characters | Max size of the data of one report section in the LLM digest.<br>*since 2026-11-21* |
 | `DailySummaryReport.llm.digest.total.maxChars`<br>**ADVANCED** | `40000` characters | Max size of the whole LLM digest: sections that do not fit (most important first) are only listed as dropped.<br>*since 2026-11-21* |
 | `DailySummaryReport.maxTableCellSizeKb` | `128` | Longer table cells (eg SQL text) are truncated to this size.<br>*since 2019-06-25* |
-| `DailySummaryReport.MySqlLongRunningStmnts.minBlockingInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list connections that blocked others (row or metadata locks, the root cause) for at least this long.<br>*since 2026-10-22* |
-| `DailySummaryReport.MySqlLongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list statements that ran for at least this long.<br>*since 2026-10-22* |
-| `DailySummaryReport.MySqlLongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, MySQL long running statements: list transactions that were open at least this long while the connection did nothing.<br>*since 2026-10-22* |
-| `DailySummaryReport.MySqlWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, MySQL wait statistics: the chart sums the wait time per wait class into periods of this many minutes.<br>*since 2026-10-22* |
 | `DailySummaryReport.NPlusOne.fyi` | `true` | Chatty Statements (all DBMS): N+1 statements set the section's Issue Level to FYI. false = they are still marked and listed, but not flagged (a known pattern you live with).<br>*since 2026-12-01* |
 | `DailySummaryReport.NPlusOne.parent.maxExecPerParentRow`<br>**ADVANCED** | `1.5` | N+1 parent search: the highest accepted ratio of child executions per parent row (about 1.0 for a real N+1).<br>*since 2026-11-08* |
 | `DailySummaryReport.NPlusOne.parent.maxFitError`<br>**ADVANCED** | `0.15` | N+1 parent search: the highest accepted error of the proportional fit (child executions = ratio * parent rows, summed over all samples); 0 = exactly proportional.<br>*since 2026-11-08* |
@@ -874,15 +770,9 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.NPlusOne.parent.minExecPerParentExec`<br>**ADVANCED** | `2.0` | N+1 parent search: the minimum child executions per parent execution (the N). Statements that only run together in one transaction have 1.0.<br>*since 2026-11-08* |
 | `DailySummaryReport.NPlusOne.parent.minExecPerParentRow`<br>**ADVANCED** | `0.5` | N+1 parent search: the lowest accepted ratio of child executions per parent row (about 1.0 for a real N+1).<br>*since 2026-11-08* |
 | `DailySummaryReport.NPlusOne.parent.minSamples`<br>**ADVANCED** | `4` samples | N+1 parent search: the minimum number of samples (or Query Store intervals) where both the child executed and the parent returned rows.<br>*since 2026-11-08* |
-| `DailySummaryReport.OracleWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Oracle wait statistics: the chart sums the user sessions' wait time per wait class into periods of this many minutes.<br>*since 2026-10-12* |
 | `DailySummaryReport.OsCpuUsageOverview.topCpuProcessCount.byName` | `30` rows | Daily Summary Report, OS CPU usage: number of rows in the top CPU consuming processes table, grouped by process name.<br>*since 2025-02-08* |
 | `DailySummaryReport.OsCpuUsageOverview.topCpuProcessCount.byPid` | `60` rows | Daily Summary Report, OS CPU usage: number of rows in the top CPU consuming processes table, per process id.<br>*since 2025-02-08* |
 | `DailySummaryReport.plans.compress`<br>**ADVANCED** | `true` | Write the execution plans in the report gzip'ed and base64 encoded (the browser unpacks them when the page loads), which makes the report much smaller. `false` = plain text.<br>*since 2026-11-20* |
-| `DailySummaryReport.Postgres.Autovacuum.bigTableRows`<br>**ADVANCED** | `1000000` rows | Daily Summary Report, Postgres autovacuum advice: tables with at least this many live rows are 'big', the only ones checked for too high scale factors and for an upcoming forced (anti-wraparound) vacuum.<br>*since 2026-11-14* |
-| `DailySummaryReport.Postgres.Autovacuum.freezeWarnPct`<br>**ADVANCED** | `50` percent | Daily Summary Report, Postgres autovacuum advice: warn for a big table when its transaction id (or multixact) age reaches this percent of `autovacuum_freeze_max_age` (or `autovacuum_multixact_freeze_max_age`).<br>*since 2026-11-14* |
-| `DailySummaryReport.Postgres.Autovacuum.pctSamplesAboveTrigger`<br>**ADVANCED** | `25` percent | Daily Summary Report, Postgres autovacuum advice: a table counts as 'autovacuum not keeping up' or 'stale statistics' when its dead rows (or changed rows) were above autovacuum's start point in at least this percent of the samples.<br>*since 2026-11-14* |
-| `DailySummaryReport.PostgresSrvWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Postgres wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2024-01-26* |
-| `DailySummaryReport.PostgresSrvWaitStats.top.count` | `20` | Daily Summary Report, Postgres wait statistics: number of wait events in the top list for the whole period.<br>*since 2024-01-26* |
 | `DailySummaryReport.priority.core.count.parallel.factor`<br>**ADVANCED** | `0.5` | How many Daily Summary Reports may be created at the same time on this host: CPU core count times this factor (at least 1). Read by DbxCentral when it writes the priority file (each night).<br>*since 2023-10-06* |
 | `DailySummaryReport.priority.disabled.servername.regex` |  | Server names (regexp) that do not wait for a slot.<br>*since 2023-10-06* |
 | `DailySummaryReport.priority.enabled` | `true` | Wait for a free slot before creating the report, so not all collectors on this host create their reports at the same time.<br>*since 2023-10-06* |
@@ -897,46 +787,8 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.save` | `true` | Save the report as a file (DbxCentral lists the saved reports).<br>*since 2019-06-19* |
 | `DailySummaryReport.save.dir` |  | Where the report files are saved.<br>*since 2019-06-19* |
 | `DailySummaryReport.sender.classname` | `com.dbxtune.pcs.report.senders.ReportSenderToMail` | Daily Summary Report: how the report is sent. `com.dbxtune.pcs.report.senders.ReportSenderToMail` = by mail (its settings are `ReportSenderToMail.*`).<br>*since 2018-11-01* |
-| `DailySummaryReport.SqlServerJobScheduler.skip.msg.numbers.csv` | `50000` | Daily Summary Report, SQL Server Agent jobs: comma separated TSQL error numbers that are left out of the job steps with errors or warnings. Empty = none skipped.<br>*since 2024-11-25* |
-| `DailySummaryReport.SqlServerJobScheduler.skip.severity.below` | `10` | Daily Summary Report, SQL Server Agent jobs: TSQL job step messages with a severity below this are left out of the job steps with errors or warnings. 0 = none skipped.<br>*since 2024-11-25* |
-| `DailySummaryReport.SqlServerJobScheduler.timeline.gantt.bucket.size.in.minutes`<br>**ADVANCED** | `5` minutes | Daily Summary Report, SQL Server Agent jobs: bucket size of the mini Gantt chart that shows when each job ran during the last 24 hours.<br>*restart required, since 2026-06-30* |
-| `DailySummaryReport.SqlServerLiteralSql.minPlanCount` | `10` | Literal SQL section (SQL Server): list a query_hash when it had at least this many plans in one sample (or a LiteralSql alarm).<br>*since 2026-12-01* |
-| `DailySummaryReport.SqlServerPlanCacheHistory.top.rows` | `50` rows | Daily Summary Report, SQL Server plan cache history: number of rows shown in the table.<br>*since 2022-04-10* |
-| `DailySummaryReport.SqlServerWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, SQL Server wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
-| `DailySummaryReport.SqlServerWaitStats.selected.wait_types` | `ASYNC_NETWORK_IO, LCK_M_S, LCK_M_U, LCK_M_IX, LCK_M_X, LATCH_SH, LATCH_EX, PAGEIOLATCH_SH, PAGEIOLATCH_EX, PAGELATCH_SH, PAGELATCH_EX, SOS_SCHEDULER_YIELD, ASYNC_IO_COMPLETION, WRITELOG, TDC, OLEDB, RESOURCE_SEMAPHORE` | Daily Summary Report, SQL Server wait statistics: comma separated wait types shown in the pre-selected wait types chart.<br>*since 2020-11-03* |
-| `DailySummaryReport.SqlServerWaitStats.top.count` | `20` | Daily Summary Report, SQL Server wait statistics: number of wait types in the top list for the whole period.<br>*since 2020-11-03* |
 | `DailySummaryReport.TableInfo.details.open` | `false` | Show the table information details open (true) or closed (false) in the report.<br>*since 2025-10-05* |
 | `DailySummaryReport.top.statements.onlyListObjectsInCurrentDatabase` | `true` | In the Top SQL sections, only list the objects of the statement's current database.<br>*since 2024-10-08* |
-
-### Db2ChattyStatements
-
-| Property | Default | Description |
-|---|---|---|
-| `Db2ChattyStatements.nplusone.skip.systemStmt`<br>**ADVANCED** | `true` | Daily Summary Report, Db2 chatty statements: statements with `IS_SYSTEM_STMT = Y` (Db2's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.<br>*since 2026-11-08* |
-
-### Db2Config
-
-| Property | Default | Description |
-|---|---|---|
-| `Db2Config.check.maxDaysSinceBackup` | `7` days | Config check: warn when a database has had no good backup for more than this many days.<br>*since 2026-10-23* |
-| `Db2Config.check.minTotalLogMb` | `1024` MB | Config check: report an issue when the total transaction log of a database (primary + secondary log files) is smaller than this.<br>*since 2026-10-23* |
-| `Db2Config.nonDefault.registry.installation`<br>**ADVANCED** | `DB2COMM, DB2SYSTEM, DB2INSTPROF, DB2INSTDEF, DB2ADMINSERVER, DB2PATH, DB2_FED_LIBPATH, DB2AUTOSTART` | Comma separated list of Db2 registry variables that the installation sets: they are never marked NonDefault.<br>*since 2026-10-23* |
-
-### DbmsConfigIssue
-
-| Property | Default | Description |
-|---|---|---|
-| `DbmsConfigIssue.memory.warning.threshold.gt.percentOfPhysicalMemory` | `95.0` percent | Config check: `max server memory (MB)` above this percent of the physical memory is reported as probably too high.<br>*since 2022-04-10* |
-| `DbmsConfigIssue.memory.warning.threshold.lt.percentOfPhysicalMemory` | `70.0` percent | Config check: `max server memory (MB)` below this percent of the physical memory is reported as probably too low.<br>*since 2022-04-10* |
-| `DbmsConfigIssue.version.days` | `1095` days | Config check: warn when the build date of the SQL Server version (from `@@version`) is older than this many days (install a later Cumulative Update).<br>*since 2022-05-13* |
-
-### DbmsObjectIdCache
-
-| Property | Default | Description |
-|---|---|---|
-| `DbmsObjectIdCache.dbms.lookup.notFound.call.createObject`<br>**ADVANCED** | `false` | When an object id has not been found `DbmsObjectIdCache.dbms.lookup.notFound.threshold` times: cache a placeholder (`-unknown-object-`) for it instead of returning nothing.<br>*since 2022-11-26* |
-| `DbmsObjectIdCache.dbms.lookup.notFound.threshold`<br>**ADVANCED** | `5` | How many times an object id that is not found in the DBMS is looked up again. After that the DBMS is not asked again for that id.<br>*since 2022-11-26* |
-| `DbmsObjectIdCache.lowOnMememory.removePct`<br>**ADVANCED** | `20` percent | When the JVM is low on memory: remove this percent of the entries in the DBMS object id cache (object id to name lookups).<br>*since 2021-02-22* |
 
 ### DbxCentral
 
@@ -959,18 +811,10 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `DbxDatabaseMetaDataSqlServer.useOriginImpementation.getIndexInfo`<br>**ADVANCED** | `false` | Use the JDBC driver's own `getIndexInfo()` instead of DbxTune's version, which also shows columnstore indexes.<br>*since 2024-11-25* |
 
-### DbxTune
+### dbxtune
 
 | Property | Default | Description |
 |---|---|---|
-| `DbxTune.central.registration.token`<br>**ADVANCED** |  | Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.<br>*secret, since 2026-03-23* |
-| `DbxTune.central.url` |  | Base URL of DbxCentral, for example `http://dbxcentral:8080`. When set (and not localhost) the collector pushes its info file to DbxCentral at startup, so DbxCentral can find and manage it. Blank = no push.<br>*since 2026-03-23* |
-| `DbxTune.nogui.management.http.auth.token`<br>**ADVANCED** |  | Authorization value of the collector's management HTTP server (published in the collector's info file). Blank = a random token is generated at each start.<br>*restart required, secret, since 2023-12-11* |
-| `DbxTune.nogui.management.http.listener.address`<br>**ADVANCED** | `127.0.0.1` | Address the collector's management HTTP server listens on. `127.0.0.1` = local connections only (DbxCentral on the same host), `0.0.0.0` = all network interfaces.<br>*restart required, since 2023-12-11* |
-| `DbxTune.nogui.management.http.listener.port`<br>**ADVANCED** | `8900` | First port the collector's management HTTP server tries; if it is busy the next ports are tried. 0 = any free port.<br>*restart required, since 2023-12-11* |
-| `DbxTune.nogui.management.sqlQueryTool.allowPrivilegedLogin` | `false` | Allow DbxCentral's SQL Query Tool also when the collector's DBMS login is privileged (sysadmin, superuser, DBA, ...). Off by default, a collector should not use a privileged login.<br>*since 2026-11-27* |
-| `DbxTune.nogui.management.sqlQueryTool.enabled` | `true` | Allow DbxCentral's SQL Query Tool to run ad-hoc SQL on the monitored DBMS through this collector (`/api/mgt/exec-sql`). false = turned off.<br>*since 2026-11-27* |
-| `DbxTune.nogui.management.start`<br>**ADVANCED** | `true` | Start the collector's management HTTP server (REST API under `/api/mgt/...`), used by DbxCentral to read and change the collector's configuration, restart it, run reports, etc.<br>*restart required, since 2023-12-11* |
 | `dbxtune.print.cm.refresh.time`<br>**ADVANCED** | `true` | After each sample: write how long the Counter Model refreshes took to the log (total, the slowest and a list sorted by time).<br>*since 2024-10-08* |
 
 ### DictCompression
@@ -1002,29 +846,6 @@ ${activeAlarmsSummaryHtml}
 | `DiskForecast.warningThresholdDays`<br>**ADVANCED** |  | Space forecast engine: a time until full below this is classified WARNING.<br>*unit: days, restart required, since 2026-03-14* |
 | `DiskForecast.zeroValueThresholdMb`<br>**ADVANCED** |  | Space forecast: samples with free space at or below this (offline or invalid readings) are left out.<br>*unit: MB, restart required, since 2026-03-14* |
 
-### ExecPlanCache
-
-| Property | Default | Description |
-|---|---|---|
-| `ExecPlanCache.lowOnMememory.removeAgeInMinutes`<br>**ADVANCED** | `60` minutes | When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.<br>*since 2021-12-14* |
-
-### ExecPlanCacheAse
-
-| Property | Default | Description |
-|---|---|---|
-| `ExecPlanCacheAse.writeRejectTimeThreshold`<br>**ADVANCED** | `3600000` ms | How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.<br>*since 2018-07-05* |
-
-### ExecPlanCachePostgres
-
-| Property | Default | Description |
-|---|---|---|
-| `ExecPlanCachePostgres.cloudPlanLookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is missing from both memory and MonDdlStorage, fetch sampled execution plans asynchronously from the configured Cloud provider API (for example GCP Cloud SQL Query Insights / Cloud Trace).<br>*since 2026-12-02* |
-| `ExecPlanCachePostgres.cloudPlanLookup.initialLookbackSec`<br>**ADVANCED** | `900` seconds | Postgres plan cache: lookback window used on the very first batched Cloud API plan poll.<br>*since 2026-12-02* |
-| `ExecPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec`<br>**ADVANCED** | `300` seconds | Postgres plan cache: how long to suppress repeated Cloud API lookups for a query_id that had no sampled plan in the latest batch.<br>*since 2026-12-02* |
-| `ExecPlanCachePostgres.cloudPlanLookup.pollIntervalSec`<br>**ADVANCED** | `60` seconds | Postgres plan cache: minimum seconds between batched Cloud API plan polls.<br>*since 2026-12-02* |
-| `ExecPlanCachePostgres.monDdlStorage.lookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is not in memory (for example after a low-memory purge or restart), try to reload the plan from MonDdlStorage.<br>*since 2026-12-02* |
-| `ExecPlanCachePostgres.planShapes.maxPerQueryId`<br>**ADVANCED** | `50` | Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).<br>*since 2026-12-11* |
-
 ### HostMonitor
 
 | Property | Default | Description |
@@ -1035,13 +856,6 @@ ${activeAlarmsSummaryHtml}
 | `HostMonitor.windows.ssh.requestPty`<br>**ADVANCED** | `auto` | Windows host monitoring: request a PTY over SSH for streaming commands (typeperf). `auto` = only on Windows build 17763 (Server 2019) or later, `true` = always, `false` = never.<br>*since 2026-10-05* |
 | `HostMonitor.windows.typeperf.cmd.path`<br>**ADVANCED** |  | Windows host monitoring: directory prefix put in front of `typeperf` (include the trailing path separator). Blank = `typeperf` is found in the PATH.<br>*since 2025-10-05* |
 | `HostMonitor.windows.typeperf.stop.after.x.hours`<br>**ADVANCED** | `8` hours | Windows host monitoring: `typeperf` stops by itself after this many hours (its `-sc` sample count), so orphan processes do not live forever. 0 = never stop.<br>*since 2026-05-29* |
-
-### InMemoryCounterHandler
-
-| Property | Default | Description |
-|---|---|---|
-| `InMemoryCounterHandler.history` | `600` seconds | How long the samples are kept in memory, for the GUI to move back in time (the timeline slider). Set from the GUI and saved in the user temp file.<br>*since 2011-08-25* |
-| `InMemoryCounterHandler.warnQueueSizeThresh`<br>**ADVANCED** | `2` | Write a warning in the log when more samples than this wait to be added to the in-memory history.<br>*restart required, since 2011-08-25* |
 
 ### log4j
 
@@ -1065,57 +879,12 @@ ${activeAlarmsSummaryHtml}
 | `mail.start.tls.required` |  | Default for all mails: require STARTTLS, fail if the server does not offer it (for example Office 365).<br>*since 2026-11-15* |
 | `mail.to` |  | Default recipient(s) for all mails (used when the sender's own setting is empty), comma separated.<br>*since 2026-03-14* |
 
-### MySqlChattyStatements
-
-| Property | Default | Description |
-|---|---|---|
-| `MySqlChattyStatements.nplusone.skip.systemStmt`<br>**ADVANCED** | `true` | Daily Summary Report, MySQL chatty statements: statements with `IS_SYSTEM_STMT = Y` (MySQL's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.<br>*since 2026-11-09* |
-
-### MySqlConfig
-
-| Property | Default | Description |
-|---|---|---|
-| `MySqlConfig.nonDefault.always`<br>**ADVANCED** | `basedir, datadir, socket, mysqlx_socket, pid_file, secure_file_priv, log_error, plugin_dir, tmpdir, lc_messages_dir, character_sets_dir, general_log_file, slow_query_log_file` | Comma separated list of MySQL variables that the installation must set (paths and files): they are never marked NonDefault.<br>*since 2026-10-22* |
-| `MySqlConfig.nonDefault.skipWhenSetAtRuntime`<br>**ADVANCED** | `autocommit, character_set_client, character_set_connection, character_set_results, collation_connection, foreign_key_checks, unique_checks, sql_log_bin, sql_select_limit, net_read_timeout, net_write_timeout, transaction_isolation, transaction_read_only, time_zone` | Comma separated list of MySQL variables that clients and drivers set for their own session: when one of them is set at runtime it is not marked NonDefault.<br>*since 2026-10-22* |
-
 ### NormalizerCompiler
 
 | Property | Default | Description |
 |---|---|---|
 | `NormalizerCompiler.packet.base.name`<br>**ADVANCED** |  | Java package name of the user defined SQL normalizer classes in `NormalizerCompiler.source.dir`. Default: the application name in lower case.<br>*restart required, since 2021-01-15* |
 | `NormalizerCompiler.source.dir`<br>**ADVANCED** | `${DBXTUNE_NORMALIZER_SOURCE_DIR:-}/resources/normalizer-src` | Directory with user defined SQL normalizer classes (`.java` source) that are compiled at startup. `${DBXTUNE_NORMALIZER_SOURCE_DIR}` defaults to DbxTune's user home directory.<br>*restart required, since 2021-01-15* |
-
-### offline
-
-| Property | Default | Description |
-|---|---|---|
-| `offline.sampleTime` |  | Seconds between each sample (the sample interval). Same as the command line switch `-i, --interval`.<br>*unit: seconds, since 2011-08-25* |
-| `offline.startRecordingAtTime` |  | Deferred start of a no-GUI recording: wait until this time of day (`HH` or `HH:MM`, 24 hour clock) before the collector starts. Set by the command line switch `-e\|--enable`.<br>*restart required, since 2012-04-19* |
-
-### OracleChattyStatements
-
-| Property | Default | Description |
-|---|---|---|
-| `OracleChattyStatements.nplusone.skip.parsingSchema`<br>**ADVANCED** | `SYS` | Daily Summary Report, Oracle chatty statements: statements parsed by a schema matching this regexp (mostly Oracle's own recursive SQL) are listed but not taken as N+1. Empty = none skipped.<br>*since 2026-11-08* |
-
-### OracleConfig
-
-| Property | Default | Description |
-|---|---|---|
-| `OracleConfig.check.auditTrail.sizeInMb.gt` | `1024` MB | Config check: report an issue when the audit trail (`SYS.AUD$`, `SYS.FGA_LOG$` and the `AUDSYS` schema) is larger than this.<br>*since 2026-10-12* |
-| `OracleConfig.nonDefault.always`<br>**ADVANCED** | `control_files, compatible, diagnostic_dest, audit_file_dest, dispatchers, local_listener, undo_tablespace, enable_pluggable_database, db_recovery_file_dest, db_recovery_file_dest_size, log_archive_dest_1` | Comma separated list of Oracle parameters that the installer (DBCA) sets: they are never marked NonDefault.<br>*since 2026-10-16* |
-
-### OracleJobSchedulerExtractor
-
-| Property | Default | Description |
-|---|---|---|
-| `OracleJobSchedulerExtractor.daysToCopy` | `30` days | Job Scheduler: how many days of the Oracle Scheduler job log (runs, errors) are copied into the recording at database rollover (and by the Job Scheduler report). Less than 1 = the default.<br>*since 2026-10-13* |
-
-### OracleTune
-
-| Property | Default | Description |
-|---|---|---|
-| `OracleTune.onPcsDatabaseRollover.captureJobScheduler` | `true` | Before the recording database rolls over: copy the log of the Oracle Scheduler jobs into the recording, for the Daily Summary Report.<br>*since 2026-10-13* |
 
 ### OsIoStatOverview
 
@@ -1127,10 +896,8 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `OsIoStatSlowIo.above.AvgServ_ms` | `50` ms | Daily Summary Report, slow database file IO: only list samples where the file's average service time (`AvgServ_ms` in `CmDeviceIo_rate`) is above this.<br>*since 2019-09-05* |
 | `OsIoStatSlowIo.above.await` | `50` ms | Daily Summary Report, OS slow disk IO: only list samples where the device's wait time (`await`, or `r_await + w_await`; Windows: `Avg. Disk sec/Transfer`) is above this.<br>*since 2019-09-05* |
 | `OsIoStatSlowIo.above.total_ios` | `2` | Daily Summary Report, OS slow disk IO: only list samples where the device did more than this many reads or writes per second.<br>*since 2019-09-05* |
-| `OsIoStatSlowIo.above.TotalIOs` | `2` | Daily Summary Report, slow database file IO: only list samples where the file did more than this many IOs per second (`TotalIOs` in `CmDeviceIo_rate`).<br>*since 2019-09-05* |
 | `OsIoStatSlowIo.skip.device.names` | `sd` | Daily Summary Report, OS slow disk IO: comma separated device name prefixes that are left out (for example `sd` skips `sda`, `sdb`...). Empty = all devices.<br>*since 2019-09-05* |
 
 ### OsSpaceUsageOverview
@@ -1143,46 +910,6 @@ ${activeAlarmsSummaryHtml}
 | `OsSpaceUsageOverview.alarm.DaysToDiskFull.warning` | `14` days | Daily Summary Report, OS disk space forecast: a file system predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
 | `OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, OS disk space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
 | `OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, OS disk space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
-
-### Other (&lt;APP_NAME&gt;)
-
-| Property | Default | Description |
-|---|---|---|
-| `<APP_NAME>.ObjectLookupInspectorAse.ddl.table.useSql`<br>**ADVANCED** | `true` | DDL Storage: get the table information with plain SQL (ASE 16.0 and above), which is cheaper for the server. `false` = always use `sp_help`.<br>*since 2026-11-05* |
-| `<APP_NAME>.ObjectLookupInspectorAse.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
-| `<APP_NAME>.ObjectLookupInspectorAse.xmlPlan.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when the XML plan of a statement cache entry is saved, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
-| `<APP_NAME>.ObjectLookupInspectorPostgres.cursor.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a cursor (pg_cursors) is looked up, parse its SQL statement and send the tables it uses to the DDL Storage too.<br>*since 2023-05-17* |
-| `<APP_NAME>.ObjectLookupInspectorPostgres.function.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a function or procedure is looked up, parse its source and send the tables it uses to the DDL Storage too.<br>*since 2023-01-20* |
-| `<APP_NAME>.ObjectLookupInspectorPostgres.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
-| `<APP_NAME>.ObjectLookupInspectorSqlServer.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
-| `<APP_NAME>.ObjectLookupInspectorSqlServer.xmlPlan.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when the XML plan of a statement is saved, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
-| `<APP_NAME>.onMonConnect.set.dbms.option.`<br>**ADVANCED** |  | Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.<br>*since 2022-02-07* |
-
-### Other ({CLASSNAME})
-
-| Property | Default | Description |
-|---|---|---|
-| `{CLASSNAME}.config.keys`<br>**ADVANCED** |  | HTTP JSON writer: a comma separated list of extra destination names (`{KEY}`), each with its own `{CLASSNAME}.{KEY}.*` settings. The first destination (DbxCentral) uses the keys without `{KEY}`.<br>*restart required, since 2023-05-17* |
-| `{CLASSNAME}.{KEY}.error.in-memory.queue.size`<br>**ADVANCED** | `10` | HTTP JSON writer: how many failed messages are kept in memory for a resend (the oldest is removed). Only used when `error.saveToDisk` is `false`.<br>*restart required, since 2018-11-01* |
-| `{CLASSNAME}.{KEY}.error.saveToDisk`<br>**ADVANCED** | `true` | HTTP JSON writer: when a send fails, save the JSON message to a file and send it later. `false` = keep it in an in-memory queue.<br>*restart required, since 2018-11-01* |
-| `{CLASSNAME}.{KEY}.error.saveToDisk.discard.after.days`<br>**ADVANCED** | `1` days | HTTP JSON writer: saved failed messages older than this are removed without being sent.<br>*restart required, since 2018-11-01* |
-| `{CLASSNAME}.{KEY}.error.saveToDisk.path`<br>**ADVANCED** |  | HTTP JSON writer: directory where failed JSON messages are saved. Default: `<java.io.tmpdir>/DbxTune/<writer class name>`.<br>*restart required, since 2018-11-01* |
-| `{CLASSNAME}.{KEY}.error.saveToDisk.success.sleep.time.ms`<br>**ADVANCED** | `2000` ms | HTTP JSON writer: when saved messages are resent and the receiver has a queue, sleep this long (times the number of times the queue was too long) between files, so the receiver is not overloaded.<br>*restart required, since 2018-11-01* |
-| `{CLASSNAME}.{KEY}.error.sendAlarm`<br>**ADVANCED** | `true` | Send an alarm (AlarmEventHttpDestinationDown) when nothing could be sent to this destination for `error.sendAlarm.thresholdInSec` seconds. `false` = no alarm.<br>*since 2019-02-08* |
-| `{CLASSNAME}.{KEY}.error.sendAlarm.thresholdInSec`<br>**ADVANCED** | `10800` seconds | HTTP JSON writer: raise an alarm (AlarmEventHttpDestinationDown) when the destination can not be reached and the last successful send is older than this.<br>*restart required, since 2019-02-08* |
-| `{CLASSNAME}.{KEY}.header.1`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 1 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.2`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 2 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.3`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 3 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.4`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 4 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.5`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 5 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.6`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 6 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.7`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 7 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.8`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 8 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.header.9`<br>**ADVANCED** |  | HTTP JSON writer: extra HTTP header 9 added to each request, as `Name: value` (for example `Authorization: ...`). Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.send.alarm.extendedDescAsHtml`<br>**ADVANCED** | `true` | HTTP JSON writer: send the extended description of the alarms as HTML. `false` = plain text.<br>*restart required, since 2020-03-08* |
-| `{CLASSNAME}.{KEY}.send.counters`<br>**ADVANCED** | `CmActiveStatements=adrc` | HTTP JSON writer: which Counter Models to send counter data for: `CmName1, CmName2=adr, ...` where a=absolute, d=diff, r=rate, j=JDBC meta data, c=CM meta data. `all` or `*` = all, `none` or empty = none.<br>*restart required, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.send.graphs`<br>**ADVANCED** | `all` | HTTP JSON writer: which Counter Models to send graph data for: `CmName1, CmName2`. `all` or `*` = all, `none` or empty = none.<br>*restart required, since 2018-07-05* |
-| `{CLASSNAME}.{KEY}.url` |  | HTTP JSON writer: URL the JSON messages are sent to with HTTP POST. For DbxCentral: `http://host:port/api/pcs/receiver`.<br>*restart required, since 2026-11-29* |
 
 ### PersistentCounterHandler
 
@@ -1200,15 +927,6 @@ ${activeAlarmsSummaryHtml}
 | `PersistentCounterHandler.ddl.statistics.print.hourly`<br>**ADVANCED** | `true` | DDL Storage: write lookup statistics (counts, times) to the log every hour.<br>*since 2026-11-04* |
 | `PersistentCounterHandler.ddl.warnDdlInputQueueSizeThresh`<br>**ADVANCED** | `100` | DDL Storage: write a warning in the log when more objects than this wait to be looked up.<br>*since 2011-12-20* |
 | `PersistentCounterHandler.ddl.warnDdlStoreQueueSizeThresh`<br>**ADVANCED** | `100` | DDL Storage: write a warning in the log when more looked up objects than this wait to be saved.<br>*since 2011-12-20* |
-| `PersistentCounterHandler.sqlCapture.ase.batchIdEntry.keepCount`<br>**ADVANCED** | `20` | SQL Capture (ASE): how many of the latest batches (SQL text and plan) are kept in memory per session, so a statement can still find its SQL text.<br>*restart required, since 2020-11-03* |
-| `PersistentCounterHandler.sqlCapture.ase.onStatementError.sqlText.queueSize`<br>**ADVANCED** | `30` | SQL Capture (ASE): how many of the latest statements that ended with an error are kept in memory, to be shown in the alarms of CmSqlStatement.<br>*restart required, since 2025-10-05* |
-| `PersistentCounterHandler.sqlCapture.ase.spidInfo.sample`<br>**ADVANCED** | `true` | SQL Capture (ASE): also sample information about the active sessions (monProcess: login, application, ...), saved with the captured statements.<br>*since 2021-01-15* |
-| `PersistentCounterHandler.sqlCapture.ase.spidWaitInfo.sample`<br>**ADVANCED** | `true` | SQL Capture (ASE): also sample the wait events (monProcessWaits) of the active sessions. Only used when `PersistentCounterHandler.sqlCapture.ase.spidInfo.sample` is `true`.<br>*since 2021-01-15* |
-| `PersistentCounterHandler.sqlCapture.ase.sqlText.shortLength`<br>**ADVANCED** | `768` characters | SQL Capture (ASE): length of the start of the SQL text used for the short length and short hash code columns (to group statements that start the same).<br>*restart required, since 2020-11-03* |
-| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.overflowMsgTimeThreshold`<br>**ADVANCED** | `3600000` ms | SQL Capture (ASE): how often a warning is written to the log when a statement, SQL text or plan text pipe was full when read (the ASE `pipe max messages` configuration may be too low).<br>*restart required, since 2018-07-05* |
-| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.removeUnusedSlotsThresholdInSeconds`<br>**ADVANCED** | `300` seconds | SQL Capture (ASE): how often the cached SQL and plan text of sessions that no longer exist in ASE (logged out) are removed from memory.<br>*restart required, since 2020-11-03* |
-| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.storeNormalizedSqlText`<br>**ADVANCED** | `true` | SQL Capture (ASE): also save a normalized version of the SQL text (constants replaced), so equal statements can be grouped. The tables found while normalizing are sent to the DDL Storage.<br>*since 2018-07-05* |
-| `PersistentCounterHandler.sqlCapture.ase.statisticsReportEveryXSecond`<br>**ADVANCED** | `600` seconds | SQL Capture (ASE): how often SQL Capture statistics (added SQL text, normalize counts, ...) are written to the log.<br>*restart required, since 2020-11-03* |
 | `PersistentCounterHandler.sqlCapture.clearBeforeFirstPoll`<br>**ADVANCED** | `true` | SQL Capture (ASE): discard what is already in the statement pipes (monSysStatement, monSysSQLText, monSysPlanText) at the first poll, so old statements from before the start are not saved.<br>*since 2016-07-02* |
 | `PersistentCounterHandler.sqlCapture.isNonConfiguredMonitoringAllowed`<br>**ADVANCED** | `true` | SQL Capture (ASE): keep capturing even when some monitoring configuration is missing; the ASE messages about it (Msg 12052, 12036) are ignored. `false` = those messages are raised as errors.<br>*since 2017-10-30* |
 | `PersistentCounterHandler.sqlCapture.warnStoreQueueSizeThresh`<br>**ADVANCED** | `5000` | SQL Capture: the GUI status bar shows the number of captured entries that wait to be saved in red when it is above this.<br>*since 2016-07-02* |
@@ -1239,130 +957,6 @@ ${activeAlarmsSummaryHtml}
 | `PersistWriterJdbc.jdbcUser` |  | Recording database: user name.<br>*since 2011-08-25* |
 | `PersistWriterJdbc.sqlCaptureStorage.usePrivateConnection`<br>**ADVANCED** | `true` | Recording database: save the SQL Capture information on its own connection. `false` = use the main connection of the recording writer.<br>*restart required, since 2016-07-02* |
 | `PersistWriterJdbc.startH2NetworkServer` |  | Start the H2 TCP/web server, so others (for example DbxCentral, or a GUI in offline mode) can read the recording while it is written.<br>*since 2011-08-25* |
-
-### PersistWriterToDbxCentral
-
-| Property | Default | Description |
-|---|---|---|
-| `PersistWriterToDbxCentral.error.in-memory.queue.size` | `10` | If we use type='http'. If send errors, in memory queue size for resend (Only valid if 'errorSaveToDisk' is false)<br>*since 2018-11-01* |
-| `PersistWriterToDbxCentral.error.saveToDisk` | `true` | If we use type='http'. If send errors, save the JSON message to DISK and retry later.)<br>*since 2018-11-01* |
-| `PersistWriterToDbxCentral.error.saveToDisk.discard.after.days` | `1` | If we use type='http'. How many days should we save the files.<br>*since 2018-11-01* |
-| `PersistWriterToDbxCentral.error.saveToDisk.path` |  | If we use type='http'. Path where to save JSON messages on send errors<br>*since 2018-11-01* |
-| `PersistWriterToDbxCentral.error.saveToDisk.success.sleep.time.ms` | `2000` | If we use type='http'. After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
-| `PersistWriterToDbxCentral.error.sendAlarm` | `true` | If we use type='http'. If send errors, Send Alarm.)<br>*since 2019-02-08* |
-| `PersistWriterToDbxCentral.error.sendAlarm.thresholdInSec` | `10800` | If we use type='http'. If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToDbxCentral.header.1` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.2` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.3` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.4` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.5` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.6` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.7` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.8` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.9` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.send.alarm.extendedDescAsHtml` | `true` | If we have alarms in the Counter Collector, Send the 'Alarm Extended Descriptions' in HTML.)<br>*since 2020-03-08* |
-| `PersistWriterToDbxCentral.send.counters` | `CmActiveStatements=adrc` | Send Performance Counters data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2=adr, CmName3=r' Note: 'adrjc' can be specified where a=AbsoluteCounters, d=DiffCounters, r=RateCounters, j=JdbcMetaData, c=CounterModelMetaData. Default is 'adrc'.<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.send.graphs` | `all` | Send Graph/Chart data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2'<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.url` | `http://localhost:80/api/pcs/receiver` | If we use type='http'. URL to use when issuing the HTTP POST request<br>*since 2023-05-17* |
-| `PersistWriterToDbxCentral.write.type.file.dir` | `${tmpDir}/DbxTune/DbxCentral/file_receiver` | If we use type='file'. This is the directory where the files are stored.<br>*since 2023-05-17* |
-| `PersistWriterToDbxCentral.writer.type` | `http` | How should we write the messages to DbxCentral. 'file' or 'http'. file = 'Write to local file, which would be picked up by DbxCentral', http= 'Send via a HTTP/REST call to DbxCentral'<br>*since 2023-05-17* |
-
-### PersistWriterToHttpJson
-
-| Property | Default | Description |
-|---|---|---|
-| `PersistWriterToHttpJson.error.in-memory.queue.size` | `10` | If send errors, in memory queue size for resend (Only valid if 'errorSaveToDisk' is false)<br>*since 2018-11-01* |
-| `PersistWriterToHttpJson.error.saveToDisk` | `true` | If send errors, save the JSON message to DISK and retry later.)<br>*since 2018-11-01* |
-| `PersistWriterToHttpJson.error.saveToDisk.discard.after.days` | `1` | How many days should we save the files.<br>*since 2018-11-01* |
-| `PersistWriterToHttpJson.error.saveToDisk.path` |  | Path where to save JSON messages on send errors<br>*since 2018-11-01* |
-| `PersistWriterToHttpJson.error.saveToDisk.success.sleep.time.ms` | `2000` | After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
-| `PersistWriterToHttpJson.error.sendAlarm` | `true` | If send errors, Send Alarm.)<br>*since 2019-02-08* |
-| `PersistWriterToHttpJson.error.sendAlarm.thresholdInSec` | `10800` | If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToHttpJson.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.send.alarm.extendedDescAsHtml` | `true` | If we have alarms in the Counter Collector, Send the 'Alarm Extended Descriptions' in HTML.)<br>*since 2020-03-08* |
-| `PersistWriterToHttpJson.send.counters` | `CmActiveStatements=adrc` | Send Performance Counters data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2=adr, CmName3=r' Note: 'adrjc' can be specified where a=AbsoluteCounters, d=DiffCounters, r=RateCounters, j=JdbcMetaData, c=CounterModelMetaData. Default is 'adrc'.<br>*since 2022-05-28* |
-| `PersistWriterToHttpJson.send.graphs` | `all` | Send Graph/Chart data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2'<br>*since 2022-05-28* |
-| `PersistWriterToHttpJson.url` | `http://localhost:80/api/pcs/receiver` | URL to use when issuing the HTTP POST request<br>*since 2018-07-05* |
-
-### PersistWriterToInfluxDb
-
-| Property | Default | Description |
-|---|---|---|
-| `PersistWriterToInfluxDb.addGraphMetaDataAsTags` | `false` | Add Graph/Chart MetaData (like GraphLabel, etc) as InfluxDB Tags<br>*since 2026-11-29* |
-| `PersistWriterToInfluxDb.config.keys`<br>**ADVANCED** |  | InfluxDB writer: a comma separated list of extra destination names (`{KEY}`), each with its own `PersistWriterToInfluxDb.{KEY}.*` settings. The first destination uses the keys without `{KEY}`.<br>*restart required, since 2020-02-09* |
-| `PersistWriterToInfluxDb.error.in-memory.queue.size` | `10` | If send errors, in memory queue size for resend (Only valid if 'errorSaveToDisk' is false)<br>*since 2018-11-01* |
-| `PersistWriterToInfluxDb.error.saveToDisk` | `true` | If send errors, save the Msg message to DISK and retry later.)<br>*since 2018-11-01* |
-| `PersistWriterToInfluxDb.error.saveToDisk.discard.after.days` | `1` | How many days should we save the files.<br>*since 2018-11-01* |
-| `PersistWriterToInfluxDb.error.saveToDisk.path` |  | Path where to save Msg messages on send errors<br>*since 2018-11-01* |
-| `PersistWriterToInfluxDb.error.saveToDisk.success.sleep.time.ms` | `2000` | After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
-| `PersistWriterToInfluxDb.error.sendAlarm` | `true` | If send errors, Send Alarm.)<br>*since 2019-02-08* |
-| `PersistWriterToInfluxDb.error.sendAlarm.thresholdInSec` | `3600` | If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToInfluxDb.header.1` | `Content-Type: text/plain` | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.password` |  | Password when connecting<br>*since 2026-11-29* |
-| `PersistWriterToInfluxDb.url` | `http://localhost:8086` | URL to use when issuing the HTTP POST request<br>*since 2020-02-09* |
-| `PersistWriterToInfluxDb.username` |  | Username when connecting<br>*since 2026-11-29* |
-| `PersistWriterToInfluxDb.{KEY}.addGraphMetaDataAsTags`<br>**ADVANCED** | `false` | InfluxDB writer: add the graph meta data (label, category, percentGraph, visibleAtStart, props) as tags on each measurement.<br>*restart required, since 2026-11-29* |
-| `PersistWriterToInfluxDb.{KEY}.error.in-memory.queue.size`<br>**ADVANCED** | `10` | InfluxDB writer: how many failed messages are kept in memory for a resend (the oldest is removed). Only used when `error.saveToDisk` is `false`.<br>*restart required, since 2018-11-01* |
-| `PersistWriterToInfluxDb.{KEY}.error.saveToDisk`<br>**ADVANCED** | `true` | InfluxDB writer: when a send fails, save the message to a file and send it later. `false` = keep it in an in-memory queue.<br>*restart required, since 2018-11-01* |
-| `PersistWriterToInfluxDb.{KEY}.error.saveToDisk.discard.after.days`<br>**ADVANCED** | `1` days | InfluxDB writer: saved failed messages older than this are removed without being sent.<br>*restart required, since 2018-11-01* |
-| `PersistWriterToInfluxDb.{KEY}.error.saveToDisk.path`<br>**ADVANCED** |  | InfluxDB writer: directory where failed messages are saved. Default: `<java.io.tmpdir>/DbxTune/PersistWriterToInfluxDb`.<br>*restart required, since 2018-11-01* |
-| `PersistWriterToInfluxDb.{KEY}.error.saveToDisk.success.sleep.time.ms`<br>**ADVANCED** | `2000` ms | InfluxDB writer: when saved messages are resent and the receiver has a queue, sleep this long between files, so the receiver is not overloaded.<br>*restart required, since 2018-11-01* |
-| `PersistWriterToInfluxDb.{KEY}.error.sendAlarm`<br>**ADVANCED** | `true` | Send an alarm (AlarmEventHttpDestinationDown) when nothing could be sent to this destination for `error.sendAlarm.thresholdInSec` seconds. `false` = no alarm.<br>*since 2019-02-08* |
-| `PersistWriterToInfluxDb.{KEY}.error.sendAlarm.thresholdInSec`<br>**ADVANCED** | `3600` seconds | InfluxDB writer: raise an alarm (AlarmEventHttpDestinationDown) when the destination can not be reached and the last successful send is older than this.<br>*restart required, since 2019-02-08* |
-| `PersistWriterToInfluxDb.{KEY}.header.1`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 1 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.2`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 2 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.3`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 3 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.4`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 4 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.5`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 5 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.6`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 6 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.7`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 7 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.8`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 8 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.header.9`<br>**ADVANCED** |  | InfluxDB writer: extra HTTP header 9 added to each request, as `Name: value`. Empty = not added.<br>*restart required, secret, since 2018-07-05* |
-| `PersistWriterToInfluxDb.{KEY}.password` |  | InfluxDB writer: password for HTTP Basic Authentication.<br>*restart required, secret, since 2026-11-29* |
-| `PersistWriterToInfluxDb.{KEY}.url` | `http://localhost:8086` | InfluxDB writer: base URL of the InfluxDB server, for example `http://host:8086`. The data is written to `/write` into a database named after the monitored server.<br>*restart required, since 2026-11-29* |
-| `PersistWriterToInfluxDb.{KEY}.username` |  | InfluxDB writer: user name for HTTP Basic Authentication. Empty = no authentication.<br>*restart required, since 2026-11-29* |
-
-### PostgresChattyStatements
-
-| Property | Default | Description |
-|---|---|---|
-| `PostgresChattyStatements.roundTripMs`<br>**ADVANCED** | `0.3` ms | Daily Summary Report, Postgres chatty statements: the assumed cost of one client round trip, used for the estimated round trip time (calls * this).<br>*since 2026-11-08* |
-
-### PostgresTopSql
-
-| Property | Default | Description |
-|---|---|---|
-| `PostgresTopSql.skip.dbname.csv` |  | Daily Summary Report, Postgres top SQL: comma separated database names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
-| `PostgresTopSql.skip.username.csv` |  | Daily Summary Report, Postgres top SQL: comma separated user names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
-
-### PostgresTune
-
-| Property | Default | Description |
-|---|---|---|
-| `PostgresTune.objectIdCahe.bulkLoadOnStart`<br>**ADVANCED** | `true` | Load the object id to name cache for all databases when the collector connects, instead of looking up each id the first time it is needed.<br>*since 2022-11-26* |
-
-### RefreshStatusNoGui
-
-| Property | Default | Description |
-|---|---|---|
-| `RefreshStatusNoGui.push.enabled`<br>**ADVANCED** | `true` | No-GUI: push what the collector is refreshing to DbxCentral when a sample takes long, so the graph page can show it.<br>*restart required, since 2026-10-09* |
-| `RefreshStatusNoGui.push.thresholdSec`<br>**ADVANCED** | `5` seconds | Push the refresh status to DbxCentral only when the current sample has been running longer than this.<br>*since 2026-10-09* |
 
 ### ReportSenderToMail
 
@@ -1423,23 +1017,6 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `SparklineHelper.getSparclineData.timeout`<br>**ADVANCED** | `600` seconds | Query timeout for the query that fetches the sparkline (mini chart) data from the recording database.<br>*since 2023-10-06* |
 
-### SqlAgentJobInfoCache
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlAgentJobInfoCache.refresh.interval.minutes`<br>**ADVANCED** | `240` minutes | How often the cache of SQL Agent jobs and job steps (names) is refreshed.<br>*since 2023-11-02* |
-
-### SqlCapture
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlCapture.ase.config.plan_text_pipe_active`<br>**ADVANCED** | `0` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe active` (0 = plans are not needed). When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-| `SqlCapture.ase.config.plan_text_pipe_max_messages`<br>**ADVANCED** | `0` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-| `SqlCapture.ase.config.sql_text_pipe_active`<br>**ADVANCED** | `1` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-| `SqlCapture.ase.config.sql_text_pipe_max_messages`<br>**ADVANCED** | `1000` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-| `SqlCapture.ase.config.statement_pipe_active`<br>**ADVANCED** | `1` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-| `SqlCapture.ase.config.statement_pipe_max_messages`<br>**ADVANCED** | `5000` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
-
 ### SqlServer
 
 | Property | Default | Description |
@@ -1452,73 +1029,6 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `SqlServerConnection.getTableExtraInfo.getIndexTypeInfo`<br>**ADVANCED** | `true` | Extra table information (the table tooltip in the SQL code completion): get index details (usage, operational stats and sizes from the DMVs).<br>*since 2020-02-09* |
-
-### SqlServerDbSize
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlServerDbSize.alarm.DaysToFull.data.error` | `7` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
-| `SqlServerDbSize.alarm.DaysToFull.data.warning` | `14` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
-| `SqlServerDbSize.alarm.DaysToFull.enable` | `false` | Daily Summary Report, database space forecast: raise an alarm for each database predicted to be full within the CRITICAL days. `false` = only shown in the report.<br>*since 2026-03-14* |
-| `SqlServerDbSize.alarm.DaysToFull.log.error` | `7` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
-| `SqlServerDbSize.alarm.DaysToFull.log.warning` | `14` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
-| `SqlServerDbSize.alarm.DaysToFull.skip.dbnames` |  | Daily Summary Report, database space forecast: comma separated database names (regexp allowed) that never raise a space full alarm. Empty = none skipped.<br>*since 2026-03-14* |
-| `SqlServerDbSize.dbxCentral.DaysToFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
-| `SqlServerDbSize.dbxCentral.DaysToFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
-
-### SqlServerJobSchedulerExtractor
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlServerJobSchedulerExtractor.outliers.calc.historical.days` | `30` days | SQL Server Job Scheduler (Daily Summary Report): how many days of the msdb job history are used for the average and standard deviation when job step outliers (steps that ran longer than normal) are found.<br>*since 2024-11-25* |
-| `SqlServerJobSchedulerExtractor.overview.calc.historical.days` | `30` days | SQL Server Job Scheduler (Daily Summary Report): the historical columns of the job overview (averages and counts) are based on this many days of the msdb job history.<br>*since 2024-11-25* |
-| `SqlServerJobSchedulerExtractor.search.errorMessage` | `ERROR-MSG: ` | SQL Server Job Scheduler (Daily Summary Report): job steps whose message contains this text are shown as WARNING in the errors section. Empty = no search.<br>*since 2024-11-25* |
-
-### SqlServerJobSchedulerTimeline
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlServerJobSchedulerTimeline.refreshTime.default`<br>**ADVANCED** | `0` seconds | Default auto refresh interval of the SQL Server Job Scheduler timeline page when the URL has no `refresh`. 0 = no auto refresh.<br>*since 2025-02-08* |
-| `SqlServerJobSchedulerTimeline.startTime.default`<br>**ADVANCED** | `-2h` | Default `startTime` of the SQL Server Job Scheduler timeline page when the URL has none, for example `-2h`, `TODAY`, `-1d` or an absolute timestamp.<br>*since 2025-02-08* |
-
-### SqlServerQueryStoreDdlExtractor
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlServerQueryStoreDdlExtractor.cron`<br>**ADVANCED** | `35 23 * * *` | SQL Server Query Store DDL Extractor (no-GUI collector): cron schedule for the job that reads the top SQL statements from the Query Store of each database, and sends their tables to the DDL Storage.<br>*restart required, since 2022-04-10* |
-| `SqlServerQueryStoreDdlExtractor.start`<br>**ADVANCED** | `true` | SqlServerTune: start the job that reads the top SQL statements from the Query Store and sends their tables to the DDL Storage (when, see `SqlServerQueryStoreDdlExtractor.cron`).<br>*restart required, since 2022-04-10* |
-| `SqlServerQueryStoreDdlExtractor.top.count`<br>**ADVANCED** | `40` | SQL Server Query Store DDL Extractor: how many of the top SQL statements (per sort column: executions, duration, CPU, I/O, ...) in each database are examined for table names.<br>*since 2022-04-10* |
-
-### SqlServerTune
-
-| Property | Default | Description |
-|---|---|---|
-| `SqlServerTune.nogui.autoEnable.traceflag.lastQueryPlanStats`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2019 and later: when neither trace flag 2451 nor `LAST_QUERY_PLAN_STATS` is enabled, run `dbcc traceon(2451, -1)` at connect to get Actual-Query-Plans (lost when SQL Server restarts).<br>*since 2021-10-08* |
-| `SqlServerTune.nogui.autoEnable.traceflag.liveQueryPlans`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2016 SP1 up to 2019: when trace flag 7412 is missing, run `dbcc traceon(7412, -1)` at connect to get Live-Query-Plans of other sessions (lost when SQL Server restarts).<br>*since 2021-10-08* |
-| `SqlServerTune.nogui.onConnect.enable.conn.prop.encrypt`<br>**ADVANCED** | `true` | No-GUI: add `encrypt=true` to the JDBC URL options when connecting to SQL Server, unless `encrypt` is already given.<br>*since 2022-11-27* |
-| `SqlServerTune.nogui.onConnect.enable.conn.prop.trustServerCertificate`<br>**ADVANCED** | `true` | No-GUI: add `trustServerCertificate=true` to the JDBC URL options when connecting to SQL Server, unless `trustServerCertificate` is already given.<br>*since 2022-11-27* |
-| `SqlServerTune.objectIdCahe.bulkLoadOnStart`<br>**ADVANCED** | `true` | Load the object id to name cache for all databases when the collector connects. The Counter Models CmIndexUsage, CmIndexOpStat, CmIndexPhysical and CmTableSize then get the names from the cache instead of resolving them in their SQL.<br>*since 2021-09-26* |
-| `SqlServerTune.objectIdCahe.lockTimeout`<br>**ADVANCED** | `1000` ms | `SET LOCK_TIMEOUT` on the connection used by the object id cache, so its lookups do not wait long for locks.<br>*since 2021-09-26* |
-| `SqlServerTune.onConnect.setNetworkTimeout.ms`<br>**ADVANCED** | `60000` ms | JDBC network timeout set on the monitor connection at connect: a call that waits longer than this for the server is aborted. 0 or less = not set.<br>*since 2023-08-18* |
-| `SqlServerTune.onPcsDatabaseRollover.captureBackupHistory` | `true` | Before the recording database rolls over: copy the backup history (msdb) into the recording, for the Daily Summary Report.<br>*since 2026-03-14* |
-| `SqlServerTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy` | `14` days | How many days of backup history are copied at rollover. -1 = all.<br>*since 2026-03-14* |
-| `SqlServerTune.onPcsDatabaseRollover.captureJobScheduler` | `true` | Before the recording database rolls over: copy the SQL Agent job history into the recording, for the Daily Summary Report.<br>*since 2024-11-25* |
-| `SqlServerTune.onPcsDatabaseRollover.captureJobScheduler.daysToCopy` | `1` days | How many days of SQL Agent job history are copied at rollover. -1 = all.<br>*since 2024-11-25* |
-| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore` | `true` | Before the recording database rolls over: copy the Query Store data of each database that has Query Store enabled into the recording, for the Daily Summary Report.<br>*since 2021-02-14* |
-| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore.daysToCopy` | `1` days | How many days of Query Store data are copied at rollover. -1 = all.<br>*since 2021-02-14* |
-| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore.skipServer`<br>**ADVANCED** |  | Regular expression of server names whose Query Store should not be copied at rollover. Empty = no server is skipped.<br>*since 2021-02-14* |
-| `SqlServerTune.onRefresh.setDirtyReads`<br>**ADVANCED** | `true` | Before each sample: `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` on the monitor connection, so the collector's queries are not blocked by locks.<br>*since 2020-11-03* |
-| `SqlServerTune.onRefresh.setLockTimeout`<br>**ADVANCED** | `false` | Before each sample: `SET LOCK_TIMEOUT` (`SqlServerTune.onRefresh.setLockTimeout.ms`) on the monitor connection, so a blocked query gives up instead of waiting.<br>*since 2021-02-14* |
-| `SqlServerTune.onRefresh.setLockTimeout.ms`<br>**ADVANCED** | `3000` ms | The lock timeout used when `SqlServerTune.onRefresh.setLockTimeout` is true.<br>*since 2021-02-14* |
-
-### SshConnection
-
-| Property | Default | Description |
-|---|---|---|
-| `SshConnection.channel.connect.timeout.seconds`<br>**ADVANCED** | `30` seconds | How long to wait for the SSH server to confirm a new channel (each command opens one). 0 = wait forever.<br>*since 2026-10-05* |
-| `SshConnection.connection.timeout.seconds`<br>**ADVANCED** | `10` seconds | Timeout when connecting to the SSH server. 0 = no timeout set.<br>*since 2026-11-29* |
-| `SshConnection.enable.old.ssh-rsa.algorithm`<br>**ADVANCED** | `true` | Also offer the old `ssh-rsa` and `ssh-dss` algorithms (host key and public key) when connecting, so older SSH servers can be reached.<br>*since 2023-02-19* |
-| `SshConnection.trust.DbxUserInfo.object`<br>**ADVANCED** | `false` | Without a GUI (or without a `known_hosts` file): true = let the internal user info object answer the SSH host key questions, false = connect with `StrictHostKeyChecking=no`.<br>*since 2023-10-06* |
 
 ### UserDefinedAlarmHandler
 

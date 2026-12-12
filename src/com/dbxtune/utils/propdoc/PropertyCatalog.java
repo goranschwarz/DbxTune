@@ -71,13 +71,18 @@ public class PropertyCatalog
 	/** The collector tools (DbxCentral is "central") */
 	private static final String[] TOOLS = { "ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax" };
 
+	/** A "tool" for every collector, but not DbxCentral: a key only the collectors read (written by PropDocProcessor / PropCatalogHarvest) */
+	public static final String COLLECTORS = "collectors";
+	/** DbxCentral's tool name */
+	public static final String CENTRAL    = "central";
+
 	/** One described key (or key pattern), for one or more tools */
 	public static class Entry
 	{
 		public String       key;
 		public String       level = "PUBLIC";
 		public String       kind  = "PROPERTY";
-		public Set<String>  tools = new LinkedHashSet<>(); // empty = all tools
+		public Set<String>  tools = new LinkedHashSet<>(); // empty = all tools (DbxCentral too), "collectors" = all collector tools
 		public String       desc;
 		public String       type;
 		public String       defaultValue;
@@ -94,7 +99,9 @@ public class PropertyCatalog
 
 		public boolean isPattern()  { return _pattern != null; }
 		public boolean isVisible()  { return "PUBLIC".equals(level) || "ADVANCED".equals(level); }
-		public boolean isForTool(String tool) { return tools.isEmpty() || tool == null || tools.contains(tool); }
+		public boolean isForTool(String tool) { return tools.isEmpty() || tool == null || tools.contains(tool) || isForCollectorTool(tool); }
+		/** "collectors" and a collector tool (not DbxCentral) */
+		boolean isForCollectorTool(String tool) { return tool != null && ! CENTRAL.equals(tool) && tools.contains(COLLECTORS); }
 		/** A default Configuration may use: a property, from a DEFAULT_ constant (src = class name) or a CM option (src = "CM:...") */
 		public boolean hasConfigDefault()
 		{
@@ -111,7 +118,7 @@ public class PropertyCatalog
 			if ( ! tools.isEmpty() )         m.put("tools", tools);
 			m.put("desc", desc);
 			if (type         != null) m.put("type", type);
-			if (defaultValue != null) m.put("default", defaultValue);
+			if (defaultValue != null && ! sensitive) m.put("default", defaultValue); // a secret's default is not shown
 			if (sensitive)            m.put("sensitive", true);
 			if (unit         != null) m.put("unit", unit);
 			if (since        != null) m.put("since", since);
@@ -230,7 +237,8 @@ public class PropertyCatalog
 		return (v == null || v.isNull()) ? null : v.asText();
 	}
 
-	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>");
+	/** A name part in a key: &lt;CM_NAME&gt; or {CLASSNAME} (the PCS writers use {KEY} and {CLASSNAME}) */
+	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>|\\{[A-Za-z_]+\\}");
 
 	/** Add an entry; an existing entry for the same key and the same tools is replaced */
 	public void add(Entry e)
@@ -371,15 +379,16 @@ public class PropertyCatalog
 		return e != null ? e : bestForToolInList(list, tool);
 	}
 
-	/** An entry for this tool first, then one for all tools, then (tool == null) the first one */
+	/** An entry for this tool first, then one for all collectors (not for DbxCentral), then one for all tools, then (tool == null) the first one */
 	private static Entry bestForToolInList(List<Entry> list, String tool)
 	{
 		if (list == null || list.isEmpty())
 			return null;
 		if (tool != null)
 		{
-			for (Entry e : list) if (e.tools.contains(tool)) return e;
-			for (Entry e : list) if (e.tools.isEmpty())      return e;
+			for (Entry e : list) if (e.tools.contains(tool))         return e;
+			for (Entry e : list) if (e.isForCollectorTool(tool))     return e;
+			for (Entry e : list) if (e.tools.isEmpty())              return e;
 			return null;
 		}
 		for (Entry e : list) if (e.tools.isEmpty()) return e;

@@ -1,7 +1,7 @@
 # SqlServerTune (Microsoft SQL Server) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
@@ -398,10 +398,106 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmWhoIsActive.sample.taskInfo` | `false` | `@get_task_info = 2 `<br>true = 'pulls all available task-based metrics, including: number of active tasks, current wait stats, physical I/O, context switches, and blocker information',<br>false = 'a lightweight mode that pulls the top non-CXPACKET wait, giving preference to blockers'<br>*since 2026-11-15* |
 | `CmWhoIsActive.sample.transactionInfo` | `false` | `@get_transaction_info = 1 `<br>Enables pulling transaction log write info, transaction duration, and the implicit_transaction identification column<br>*since 2026-11-15* |
 
+### CounterControllerSqlServer
+
+| Property | Default | Description |
+|---|---|---|
+| `CounterControllerSqlServer.deadlock.blitzLock.force`<br>**ADVANCED** | `false` | At rollover: run `sp_BlitzLock` to report the deadlocks of the period, also when CmDeadlocks already saves them in the recording.<br>*since 2026-11-15* |
+| `CounterControllerSqlServer.disable.LastQueryPlanStats`<br>**ADVANCED** |  | SQL Server 2019 and later: do not use Actual-Query-Plans (trace flag 2451 or `LAST_QUERY_PLAN_STATS`), get the estimated plans from `sys.dm_exec_query_plan` instead.<br>*since 2021-02-14* |
+
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.IndexAnalysis.unused.minDays` | `7` days | Daily Summary Report, index analysis: indexes are only reported as unused when the usage counters cover at least this many days (server running time, counter or index age), else they say too little.<br>*since 2026-11-05* |
+| `DailySummaryReport.SqlServerJobScheduler.skip.msg.numbers.csv` | `50000` | Daily Summary Report, SQL Server Agent jobs: comma separated TSQL error numbers that are left out of the job steps with errors or warnings. Empty = none skipped.<br>*since 2024-11-25* |
+| `DailySummaryReport.SqlServerJobScheduler.skip.severity.below` | `10` | Daily Summary Report, SQL Server Agent jobs: TSQL job step messages with a severity below this are left out of the job steps with errors or warnings. 0 = none skipped.<br>*since 2024-11-25* |
+| `DailySummaryReport.SqlServerJobScheduler.timeline.gantt.bucket.size.in.minutes`<br>**ADVANCED** | `5` minutes | Daily Summary Report, SQL Server Agent jobs: bucket size of the mini Gantt chart that shows when each job ran during the last 24 hours.<br>*restart required, since 2026-06-30* |
+| `DailySummaryReport.SqlServerLiteralSql.minPlanCount` | `10` | Literal SQL section (SQL Server): list a query_hash when it had at least this many plans in one sample (or a LiteralSql alarm).<br>*since 2026-12-01* |
+| `DailySummaryReport.SqlServerPlanCacheHistory.top.rows` | `50` rows | Daily Summary Report, SQL Server plan cache history: number of rows shown in the table.<br>*since 2022-04-10* |
+| `DailySummaryReport.SqlServerWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, SQL Server wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
+| `DailySummaryReport.SqlServerWaitStats.selected.wait_types` | `ASYNC_NETWORK_IO, LCK_M_S, LCK_M_U, LCK_M_IX, LCK_M_X, LATCH_SH, LATCH_EX, PAGEIOLATCH_SH, PAGEIOLATCH_EX, PAGELATCH_SH, PAGELATCH_EX, SOS_SCHEDULER_YIELD, ASYNC_IO_COMPLETION, WRITELOG, TDC, OLEDB, RESOURCE_SEMAPHORE` | Daily Summary Report, SQL Server wait statistics: comma separated wait types shown in the pre-selected wait types chart.<br>*since 2020-11-03* |
+| `DailySummaryReport.SqlServerWaitStats.top.count` | `20` | Daily Summary Report, SQL Server wait statistics: number of wait types in the top list for the whole period.<br>*since 2020-11-03* |
+
+### DbmsConfigIssue
+
+| Property | Default | Description |
+|---|---|---|
+| `DbmsConfigIssue.memory.warning.threshold.gt.percentOfPhysicalMemory` | `95.0` percent | Config check: `max server memory (MB)` above this percent of the physical memory is reported as probably too high.<br>*since 2022-04-10* |
+| `DbmsConfigIssue.memory.warning.threshold.lt.percentOfPhysicalMemory` | `70.0` percent | Config check: `max server memory (MB)` below this percent of the physical memory is reported as probably too low.<br>*since 2022-04-10* |
+| `DbmsConfigIssue.version.days` | `1095` days | Config check: warn when the build date of the SQL Server version (from `@@version`) is older than this many days (install a later Cumulative Update).<br>*since 2022-05-13* |
+
+### OsIoStatSlowIo
+
+| Property | Default | Description |
+|---|---|---|
+| `OsIoStatSlowIo.above.AvgServ_ms` | `50` ms | Daily Summary Report, slow database file IO: only list samples where the file's average service time (`AvgServ_ms` in `CmDeviceIo_rate`) is above this.<br>*since 2019-09-05* |
+| `OsIoStatSlowIo.above.TotalIOs` | `2` | Daily Summary Report, slow database file IO: only list samples where the file did more than this many IOs per second (`TotalIOs` in `CmDeviceIo_rate`).<br>*since 2019-09-05* |
+
+### Other (&lt;APP_NAME&gt;)
+
+| Property | Default | Description |
+|---|---|---|
+| `<APP_NAME>.ObjectLookupInspectorSqlServer.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
+| `<APP_NAME>.ObjectLookupInspectorSqlServer.xmlPlan.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when the XML plan of a statement is saved, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
+
+### SqlServerDbSize
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerDbSize.alarm.DaysToFull.data.error` | `7` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
+| `SqlServerDbSize.alarm.DaysToFull.data.warning` | `14` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
+| `SqlServerDbSize.alarm.DaysToFull.enable` | `false` | Daily Summary Report, database space forecast: raise an alarm for each database predicted to be full within the CRITICAL days. `false` = only shown in the report.<br>*since 2026-03-14* |
+| `SqlServerDbSize.alarm.DaysToFull.log.error` | `7` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `SqlServerDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
+| `SqlServerDbSize.alarm.DaysToFull.log.warning` | `14` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
+| `SqlServerDbSize.alarm.DaysToFull.skip.dbnames` |  | Daily Summary Report, database space forecast: comma separated database names (regexp allowed) that never raise a space full alarm. Empty = none skipped.<br>*since 2026-03-14* |
+| `SqlServerDbSize.dbxCentral.DaysToFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
+| `SqlServerDbSize.dbxCentral.DaysToFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
+
+### SqlServerJobSchedulerExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerJobSchedulerExtractor.outliers.calc.historical.days` | `30` days | SQL Server Job Scheduler (Daily Summary Report): how many days of the msdb job history are used for the average and standard deviation when job step outliers (steps that ran longer than normal) are found.<br>*since 2024-11-25* |
+| `SqlServerJobSchedulerExtractor.overview.calc.historical.days` | `30` days | SQL Server Job Scheduler (Daily Summary Report): the historical columns of the job overview (averages and counts) are based on this many days of the msdb job history.<br>*since 2024-11-25* |
+| `SqlServerJobSchedulerExtractor.search.errorMessage` | `ERROR-MSG: ` | SQL Server Job Scheduler (Daily Summary Report): job steps whose message contains this text are shown as WARNING in the errors section. Empty = no search.<br>*since 2024-11-25* |
+
+### SqlServerJobSchedulerTimeline
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerJobSchedulerTimeline.refreshTime.default`<br>**ADVANCED** | `0` seconds | Default auto refresh interval of the SQL Server Job Scheduler timeline page when the URL has no `refresh`. 0 = no auto refresh.<br>*since 2025-02-08* |
+| `SqlServerJobSchedulerTimeline.startTime.default`<br>**ADVANCED** | `-2h` | Default `startTime` of the SQL Server Job Scheduler timeline page when the URL has none, for example `-2h`, `TODAY`, `-1d` or an absolute timestamp.<br>*since 2025-02-08* |
+
+### SqlServerQueryStoreDdlExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerQueryStoreDdlExtractor.cron`<br>**ADVANCED** | `35 23 * * *` | SQL Server Query Store DDL Extractor (no-GUI collector): cron schedule for the job that reads the top SQL statements from the Query Store of each database, and sends their tables to the DDL Storage.<br>*restart required, since 2022-04-10* |
+| `SqlServerQueryStoreDdlExtractor.start`<br>**ADVANCED** | `true` | SqlServerTune: start the job that reads the top SQL statements from the Query Store and sends their tables to the DDL Storage (when, see `SqlServerQueryStoreDdlExtractor.cron`).<br>*restart required, since 2022-04-10* |
+| `SqlServerQueryStoreDdlExtractor.top.count`<br>**ADVANCED** | `40` | SQL Server Query Store DDL Extractor: how many of the top SQL statements (per sort column: executions, duration, CPU, I/O, ...) in each database are examined for table names.<br>*since 2022-04-10* |
+
 ### SqlServerTune
 
 | Property | Default | Description |
 |---|---|---|
 | `SqlServerTune.CmAny.context_info_str.enable`<br>**ADVANCED** | `true` | Add the column context_info_str (the binary `context_info` of the session as a string) in the session/statement Counter Models. Turn off if it causes problems.<br>*since 2023-05-17* |
 | `SqlServerTune.CmAny.resolve.sqlAgent.programName.enable`<br>**ADVANCED** | `true` | Replace the SQL Agent job/step ids in program_name ('SQLAgent - TSQL JobStep (Job 0x... : Step n)') with the job and step names.<br>*since 2023-11-02* |
+| `SqlServerTune.nogui.autoEnable.traceflag.lastQueryPlanStats`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2019 and later: when neither trace flag 2451 nor `LAST_QUERY_PLAN_STATS` is enabled, run `dbcc traceon(2451, -1)` at connect to get Actual-Query-Plans (lost when SQL Server restarts).<br>*since 2021-10-08* |
+| `SqlServerTune.nogui.autoEnable.traceflag.liveQueryPlans`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2016 SP1 up to 2019: when trace flag 7412 is missing, run `dbcc traceon(7412, -1)` at connect to get Live-Query-Plans of other sessions (lost when SQL Server restarts).<br>*since 2021-10-08* |
+| `SqlServerTune.nogui.onConnect.enable.conn.prop.encrypt`<br>**ADVANCED** | `true` | No-GUI: add `encrypt=true` to the JDBC URL options when connecting to SQL Server, unless `encrypt` is already given.<br>*since 2022-11-27* |
+| `SqlServerTune.nogui.onConnect.enable.conn.prop.trustServerCertificate`<br>**ADVANCED** | `true` | No-GUI: add `trustServerCertificate=true` to the JDBC URL options when connecting to SQL Server, unless `trustServerCertificate` is already given.<br>*since 2022-11-27* |
+| `SqlServerTune.objectIdCahe.bulkLoadOnStart`<br>**ADVANCED** | `true` | Load the object id to name cache for all databases when the collector connects. The Counter Models CmIndexUsage, CmIndexOpStat, CmIndexPhysical and CmTableSize then get the names from the cache instead of resolving them in their SQL.<br>*since 2021-09-26* |
+| `SqlServerTune.objectIdCahe.lockTimeout`<br>**ADVANCED** | `1000` ms | `SET LOCK_TIMEOUT` on the connection used by the object id cache, so its lookups do not wait long for locks.<br>*since 2021-09-26* |
+| `SqlServerTune.onConnect.setNetworkTimeout.ms`<br>**ADVANCED** | `60000` ms | JDBC network timeout set on the monitor connection at connect: a call that waits longer than this for the server is aborted. 0 or less = not set.<br>*since 2023-08-18* |
+| `SqlServerTune.onPcsDatabaseRollover.captureBackupHistory` | `true` | Before the recording database rolls over: copy the backup history (msdb) into the recording, for the Daily Summary Report.<br>*since 2026-03-14* |
+| `SqlServerTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy` | `14` days | How many days of backup history are copied at rollover. -1 = all.<br>*since 2026-03-14* |
+| `SqlServerTune.onPcsDatabaseRollover.captureJobScheduler` | `true` | Before the recording database rolls over: copy the SQL Agent job history into the recording, for the Daily Summary Report.<br>*since 2024-11-25* |
+| `SqlServerTune.onPcsDatabaseRollover.captureJobScheduler.daysToCopy` | `1` days | How many days of SQL Agent job history are copied at rollover. -1 = all.<br>*since 2024-11-25* |
+| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore` | `true` | Before the recording database rolls over: copy the Query Store data of each database that has Query Store enabled into the recording, for the Daily Summary Report.<br>*since 2021-02-14* |
+| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore.daysToCopy` | `1` days | How many days of Query Store data are copied at rollover. -1 = all.<br>*since 2021-02-14* |
+| `SqlServerTune.onPcsDatabaseRollover.captureQueryStore.skipServer`<br>**ADVANCED** |  | Regular expression of server names whose Query Store should not be copied at rollover. Empty = no server is skipped.<br>*since 2021-02-14* |
+| `SqlServerTune.onRefresh.setDirtyReads`<br>**ADVANCED** | `true` | Before each sample: `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` on the monitor connection, so the collector's queries are not blocked by locks.<br>*since 2020-11-03* |
+| `SqlServerTune.onRefresh.setLockTimeout`<br>**ADVANCED** | `false` | Before each sample: `SET LOCK_TIMEOUT` (`SqlServerTune.onRefresh.setLockTimeout.ms`) on the monitor connection, so a blocked query gives up instead of waiting.<br>*since 2021-02-14* |
+| `SqlServerTune.onRefresh.setLockTimeout.ms`<br>**ADVANCED** | `3000` ms | The lock timeout used when `SqlServerTune.onRefresh.setLockTimeout` is true.<br>*since 2021-02-14* |
 

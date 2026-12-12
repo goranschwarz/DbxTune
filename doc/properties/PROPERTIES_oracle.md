@@ -1,7 +1,7 @@
 # OracleTune (Oracle) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
@@ -241,9 +241,35 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmUserAccounts.alarm.system.if.PasswordExpiresInDays.lt`<br>**ADVANCED** | `14` | If 'EXPIRES_IN_DAYS' is less than ## days, for an account that a DBA has not locked (so not for LOCKED, but for OPEN, EXPIRED(GRACE), EXPIRED and LOCKED(TIMED)), then send 'AlarmEventOraAccountProblem'.<br>*since 2026-10-12* |
 | `CmUserAccounts.alarm.system.skip.username`<br>**ADVANCED** | `(SYS)` | For both alarms: skip accounts where 'USERNAME' matches this regexp. Example: (SYS\|DBSNMP\|APP_.*)<br>*since 2026-10-12* |
 
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.OracleWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Oracle wait statistics: the chart sums the user sessions' wait time per wait class into periods of this many minutes.<br>*since 2026-10-12* |
+
+### OracleChattyStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `OracleChattyStatements.nplusone.skip.parsingSchema`<br>**ADVANCED** | `SYS` | Daily Summary Report, Oracle chatty statements: statements parsed by a schema matching this regexp (mostly Oracle's own recursive SQL) are listed but not taken as N+1. Empty = none skipped.<br>*since 2026-11-08* |
+
+### OracleConfig
+
+| Property | Default | Description |
+|---|---|---|
+| `OracleConfig.check.auditTrail.sizeInMb.gt` | `1024` MB | Config check: report an issue when the audit trail (`SYS.AUD$`, `SYS.FGA_LOG$` and the `AUDSYS` schema) is larger than this.<br>*since 2026-10-12* |
+| `OracleConfig.nonDefault.always`<br>**ADVANCED** | `control_files, compatible, diagnostic_dest, audit_file_dest, dispatchers, local_listener, undo_tablespace, enable_pluggable_database, db_recovery_file_dest, db_recovery_file_dest_size, log_archive_dest_1` | Comma separated list of Oracle parameters that the installer (DBCA) sets: they are never marked NonDefault.<br>*since 2026-10-16* |
+
+### OracleJobSchedulerExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `OracleJobSchedulerExtractor.daysToCopy` | `30` days | Job Scheduler: how many days of the Oracle Scheduler job log (runs, errors) are copied into the recording at database rollover (and by the Job Scheduler report). Less than 1 = the default.<br>*since 2026-10-13* |
+
 ### OracleTune
 
 | Property | Default | Description |
 |---|---|---|
 | `OracleTune.licensed.management.packs` | `NONE` | The Oracle management packs your organization has a license for: `NONE`, `DIAGNOSTIC` or `DIAGNOSTIC+TUNING` (same values as the parameter `control_management_pack_access`, anything else = `NONE`). Views and packages of a pack (ASH, AWR, ...) are only used when both this property and the database parameter allow it.<br>*since 2026-10-12* |
+| `OracleTune.onPcsDatabaseRollover.captureJobScheduler` | `true` | Before the recording database rolls over: copy the log of the Oracle Scheduler jobs into the recording, for the Daily Summary Report.<br>*since 2026-10-13* |
 

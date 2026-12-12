@@ -1,7 +1,7 @@
 # RaxTune (SAP Replication Agent) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 

@@ -78,7 +78,7 @@ public class NoGuiManagementServer
 	 * Change this value — and redeploy both sides — if the token is ever compromised.
 	 * Can be overridden via config property: {@code DbxTune.central.registration.token}
 	 */
-	@PropDoc(level = Level.ADVANCED, sensitive = true, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
+	@PropDoc(level = Level.ADVANCED, sensitive = true, tools = { "collectors", "central" }, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
 	public static final String  PROPKEY_collectorRegToken                      = "DbxTune.central.registration.token";
 	public static final String  DEFAULT_collectorRegToken                      = "DbxTune-CollectorReg-2026-v1";
 

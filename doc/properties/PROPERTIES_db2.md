@@ -1,7 +1,7 @@
 # Db2Tune (IBM Db2 LUW) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
@@ -130,4 +130,27 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmTransactionLog.alarm.system.if.ARCHIVE_METHOD_STATUS.isFailing`<br>**ADVANCED** | `true` | If 'ARCHIVE_METHOD1_STATUS' or 'ARCHIVE_METHOD2_STATUS' is 0 (the last archive attempt failed) then send 'AlarmEventDb2LogArchiveFailed'.<br>*since 2026-10-23* |
 | `CmTransactionLog.alarm.system.if.LOG_USED_PCT.gt`<br>**ADVANCED** | `80` | If 'LOG_USED_PCT' is greater than ## percent then send 'AlarmEventLowLogFreeSpace'. The alarm tells who holds the oldest transaction (at 100% all changes fail with SQL0964C).<br>*since 2026-10-23* |
+
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.Db2LongRunningStmnts.minBlockingInSec` | `10` seconds | Daily Summary Report, Db2 long running statements: list connections that blocked others (the root cause) for at least this long.<br>*since 2026-10-24* |
+| `DailySummaryReport.Db2LongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, Db2 long running statements: list statements that ran for at least this long.<br>*since 2026-10-24* |
+| `DailySummaryReport.Db2LongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, Db2 long running statements: list idle open transactions (a unit of work holding locks while the connection waits for the client) that waited at least this long.<br>*since 2026-10-24* |
+| `DailySummaryReport.Db2TimeSpent.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Db2 time spent: the chart sums the time per metric into periods of this many minutes.<br>*since 2026-10-24* |
+
+### Db2ChattyStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `Db2ChattyStatements.nplusone.skip.systemStmt`<br>**ADVANCED** | `true` | Daily Summary Report, Db2 chatty statements: statements with `IS_SYSTEM_STMT = Y` (Db2's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.<br>*since 2026-11-08* |
+
+### Db2Config
+
+| Property | Default | Description |
+|---|---|---|
+| `Db2Config.check.maxDaysSinceBackup` | `7` days | Config check: warn when a database has had no good backup for more than this many days.<br>*since 2026-10-23* |
+| `Db2Config.check.minTotalLogMb` | `1024` MB | Config check: report an issue when the total transaction log of a database (primary + secondary log files) is smaller than this.<br>*since 2026-10-23* |
+| `Db2Config.nonDefault.registry.installation`<br>**ADVANCED** | `DB2COMM, DB2SYSTEM, DB2INSTPROF, DB2INSTDEF, DB2ADMINSERVER, DB2PATH, DB2_FED_LIBPATH, DB2AUTOSTART` | Comma separated list of Db2 registry variables that the installation sets: they are never marked NonDefault.<br>*since 2026-10-23* |
 

@@ -1,7 +1,7 @@
 # AseTune (Sybase/SAP ASE) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
@@ -12,6 +12,32 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `<CM_NAME>.nonConfiguredMonitoringAllowed`<br>**ADVANCED** |  | Sample the Counter Model even when the ASE configuration it needs (for example 'enable monitoring') is not set (some columns are then empty or zero).<br>*since 2013-06-28* |
+
+### AseDbSize
+
+| Property | Default | Description |
+|---|---|---|
+| `AseDbSize.alarm.DaysToFull.data.error` | `7` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `AseDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
+| `AseDbSize.alarm.DaysToFull.data.warning` | `14` days | Daily Summary Report, database space forecast: a database whose DATA is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
+| `AseDbSize.alarm.DaysToFull.enable` | `true` | Daily Summary Report, database space forecast: raise an alarm for each database predicted to be full within the CRITICAL days. `false` = only shown in the report.<br>*since 2026-03-14* |
+| `AseDbSize.alarm.DaysToFull.log.error` | `7` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is CRITICAL, and an alarm is raised (see `AseDbSize.alarm.DaysToFull.enable`).<br>*since 2026-03-14* |
+| `AseDbSize.alarm.DaysToFull.log.warning` | `14` days | Daily Summary Report, database space forecast: a database whose LOG is predicted to be full within this many days is marked WARNING in the report (no alarm).<br>*since 2026-03-14* |
+| `AseDbSize.alarm.DaysToFull.skip.dbnames` |  | Daily Summary Report, database space forecast: comma separated database names (regexp allowed) that never raise a space full alarm. Empty = none skipped.<br>*since 2026-03-14* |
+| `AseDbSize.dbxCentral.DaysToFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
+| `AseDbSize.dbxCentral.DaysToFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
+
+### AseTopSlowNormalizedSql
+
+| Property | Default | Description |
+|---|---|---|
+| `AseTopSlowNormalizedSql.showplan.maxLinks`<br>**ADVANCED** | `10` | Daily Summary Report, top slow normalized SQL: max number of View Execution Plan links shown per normalized statement.<br>*since 2026-09-04* |
+
+### AseTune
+
+| Property | Default | Description |
+|---|---|---|
+| `AseTune.onPcsDatabaseRollover.captureBackupHistory` | `true` | Before the recording database rolls over: copy the backup history (`master.dbo.sysdumphist`) from ASE into the recording, for the Daily Summary Report. Needs `sp_configure 'enable dump history'`.<br>*since 2026-03-14* |
+| `AseTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy` | `14` days | How many days of backup history are copied at rollover. -1 = all.<br>*since 2026-03-14* |
 
 ### CmActiveStatements
 
@@ -341,10 +367,48 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmTransactions.alarm.system.if.state[Detached].ageInSec.gt`<br>**ADVANCED** | `120` | If 'state' is in 'Detached' and '' is greater than X seconds, send 'AlarmEvent'.<br>*since 2018-07-05* |
 
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.AseStmntCacheHistory.top.rows` | `50` rows | Daily Summary Report, Statement Cache history: number of rows shown in the table.<br>*since 2025-10-05* |
+| `DailySummaryReport.AseWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2020-11-03* |
+| `DailySummaryReport.AseWaitStats.top.count` | `20` | Daily Summary Report, wait statistics: number of wait events in the top list for the whole period.<br>*since 2020-11-03* |
+
+### ExecPlanCacheAse
+
+| Property | Default | Description |
+|---|---|---|
+| `ExecPlanCacheAse.writeRejectTimeThreshold`<br>**ADVANCED** | `3600000` ms | How often the warning about rejected ASE plans (`<planStatus> not executed </planStatus>`) is written to the log.<br>*since 2018-07-05* |
+
+### OsIoStatSlowIo
+
+| Property | Default | Description |
+|---|---|---|
+| `OsIoStatSlowIo.above.AvgServ_ms` | `50` ms | Daily Summary Report, slow device IO: only list samples where the device's average service time (`AvgServ_ms` in `CmDeviceIo_rate`) is above this.<br>*since 2019-09-05* |
+| `OsIoStatSlowIo.above.TotalIOs` | `2` | Daily Summary Report, slow device IO: only list samples where the device did more than this many IOs per second (`TotalIOs` in `CmDeviceIo_rate`).<br>*since 2019-09-05* |
+
+### Other (&lt;APP_NAME&gt;)
+
+| Property | Default | Description |
+|---|---|---|
+| `<APP_NAME>.ObjectLookupInspectorAse.ddl.table.useSql`<br>**ADVANCED** | `true` | DDL Storage: get the table information with plain SQL (ASE 16.0 and above), which is cheaper for the server. `false` = always use `sp_help`.<br>*since 2026-11-05* |
+| `<APP_NAME>.ObjectLookupInspectorAse.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
+| `<APP_NAME>.ObjectLookupInspectorAse.xmlPlan.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when the XML plan of a statement cache entry is saved, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
+
 ### PersistentCounterHandler
 
 | Property | Default | Description |
 |---|---|---|
+| `PersistentCounterHandler.sqlCapture.ase.batchIdEntry.keepCount`<br>**ADVANCED** | `20` | SQL Capture (ASE): how many of the latest batches (SQL text and plan) are kept in memory per session, so a statement can still find its SQL text.<br>*restart required, since 2020-11-03* |
+| `PersistentCounterHandler.sqlCapture.ase.onStatementError.sqlText.queueSize`<br>**ADVANCED** | `30` | SQL Capture (ASE): how many of the latest statements that ended with an error are kept in memory, to be shown in the alarms of CmSqlStatement.<br>*restart required, since 2025-10-05* |
+| `PersistentCounterHandler.sqlCapture.ase.spidInfo.sample`<br>**ADVANCED** | `true` | SQL Capture (ASE): also sample information about the active sessions (monProcess: login, application, ...), saved with the captured statements.<br>*since 2021-01-15* |
+| `PersistentCounterHandler.sqlCapture.ase.spidWaitInfo.sample`<br>**ADVANCED** | `true` | SQL Capture (ASE): also sample the wait events (monProcessWaits) of the active sessions. Only used when `PersistentCounterHandler.sqlCapture.ase.spidInfo.sample` is `true`.<br>*since 2021-01-15* |
+| `PersistentCounterHandler.sqlCapture.ase.sqlText.shortLength`<br>**ADVANCED** | `768` characters | SQL Capture (ASE): length of the start of the SQL text used for the short length and short hash code columns (to group statements that start the same).<br>*restart required, since 2020-11-03* |
+| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.overflowMsgTimeThreshold`<br>**ADVANCED** | `3600000` ms | SQL Capture (ASE): how often a warning is written to the log when a statement, SQL text or plan text pipe was full when read (the ASE `pipe max messages` configuration may be too low).<br>*restart required, since 2018-07-05* |
+| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.removeUnusedSlotsThresholdInSeconds`<br>**ADVANCED** | `300` seconds | SQL Capture (ASE): how often the cached SQL and plan text of sessions that no longer exist in ASE (logged out) are removed from memory.<br>*restart required, since 2020-11-03* |
+| `PersistentCounterHandler.sqlCapture.ase.sqlTextAndPlan.storeNormalizedSqlText`<br>**ADVANCED** | `true` | SQL Capture (ASE): also save a normalized version of the SQL text (constants replaced), so equal statements can be grouped. The tables found while normalizing are sent to the DDL Storage.<br>*since 2018-07-05* |
+| `PersistentCounterHandler.sqlCapture.ase.statisticsReportEveryXSecond`<br>**ADVANCED** | `600` seconds | SQL Capture (ASE): how often SQL Capture statistics (added SQL text, normalize counts, ...) are written to the log.<br>*restart required, since 2020-11-03* |
 | `PersistentCounterHandler.sqlCapture.connCheckPeriod`<br>**ADVANCED** | `300000` ms | SQL Capture: how often the capture connection to the DBMS is checked (and reconnected).<br>*since 2018-11-27* |
 | `PersistentCounterHandler.sqlCapture.doPlanText` | `false` | SQL Capture: also save the query plans (monSysPlanText). Can be a lot of data.<br>*since 2016-07-02* |
 | `PersistentCounterHandler.sqlCapture.doSqlCaptureAndStore` | `false` | SQL Capture: save the executed SQL statements (from monSysStatement, monSysSQLText and monSysPlanText) in the recording. Needs the ASE 'statement pipe' configuration.<br>*since 2016-07-02* |
@@ -359,6 +423,17 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.logicalReads` | `-1` pages | SQL Capture: only send objects to the DDL Storage for statements with more logical reads than this. -1 = always.<br>*since 2016-07-02* |
 | `PersistentCounterHandler.sqlCapture.sendDdlForLookup.gt.physicalReads` | `-1` pages | SQL Capture: only send objects to the DDL Storage for statements with more physical reads than this. -1 = always.<br>*since 2016-07-02* |
 | `PersistentCounterHandler.sqlCapture.sleepTimeInMs` | `1000` ms | SQL Capture: how often the statement pipes are read. The pipes have a fixed size: when they are read too seldom, statements are lost.<br>*since 2016-07-02* |
+
+### SqlCapture
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlCapture.ase.config.plan_text_pipe_active`<br>**ADVANCED** | `0` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe active` (0 = plans are not needed). When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
+| `SqlCapture.ase.config.plan_text_pipe_max_messages`<br>**ADVANCED** | `0` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `plan text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
+| `SqlCapture.ase.config.sql_text_pipe_active`<br>**ADVANCED** | `1` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
+| `SqlCapture.ase.config.sql_text_pipe_max_messages`<br>**ADVANCED** | `1000` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `sql text pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
+| `SqlCapture.ase.config.statement_pipe_active`<br>**ADVANCED** | `1` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe active`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
+| `SqlCapture.ase.config.statement_pipe_max_messages`<br>**ADVANCED** | `5000` | SQL Capture (ASE): the lowest wanted value of the ASE configuration `statement pipe max messages`. When lower, a warning is written, and it is changed when the no-GUI collector runs with `--reconfigure`.<br>*since 2018-07-05* |
 
 ## Environment variables
 

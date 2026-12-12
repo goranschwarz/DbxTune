@@ -5,14 +5,15 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 
 | Tool | Properties |
 |---|---:|
-| [All tools (common)](PROPERTIES_all.md) | 815 |
-| [DbxCentral](PROPERTIES_central.md) | 171 |
-| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 195 |
-| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 248 |
-| [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 94 |
-| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 100 |
-| [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 47 |
-| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 49 |
+| [All tools (common)](PROPERTIES_all.md) | 535 |
+| [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 153 |
+| [DbxCentral](PROPERTIES_central.md) | 172 |
+| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 230 |
+| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 299 |
+| [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 117 |
+| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 106 |
+| [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 54 |
+| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 57 |
 | [HanaTune (SAP HANA)](PROPERTIES_hana.md) | 5 |
 | [IqTune (SAP IQ)](PROPERTIES_iq.md) | 3 |
 | [RsTune (SAP Replication Server)](PROPERTIES_rs.md) | 25 |

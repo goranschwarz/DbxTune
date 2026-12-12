@@ -48,6 +48,7 @@ public class PropDocDocs
 	static
 	{
 		TOOLS.put("all",       "All tools (common)");
+		TOOLS.put("collectors", "All collectors (not DbxCentral)");
 		TOOLS.put("central",   "DbxCentral");
 		TOOLS.put("ase",       "AseTune (Sybase/SAP ASE)");
 		TOOLS.put("sqlserver", "SqlServerTune (Microsoft SQL Server)");
@@ -130,6 +131,8 @@ public class PropDocDocs
 		sb.append("[All tools](README.md)");
 		if ( ! "all".equals(tool) )
 			sb.append(" · [Properties common to all tools](PROPERTIES_all.md)");
+		if ( ! "all".equals(tool) && ! "central".equals(tool) && ! "collectors".equals(tool) )
+			sb.append(" · [Properties for all collectors](PROPERTIES_collectors.md)");
 		sb.append("\n\n");
 		sb.append("`<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.\n\n");
 
@@ -303,7 +306,7 @@ public class PropDocDocs
 		"  const q = document.getElementById('q').value.trim().toLowerCase();",
 		"  const tool = sel.value, adv = document.getElementById('adv').checked;",
 		"  const rows = DATA.filter(e => (adv || e.l !== 'ADVANCED')",
-		"    && (!tool || e.t.length === 0 || e.t.includes(tool))",
+		"    && (!tool || e.t.length === 0 || e.t.includes(tool) || (tool !== 'central' && tool !== 'collectors' && e.t.includes('collectors')))",
 		"    && (!q || e.k.toLowerCase().includes(q) || e.d.toLowerCase().includes(q)));",
 		"  let html = '';",
 		"  for (const [kind, kindTitle] of Object.entries(KINDS)) {",

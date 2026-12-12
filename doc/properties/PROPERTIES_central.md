@@ -201,10 +201,11 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `DbxCentralRealm.user.admin.fallback`<br>**ADVANCED** |  | Password of the `admin` user while it is not stored in DbxCentral's database (normally this machine's IP address), used when the IP address can't be found.<br>*secret, since 2019-01-26* |
 
-### dbxtune
+### DbxTune
 
 | Property | Default | Description |
 |---|---|---|
+| `DbxTune.central.registration.token`<br>**ADVANCED** |  | Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.<br>*secret, since 2026-03-23* |
 | `dbxtune.h2.RETENTION_TIME`<br>**ADVANCED** | `45000` ms | H2 option RETENTION_TIME added to DbxCentral's database URL: how long H2 keeps old, already written data before it reuses the space. -1 = not added (H2 default).<br>*restart required, since 2019-04-07* |
 | `dbxtune.h2.REUSE_SPACE`<br>**ADVANCED** |  | H2 option REUSE_SPACE (TRUE/FALSE) added to DbxCentral's database URL. Empty = the H2 default.<br>*restart required, since 2019-04-07* |
 
