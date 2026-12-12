@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -211,6 +212,8 @@ extends HttpServlet
 		public String    traceId          = "";     // action=cloudPlanSample: the GCP Query Insights sample (Cloud Trace id)
 		public List<String> users         = new ArrayList<>(); // only these users (the source's user column, see DaySql.userExpr): their figures only
 		public List<String> excludeUsers  = new ArrayList<>(); // not these users (a row without a user is kept)
+		public List<String> databases        = new ArrayList<>(); // the list actions (topSql, chatty): only these databases (a row without a database is left out); 'dbname' is added here
+		public List<String> excludeDatabases = new ArrayList<>(); // the list actions: not these databases (a row without a database is kept)
 		public List<FigureCond> conds     = new ArrayList<>(); // 'cond': figure conditions on the period's totals ("avg.elapsed>500"), all must hold
 		public List<String> condErrors    = new ArrayList<>(); // the 'cond' entries that could not be parsed
 
@@ -228,8 +231,20 @@ extends HttpServlet
 			c.groupVariants = groupVariants;
 			c.users         = users;
 			c.excludeUsers  = excludeUsers;
+			c.databases        = databases;
+			c.excludeDatabases = excludeDatabases;
 			c.includeActive = false;
 			return c;
+		}
+
+		/** The list actions' database filter: false when 'databases' is set and does not have it, or 'excludeDatabases' has it (case insensitive) */
+		boolean dbPasses(String db)
+		{
+			if (!databases.isEmpty() && (db == null || databases.stream().noneMatch(x -> x.equalsIgnoreCase(db))))
+				return false;
+			if (db != null && excludeDatabases.stream().anyMatch(x -> x.equalsIgnoreCase(db)))
+				return false;
+			return true;
 		}
 	}
 
@@ -861,6 +876,8 @@ extends HttpServlet
 		r.traceId       = Helper.getParameter(req, "traceId",       "").trim();
 		r.users         = StringUtil.parseCommaStrToList(Helper.getParameter(req, "users",        ""), true);
 		r.excludeUsers  = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeUsers", ""), true);
+		r.databases        = StringUtil.parseCommaStrToList(Helper.getParameter(req, "databases",        ""), true);
+		r.excludeDatabases = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeDatabases", ""), true);
 		for (String c : StringUtil.parseCommaStrToList(Helper.getParameter(req, "cond", ""), true))
 		{
 			FigureCond fc = FigureCond.parse(c);
@@ -872,6 +889,10 @@ extends HttpServlet
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
+		// The list actions: 'dbname' (old links, MCP) = only that database. The detail actions: it is the statement's own database
+		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
+		if (!detailAction && StringUtil.hasValue(r.dbname) && r.databases.stream().noneMatch(x -> x.equalsIgnoreCase(r.dbname)))
+			r.databases.add(r.dbname);
 
 		if (!ALL_ANGLES.contains(r.rankBy))
 			r.rankBy = "share";
@@ -1599,9 +1620,12 @@ extends HttpServlet
 
 		// Compute totals across all statements (before search/dbname filtering? After dbname filter so DB-scoped share % is meaningful!)
 		List<StatementAgg> candidates = new ArrayList<>();
+		Map<String, Long> dbExecs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER); // executions per database (the Filter's database list)
 		for (StatementAgg sa : stmtMap.values())
 		{
-			if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(sa.dbname))
+			if (!sa.inFlight && StringUtil.hasValue(sa.dbname))
+				dbExecs.merge(sa.dbname, sa.execs, Long::sum);
+			if (!req.dbPasses(sa.dbname))
 				continue;
 			if (req.minExecs > 0 && !sa.inFlight && sa.execs < req.minExecs)
 				continue;
@@ -1747,7 +1771,7 @@ extends HttpServlet
 			{
 				if (stmtMap.containsKey(c.key))
 					continue;
-				if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(c.dbname))
+				if (!req.dbPasses(c.dbname))
 					continue;
 				gone.add(c);
 			}
@@ -1874,6 +1898,9 @@ extends HttpServlet
 			resp.put("liveDayMissingQueryStore", liveDayMissingQueryStore);
 		}
 		resp.put("databases",                new ArrayList<>(seenDatabases));
+		resp.put("databaseExecs",            dbExecs);
+		resp.put("databasesFilter",          req.databases);
+		resp.put("excludeDatabases",         req.excludeDatabases);
 		resp.put("inFlightMerged",           inFlightMerged);
 		resp.put("totalMatched",             totalMatched);
 		resp.put("count",                    statementsOut.size());
@@ -2240,7 +2267,7 @@ extends HttpServlet
 			for (String qsSchema : schs)
 			{
 				String dbName = qsSchema.substring(3);
-				if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(dbName))
+				if (!req.dbPasses(dbName))
 					continue;
 
 				dayRows += scanSingleQueryStoreSchema(
@@ -4879,7 +4906,7 @@ extends HttpServlet
 						long      ex  = idx.getLong(rs, "k_exec");
 						long      rw  = idx.getLong(rs, "k_rows");
 						String    ck  = (db.isEmpty() ? "" : db + "|") + key;
-						if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(db))
+						if (!req.dbPasses(db))
 							continue;
 
 						ChattyAgg a = aggs.computeIfAbsent(ck, k -> { ChattyAgg x = new ChattyAgg(); x.key = k; x.statementId = key; x.dbname = db; return x; });

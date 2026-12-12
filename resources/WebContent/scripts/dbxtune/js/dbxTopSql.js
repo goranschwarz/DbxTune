@@ -130,7 +130,7 @@ var DbxTopSql = (function () {
 	// The Filter popover: users / excludeUsers / figure conditions are sent to the collector (the figures are theirs only),
 	// object and "only" are applied to the loaded rows. One string form for the URL and the remembered setting.
 	// A figure condition: { agg: 'total'|'avg', m: metric (an angle id or 'rows'), op: '>'|'<', v: number in the stored unit, null = not typed yet }
-	function emptyFilter() { return { users: [], xusers: [], obj: '', objNot: false, only: [], conds: [] }; }
+	function emptyFilter() { return { dbs: [], xdbs: [], users: [], xusers: [], obj: '', objNot: false, only: [], inflight: 'show', conds: [] }; }
 	var COND_METRICS = ['elapsed', 'cpu', 'wait', 'lio', 'pio', 'write', 'sort', 'compile', 'execs', 'rows'];
 	var COND_TOTAL_ONLY = ['execs', 'rows'];
 	function condStr(c) { return c.agg + '.' + c.m + c.op + c.v; }
@@ -146,12 +146,19 @@ var DbxTopSql = (function () {
 	/** @param get function(name) -> string|null (URLSearchParams.get or an object lookup) */
 	function filterFromParams(get) {
 		var f = emptyFilter();
+		f.dbs    = csvList(get('dbs'));
+		f.xdbs   = csvList(get('xdbs'));
+		var oldDb = String(get('dbname') || '').trim(); // the old single "only this database" (links, remembered settings)
+		if (oldDb && oldDb.toUpperCase() !== 'ALL' && f.dbs.indexOf(oldDb) < 0) f.dbs.push(oldDb);
 		f.users  = csvList(get('users'));
 		f.xusers = csvList(get('xusers'));
 		var o = String(get('obj') || '');
 		f.objNot = o.charAt(0) === '!';
 		f.obj    = f.objNot ? o.slice(1) : o;
-		f.only   = csvList(get('only')).filter(function (x) { return ['planchg', 'literal', 'inflight'].indexOf(x) >= 0; });
+		var only = csvList(get('only'));
+		f.only   = only.filter(function (x) { return ['planchg', 'literal'].indexOf(x) >= 0; });
+		// Running now (CmActiveStatements): show (default) | hide (not read) | only; 'only=inflight' is the old "Only: in-flight"
+		f.inflight = only.indexOf('inflight') >= 0 ? 'only' : String(get('inflight') || '') === 'hide' ? 'hide' : 'show';
 		f.conds  = csvList(get('cond')).map(condParse).filter(function (c) { return c; });
 		var minEx = Math.max(0, parseInt(get('minExecs'), 10) || 0); // the old "Min executions" (links, remembered settings)
 		if (minEx > 0 && !f.conds.some(function (c) { return c.m === 'execs'; })) f.conds.push({ agg: 'total', m: 'execs', op: '>', v: minEx - 1 });
@@ -159,10 +166,14 @@ var DbxTopSql = (function () {
 	}
 	/** @param set function(name, value): only the filters that are set */
 	function filterToParams(f, set) {
+		if (f.dbs.length)    set('dbs',    f.dbs.join(','));
+		if (f.xdbs.length)   set('xdbs',   f.xdbs.join(','));
 		if (f.users.length)  set('users',  f.users.join(','));
 		if (f.xusers.length) set('xusers', f.xusers.join(','));
 		if (f.obj)           set('obj',    (f.objNot ? '!' : '') + f.obj);
-		if (f.only.length)   set('only',   f.only.join(','));
+		var only = f.only.concat(f.inflight === 'only' ? ['inflight'] : []);
+		if (only.length)     set('only',   only.join(','));
+		if (f.inflight === 'hide') set('inflight', 'hide');
 		if (activeConds(f).length) set('cond', activeConds(f).map(condStr).join(','));
 	}
 	/** The remembered filter of one server (users are per server) */
@@ -1370,7 +1381,6 @@ var DbxTopSql = (function () {
 		var viewParts = [];
 		if (viewCtx.rankAngleLabel) viewParts.push('Ranked by ' + viewCtx.rankAngleLabel + ' (' + (viewCtx.aggModeLabel || data.aggMode || 'total') + ')');
 		if (viewCtx.rankPos > 0)    viewParts.push('Rank #' + viewCtx.rankPos + ' of ' + (data.totalMatched || viewCtx.totalRows || '?') + ' matched statements');
-		if (viewCtx.dbFilter)       viewParts.push('Database filter: ' + viewCtx.dbFilter);
 		if (viewCtx.filterDesc)     viewParts.push('Filter: ' + viewCtx.filterDesc);
 		if (viewParts.length) {
 			rows.push({ k: 'Current View', n: viewParts.join('; ') });
@@ -1752,13 +1762,14 @@ var DbxTopSql = (function () {
 			+     '<h6>1. What This Tool Does</h6>'
 			+     '<p>Top SQL Explorer aggregates captured SQL statement metrics directly from the collector\'s Persistent Counter Storage (PCS) over any chosen <b>Period</b> (from 15 minutes up to 30 days, Today/Yesterday, or any <b>Custom Range</b>). When a time window crosses midnight (<code>00:00</code>), the collector automatically opens each day\'s PCS recording database and stitches the numbers and timeline together (marked as a dashed <b>PCS Day Rollover</b> line). If part of the requested period has no PCS recording, available data is shown along with an amber coverage note and shaded timeline region.</p>'
 			+     '<h6>2. Views &amp; Timeline Execution Markers</h6>'
+			+     '<p><b>View</b> (on the <i>Show / View / Filter</i> line above the angle tabs):</p>'
 			+     '<ul>'
 			+       '<li><b>Workbench</b>: Interactive two-pane layout. Hover any bar in the <b>SQL Activity Timeline</b> for exact CPU/Wait/IO numbers, or drag across bars to zoom into a spike. <b>Clicking any SQL statement row marks every time bucket on the timeline where that statement executed</b> (violet highlight + execution count callout like <code>42x</code>, plus per-bucket selected SQL stats in the bar tooltip; click the purple <code>Selected: ...</code> pill in the timeline header to toggle the highlight, or click the selected row again to unselect it).</li>'
 			+       '<li><b>Share Matrix</b>: Weight-free overview table (same principle as the Daily Summary Report\'s <i>Top SQL Overview</i>). Each column shows the statement\'s <b>percentage share of all captured SQL work</b> in that dimension. Click any column header to sort by that angle, or click a row to open it in the Workbench.</li>'
 			+     '</ul>'
 			+     '<h6>Server Load: what the server was doing at the same time</h6>'
 			+     '<ul>'
-			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (show/hide it with the <b>Server Load</b> button in the toolbar, collapse it with the arrow in its header). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
+			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (collapse it with the arrow in its header; <b>Hide</b> in its header replaces it with a thin bar, where <b>Show</b> brings it back). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
 			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). By default only one graph is shown, the host CPU (to save space): add more here. <b>More graphs...</b> at the bottom lists every other graph DbxCentral records for the server (by category, with a filter); a picked graph shows under <i>Other graphs</i> and is removed again by unticking it. OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
 			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core; without it the CPU count the DBMS reports: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count, also on the SQL Server CPU chart), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn paler, as a <b>relative shape, not %</b>, on all CPU charts: the busiest bucket at 80 % of the chart height, so only <i>when</i> they go up and down can be compared with the CPU line, not their height (the tooltip then shows CPU seconds). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
 			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
@@ -1766,6 +1777,7 @@ var DbxTopSql = (function () {
 			+       '<li><b>Resolution</b>: <i>Avg</i> (one value per bucket, as above: on long periods a short spike is evened out, a 1-minute 100 % CPU spike in a 30-minute bucket shows as a few %), <i>Peaks</i> (the average line plus a light band up to the highest sample in each bucket: a spike is seen at any period length, but not exactly when in the bucket) or <i>Full</i> (the default: every recorded sample on the time axis, as in graph.html: the exact time and shape of each spike; on periods over about 33 hours the highest sample per few minutes). Peaks and Full show <i>avg &uarr;peak</i> in the chart and both in the tooltip; Full also the sample at the mouse (dashed line). The SQL timeline stays per bucket: to see which statements ran in a spike, drag across it to zoom in. In Full the Statement CPU lines are not shown (they are per bucket). One spike can raise the scale of a count graph.</li>'
 			+     '</ul>'
 			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
+			+     '<p><b>Show</b> (the <i>Show / View / Filter</i> line above the angle tabs):</p>'
 			+     '<ul>'
 			+       '<li><b>Total</b>: Ranks and displays the sum across all executions in the window &mdash; best for finding what consumed the most overall server capacity.</li>'
 			+       '<li><b>Avg / Exec</b>: Divides each metric by execution count &mdash; best for spotting slow individual executions that ran only a few times.</li>'
@@ -1773,10 +1785,10 @@ var DbxTopSql = (function () {
 			+     '</ul>'
 			+     '<h6>4. Active In-Flight SQL &amp; New Rows Handling</h6>'
 			+     '<ul>'
-			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
+			+       '<li><b>Running now</b> (Filter &rarr; Only statements: <i>Show</i> / <i>Hide</i> / <i>Only</i>): Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. <i>Show</i> (the default) also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed; <i>Hide</i> leaves them out (not read at all); <i>Only</i> shows only them.</li>'
 			+       '<li><b>Literal SQL (SQL Server)</b>: the same statement with different constants (<code>where id = 1</code>, <code>where id = 10</code> ...) has one text per variant but one <code>query_hash</code>. The Plan Cache source is one row per <code>query_hash</code>; in Query Store each text has its own <code>query_id</code>, and <b>Group literal variants</b> (on by default) makes it one row per <code>query_hash</code> too. A <span class="tsq-badge">N variants</span> badge shows how many texts a row holds; at the Daily Summary Report\'s threshold (<code>DailySummaryReport.SqlServerLiteralSql.minPlanCount</code>, 10) it says <span class="tsq-badge tsq-badge-warn">Literal SQL</span>. Note: SQL Server already parameterizes simple statements itself (they are one text with <code>@1</code>); with <i>optimize for ad hoc workloads</i> a variant\'s first run is only a plan stub without statistics; and the collector\'s filter (<code>CmExecQueryStats.sample.extraWhereClause</code>) can leave out cheap variants. Query Store has the first runs too, but its capture mode AUTO (the default) leaves out rare, cheap statements.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
-			+       '<li><b>Filter</b> (the line above the angle tabs): Database, user (Postgres; SQL Server procedures: schema; HANA): click a user once for <i>only this one</i>, again for <i>not this one</i>, again for off; Hide DbxTune SQL; procedure / package contains / does not contain (where the source records one); only statements with plan changes, Literal SQL or in-flight; Figures: conditions such as <i>Avg Elapsed Time &gt; 500 ms</i> or <i>Total Logical IO &gt; 1M</i> (times in ms or 2s / 1.5min, counts with K / M / G, pages also as MB). Database, user, DbxTune SQL and Figures are done by the collector, so the figures are of those statements only (the shares of Figures stay of all statements). Each active filter is a button: click it to change it, &times; to remove it. They are in the URL; users and the others are remembered per server.</li>'
+			+       '<li><b>Filter</b> (the line above the angle tabs): Database (click once for <i>only this one</i>, again for <i>not this one</i>, again for off; several can be picked), user (Postgres; SQL Server procedures: schema; HANA): click a user once for <i>only this one</i>, again for <i>not this one</i>, again for off; Hide DbxTune SQL; procedure / package contains / does not contain (where the source records one); only statements with plan changes or Literal SQL; running now: show / hide / only; Figures: conditions such as <i>Avg Elapsed Time &gt; 500 ms</i> or <i>Total Logical IO &gt; 1M</i> (times in ms or 2s / 1.5min, counts with K / M / G, pages also as MB). Database, user, DbxTune SQL and Figures are done by the collector, so the figures are of those statements only (the shares of Figures stay of all statements). Each active filter is a button: click it to change it, &times; to remove it. They are in the URL; users and the others are remembered per server.</li>'
 			+       '<li><b>Hide DbxTune SQL</b> (in the Filter, off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
 			+     '<h6>Compare to: compare with an earlier period</h6>'
@@ -1854,11 +1866,9 @@ var DbxTopSql = (function () {
 			viewMode:          opts.viewMode    || 'workbench', // workbench | matrix
 			rankBy:            opts.rankBy      || 'share',
 			aggMode:           opts.aggMode     || 'total',
-			dbname:            opts.dbname      || '',
 			source:            opts.source      || 'auto',
 			search:            opts.search      || '',
 			topN:              opts.topN        || 25,
-			includeActive:     opts.includeActive !== false,
 			newRowsMode:       opts.newRowsMode || 'auto',
 			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
@@ -1954,18 +1964,6 @@ var DbxTopSql = (function () {
 			+         (isPanel ? '<button type="button" id="' + uid + '_syncGraph" class="tsq-btn" title="Sync Server and Time Window from the currently visible graph.html charts / History View sample"><i class="fa fa-arrows-h"></i> Graph Range</button>' : '')
 			+       '</div>'
 			+       '<div class="tsq-ctrl-group">'
-			+         '<div class="tsq-seg">'
-			+           '<button type="button" id="' + uid + '_vwWb"  class="tsq-seg-btn active" title="Interactive Workbench: Timeline spike brush + ranked Top SQL list on the left + full Statement Inspector (SQL, plans, DDL, LLM advice) on the right">Workbench</button>'
-			+           '<button type="button" id="' + uid + '_vwMat" class="tsq-seg-btn" title="Multi-Angle Share Matrix: Heatmap table showing each statement\'s % share across ALL metrics side-by-side (Elapsed, CPU, Wait, IO, Sorts, Compiles, Execs)">Share Matrix</button>'
-			+         '</div>'
-			+         '<div class="tsq-seg">'
-			+           '<button type="button" data-agg="total" class="tsq-seg-btn tsq-agg-btn active" title="Total mode: Rank and display cumulative sums across all executions in the time window (shows what consumed the most overall server resources)">Total</button>'
-			+           '<button type="button" data-agg="avg"   class="tsq-seg-btn tsq-agg-btn" title="Avg / Exec mode: Rank and display average cost per single execution (Total divided by Executions - finds slow individual calls)">Avg / Exec</button>'
-			+           '<button type="button" data-agg="share" class="tsq-seg-btn tsq-agg-btn" title="% Share mode: Display each statement\'s percentage share (0-100%) of all captured SQL activity in the selected angle">% Share</button>'
-			+         '</div>'
-			+         '<label class="tsq-btn" title="Include currently running (unfinished) SQL statements from CmActiveStatements so long-running queries that have not entered the plan-cache diff stats yet are visible with an IN-FLIGHT badge">'
-			+           '<input type="checkbox" id="' + uid + '_active" checked> + Active SQL'
-			+         '</label>'
 			+         '<label class="tsq-btn" id="' + uid + '_grpVarWrap" style="display:none;" title="Literal SQL: the same statement with different constants (where id = 1, where id = 10 ...) gets one query_id per text in Query Store, but they all have the same query_hash.\nChecked: one row per query_hash, its numbers are all variants together (the query_ids are listed in the Inspector).\nUnchecked: one row per query_id.">'
 			+           '<input type="checkbox" id="' + uid + '_grpVar"' + (state.groupVariants ? ' checked' : '') + '> Group literal variants'
 			+         '</label>'
@@ -1974,7 +1972,6 @@ var DbxTopSql = (function () {
 			+           '<option value="strict" title="Only include rows diffed across at least two samples (CmRowState diff flag = 0)">New Rows: Strict Diff</option>'
 			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
 			+         '</select>'
-			+         '<button type="button" id="' + uid + '_slShow" class="tsq-btn" title="Show / hide the Server Load charts (OS and DBMS graphs on the same time axis as the SQL Activity Timeline)"><i class="fa fa-area-chart"></i> Server Load</button>'
 			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
 			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
 			+       '</div>'
@@ -2005,6 +2002,7 @@ var DbxTopSql = (function () {
 			+         '</div>'
 			+         '<label id="' + uid + '_slSqlCpuLbl" class="tsq-btn tsq-sl-cpubtn"><input type="checkbox" id="' + uid + '_slSqlCpu"> Statement CPU</label>'
 			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
+			+         '<button type="button" id="' + uid + '_slHide" class="tsq-btn" title="Hide the Server Load charts (a thin bar with a Show button stays in their place; remembered)"><i class="fa fa-eye-slash"></i> Hide</button>'
 			+       '</div>'
 			+     '</div>'
 			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
@@ -2012,7 +2010,7 @@ var DbxTopSql = (function () {
 			+   '</div>'
 			+   '<div id="' + uid + '_slHidden" class="tsq-sl-hidden" style="display:none;">'
 			+     '<i class="fa fa-area-chart"></i> <b>Server Load</b> (hidden): OS and DBMS graphs on the same time axis as the SQL Activity Timeline'
-			+     '<button type="button" id="' + uid + '_slUnhide" class="tsq-btn" title="Show the Server Load charts again (the Server Load button in the toolbar does the same)"><i class="fa fa-eye"></i> Show</button>'
+			+     '<button type="button" id="' + uid + '_slUnhide" class="tsq-btn" title="Show the Server Load charts again (remembered)"><i class="fa fa-eye"></i> Show</button>'
 			+   '</div>'
 			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
 			+     '<div class="tsq-toolbar-row">'
@@ -2037,9 +2035,22 @@ var DbxTopSql = (function () {
 			+     '</div>'
 			+   '</div>'
 			+   '<div class="tsq-fbar">'
-			+     '<button type="button" id="' + uid + '_fltBtn" class="tsq-btn" aria-haspopup="dialog" aria-expanded="false" title="Filter the statements: database, user (only / not), DbxTune\'s own SQL, procedure / package, plan changed / Literal SQL / in-flight, minimum executions"><i class="fa fa-filter"></i> Filter<span id="' + uid + '_fltCnt" class="tsq-flt-cnt"></span></button>'
+			+     '<span class="tsq-label" title="How the figures of the list are shown">Show:</span>'
+			+     '<div class="tsq-seg">'
+			+       '<button type="button" data-agg="total" class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'total' ? ' active' : '') + '" title="Total mode: Rank and display cumulative sums across all executions in the time window (shows what consumed the most overall server resources)">Total</button>'
+			+       '<button type="button" data-agg="avg"   class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'avg' ? ' active' : '') + '" title="Avg / Exec mode: Rank and display average cost per single execution (Total divided by Executions - finds slow individual calls)">Avg / Exec</button>'
+			+       '<button type="button" data-agg="share" class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'share' ? ' active' : '') + '" title="% Share mode: Display each statement\'s percentage share (0-100%) of all captured SQL activity in the selected angle">% Share</button>'
+			+     '</div>'
+			+     '<span class="tsq-label" title="How the statements are laid out">View:</span>'
+			+     '<div class="tsq-seg">'
+			+       '<button type="button" id="' + uid + '_vwWb"  class="tsq-seg-btn active" title="Interactive Workbench: Timeline spike brush + ranked Top SQL list on the left + full Statement Inspector (SQL, plans, DDL, LLM advice) on the right">Workbench</button>'
+			+       '<button type="button" id="' + uid + '_vwMat" class="tsq-seg-btn" title="Multi-Angle Share Matrix: Heatmap table showing each statement\'s % share across ALL metrics side-by-side (Elapsed, CPU, Wait, IO, Sorts, Compiles, Execs)">Share Matrix</button>'
+			+     '</div>'
+			+     '<span class="tsq-flt-grp">' // Filter + its chips: wrap as one group
+			+     '<button type="button" id="' + uid + '_fltBtn" class="tsq-btn" aria-haspopup="dialog" aria-expanded="false" title="Filter the statements: database, user (only / not), DbxTune\'s own SQL, procedure / package, plan changed / Literal SQL, running now (show / hide / only), figures"><i class="fa fa-filter"></i> Filter<span id="' + uid + '_fltCnt" class="tsq-flt-cnt"></span></button>'
 			+     '<div id="' + uid + '_fltPop" class="tsq-src-menu tsq-flt-pop" role="dialog" aria-label="Filter"></div>'
 			+     '<span id="' + uid + '_fltChips" class="tsq-flt-chips"></span>'
+			+     '</span>'
 			+   '</div>'
 			+   '<div id="' + uid + '_angles" class="tsq-angle-bar"></div>'
 			+   '<div id="' + uid + '_wbView" class="tsq-workbench-grid">'
@@ -2240,7 +2251,6 @@ var DbxTopSql = (function () {
 			params.set('rankBy',  state.rankBy);
 			params.set('aggMode', state.aggMode);
 			if (state.viewMode !== 'workbench') params.set('view', state.viewMode);
-			if (state.dbname) params.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') params.set('source', state.source);
 			if (!state.groupVariants) params.set('groupVariants', 'false');
 			filterToParams(state.filt, function (k, v) { params.set(k, v); });
@@ -2307,7 +2317,6 @@ var DbxTopSql = (function () {
 			if (!card) return;
 			var vendor = state.data && state.data.vendor;
 			var open   = loadPref('tsq.srvLoad.visible', 'true') !== 'false';
-			el('slShow').classList.toggle('tsq-btn-on', open);
 			card.style.display = (vendor && open) ? '' : 'none';
 			el('slHidden').style.display = (vendor && !open) ? '' : 'none'; // hidden: a thin bar instead, so it never just disappears
 			if (!vendor || !open) { closeServerLoadMenu(); return; }
@@ -2442,7 +2451,7 @@ var DbxTopSql = (function () {
 
 		function isServerLoadMenuOpen() { return !!el('slMenu') && el('slMenu').style.display === 'block'; }
 
-		/** Show/hide the card: the Server Load button in the toolbar; remembered */
+		/** Show/hide the card: Hide in its header, Show in the thin bar that replaces it; remembered */
 		function setServerLoadVisible(on) {
 			savePref('tsq.srvLoad.visible', String(on));
 			renderServerLoad();
@@ -3266,14 +3275,15 @@ var DbxTopSql = (function () {
 				}
 			}
 			qs.set('topN',          String(state.topN));
-			qs.set('includeActive', String(state.includeActive));
+			qs.set('includeActive', String(state.filt.inflight !== 'hide')); // Filter -> Running now: Hide = not read
 			qs.set('newRowsMode',   state.newRowsMode);
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
 			if (!state.groupVariants) qs.set('groupVariants', 'false');
 			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
 			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
 			if (activeConds(state.filt).length) qs.set('cond', activeConds(state.filt).map(condStr).join(','));
-			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.filt.dbs.length)  qs.set('databases',        state.filt.dbs.join(','));
+			if (state.filt.xdbs.length) qs.set('excludeDatabases', state.filt.xdbs.join(','));
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
 
@@ -3333,7 +3343,8 @@ var DbxTopSql = (function () {
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
 			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
 			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
-			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.filt.dbs.length)  qs.set('databases',        state.filt.dbs.join(','));
+			if (state.filt.xdbs.length) qs.set('excludeDatabases', state.filt.xdbs.join(','));
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
 
@@ -3616,7 +3627,7 @@ var DbxTopSql = (function () {
 				if (fObj && objUsed && ((String(r.objectName || '').toLowerCase().indexOf(fObj) >= 0) === f.objNot)) return false;
 				if (f.only.indexOf('planchg')  >= 0 && !r.hasMultiplePlans) return false;
 				if (f.only.indexOf('literal')  >= 0 && !r.literalSql)       return false;
-				if (f.only.indexOf('inflight') >= 0 && !r.inFlight)         return false;
+				if (f.inflight === 'only' && !r.inFlight)                    return false;
 				if (!q) return true;
 				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
 					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
@@ -6019,7 +6030,6 @@ var DbxTopSql = (function () {
 					totalRows:         rows.length,
 					rankAngleLabel:    getAngleLabel(state.rankBy),
 					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
-					dbFilter:       state.dbname || '',
 					filterDesc:     filterChips().map(function (c) { return c.label; }).join('; '),
 					waitOverrides:  state.waitOverrides
 				};
@@ -7167,7 +7177,6 @@ var DbxTopSql = (function () {
 			state.srv             = el('srv').value;
 			state.filt            = loadFilterPref(state.srv);
 			renderFilterUi();
-			state.dbname          = '';
 			state.source          = 'auto';
 			state.selectedKey     = null;
 			state.userClearedSelection = false;
@@ -7243,7 +7252,7 @@ var DbxTopSql = (function () {
 
 		// Server Load card
 		if (el('slCard')) (function () {
-			el('slShow').addEventListener('click', function () { setServerLoadVisible(loadPref('tsq.srvLoad.visible', 'true') === 'false'); });
+			el('slHide').addEventListener('click', function () { setServerLoadVisible(false); });
 			el('slUnhide').addEventListener('click', function () { setServerLoadVisible(true); });
 
 			el('slFold').addEventListener('click', function () {
@@ -7383,11 +7392,6 @@ var DbxTopSql = (function () {
 			});
 		});
 
-		el('active').addEventListener('change', function () {
-			state.includeActive = el('active').checked;
-			fetchTopSql();
-		});
-
 		el('grpVar').addEventListener('change', function () {
 			state.groupVariants = el('grpVar').checked;
 			savePref('tsq.groupVariants', String(state.groupVariants));
@@ -7418,13 +7422,16 @@ var DbxTopSql = (function () {
 		function filterChips() {
 			var f = state.filt, out = [], d = state.data;
 			var usersOff = !!d && d.userFilterSupported === false;
-			if (state.dbname)        out.push({ key: 'db',     sec: 'db',   label: 'Database: ' + state.dbname });
+			if (f.dbs.length)        out.push({ key: 'dbs',    sec: 'db',   label: 'Database: ' + f.dbs.join(', ') });
+			if (f.xdbs.length)       out.push({ key: 'xdbs',   sec: 'db',   label: 'Database NOT: ' + f.xdbs.join(', '), exclude: true });
 			if (f.users.length)      out.push({ key: 'users',  sec: 'user', label: filterUserLabel() + ': ' + f.users.join(', '), off: usersOff });
 			if (f.xusers.length)     out.push({ key: 'xusers', sec: 'user', label: filterUserLabel() + ' NOT: ' + f.xusers.join(', '), exclude: true, off: usersOff });
 			if (state.excludeOwnSql) out.push({ key: 'own',    sec: 'own',  label: 'Hide DbxTune SQL', exclude: true });
 			if (f.obj)               out.push({ key: 'obj',    sec: 'obj',  label: 'Procedure / package ' + (f.objNot ? 'NOT ' : '') + 'contains: ' + f.obj, exclude: f.objNot, off: !!objFilterReason() });
-			var onlyLbl = { planchg: 'Plan changed', literal: 'Literal SQL', inflight: 'In-flight' };
+			var onlyLbl = { planchg: 'Plan changed', literal: 'Literal SQL' };
 			f.only.forEach(function (o) { out.push({ key: 'only:' + o, sec: 'only', label: 'Only: ' + onlyLbl[o] }); });
+			if (f.inflight === 'only') out.push({ key: 'inflight', sec: 'only', label: 'Only: In-flight' });
+			if (f.inflight === 'hide') out.push({ key: 'inflight', sec: 'only', label: 'In-flight: hidden', exclude: true });
 			var unused = (d && Array.isArray(d.condUnused)) ? d.condUnused : [];
 			f.conds.forEach(function (c, i) {
 				if (c.v == null) return;
@@ -7509,13 +7516,25 @@ var DbxTopSql = (function () {
 		function isFilterPopOpen() { var p = el('fltPop'); return !!p && p.style.display === 'block'; }
 		function renderFilterPop() {
 			var pop = el('fltPop'), f = state.filt, d = state.data || {};
-			// Database
-			var dbs = Array.isArray(d.databases) ? d.databases.slice() : [];
-			if (state.dbname && dbs.indexOf(state.dbname) < 0) dbs.push(state.dbname);
-			var dbHtml = '<select class="tsq-select" data-f="db" style="width:100%;" title="Only this database / schema / container (the shares are of that database)">'
-				+ '<option value="">All Databases (' + (Array.isArray(d.databases) ? d.databases.length : 0) + ')</option>'
-				+ dbs.map(function (x) { return '<option value="' + esc(x) + '"' + (x === state.dbname ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('')
-				+ '</select>';
+			// Database: the same clicks as the users (only / not / off), by executions
+			var dbx = d.databaseExecs || {};
+			var dbs = (Array.isArray(d.databases) ? d.databases.slice() : []);
+			// a chosen database that is not in the period any more is still listed (so it can be removed)
+			f.dbs.concat(f.xdbs).forEach(function (x) { if (dbs.indexOf(x) < 0) dbs.push(x); });
+			dbs.sort(function (a, b) { return (dbx[b] || 0) - (dbx[a] || 0) || a.localeCompare(b); });
+			var dq = (pop.getAttribute('data-dq') || '').toLowerCase();
+			var dbHtml = '<div class="tsq-flt-hint">Click: only this one, again: not this one, again: off (the shares are of the databases left)</div>'
+				+ (dbs.length > 10 ? '<input type="text" class="tsq-input tsq-flt-uq" data-f="dq" placeholder="Find database..." value="' + esc(dq) + '">' : '')
+				+ '<div class="tsq-flt-users">'
+				+ (dbs.length === 0 ? '<span class="tsq-flt-hint">' + (state.data ? 'No database recorded in the period.' : 'Loading...') + '</span>' : '')
+				+ dbs.filter(function (x) { return !dq || x.toLowerCase().indexOf(dq) >= 0; }).map(function (x) {
+					var st = f.dbs.indexOf(x) >= 0 ? 'inc' : f.xdbs.indexOf(x) >= 0 ? 'exc' : '';
+					return '<button type="button" class="tsq-flt-u ' + st + '" data-db="' + esc(x) + '" title="' + (st === 'inc' ? 'Only this one (click: not this one)' : st === 'exc' ? 'Not this one (click: off)' : 'Click: only this one') + '">'
+						+ '<span class="tsq-flt-mark">' + (st === 'inc' ? '&#10003;' : st === 'exc' ? '&#10007;' : '') + '</span>'
+						+ '<span class="tsq-flt-name">' + esc(x) + '</span>'
+						+ '<span class="tsq-flt-hint">' + (dbx[x] ? fmtCount(dbx[x]) + ' execs' : '') + '</span></button>';
+				}).join('')
+				+ '</div>';
 			// Users
 			var users = Array.isArray(d.users) ? d.users.slice() : [];
 			// a chosen user that is not in the period any more is still listed (so it can be removed)
@@ -7556,18 +7575,25 @@ var DbxTopSql = (function () {
 					+ '</div>';
 			}).join('')
 				+ '<div class="tsq-flt-row"><button type="button" class="tsq-flt-add" data-act="addc">+ Add condition</button><span class="tsq-flt-hint">all must be true; the shares stay of all statements</span></div>';
-			var onlyLbl = { planchg: 'plan changes', literal: 'Literal SQL', inflight: 'in-flight' };
+			var onlyLbl = { planchg: 'plan changes', literal: 'Literal SQL' };
+			var onlySum = f.only.map(function (o) { return onlyLbl[o]; }).concat(f.inflight === 'only' ? ['in-flight'] : f.inflight === 'hide' ? ['in-flight hidden'] : []);
+			var inflTip = { show: 'Statements still running (CmActiveStatements) are added, with an IN-FLIGHT badge', hide: 'Statements still running are not read', only: 'Only the statements still running' };
 			var nUsed = activeConds(f).length;
 			var secs = [
-				{ id: 'db',   title: 'Database', sum: state.dbname || 'all', body: dbHtml },
+				{ id: 'db',   title: 'Database', sum: (f.dbs.length || f.xdbs.length) ? [f.dbs.length ? 'only ' + f.dbs.join(', ') : '', f.xdbs.length ? 'not ' + f.xdbs.join(', ') : ''].filter(Boolean).join('; ') : 'all', body: dbHtml },
 				{ id: 'user', title: filterUserLabel(), dis: d.userFilterSupported === false, sum: d.userFilterSupported === false ? 'not recorded' : (f.users.length || f.xusers.length) ? [f.users.length ? 'only ' + f.users.join(', ') : '', f.xusers.length ? 'not ' + f.xusers.join(', ') : ''].filter(Boolean).join('; ') : 'all', body: userHtml },
 				{ id: 'own',  title: 'DbxTune SQL', sum: state.excludeOwnSql ? 'hidden' : 'shown', body:
 					'<label class="tsq-flt-cb"><input type="checkbox" data-f="own"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide the SQL DbxTune itself runs to monitor the server <span class="tsq-flt-hint">(statements with a comment like /* ' + esc(d.appName || 'SqlServerTune') + ':CmXxx */)</span></label>' },
 				{ id: 'obj',  title: 'Procedure / package', dis: !!objWhy, sum: objWhy || (f.obj ? (f.objNot ? 'does not contain ' : 'contains ') + f.obj : '—'), body: objHtml },
-				{ id: 'only', title: 'Only statements', sum: f.only.length ? f.only.map(function (o) { return onlyLbl[o]; }).join(', ') : '—', body:
-					[['planchg', 'with plan changes (2+ plans)'], ['literal', 'with Literal SQL', d.vendor === 'sqlserver'], ['inflight', 'in-flight (running now)']]
+				{ id: 'only', title: 'Only statements', sum: onlySum.length ? onlySum.join(', ') : '—', body:
+					[['planchg', 'with plan changes (2+ plans)'], ['literal', 'with Literal SQL', d.vendor === 'sqlserver']]
 						.filter(function (o) { return o[2] !== false; })
-						.map(function (o) { return '<label class="tsq-flt-cb"><input type="checkbox" data-only="' + o[0] + '"' + (f.only.indexOf(o[0]) >= 0 ? ' checked' : '') + '> ' + o[1] + '</label>'; }).join('') },
+						.map(function (o) { return '<label class="tsq-flt-cb"><input type="checkbox" data-only="' + o[0] + '"' + (f.only.indexOf(o[0]) >= 0 ? ' checked' : '') + '> ' + o[1] + '</label>'; }).join('')
+					+ '<div class="tsq-flt-row" style="align-items:center;margin-top:4px;">Running now (in-flight): <span class="tsq-flt-seg">'
+					+ ['show', 'hide', 'only'].map(function (v) {
+						return '<button type="button" data-infl="' + v + '" class="' + (f.inflight === v ? 'on' : '') + '" title="' + inflTip[v] + '">' + v.charAt(0).toUpperCase() + v.slice(1) + '</button>';
+					}).join('') + '</span></div>'
+					+ '<div class="tsq-flt-hint">' + inflTip[f.inflight] + (f.inflight === 'hide' ? '' : ' (plan-cache figures only change when an execution ends)') + '</div>' },
 				{ id: 'fig',  title: 'Figures', sum: nUsed ? nUsed + ' condition' + (nUsed > 1 ? 's' : '') : '—', body: figHtml }
 			];
 			pop.innerHTML = secs.map(function (x) {
@@ -7579,15 +7605,16 @@ var DbxTopSql = (function () {
 					+ (open ? '<div class="tsq-flt-body">' + x.body + '</div>' : '')
 					+ '</div>';
 			}).join('')
-				+ '<div class="tsq-flt-foot"><span class="tsq-flt-hint">Database, ' + esc(filterUserLabel()) + ', DbxTune SQL and Figures: the collector re-reads the period when this closes. The others filter the rows shown (the top ' + state.topN + ').</span>'
+				+ '<div class="tsq-flt-foot"><span class="tsq-flt-hint">Database, ' + esc(filterUserLabel()) + ', DbxTune SQL, Figures and hiding running statements: the collector re-reads the period when this closes. The others filter the rows shown (the top ' + state.topN + ').</span>'
 				+   '<span><button type="button" class="tsq-btn tsq-btn-xs" data-act="clear">Clear all</button> <button type="button" class="tsq-btn tsq-btn-xs tsq-btn-primary" data-act="close">Close</button></span></div>';
 			}
 		/** @param sec optional: open, scroll to and mark that section (a chip was clicked); condIdx: that condition row of Figures */
 		function openFilterPop(sec, condIdx) {
 			var btn = el('fltBtn'), pop = el('fltPop'), f = state.filt;
 			pop.setAttribute('data-uq', '');
+			pop.setAttribute('data-dq', '');
 			// the sections with a filter are open, the others folded (one line with their value)
-			state.fltOpen = { db: !!state.dbname, user: !!(f.users.length || f.xusers.length), own: state.excludeOwnSql, obj: !!f.obj, only: f.only.length > 0, fig: f.conds.length > 0 };
+			state.fltOpen = { db: !!(f.dbs.length || f.xdbs.length), user: !!(f.users.length || f.xusers.length), own: state.excludeOwnSql, obj: !!f.obj, only: f.only.length > 0 || f.inflight !== 'show', fig: f.conds.length > 0 };
 			if (sec) state.fltOpen[sec] = true;
 			renderFilterPop();
 			pop.style.display = 'block';
@@ -7616,6 +7643,16 @@ var DbxTopSql = (function () {
 			btn.addEventListener('click', function () { if (isFilterPopOpen()) closeFilterPop(); else openFilterPop(); });
 			pop.addEventListener('click', function (ev) {
 				var f = state.filt;
+				var dbb = ev.target.closest('[data-db]');
+				if (dbb) { // off -> only -> not -> off
+					var dn = dbb.getAttribute('data-db');
+					if (f.dbs.indexOf(dn) >= 0)       { f.dbs.splice(f.dbs.indexOf(dn), 1); f.xdbs.push(dn); }
+					else if (f.xdbs.indexOf(dn) >= 0) { f.xdbs.splice(f.xdbs.indexOf(dn), 1); }
+					else                              { f.dbs.push(dn); }
+					renderFilterPop();
+					filterChanged(true);
+					return;
+				}
 				var ub = ev.target.closest('[data-u]');
 				if (ub) { // off -> only -> not -> off
 					var u = ub.getAttribute('data-u');
@@ -7624,6 +7661,14 @@ var DbxTopSql = (function () {
 					else                               { f.users.push(u); }
 					renderFilterPop();
 					filterChanged(true);
+					return;
+				}
+				var ib = ev.target.closest('[data-infl]');
+				if (ib) { // Show <-> Only: the rows shown; to or from Hide: the collector reads them or not
+					var nInfl = ib.getAttribute('data-infl'), wasHide = f.inflight === 'hide';
+					f.inflight = nInfl;
+					renderFilterPop();
+					filterChanged(wasHide !== (nInfl === 'hide'));
 					return;
 				}
 				var fb = ev.target.closest('[data-fold]');
@@ -7652,9 +7697,8 @@ var DbxTopSql = (function () {
 				}
 				if (ab && ab.getAttribute('data-act') === 'close') closeFilterPop();
 				if (ab && ab.getAttribute('data-act') === 'clear') {
-					var srvSide = f.users.length || f.xusers.length || activeConds(f).length || state.dbname || state.excludeOwnSql;
+					var srvSide = f.dbs.length || f.xdbs.length || f.users.length || f.xusers.length || activeConds(f).length || state.excludeOwnSql || f.inflight === 'hide';
 					state.filt = emptyFilter();
-					state.dbname = '';
 					state.excludeOwnSql = false;
 					renderFilterPop();
 					filterChanged(srvSide);
@@ -7689,9 +7733,6 @@ var DbxTopSql = (function () {
 				} else if (k === 'objNot') {
 					f.objNot = t.value === '1';
 					filterChanged(false);
-				} else if (k === 'db') {
-					state.dbname = t.value;
-					filterChanged(true);
 				} else if (k === 'own') {
 					state.excludeOwnSql = t.checked;
 					filterChanged(true);
@@ -7700,11 +7741,11 @@ var DbxTopSql = (function () {
 			pop.addEventListener('input', function (ev) {
 				var t = ev.target;
 				if (t.getAttribute('data-f') === 'obj') { state.filt.obj = t.value; filterChanged(false); }
-				if (t.getAttribute('data-f') === 'uq') {
-					pop.setAttribute('data-uq', t.value);
+				if (t.getAttribute('data-f') === 'uq' || t.getAttribute('data-f') === 'dq') {
+					pop.setAttribute('data-' + t.getAttribute('data-f'), t.value);
 					var pos = t.selectionStart;
 					renderFilterPop();
-					var nq = pop.querySelector('[data-f="uq"]');
+					var nq = pop.querySelector('[data-f="' + t.getAttribute('data-f') + '"]');
 					if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); }
 				}
 			});
@@ -7716,13 +7757,15 @@ var DbxTopSql = (function () {
 					return;
 				}
 				var k = b.getAttribute('data-chip'), f = state.filt, reload = false;
-				if (k === '__all')          { reload = f.users.length || f.xusers.length || activeConds(f).length || state.dbname || state.excludeOwnSql; state.filt = emptyFilter(); state.dbname = ''; state.excludeOwnSql = false; }
-				else if (k === 'db')        { state.dbname = ''; reload = true; }
+				if (k === '__all')          { reload = f.dbs.length || f.xdbs.length || f.users.length || f.xusers.length || activeConds(f).length || state.excludeOwnSql || f.inflight === 'hide'; state.filt = emptyFilter(); state.excludeOwnSql = false; }
+				else if (k === 'dbs')       { f.dbs  = []; reload = true; }
+				else if (k === 'xdbs')      { f.xdbs = []; reload = true; }
 				else if (k === 'own')       { state.excludeOwnSql = false; reload = true; }
 				else if (k === 'users')     { f.users  = []; reload = true; }
 				else if (k === 'xusers')    { f.xusers = []; reload = true; }
 				else if (k.indexOf('cond:') === 0) { f.conds.splice(parseInt(k.slice(5), 10), 1); reload = true; }
 				else if (k === 'obj')       { f.obj = ''; f.objNot = false; }
+				else if (k === 'inflight')  { reload = f.inflight === 'hide'; f.inflight = 'show'; }
 				else if (k.indexOf('only:') === 0) { var o = k.slice(5); f.only = f.only.filter(function (x) { return x !== o; }); }
 				if (isFilterPopOpen()) renderFilterPop();
 				filterChanged(!!reload);
@@ -7867,10 +7910,9 @@ var DbxTopSql = (function () {
 			rankBy:       sp.get('rankBy')    || 'share',
 			aggMode:      sp.get('aggMode')   || 'total',
 			viewMode:     sp.get('view')      || 'workbench',
-			dbname:       sp.get('dbname')    || '',
 			source:       sp.get('source')       || 'auto',
 			groupVariants: sp.get('groupVariants') || '',
-			filter:       ['users', 'xusers', 'obj', 'only', 'cond', 'minExecs'].some(function (k) { return sp.has(k); }) ? filterFromParams(function (k) { return sp.get(k); }) : null,
+			filter:       ['dbs', 'xdbs', 'dbname', 'users', 'xusers', 'obj', 'only', 'inflight', 'cond', 'minExecs'].some(function (k) { return sp.has(k); }) ? filterFromParams(function (k) { return sp.get(k); }) : null,
 			compare:      sp.get('compare')      || 'none',
 			cmpStart:     sp.get('cmpStartTime') || ''
 		});

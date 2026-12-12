@@ -2429,6 +2429,99 @@ public class TopSqlServletTest
 		c.closeNoThrow();
 	}
 
+	/** databases / excludeDatabases (the Filter's Database: only / not, several); 'dbname' = only that one on the list actions */
+	@SuppressWarnings("unchecked")
+	private static void testDatabaseFilter() throws Exception
+	{
+		// parsing: a fake request with only getParameter
+		java.util.function.Function<Map<String, String>, TopSqlRequest> parse = p -> TopSqlServlet.parseRequest((javax.servlet.http.HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
+				TopSqlServletTest.class.getClassLoader(), new Class<?>[] { javax.servlet.http.HttpServletRequest.class },
+				(proxy, m, a) -> "getParameter".equals(m.getName()) ? p.get((String) a[0]) : null));
+		TopSqlRequest p1 = parse.apply(Map.of("databases", "a, b", "excludeDatabases", "c"));
+		assertEquals("[a, b]", p1.databases.toString(),        "db parse: databases");
+		assertEquals("[c]",    p1.excludeDatabases.toString(), "db parse: excludeDatabases");
+		assertEquals("[x]",    parse.apply(Map.of("dbname", "x")).databases.toString(),                     "db parse: dbname -> only x (topSql)");
+		assertEquals("[x]",    parse.apply(Map.of("dbname", "x", "action", "chatty")).databases.toString(), "db parse: dbname -> only x (chatty)");
+		assertEquals("[X]",    parse.apply(Map.of("dbname", "x", "databases", "X")).databases.toString(),   "db parse: dbname already listed (case) -> not twice");
+		TopSqlRequest pd = parse.apply(Map.of("dbname", "x", "action", "detail"));
+		assertTrue(pd.databases.isEmpty() && "x".equals(pd.dbname), "db parse: detail -> dbname is the statement's own database, no filter");
+		assertTrue(parse.apply(Map.of("dbname", "ALL")).databases.isEmpty(), "db parse: dbname=ALL -> no filter");
+
+		// dbPasses
+		TopSqlRequest f = new TopSqlRequest();
+		assertTrue(f.dbPasses("a") && f.dbPasses("") && f.dbPasses(null), "dbPasses: no filter -> all");
+		f.databases = Arrays.asList("A", "b");
+		assertTrue(f.dbPasses("a") && f.dbPasses("B"), "dbPasses: only a, b (case)");
+		assertTrue(!f.dbPasses("c") && !f.dbPasses(null) && !f.dbPasses(""), "dbPasses: only -> c and no database left out");
+		f.databases = Collections.emptyList(); f.excludeDatabases = Arrays.asList("c");
+		assertTrue(!f.dbPasses("C") && f.dbPasses("a") && f.dbPasses(null) && f.dbPasses(""), "dbPasses: not c -> c out, the rest and no database kept");
+
+		DbxConnection c = openMemH2("tsq_pg_dbs");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// sales: 111 (10 execs, 600 ms), 222 (3 execs, 300 ms);  hr: 333 (2 execs, 100 ms);  tmp: 444 (5 execs, 1000 ms)
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'sales', 'app', 111, 10,  600, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'sales', 'app', 222,  3,  300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'hr',    'app', 333,  2,  100, 0, 0,  2, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'tmp',   'app', 444,  5, 1000, 0, 0,  5, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.BiFunction<String, String, TopSqlRequest> req = (only, not) -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			if (!only.isEmpty()) r.databases        = Arrays.asList(only.split(","));
+			if (!not .isEmpty()) r.excludeDatabases = Arrays.asList(not .split(","));
+			return r;
+		};
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.TreeMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+
+		Map<String, Object> res0 = TopSqlServlet.executeTopSql(days, "PostgresTune", req.apply("", ""));
+		assertEquals("[hr, sales, tmp]", String.valueOf(res0.get("databases")), "db: the databases of the period");
+		Map<String, Object> dx = (Map<String, Object>) res0.get("databaseExecs");
+		assertEquals(13L, ((Number) dx.get("sales")).longValue(), "db: execs per database, sales 13");
+		assertEquals(2L,  ((Number) dx.get("hr")).longValue(),    "db: execs per database, hr 2");
+
+		assertEquals("[111, 222]",      byId.apply(req.apply("sales", "")).keySet().toString(),    "db: only sales");
+		assertEquals("[111, 222, 333]", byId.apply(req.apply("sales,HR", "")).keySet().toString(), "db: only sales + hr (case)");
+		assertEquals("[111, 222, 333]", byId.apply(req.apply("", "tmp")).keySet().toString(),      "db: not tmp");
+		assertEquals("[]",              byId.apply(req.apply("tmp", "tmp")).keySet().toString(),   "db: only tmp + not tmp -> nothing");
+
+		// the shares are of the remaining statements: 222 = 300 of 900 ms (only sales), 300 of 2000 ms (all)
+		double sAll   = ((Number) byId.apply(req.apply("", "")).get("222").get("pctElapsed")).doubleValue();
+		double sSales = ((Number) byId.apply(req.apply("sales", "")).get("222").get("pctElapsed")).doubleValue();
+		assertNear(15.0,  sAll,   0.01, "db: 222 elapsed share of all = 15 %");
+		assertNear(33.3,  sSales, 0.05, "db: 222 elapsed share of sales = 33.3 %");
+		Map<String, Object> resS = TopSqlServlet.executeTopSql(days, "PostgresTune", req.apply("sales", ""));
+		assertEquals(2L, ((Number) ((Map<String, Object>) resS.get("databaseExecs")).get("hr")).longValue(), "db: execs per database are of all databases (also with a filter)");
+		assertEquals("[sales]", String.valueOf(resS.get("databasesFilter")), "db: databasesFilter echoed");
+
+		// the compare period gets the same filter
+		TopSqlRequest r1 = req.apply("sales", "tmp");
+		TopSqlRequest cw = r1.copyForWindow(r1.startTs, r1.endTs);
+		assertEquals(r1.databases,        cw.databases,        "copyForWindow keeps databases");
+		assertEquals(r1.excludeDatabases, cw.excludeDatabases, "copyForWindow keeps excludeDatabases");
+
+		// chatty: the same filter
+		TopSqlRequest rc = req.apply("", "sales"); rc.action = "chatty";
+		List<Map<String, Object>> ch = (List<Map<String, Object>>) TopSqlServlet.executeChatty(days, "PostgresTune", rc).get("statements");
+		assertEquals(2, ch.size(), "chatty not sales -> 333, 444");
+		c.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -2447,6 +2540,7 @@ public class TopSqlServletTest
 			testAseTableInformationAndDdlTransform();
 			testCloudPlansByShape();
 			testPostgresUserFilter();
+			testDatabaseFilter();
 			testFigureConds();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);

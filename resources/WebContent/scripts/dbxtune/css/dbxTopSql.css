@@ -1768,6 +1768,10 @@
 }
 
 /* Filter bar (just above the angle tabs): the Filter button + one chip per active filter; the popover */
+/* Show (Total / Avg / Exec / % Share), View (Workbench / Share Matrix), then Filter + its chips: one line above the angle tabs */
+.tsq-fbar > .tsq-seg { margin-right: 10px; } /* space after Show / View: on the right, so a wrapped line starts at the edge */
+/* Filter + its chips stay together: the group takes the rest of the line, or a line of its own when that is too short */
+.tsq-flt-grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 340px; min-width: 0; }
 .tsq-fbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; }
 .tsq-fbar .tsq-btn.active { border-color: var(--tsq-primary); color: var(--tsq-primary); font-weight: 600; }
 .tsq-flt-none { color: var(--tsq-muted); font-style: italic; font-size: 11.5px; }
