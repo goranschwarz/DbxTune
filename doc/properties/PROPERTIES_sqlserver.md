@@ -27,6 +27,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmActiveStatements.alarm.system.if.TempdbUsageMb.gt`<br>**ADVANCED** | `16384` | If 'TempdbUsageMb' is greater than ## then send 'AlarmEventExtensiveUsage'.<br>*since 2023-12-11* |
 | `CmActiveStatements.alarm.system.if.TempdbUsageMb.internal.gt`<br>**ADVANCED** | `16384` | If 'TempdbUsageMb' and 'TempdbUsageMbInternal ' is greater than ## then send 'AlarmEventExtensiveUsage'.<br>*since 2026-06-20* |
 | `CmActiveStatements.alarm.system.if.TempdbUsageMb.user.gt`<br>**ADVANCED** | `16384` | If 'TempdbUsageMb' and 'TempdbUsageMbUser' is greater than ## then send 'AlarmEventExtensiveUsage'.<br>*since 2026-06-20* |
+| `CmActiveStatements.sample.BLOCKER` | `true` | Also sample the sessions that block others but are not active or already listed as holding locks (for example a sleeping session that holds an application lock): the BLOCKER section of the SQL.<br>*since 2024-07-02* |
 | `CmActiveStatements.sample.holdingLocks` | `true` | Include SPID's that holds locks even if that are not active in the server.<br>*since 2018-07-05* |
 | `CmActiveStatements.sample.liveQueryPlan` | `true` | Also get LIVE queryplan<br>*since 2026-11-15* |
 | `CmActiveStatements.sample.monSqltext` | `true` | Also get SQL Text<br>*since 2018-07-05* |

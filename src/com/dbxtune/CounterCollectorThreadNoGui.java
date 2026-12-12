@@ -165,14 +165,17 @@ implements Memory.MemoryListener
 	@PropDoc(desc = "Host Monitoring (SSH): the port (default 22).")
 	public static final String    PROPKEY_conn_sshPort         = "conn.sshPort";
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI collector: run a Java garbage collection (System.gc) after each sample. The GUI setting MainFrame doJavaGcAfterRefresh also turns it on.")
 	public static final String    PROPKEY_noGuiDoJavaGcAfterRefresh         = "no.gui.do.java.gc.after.refresh";	
 	public static final boolean   DEFAULT_noGuiDoJavaGcAfterRefresh         = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI collector, host monitoring of a Windows server over SSH: an OS command run on that server at each SSH connect, to kill old `typeperf` processes the SSH server left behind. Empty = run nothing.")
 	public static final String    PROPKEY_noGui_hostmon_windows_onConnect_executeCommand = "no.gui.hostmon.windows.onConnect.executeCommand";	
 //	public static final String    DEFAULT_noGui_hostmon_windows_onConnect_executeCommand = "taskkill /f /t /im typeperf.exe";
 	public static final String    DEFAULT_noGui_hostmon_windows_onConnect_executeCommand = "taskkill /f /fi \"USERNAME eq %USERNAME%\" /im typeperf.exe";
 
 	/** Send alarm 'AlarmEventHostMonitorConnectionDown' when the SSH Host Monitoring connection has failed for more than ## seconds. (a negative value disables the alarm) */
+	@PropDoc(unit = "seconds", desc = "No-GUI collector: raise the alarm AlarmEventHostMonitorConnectionDown when the host monitoring (SSH) connection has been down for more than this many seconds. A negative value disables the alarm.")
 	public static final String    PROPKEY_noGui_hostmon_connect_alarm_thresholdInSec = "no.gui.hostmon.connect.alarm.thresholdInSec";
 	public static final int       DEFAULT_noGui_hostmon_connect_alarm_thresholdInSec = 300;
 

@@ -151,6 +151,7 @@ public class SshConnection
 
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Timeout when connecting to the SSH server. 0 = no timeout set.")
 	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC     = "SshConnection.connection.timeout.seconds";
+	@PropDoc(level = Level.INTERNAL, unit = "seconds", desc = "The old, misspelled name of SshConnection.connection.timeout.seconds: still read when the new name is not set.")
 	public static final String  PROPKEY_CONNECT_TIMEOUT_SEC_OLD = "SshConnection.connection.timout.seconds"; // the old (misspelled) name, still read so existing configurations keep working
 	public static final int     DEFAULT_CONNECT_TIMEOUT_SEC     = 10;
 

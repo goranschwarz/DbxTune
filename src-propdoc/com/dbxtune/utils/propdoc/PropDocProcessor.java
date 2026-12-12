@@ -440,6 +440,7 @@ extends AbstractProcessor
 		"com.dbxtune.pcs.PersistWriterToDbxCentral",
 		"com.dbxtune.pcs.InMemoryCounterHandler",
 		"com.dbxtune.cm.CounterSetTemplates",
+		"com.dbxtune.cm.CmSummaryAbstract",
 		"com.dbxtune.ssh.SshConnection");
 
 	private static final List<String> VENDORS =Arrays.asList("ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax");

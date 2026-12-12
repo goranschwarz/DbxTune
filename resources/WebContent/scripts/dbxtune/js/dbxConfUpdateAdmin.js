@@ -2068,6 +2068,8 @@ var dbxConfUpdateAdmin = (function()
 		function fileOptions()
 		{
 			var files = st.files || [{ id: st.file }];
+			if (st.file && !files.some(function(f) { return f.id === st.file; }))
+				files = [{ id: st.file, path: st.data ? st.data.path : null }].concat(files);   // a .conf file opened with Edit: not one of the plain files
 			return files.map(function(f)
 			{
 				return '<option value="' + esc(f.id) + '"' + titleAttr(f.path) + (f.id === st.file ? ' selected' : '') + '>' + esc(f.id) + '</option>';

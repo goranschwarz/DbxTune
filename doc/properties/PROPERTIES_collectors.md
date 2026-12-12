@@ -105,6 +105,14 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `InMemoryCounterHandler.history` | `600` seconds | How long the samples are kept in memory, for the GUI to move back in time (the timeline slider). Set from the GUI and saved in the user temp file.<br>*since 2011-08-25* |
 | `InMemoryCounterHandler.warnQueueSizeThresh`<br>**ADVANCED** | `2` | Write a warning in the log when more samples than this wait to be added to the in-memory history.<br>*restart required, since 2011-08-25* |
 
+### no
+
+| Property | Default | Description |
+|---|---|---|
+| `no.gui.do.java.gc.after.refresh`<br>**ADVANCED** | `true` | No-GUI collector: run a Java garbage collection (System.gc) after each sample. The GUI setting MainFrame doJavaGcAfterRefresh also turns it on.<br>*since 2022-02-07* |
+| `no.gui.hostmon.connect.alarm.thresholdInSec` | `300` seconds | No-GUI collector: raise the alarm AlarmEventHostMonitorConnectionDown when the host monitoring (SSH) connection has been down for more than this many seconds. A negative value disables the alarm.<br>*since 2026-09-30* |
+| `no.gui.hostmon.windows.onConnect.executeCommand`<br>**ADVANCED** | `taskkill /f /fi "USERNAME eq %USERNAME%" /im typeperf.exe` | No-GUI collector, host monitoring of a Windows server over SSH: an OS command run on that server at each SSH connect, to kill old `typeperf` processes the SSH server left behind. Empty = run nothing.<br>*since 2025-02-08* |
+
 ### offline
 
 | Property | Default | Description |

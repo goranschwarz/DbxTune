@@ -75,6 +75,7 @@ import com.dbxtune.utils.SqlServerUtils.LockRecord;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -196,6 +197,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_liveQueryPlan      = PROP_PREFIX + ".sample.liveQueryPlan";
 	public static final boolean DEFAULT_sample_liveQueryPlan      = true;
 
+	@PropDoc(desc = "Also sample the sessions that block others but are not active or already listed as holding locks (for example a sleeping session that holds an application lock): the BLOCKER section of the SQL.")
 	public static final String  PROPKEY_sample_blocker            = PROP_PREFIX + ".sample.BLOCKER";
 	public static final boolean DEFAULT_sample_blocker            = true;
 
