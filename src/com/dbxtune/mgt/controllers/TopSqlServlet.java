@@ -211,6 +211,8 @@ extends HttpServlet
 		public String    traceId          = "";     // action=cloudPlanSample: the GCP Query Insights sample (Cloud Trace id)
 		public List<String> users         = new ArrayList<>(); // only these users (the source's user column, see DaySql.userExpr): their figures only
 		public List<String> excludeUsers  = new ArrayList<>(); // not these users (a row without a user is kept)
+		public List<FigureCond> conds     = new ArrayList<>(); // 'cond': figure conditions on the period's totals ("avg.elapsed>500"), all must hold
+		public List<String> condErrors    = new ArrayList<>(); // the 'cond' entries that could not be parsed
 
 		/** The same request for another window (the compare period): no search, so all its statements are aggregated */
 		TopSqlRequest copyForWindow(Timestamp start, Timestamp end)
@@ -228,6 +230,83 @@ extends HttpServlet
 			c.excludeUsers  = excludeUsers;
 			c.includeActive = false;
 			return c;
+		}
+	}
+
+	/**
+	 * One figure condition of the 'cond' parameter: "&lt;total|avg&gt;.&lt;metric&gt;&lt;'&gt;'|'&lt;'&gt;&lt;value&gt;", for example "avg.elapsed&gt;500".
+	 * The metric is an angle id (elapsed cpu wait lio pio write sort compile execs) or rows; the value is in the stored unit (ms, pages, counts).
+	 */
+	static class FigureCond
+	{
+		static final List<String> METRICS = Arrays.asList("elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs", "rows");
+
+		final boolean avg;     // false: the period's total, true: per execution
+		final String  metric;
+		final boolean gt;      // true: '>', false: '<'
+		final double  value;
+
+		FigureCond(boolean avg, String metric, boolean gt, double value)
+		{
+			this.avg    = avg;
+			this.metric = metric;
+			this.gt     = gt;
+			this.value  = value;
+		}
+
+		/** null when the text is not a condition */
+		static FigureCond parse(String text)
+		{
+			String t = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
+			int op = Math.max(t.indexOf('>'), t.indexOf('<'));
+			int dot = t.indexOf('.');
+			if (op <= 0 || dot <= 0 || dot > op)
+				return null;
+			String agg    = t.substring(0, dot);
+			String metric = t.substring(dot + 1, op).trim();
+			if (! ("total".equals(agg) || "avg".equals(agg)) || ! METRICS.contains(metric))
+				return null;
+			if ("avg".equals(agg) && ("execs".equals(metric) || "rows".equals(metric)))
+				return null; // one value only: the total
+			try
+			{
+				double v = Double.parseDouble(t.substring(op + 1).trim());
+				if (Double.isNaN(v) || Double.isInfinite(v))
+					return null;
+				return new FigureCond("avg".equals(agg), metric, t.charAt(op) == '>', v);
+			}
+			catch (NumberFormatException e)
+			{
+				return null;
+			}
+		}
+
+		@Override
+		public String toString()
+		{
+			return (avg ? "avg." : "total.") + metric + (gt ? ">" : "<") + (value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value));
+		}
+
+		/** True when the statement passes */
+		boolean test(StatementAgg sa)
+		{
+			double v;
+			switch (metric)
+			{
+				case "elapsed": v = sa.elapsedMs;    break;
+				case "cpu":     v = sa.cpuMs;        break;
+				case "wait":    v = sa.waitMs;       break;
+				case "lio":     v = sa.lio;          break;
+				case "pio":     v = sa.pio;          break;
+				case "write":   v = sa.writes;       break;
+				case "sort":    v = sa.sortSpill;    break;
+				case "compile": v = sa.compileCount; break;
+				case "execs":   v = sa.execs;        break;
+				default:        v = sa.rows;         break;
+			}
+			if (avg)
+				v = v / Math.max(1.0, (double) sa.execs);
+			return gt ? v > value : v < value;
 		}
 	}
 
@@ -782,6 +861,14 @@ extends HttpServlet
 		r.traceId       = Helper.getParameter(req, "traceId",       "").trim();
 		r.users         = StringUtil.parseCommaStrToList(Helper.getParameter(req, "users",        ""), true);
 		r.excludeUsers  = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeUsers", ""), true);
+		for (String c : StringUtil.parseCommaStrToList(Helper.getParameter(req, "cond", ""), true))
+		{
+			FigureCond fc = FigureCond.parse(c);
+			if (fc != null)
+				r.conds.add(fc);
+			else
+				r.condErrors.add(c);
+		}
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
@@ -1523,7 +1610,22 @@ extends HttpServlet
 			candidates.add(sa);
 		}
 
+		// The shares are of all statements (of the database): the figure conditions below only choose which are listed
 		computeShares(candidates, spec.supportedAngles);
+
+		// Figure conditions: on the period's totals, before the top N is picked; one on a metric this source does not record is not used
+		List<FigureCond> condUsed   = new ArrayList<>();
+		List<String>     condUnused = new ArrayList<>();
+		for (FigureCond fc : req.conds)
+		{
+			boolean rec = "execs".equals(fc.metric) || ("rows".equals(fc.metric) ? spec.rowsRecorded : spec.supportedAngles.contains(fc.metric));
+			if (rec)
+				condUsed.add(fc);
+			else
+				condUnused.add(fc.toString());
+		}
+		if (! condUsed.isEmpty())
+			candidates.removeIf(sa -> ! sa.inFlight && ! condUsed.stream().allMatch(fc -> fc.test(sa))); // in-flight: only the running part, so not tested
 
 		// The compare views: 'regressed' needs enough executions in both periods, 'new' is not in the compare period
 		final long minExecsCmp = req.minExecsCmp;
@@ -1713,6 +1815,10 @@ extends HttpServlet
 		resp.put("excludeOwnSql",            req.excludeOwnSql);
 		resp.put("userFilterSupported",      spec.userFilterSupported);
 		resp.put("objectFilterSupported",    spec.objectFilterSupported);
+		resp.put("rowsRecorded",             spec.rowsRecorded);
+		resp.put("conds",                    req.conds.stream().map(FigureCond::toString).collect(Collectors.toList()));
+		resp.put("condUnused",               condUnused);
+		resp.put("condErrors",               req.condErrors);
 		if (spec.userFilterSupported)
 		{
 			List<Map<String, Object>> ul = new ArrayList<>();
@@ -1822,6 +1928,7 @@ extends HttpServlet
 		boolean             userFilterSupported = false;              // the table has a user column of its own (not the database/schema): users / excludeUsers
 		boolean             objectFilterSupported = false;            // the table records the procedure / package of a statement (the page's Procedure / package filter)
 		Set<String>         recordedAngles   = new LinkedHashSet<>();     // the angles some day file records (buildDaySql)
+		boolean             rowsRecorded     = false;                     // some day file records the rows (a 'cond' on rows needs it)
 		List<String>        pageAngles       = new ArrayList<>();         // the angles counted in pages (or blocks) of the DBMS page size: shown in MB too
 		List<String>        pageAnglesMin    = new ArrayList<>();         // of those, the ones where one count can be several pages (ASE large I/O): the MB is the least, shown as ">="
 	}
@@ -3075,6 +3182,8 @@ extends HttpServlet
 			if (rec)
 				spec.recordedAngles.add(am[0]);
 		}
+		if (d.m[M_ROWS] != null)
+			spec.rowsRecorded = true;
 		return d;
 	}
 

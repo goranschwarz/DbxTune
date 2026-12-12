@@ -2266,6 +2266,85 @@ public class TopSqlServletTest
 		assertEquals(callsBefore, calls[0], "cloudPlanSample: no provider -> no call");
 	}
 
+	/** The 'cond' figure conditions: parsing, total / avg, an unrecorded metric, the shares stay of all statements */
+	@SuppressWarnings("unchecked")
+	private static void testFigureConds() throws Exception
+	{
+		// parsing
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.elapsed>50") != null, "cond: avg.elapsed>50 parses");
+		assertEquals("total.lio>1000000", String.valueOf(TopSqlServlet.FigureCond.parse(" TOTAL.lio > 1000000 ")), "cond: toString round trip (case, blanks)");
+		assertEquals("avg.elapsed<0.5", String.valueOf(TopSqlServlet.FigureCond.parse("avg.elapsed<0.5")), "cond: decimals kept");
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.execs>1")    == null, "cond: avg of execs is refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.rows>1")     == null, "cond: avg of rows is refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("max.elapsed>1")  == null, "cond: unknown aggregate refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.bogus>1")  == null, "cond: unknown metric refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.lio>abc")  == null, "cond: not a number refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.lio=5")    == null, "cond: '=' refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("")               == null, "cond: empty refused");
+
+		DbxConnection c = openMemH2("tsq_pg_conds");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// 111: 15 execs, 600 ms (avg 40), lio 200, rows 15;  222: 3 execs, 300 ms (avg 100), lio 100, rows 3;  333: 2 execs, 20 ms (avg 10), lio 100, rows 2
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'app',   111, 10, 100, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 111,  5, 500, 0, 0,  5, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 222,  3, 300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', NULL,    333,  2,  20, 0, 0,  2, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.Function<String, TopSqlRequest> req = conds -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			for (String x : conds.split(","))
+				if (! x.isEmpty())
+					r.conds.add(TopSqlServlet.FigureCond.parse(x));
+			return r;
+		};
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.TreeMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+
+		Map<String, Map<String, Object>> m0 = byId.apply(req.apply(""));
+		assertEquals("[111, 222, 333]", m0.keySet().toString(), "cond: none -> all 3");
+
+		Map<String, Map<String, Object>> m1 = byId.apply(req.apply("avg.elapsed>50"));
+		assertEquals("[222]", m1.keySet().toString(), "cond: avg.elapsed>50 -> 222 (avg 100 ms)");
+		assertNear(((Number) m0.get("222").get("maxSharePct")).doubleValue(), ((Number) m1.get("222").get("maxSharePct")).doubleValue(), 0.001, "cond: the share stays of all statements");
+
+		assertEquals("[111, 222]", byId.apply(req.apply("total.execs>2")).keySet().toString(),              "cond: total.execs>2 -> 111, 222");
+		assertEquals("[222, 333]", byId.apply(req.apply("total.lio<150")).keySet().toString(),              "cond: total.lio<150 -> 222, 333");
+		assertEquals("[222, 333]", byId.apply(req.apply("avg.elapsed>5,total.execs<10")).keySet().toString(), "cond: two conditions (AND) -> 222, 333");
+		assertEquals("[111]",      byId.apply(req.apply("total.rows>4")).keySet().toString(),               "cond: total.rows>4 -> 111");
+		assertEquals("[111, 222]", byId.apply(req.apply("total.elapsed>100")).keySet().toString(),          "cond: total.elapsed>100 -> 111 (600), 222 (300)");
+		assertEquals("[]",         byId.apply(req.apply("avg.elapsed>1000")).keySet().toString(),           "cond: nothing passes -> empty");
+
+		// a metric this source does not record (pg_stat_statements: no CPU) is not used, and listed
+		TopSqlRequest ru = req.apply("avg.cpu>1,total.execs>2");
+		Map<String, Object> resU = TopSqlServlet.executeTopSql(days, "PostgresTune", ru);
+		assertEquals("[avg.cpu>1]", String.valueOf(resU.get("condUnused")), "cond: avg.cpu on Postgres -> condUnused");
+		assertEquals("[avg.cpu>1, total.execs>2]", String.valueOf(resU.get("conds")), "cond: the conditions are echoed");
+		assertEquals(2, ((List<?>) resU.get("statements")).size(), "cond: the unused one is not applied (total.execs>2 still is)");
+		assertEquals(Boolean.TRUE, resU.get("rowsRecorded"), "cond: Postgres records rows");
+
+		// the compare period has its own figures; minExecs still works
+		assertTrue(req.apply("avg.elapsed>50").copyForWindow(null, null).conds.isEmpty(), "cond: copyForWindow does not copy the conditions");
+		TopSqlRequest rm = req.apply(""); rm.minExecs = 3;
+		assertEquals("[111, 222]", byId.apply(rm).keySet().toString(), "cond: minExecs=3 still works");
+		c.close();
+	}
+
 	/** users / excludeUsers: Postgres pg_stat_statements has one row per user; the figures are those users' only, the users list is all of them */
 	@SuppressWarnings("unchecked")
 	private static void testPostgresUserFilter() throws Exception
@@ -2368,6 +2447,7 @@ public class TopSqlServletTest
 			testAseTableInformationAndDdlTransform();
 			testCloudPlansByShape();
 			testPostgresUserFilter();
+			testFigureConds();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

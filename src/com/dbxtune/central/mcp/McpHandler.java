@@ -425,6 +425,7 @@ public class McpHandler
 					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true", false,
 					"users",       "string",  "Only these users, comma separated (the figures are theirs only). Postgres usename, SQL Server procedures schema, HANA user; see 'users' in the answer for the ones in the period", false,
 					"excludeUsers", "string", "Not these users, comma separated", false,
+					"conditions",  "string",  "Figure conditions on the period's figures, comma separated, all must hold: '<total|avg>.<metric><'>'|'<'><value>', for example 'avg.elapsed>500,total.lio>1000000'. Metrics: elapsed, cpu, wait (ms), lio, pio, write, sort, compile, execs, rows (execs and rows: total only). Values in the stored unit: ms for times, pages/blocks for I/O, counts for the rest. The shares stay of all statements; 'condUnused' in the answer lists conditions on a metric this source does not record", false,
 					"compare",     "string",  "Compare with: '1d' = the same window a day earlier, '7d' = a week earlier, 'custom' = cmpStartTime/cmpEndTime. Default: none", false,
 					"cmpStartTime", "string", "With compare='custom': the start of the compare period (a timestamp, or relative to endTime like '-2d')", false,
 					"cmpEndTime",  "string",  "With compare='custom': the end of the compare period. Default: as long as the main period", false,
@@ -1187,6 +1188,7 @@ public class McpHandler
 		String  source         = getOptionalString (args, "source",         "");
 		String  users          = getOptionalString (args, "users",          "");
 		String  excludeUsers   = getOptionalString (args, "excludeUsers",   "");
+		String  conditions     = getOptionalString (args, "conditions",     "");
 
 		requireServerSession(serverName);
 		String[] timeRange = validateTimeRange(startTime, endTime);
@@ -1220,6 +1222,7 @@ public class McpHandler
 						"excludeOwnSql", String.valueOf(excludeOwnSql),
 						"users",         users,
 						"excludeUsers",  excludeUsers,
+						"cond",          conditions,
 						"compare",       compare,
 						"cmpStartTime",  cmpStartTime,
 						"cmpEndTime",    cmpEndTime,
