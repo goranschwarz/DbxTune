@@ -911,6 +911,15 @@ ${activeAlarmsSummaryHtml}
 | `OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, OS disk space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
 | `OsSpaceUsageOverview.dbxCentral.DaysToDiskFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, OS disk space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
 
+### Other (&lt;AlarmEventClass&gt;)
+
+| Property | Default | Description |
+|---|---|---|
+| `<AlarmEventClass>.action` |  | What to do with the alarms of one alarm class (the class name, for example `AlarmEventLiteralSql`, `AlarmEventChattySession`, `AlarmEventLongRunningTransaction`). `ALARM` = send it to all alarm writers (mail, Teams, ...); `REPORT` = only record it (alarm history, DbxCentral, Daily Summary Report: flagged as FYI, whatever the severity); `ACCEPTED` = as REPORT, but the Daily Summary Report lists it without flagging it, so it no longer turns the report from NTR into FYI (a known finding you live with); `LOG` = only a WARNING in the errorlog. Default: `ALARM`, but `REPORT` for the design findings `AlarmEventLiteralSql` and `AlarmEventChattySession`. Read when the alarm is raised and stored with it: alarms already recorded keep their action.<br>*since 2026-11-16* |
+| `<AlarmEventClass>.category` |  | Change the category of the alarms of one alarm class (the class name): `OTHER`, `INTERNAL`, `CPU`, `DOWN`, `SPACE`, `SRV_CONFIG`, `LOCK`, `HADR` or `RPO`. Alarm writers can keep or skip alarms per category (`<AlarmWriterName>.filter.keep.category`, `<AlarmWriterName>.filter.skip.category`). Default: the category the alarm class sets.<br>*since 2026-05-29* |
+| `<AlarmEventClass>.raise.delay` | `0` seconds | Wait this many seconds before an alarm of this class (the class name) is raised: if it is cancelled within that time it is never raised (filters out short peaks, for example CPU). 0 = raise at once. Default: what the alarm class sets (most: 0).<br>*since 2018-07-05* |
+| `<AlarmEventClass>.severity` |  | Change the severity of the alarms of one alarm class (the class name, for example `AlarmEventLongRunningTransaction`): `INFO`, `WARNING` or `ERROR`. An alarm writer can skip INFO alarms (`<AlarmWriterName>.filter.skip.severity`), and the Daily Summary Report flags a sent alarm (action ALARM) by its severity: INFO = FYI, WARNING = WARNING, ERROR = ERROR (an alarm that is only recorded, action REPORT, is always FYI; to keep an alarm without flagging the report, use `<AlarmEventClass>.action=ACCEPTED`). Default: the severity the alarm class sets.<br>*since 2026-05-29* |
+
 ### PersistentCounterHandler
 
 | Property | Default | Description |
