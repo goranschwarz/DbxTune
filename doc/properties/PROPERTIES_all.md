@@ -185,7 +185,7 @@ ${activeAlarmsSummaryHtml}
 | `AlarmWriterToMail.msg.subject.template` | `<#if type == 'CANCEL'>CANCEL ✅: ${serverDisplayName} - ${alarmClassAbriviated} - ${extraInfo} - lasted ${fullDuration}<#else>${type} <#if severity == 'ERROR'>🔴<#elseif severity == 'WARNING'>⚠️<#else>ℹ️</#if>: ${serverDisplayName} - ${alarmClassAbriviated} - ${extraInfo}</#if>` | What should be the subject (Note: this is a template)<br>*since 2017-10-30* |
 | `AlarmWriterToMail.smtp.connect.timeout` | `-1` | Set the socket connection timeout value in milliseconds. (-1 = use the default)<br>*since 2017-10-30* |
 | `AlarmWriterToMail.smtp.hostname` |  | Name of the host that holds the smtp server<br>*since 2017-10-30* |
-| `AlarmWriterToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*since 2023-01-20* |
+| `AlarmWriterToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*secret, since 2023-01-20* |
 | `AlarmWriterToMail.smtp.port` | `-1` | What port number is the SMTP server on (-1 = use the default)<br>*since 2023-01-20* |
 | `AlarmWriterToMail.smtp.username` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*since 2017-10-30* |
 | `AlarmWriterToMail.ssl.port` | `-1` | What port number is the SSL-SMTP server on (-1 = use the default)<br>*since 2017-10-30* |
@@ -212,7 +212,7 @@ ${activeAlarmsSummaryHtml}
 | `AlarmWriterToNagiosNsca.filter.skip.state` |  | Discard 'State' listed (regexp is used). Before this rule the 'keep' rules are evaluated. Example values: UP, AFFECTED, DOWN. Regexp test page: http://www.regexplanet.com/advanced/java/index.html<br>*since 2018-07-05* |
 | `AlarmWriterToNagiosNsca.hostname` |  | Name of the nagios host<br>*since 2017-10-30* |
 | `AlarmWriterToNagiosNsca.msg.template` | `${description} (${extraInfo})` | What content should we send (Note: this is a template)<br>*since 2017-10-30* |
-| `AlarmWriterToNagiosNsca.password` |  | Username if authentication is required<br>*since 2017-10-30* |
+| `AlarmWriterToNagiosNsca.password` |  | Username if authentication is required<br>*secret, since 2017-10-30* |
 | `AlarmWriterToNagiosNsca.port` | `5667` | port number<br>*since 2017-10-30* |
 | `AlarmWriterToNagiosNsca.timeout.connect` | `-1` | Connection Timeout (-1 = use the default)<br>*since 2017-10-30* |
 | `AlarmWriterToNagiosNsca.timeout.responce` | `-1` | Responce Timeout (-1 = use the default)<br>*since 2017-10-30* |
@@ -252,15 +252,15 @@ ${activeAlarmsSummaryHtml}
 | `AlarmWriterToRest.filter.skip.serverName` |  | Discard 'ServerName' listed (regexp is used). Before this rule the 'keep' rules are evaluated. Regexp test page: http://www.regexplanet.com/advanced/java/index.html<br>*since 2018-07-05* |
 | `AlarmWriterToRest.filter.skip.severity` |  | Discard 'Severity' listed (regexp is used). Before this rule the 'keep' rules are evaluated. Example values: INFO, WARNING, ERROR. Regexp test page: http://www.regexplanet.com/advanced/java/index.html<br>*since 2018-07-05* |
 | `AlarmWriterToRest.filter.skip.state` |  | Discard 'State' listed (regexp is used). Before this rule the 'keep' rules are evaluated. Example values: UP, AFFECTED, DOWN. Regexp test page: http://www.regexplanet.com/advanced/java/index.html<br>*since 2018-07-05* |
-| `AlarmWriterToRest.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
-| `AlarmWriterToRest.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2017-10-30* |
+| `AlarmWriterToRest.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
+| `AlarmWriterToRest.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2017-10-30* |
 | `AlarmWriterToRest.isReRaiseEnabled` | `false` | If the Alarm Hander should send an event every time it receives an event. or if it should just be called on RAISE and CANCEL<br>*since 2017-10-30* |
 | `AlarmWriterToRest.json.template` | `{"type":"${type}","alarmEvent":{"alarmClass":"${alarmClass}","serviceType":"${serviceType}","serviceName":"${serviceName}","serviceInfo":"${serviceInfo}","extraInfo":"${extraInfo}","category":"${category}","severity":"${severity}","state":"${state}","data":"${data}","description":"${description}"}}` | JSON Template to POST. Note: all ${somValue} will be replaced with runtime values.<br>*since 2017-10-30* |
 | `AlarmWriterToRest.url` |  | URL to use when issuing the HTTP POST request<br>*since 2017-10-30* |
@@ -357,7 +357,7 @@ ${activeAlarmsSummaryHtml}
 | `AlarmWriterToSmsViaSnpp.hostname` |  | Hostname where the SNPP Service is located<br>*since 2017-10-30* |
 | `AlarmWriterToSmsViaSnpp.msg.template` | `${type}: ${alarmClassAbriviated} - ${serviceName} - ${extraInfo} - ${state} - ${severity} - ${category} - ${description}` | Content to send... Note: this is a template where variables will be filled in at runtime.<br>*since 2017-10-30* |
 | `AlarmWriterToSmsViaSnpp.pager` |  | If you want a specififc 'pager' to be used by the SNPP Service<br>*since 2017-10-30* |
-| `AlarmWriterToSmsViaSnpp.password` |  | If you need to login with a user/password to the SNPP Service<br>*since 2017-10-30* |
+| `AlarmWriterToSmsViaSnpp.password` |  | If you need to login with a user/password to the SNPP Service<br>*secret, since 2017-10-30* |
 | `AlarmWriterToSmsViaSnpp.port` | `-1` | Port number where the SNPP Service is located<br>*since 2017-10-30* |
 | `AlarmWriterToSmsViaSnpp.subject` |  | If you want to set a specific 'subject' to be used by the SNPP Service<br>*since 2017-10-30* |
 | `AlarmWriterToSmsViaSnpp.username` |  | If you need to login with a user/password to the SNPP Service<br>*since 2017-10-30* |
@@ -985,7 +985,7 @@ ${activeAlarmsSummaryHtml}
 | `ReportSenderToMail.send.warning` | `true` | Send email when the report is WARNING.<br>*since 2026-11-26* |
 | `ReportSenderToMail.smtp.connect.timeout` | `-1` | Set the socket connection timeout value in milliseconds. (-1 = use the default)<br>*since 2018-11-01* |
 | `ReportSenderToMail.smtp.hostname` |  | Name of the host that holds the smtp server<br>*since 2018-11-01* |
-| `ReportSenderToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*since 2023-01-20* |
+| `ReportSenderToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*secret, since 2023-01-20* |
 | `ReportSenderToMail.smtp.port` | `-1` | What port number is the SMTP server on (-1 = use the default)<br>*since 2023-01-20* |
 | `ReportSenderToMail.smtp.username` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*since 2018-11-01* |
 | `ReportSenderToMail.ssl.port` | `-1` | What port number is the SSL-SMTP server on (-1 = use the default)<br>*since 2018-11-01* |

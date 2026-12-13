@@ -157,15 +157,15 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `PersistWriterToDbxCentral.error.saveToDisk.success.sleep.time.ms` | `2000` | If we use type='http'. After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
 | `PersistWriterToDbxCentral.error.sendAlarm` | `true` | If we use type='http'. If send errors, Send Alarm.)<br>*since 2019-02-08* |
 | `PersistWriterToDbxCentral.error.sendAlarm.thresholdInSec` | `10800` | If we use type='http'. If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToDbxCentral.header.1` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.2` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.3` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.4` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.5` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.6` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.7` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.8` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToDbxCentral.header.9` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.1` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.2` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.3` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.4` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.5` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.6` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.7` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.8` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToDbxCentral.header.9` |  | If we use type='http'. Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
 | `PersistWriterToDbxCentral.send.alarm.extendedDescAsHtml` | `true` | If we have alarms in the Counter Collector, Send the 'Alarm Extended Descriptions' in HTML.)<br>*since 2020-03-08* |
 | `PersistWriterToDbxCentral.send.counters` | `CmActiveStatements=adrc` | Send Performance Counters data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2=adr, CmName3=r' Note: 'adrjc' can be specified where a=AbsoluteCounters, d=DiffCounters, r=RateCounters, j=JdbcMetaData, c=CounterModelMetaData. Default is 'adrc'.<br>*since 2018-07-05* |
 | `PersistWriterToDbxCentral.send.graphs` | `all` | Send Graph/Chart data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2'<br>*since 2018-07-05* |
@@ -184,15 +184,15 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `PersistWriterToHttpJson.error.saveToDisk.success.sleep.time.ms` | `2000` | After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
 | `PersistWriterToHttpJson.error.sendAlarm` | `true` | If send errors, Send Alarm.)<br>*since 2019-02-08* |
 | `PersistWriterToHttpJson.error.sendAlarm.thresholdInSec` | `10800` | If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToHttpJson.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToHttpJson.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
+| `PersistWriterToHttpJson.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToHttpJson.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
 | `PersistWriterToHttpJson.send.alarm.extendedDescAsHtml` | `true` | If we have alarms in the Counter Collector, Send the 'Alarm Extended Descriptions' in HTML.)<br>*since 2020-03-08* |
 | `PersistWriterToHttpJson.send.counters` | `CmActiveStatements=adrc` | Send Performance Counters data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2=adr, CmName3=r' Note: 'adrjc' can be specified where a=AbsoluteCounters, d=DiffCounters, r=RateCounters, j=JdbcMetaData, c=CounterModelMetaData. Default is 'adrc'.<br>*since 2022-05-28* |
 | `PersistWriterToHttpJson.send.graphs` | `all` | Send Graph/Chart data. CmName of counters to send. '*' or 'all' means all CM's. '' or 'none' means do not send any. Example: 'CmName1, CmName2'<br>*since 2022-05-28* |
@@ -211,16 +211,16 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `PersistWriterToInfluxDb.error.saveToDisk.success.sleep.time.ms` | `2000` | After a recovered file has been sent, sleep for a while so we do not overflow the central server with messages.<br>*since 2018-11-01* |
 | `PersistWriterToInfluxDb.error.sendAlarm` | `true` | If send errors, Send Alarm.)<br>*since 2019-02-08* |
 | `PersistWriterToInfluxDb.error.sendAlarm.thresholdInSec` | `3600` | If send errors, Send Alarm, but only after X Seconds.)<br>*since 2019-02-08* |
-| `PersistWriterToInfluxDb.header.1` | `Content-Type: text/plain` | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*since 2018-07-05* |
-| `PersistWriterToInfluxDb.password` |  | Password when connecting<br>*since 2026-11-29* |
+| `PersistWriterToInfluxDb.header.1` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.2` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.3` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.4` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.5` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.6` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.7` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.8` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.header.9` |  | Extra header values that you want to add the the HTTP Header. Like: Authorization: ...<br>*secret, since 2018-07-05* |
+| `PersistWriterToInfluxDb.password` |  | Password when connecting<br>*secret, since 2026-11-29* |
 | `PersistWriterToInfluxDb.url` | `http://localhost:8086` | URL to use when issuing the HTTP POST request<br>*since 2020-02-09* |
 | `PersistWriterToInfluxDb.username` |  | Username when connecting<br>*since 2026-11-29* |
 | `PersistWriterToInfluxDb.{KEY}.addGraphMetaDataAsTags`<br>**ADVANCED** | `false` | InfluxDB writer: add the graph meta data (label, category, percentGraph, visibleAtStart, props) as tags on each measurement.<br>*restart required, since 2026-11-29* |

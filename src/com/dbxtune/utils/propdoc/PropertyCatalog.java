@@ -232,7 +232,7 @@ public class PropertyCatalog
 			e.type            = text(n, "type");
 			e.validator       = text(n, "validator");
 			e.defaultValue    = text(n, "default");
-			e.sensitive       = n.path("sensitive").asBoolean(false);
+			e.sensitive       = n.path("sensitive").asBoolean(false) || isSecretKeyName(e.key); // the harvested writer settings have no 'sensitive'
 			e.unit            = text(n, "unit");
 			e.since           = text(n, "since");
 			e.restartRequired = n.path("restartRequired").asBoolean(false);
@@ -252,6 +252,42 @@ public class PropertyCatalog
 	{
 		JsonNode v = n.get(field);
 		return (v == null || v.isNull()) ? null : v.asText();
+	}
+
+	// The last part of a property key (after the last '.') that holds a secret. Only the END of it: 'maxTokens' and
+	// 'PasswordExpiresInDays' are not secrets.
+	private static final Pattern SECRET_KEY_END = Pattern.compile("(?i).*(password|passwd|pwd|secret|apikey|api_key|apitoken|token|bearer|basic|privatekey|accesskey|authorization|extraheaders)");
+	// An extra HTTP header of a REST/Slack alarm writer or an HTTP/InfluxDB persist writer: 'xxx.header.1' = 'Authorization: Bearer ...'
+	private static final Pattern HEADER_KEY_END = Pattern.compile("(?i).*\\.header\\.[0-9]+");
+
+	/**
+	 * Is this property key a secret (password, API key, token, client secret, ...)? The catalog's 'sensitive' (also for a
+	 * key that matches a pattern, like <code>DbxCentral.llm.&lt;PROVIDER&gt;.apiKey</code>) or the name: see {@link #isSecretKeyName(String)}.
+	 */
+	public static boolean isSecretKey(String key)
+	{
+		if (isSecretKeyName(key))
+			return true;
+		Entry e = getInstance().lookupAnyLevel(key, null);
+		return e != null && e.sensitive;
+	}
+
+	/**
+	 * Is this property key a secret by its name? Only the end of the key's last part is checked: 'mail.smtp.password' and
+	 * 'DbxCentral.llm.foundry.clientSecret' are, 'maxTokens' is not. An extra HTTP header ('AlarmWriterToRest.header.1') is
+	 * too: it is how an 'Authorization: ...' header is configured.
+	 */
+	public static boolean isSecretKeyName(String key)
+	{
+		if (key == null)
+			return false;
+		return SECRET_KEY_END.matcher(key.substring(key.lastIndexOf('.') + 1)).matches() || isHttpHeaderKey(key);
+	}
+
+	/** An extra HTTP header: 'xxx.header.1' (the value is 'Name: value') */
+	public static boolean isHttpHeaderKey(String key)
+	{
+		return key != null && HEADER_KEY_END.matcher(key).matches();
 	}
 
 	/** A name part in a key: &lt;CM_NAME&gt; or {CLASSNAME} (the PCS writers use {KEY} and {CLASSNAME}) */

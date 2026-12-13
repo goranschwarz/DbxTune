@@ -110,7 +110,7 @@ public class MandatoryLoginFilter implements Filter
 		if (isMandatory())
 		{
 			String token = Configuration.getCombinedConfiguration()
-					.getPropertyRaw(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
+					.getProperty(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
 
 			if (NoGuiManagementServer.DEFAULT_collectorRegToken.equals(token))
 			{
@@ -219,7 +219,7 @@ public class MandatoryLoginFilter implements Filter
 			return false;
 
 		String expectedToken = Configuration.getCombinedConfiguration()
-				.getPropertyRaw(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
+				.getProperty(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
 		if (StringUtil.isNullOrBlank(expectedToken))
 			return false;
 

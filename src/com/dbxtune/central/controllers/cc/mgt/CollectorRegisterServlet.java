@@ -78,8 +78,8 @@ extends HttpServlet
 
 		// --- Auth check ---
 		String expectedToken = Configuration.getCombinedConfiguration()
-				.getPropertyRaw(NoGuiManagementServer.PROPKEY_collectorRegToken,
-				                NoGuiManagementServer.DEFAULT_collectorRegToken);
+				.getProperty(NoGuiManagementServer.PROPKEY_collectorRegToken,
+				             NoGuiManagementServer.DEFAULT_collectorRegToken);
 
 		String authHeader = req.getHeader("Authorization");
 		String bearerPrefix = "Bearer ";

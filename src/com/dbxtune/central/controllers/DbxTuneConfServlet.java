@@ -49,6 +49,7 @@ import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropertyCatalog;
 
 public class DbxTuneConfServlet extends HttpServlet
 {
@@ -65,9 +66,6 @@ public class DbxTuneConfServlet extends HttpServlet
 	/** What a secret is replaced with */
 	public static final String SECRET_MASK = "********";
 
-	// The last part of a property key (after the last '.') that holds a secret. Only the END of it: 'maxTokens' and
-	// 'PasswordExpiresInDays' are not secrets.
-	private static final Pattern SECRET_KEY_END     = Pattern.compile("(?i).*(password|passwd|pwd|secret|apikey|api_key|apitoken|token|bearer|basic|privatekey|accesskey|authorization|extraheaders)");
 	private static final Pattern PASSWORD_KEY_END   = Pattern.compile("(?i).*(password|passwd|pwd)");
 	// A property line, also a commented out one ('#key=value'): leading space, comment, space, key, separator, value
 	private static final Pattern PROPERTY_LINE      = Pattern.compile("^(\\s*)(#+|!)?(\\s*)([^=:\\s#!]+)(\\s*[=:]\\s*)(.*)$");
@@ -442,15 +440,10 @@ public class DbxTuneConfServlet extends HttpServlet
 		}
 	}
 
-	/**
-	 * Is this property key a secret (password, API key, token, client secret, ...)? Only the end of the key's last
-	 * part is checked: 'mail.smtp.password' and 'DbxCentral.llm.foundry.clientSecret' are, 'maxTokens' is not.
-	 */
+	/** Is this property key a secret (password, API key, token, client secret, ...)? See {@link PropertyCatalog#isSecretKey(String)} */
 	public static boolean isSecretPropertyKey(String key)
 	{
-		if (key == null)
-			return false;
-		return SECRET_KEY_END.matcher(key.substring(key.lastIndexOf('.') + 1)).matches();
+		return PropertyCatalog.isSecretKey(key);
 	}
 
 	/**
@@ -496,7 +489,16 @@ public class DbxTuneConfServlet extends HttpServlet
 		if (val.replace("\\:", ":").startsWith(Configuration.ENCRYPTED_PREFIX))
 			return Configuration.ENCRYPTED_PREFIX + SECRET_MASK;
 
+		// An HTTP header 'Name: value': the header name stays visible ('Authorization: ********', 'Content-Type: ********')
+		String  head       = "";
+		int     colon      = val.indexOf(':');
+		if (PropertyCatalog.isHttpHeaderKey(key) && colon > 0)
+		{
+			head = val.substring(0, colon + 1) + " ";
+			val  = val.substring(colon + 1).trim();
+		}
+
 		String  tail       = ( ! isPassword && val.length() >= 20 ) ? val.substring(val.length() - 4) : "";
-		return SECRET_MASK + tail;
+		return head + SECRET_MASK + tail;
 	}
 }
