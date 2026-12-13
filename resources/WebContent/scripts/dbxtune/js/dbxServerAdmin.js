@@ -116,7 +116,7 @@ var dbxServerAdmin = (function()
 			+     '</div>'
 			+     '<div class="dbx-pw-msg"></div><div class="dbx-pw-top"></div>'
 			+     '<div style="width:100%; overflow-x:auto;"><table class="table table-sm align-middle mb-1 small" style="width:100%;">'
-			+       '<thead class="table-light"><tr><th>Type</th><th title="The user name in the file (an SSH key ending with -os is the OS password of that user)">Key (user)</th><th>Server / host</th><th>Used by</th><th title="Encryption version">Ver</th><th class="text-end">Actions</th></tr></thead>'
+			+       '<thead class="table-light"><tr><th class="text-end" title="The line number in the password file">Row</th><th>Type</th><th title="The user name in the file (an SSH key ending with -os is the OS password of that user)">Key (user)</th><th>Server / host</th><th>Used by</th><th title="Encryption version">Ver</th><th class="text-end">Actions</th></tr></thead>'
 			+       '<tbody class="dbx-pw-tbody"></tbody>'
 			+     '</table></div>'
 			+     '<div class="small text-muted dbx-pw-foot"></div>'
@@ -1202,6 +1202,7 @@ var dbxServerAdmin = (function()
 						}).join('<br>');
 
 				html += '<tr data-user="' + esc(e.user) + '" data-srv="' + esc(e.server || '') + '" data-type="' + esc(r.type || '') + '">'
+					+ '<td class="text-end text-muted">' + esc(e.row) + '</td>'
 					+ '<td>' + (r.type ? typeBadge(r.type) : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td><code>' + esc(e.user) + '</code></td>'
 					+ '<td>' + (e.server ? esc(e.server) : '<i class="text-muted">(any server)</i>') + '</td>'
@@ -1219,6 +1220,7 @@ var dbxServerAdmin = (function()
 				if ((filter === 'dbms' && u.type !== 'dbms') || (filter === 'ssh' && u.type !== 'ssh'))
 					return;
 				html += '<tr class="table-danger">'
+					+ '<td class="text-end text-muted" title="Not in the password file">-</td>'
 					+ '<td>' + typeBadge(u.type) + '</td>'
 					+ '<td><code>' + esc(u.user) + '</code></td>'
 					+ '<td>' + (u.host ? esc(u.host) : '<span class="badge text-bg-warning" title="The SSH host is not known for a stopped collector without -s / conn.sshHostname: start it, then refresh">host unknown</span>') + '</td>'
@@ -1231,7 +1233,7 @@ var dbxServerAdmin = (function()
 			$el('dbx-pw-foot').html('Passwords are never shown or sent to the browser: Test logs in on the DbxCentral host. Every change makes a backup in <code>' + esc(p.backupDir) + '</code>. '
 				+ 'This is the file of OS user <code>' + esc(p.osUser) + '</code> on this host: a collector on another host, or running as another OS user, has its own file. '
 				+ 'The default passphrase hides the passwords, it does not really protect them: keep the file readable by its owner only.');
-			$el('dbx-pw-tbody').html(html || '<tr><td colspan="6" class="text-muted small">' + (p.entries.length || missing.length ? 'Nothing matches the filter.' : 'No saved passwords, and no server needs one.') + '</td></tr>');
+			$el('dbx-pw-tbody').html(html || '<tr><td colspan="7" class="text-muted small">' + (p.entries.length || missing.length ? 'Nothing matches the filter.' : 'No saved passwords, and no server needs one.') + '</td></tr>');
 		}
 
 		/** Test: log in with the saved password, for each server of the row */
