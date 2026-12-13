@@ -847,6 +847,8 @@ public class OpenSslAesUtil
 		for (String line : Files.readAllLines(Paths.get(filename), Charset.forName("UTF-8")))
 		{
 			rowNumber++;
+			if (line.trim().startsWith("#")) // a comment (also a commented-out entry): never used for a lookup
+				continue;
 			String[] sa = line.split(":");
 			if (sa.length < 2)
 				continue;
