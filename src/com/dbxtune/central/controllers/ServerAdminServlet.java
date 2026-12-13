@@ -1915,6 +1915,8 @@ extends HttpServlet
 			throw new UserException("Enter the user.");
 		if ( ! user.matches("^[^\\s:;\"]+$") || (server != null && ! server.matches("^[^\\s:;\"]+$")))
 			throw new UserException("The user and the server/host can't have blanks, ':', ';' or '\"'.");
+		if (user.startsWith("#"))
+			throw new UserException("The user can't start with '#': the line would be a comment in the password file.");
 	}
 
 	/** Copy the password file to conf/backup (owner read/write only on Unix): the backup file, or null when there is no file yet */

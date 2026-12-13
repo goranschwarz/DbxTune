@@ -1338,6 +1338,7 @@ var dbxServerAdmin = (function()
 					password: $d('dbx-pd-pwd').val()
 				};
 				if (!$d('dbx-pd-user').val().trim()) { $d('dbx-pd-res').html('<div class="text-danger">Enter the user.</div>'); return; }
+				if (/^#/.test($d('dbx-pd-user').val().trim())) { $d('dbx-pd-res').html('<div class="text-danger">The user can\'t start with \'#\': the line would be a comment in the password file.</div>'); return; }
 				if (!body.password)                   { $d('dbx-pd-res').html('<div class="text-danger">Enter the password.</div>'); return; }
 				if ($d('dbx-pd-dotest').is(':checked') && $d('dbx-pd-testsrv').val())
 				{
