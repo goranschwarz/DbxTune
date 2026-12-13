@@ -93,7 +93,7 @@ var dbxServerAdmin = (function()
 			+ '<div class="dbx-sa-problems"></div>'
 			+ '<div style="width:100%; overflow-x:auto;">'
 			+   '<table class="table table-sm table-hover align-middle mb-1" style="width:100%;">'
-			+     '<thead class="table-light"><tr><th>Server</th><th>Type</th><th>Description</th><th>Start script</th><th>Collector</th><th title="The DBMS and SSH (Host Monitoring) logins of the collector: is the password in the password file? (see Saved passwords below)">Logins</th><th title="When DbxCentral got the last sample from it">Recorded</th><th class="text-end">Actions</th></tr></thead>'
+			+     '<thead class="table-light"><tr><th title="The server name in SERVER_LIST (the collector -A alias / -S name)">Server</th><th title="The collector tool (from the start script)">Type</th><th title="The description in SERVER_LIST">Description</th><th title="The command DbxCentral starts the collector with (click: view it)">Start script</th><th title="Is the collector running? (disabled = commented out / not started by DbxCentral)">Collector</th><th title="The DBMS and SSH (Host Monitoring) logins of the collector: is the password in the password file? (see Saved passwords below)">Logins</th><th title="When DbxCentral got the last sample from it">Recorded</th><th class="text-end" title="Edit the SERVER_LIST row, start / stop / restart the collector, and more">Actions</th></tr></thead>'
 			+     '<tbody class="dbx-sa-tbody"><tr><td colspan="8" class="text-muted small"><i class="fa fa-spinner fa-spin"></i> Loading SERVER_LIST...</td></tr></tbody>'
 			+   '</table>'
 			+ '</div>'
@@ -116,7 +116,7 @@ var dbxServerAdmin = (function()
 			+     '</div>'
 			+     '<div class="dbx-pw-msg"></div><div class="dbx-pw-top"></div>'
 			+     '<div style="width:100%; overflow-x:auto;"><table class="table table-sm align-middle mb-1 small" style="width:100%;">'
-			+       '<thead class="table-light"><tr><th class="text-end" title="The line number in the password file">Row</th><th>Type</th><th title="The user name in the file (an SSH key ending with -os is the OS password of that user)">Key (user)</th><th>Server / host</th><th>Used by</th><th title="Encryption version">Ver</th><th class="text-end">Actions</th></tr></thead>'
+			+       '<thead class="table-light"><tr><th class="text-end" title="The line number in the password file">Row</th><th title="DBMS or SSH (Host Monitoring) password">Type</th><th title="The user name in the file (an SSH key ending with -os is the OS password of that user)">Key (user)</th><th title="The server / host of the entry; (any server) = used when the user has no entry for the server">Server / host</th><th title="The SERVER_LIST servers that read this entry (fallback = the any-server entry is used)">Used by</th><th title="Encryption version (v1 = old, upgrade it)">Ver</th><th class="text-end" title="Test the login, change or remove the password (a backup is made first)">Actions</th></tr></thead>'
 			+       '<tbody class="dbx-pw-tbody"></tbody>'
 			+     '</table></div>'
 			+     '<div class="small text-muted dbx-pw-foot"></div>'
@@ -341,7 +341,7 @@ var dbxServerAdmin = (function()
 				+   '(a collector started elsewhere, a deleted row, or a row without <code>-A</code>: its data is saved under the name the DBMS reports).</span></div>'
 				+ '<div style="width:100%; overflow-x:auto;">'
 				+ '<table class="table table-sm table-hover align-middle mb-0" style="width:100%;">'
-				+   '<thead class="table-light"><tr><th>Recorded as</th><th>Type</th><th>Recorded</th><th class="text-end">Actions</th></tr></thead>'
+				+   '<thead class="table-light"><tr><th title="The server name the data is saved under in DbxCentral">Recorded as</th><th title="The collector tool that sent the data">Type</th><th title="When DbxCentral got the last sample">Recorded</th><th class="text-end" title="Hide / show it in this list, or stop it and delete its recorded data and files">Actions</th></tr></thead>'
 				+   '<tbody>' + rows + '</tbody>'
 				+ '</table></div>');
 		}
@@ -1124,7 +1124,7 @@ var dbxServerAdmin = (function()
 				return '<span class="badge text-bg-warning" title="' + esc(tip) + ': the collector found no entry when it started (the entry was added later): restart it">' + label + ': restart</span>';
 			var how = u.match === 'anyServer' && u.host ? ' - FALLBACK to the entry for any server (no \'' + u.user + ': ' + u.host + '\' entry)'
 				: (u.match === 'shortHost' ? ' - matched \'' + u.entryServer + '\' on the short host name' : '');
-			return '<span class="badge ' + (u.match === 'anyServer' && u.host ? 'text-bg-success border border-warning border-2' : 'text-bg-success') + '" title="' + esc(tip) + ', row ' + esc(u.entryRow) + ' in the password file' + how + (u.source === 'startCommand' ? ' (collector not running: from its start command)' : '') + '"><i class="fa fa-key"></i> ' + label + '</span>';
+			return '<a href="#" class="badge text-decoration-none dbx-pw-goto ' + (u.match === 'anyServer' && u.host ? 'text-bg-success border border-warning border-2' : 'text-bg-success') + '" data-row="' + esc(u.entryRow) + '" data-type="' + esc(u.type) + '" title="' + esc(tip) + ', row ' + esc(u.entryRow) + ' in the password file' + how + (u.source === 'startCommand' ? ' (collector not running: from its start command)' : '') + '.\nClick to show it in Saved passwords"><i class="fa fa-key"></i> ' + label + '</a>';
 		}
 
 		function renderLoginCells()
@@ -1201,7 +1201,7 @@ var dbxServerAdmin = (function()
 								+ ' <span class="dbx-pw-res" data-server="' + esc(u.server) + '" data-type="' + esc(u.type) + '"></span></span>';
 						}).join('<br>');
 
-				html += '<tr data-user="' + esc(e.user) + '" data-srv="' + esc(e.server || '') + '" data-type="' + esc(r.type || '') + '">'
+				html += '<tr data-row="' + esc(e.row) + '" data-user="' + esc(e.user) + '" data-srv="' + esc(e.server || '') + '" data-type="' + esc(r.type || '') + '">'
 					+ '<td class="text-end text-muted">' + esc(e.row) + '</td>'
 					+ '<td>' + (r.type ? typeBadge(r.type) : '<span class="text-muted">-</span>') + '</td>'
 					+ '<td><code>' + esc(e.user) + '</code></td>'
@@ -1440,6 +1440,27 @@ var dbxServerAdmin = (function()
 				.fail(function(xhr) { showPwdMsg(esc(errMsg(xhr)), 'danger'); });
 		});
 		// "missing" (a table row or a badge in the server table): set the password for that server's login
+		// A DBMS / SSH badge in the server list: show the entry it reads in Saved passwords (open the section, clear a filter that hides it)
+		$root.on('click', '.dbx-pw-goto', function(ev)
+		{
+			ev.preventDefault();
+			var row = $(this).attr('data-row'), type = $(this).attr('data-type');
+			$el('dbx-pw-details').prop('open', true);
+			function find() { return $el('dbx-pw-tbody').find('tr[data-row="' + row + '"]').filter(function() { return $(this).attr('data-type') === type || !$(this).attr('data-type'); }); }
+			var $tr = find();
+			if (!$tr.length && $el('dbx-pw-filter').val() !== 'all')
+			{
+				$el('dbx-pw-filter').val('all');
+				renderPasswords();
+				$tr = find();
+			}
+			$el('dbx-pw-tbody').find('tr').removeClass('table-info');
+			if (!$tr.length)
+				return;
+			$tr.addClass('table-info');
+			$tr[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+		});
+
 		$root.on('click', '.dbx-pw-set', function(ev)
 		{
 			ev.preventDefault();

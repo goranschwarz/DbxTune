@@ -3181,14 +3181,14 @@ var dbxConfUpdateAdmin = (function()
 			+ '<div style="width:100%; overflow-x:auto;">'
 			+   '<table class="table table-sm table-bordered table-hover align-middle mb-0 dbx-cu-table" style="width:100%; white-space:nowrap; display:none;">'
 			+     '<thead class="table-light"><tr>'
-			+       '<th>Actions</th>'
-			+       '<th>Config File</th>'
-			+       '<th>Matched Release Template</th>'
-			+       '<th>Tier</th>'
-			+       '<th>Status</th>'
-			+       '<th>Summary</th>'
-			+       '<th class="text-end">Size</th>'
-			+       '<th>Last Modified</th>'
+			+       '<th title="Edit the file as it is, compare/upgrade it with its release template, use it as the base for a new file, or restore a backup">Actions</th>'
+			+       '<th title="The config file in ~/.dbxtune/dbxc/conf (click: open the formatted viewer in a new tab)">Config File</th>'
+			+       '<th title="The template shipped with this release that the file is compared with (by DBMS type and tier)">Matched Release Template</th>'
+			+       '<th title="The template level of the file (for example SMALL / MEDIUM / LARGE): how many Counter Models are stored">Tier</th>'
+			+       '<th title="UP TO DATE = has everything in the template; NEEDS UPDATE = the template has new sections or properties; NO AUTO-TEMPLATE = no matching template">Status</th>'
+			+       '<th title="What an upgrade would do: your custom values (kept), new sections / Counter Models, new active and commented properties, and warnings (hover a warning count to see them)">Summary</th>'
+			+       '<th class="text-end" title="File size">Size</th>'
+			+       '<th title="When the file was last changed">Last Modified</th>'
 			+     '</tr></thead>'
 			+     '<tbody class="dbx-cu-tbody"></tbody>'
 			+   '</table>'
@@ -3373,7 +3373,14 @@ var dbxConfUpdateAdmin = (function()
 				if (f.addedCommentedKeysCount > 0)
 					summaryParts.push('+' + f.addedCommentedKeysCount + ' commented');
 				if (f.warningsCount > 0)
-					summaryParts.push('<span class="text-warning"><i class="fa fa-exclamation-triangle"></i> ' + f.warningsCount + ' warning(s)</span>');
+				{
+					// The tooltip lists the warnings (the first 15)
+					var w = f.warnings || [];
+					var wTip = w.length
+						? w.slice(0, 15).map(function(x) { return '- ' + x; }).join('\n') + (w.length > 15 ? '\n... and ' + (w.length - 15) + ' more (open Diff / Upgrade)' : '')
+						: 'Open Diff / Upgrade to see them';
+					summaryParts.push('<span class="text-warning" style="cursor:help;" title="' + esc(wTip) + '"><i class="fa fa-exclamation-triangle"></i> ' + f.warningsCount + ' warning(s)</span>');
+				}
 				var summaryHtml = summaryParts.length > 0 ? summaryParts.join(' &middot; ') : '<span class="text-muted">Matches stock template</span>';
 
 				var baks = f.backups || [];
@@ -4240,7 +4247,7 @@ var dbxConfUpdateAdmin = (function()
 					? '<div class="text-muted small py-2">' + (diffCnt === 0 && !state.propAll ? 'No property has a different value in ' + esc(mineLbl.toLowerCase()) + ' and the template.' : 'No property matches the filter.') + '</div>'
 					: '<div class="dbx-confupd-diff" style="background:var(--bs-body-bg);"><table class="table table-sm table-hover mb-0 small" style="table-layout:fixed;">'
 					+ '<colgroup><col style="width:34%">' + (hasMine ? '<col>' : '') + '<col><col></colgroup>'
-					+ '<thead class="table-light" style="position:sticky; top:0; z-index:1;"><tr><th>Property</th>' + (hasMine ? '<th>' + esc(mineLbl) + '</th>' : '') + '<th>Template</th><th>In the result</th></tr></thead>'
+					+ '<thead class="table-light" style="position:sticky; top:0; z-index:1;"><tr><th title="The property key">Property</th>' + (hasMine ? '<th title="The value in ' + esc(mineLbl.toLowerCase()) + ' (click to use it in the result)">' + esc(mineLbl) + '</th>' : '') + '<th title="The value in the release template (click to use it in the result)">Template</th><th title="The value that goes into the result file">In the result</th></tr></thead>'
 					+ '<tbody>' + body + '</tbody></table></div>'));
 		}
 
@@ -4469,7 +4476,7 @@ var dbxConfUpdateAdmin = (function()
 				+ '<h6 class="fw-bold mb-1"><span class="badge text-bg-' + badgeColor + ' me-1">' + list.length + '</span> ' + esc(title) + '</h6>'
 				+ '<div style="max-height:32vh; overflow:auto;">'
 				+ '<table class="table table-sm table-bordered table-hover mb-0 small" style="white-space:nowrap;">'
-				+ '<thead class="table-light"><tr><th>Kind</th><th>Property Key</th><th>Current Value</th><th>Template Default</th><th>Notes</th></tr></thead><tbody>';
+				+ '<thead class="table-light"><tr><th title="What the upgrade does with the property">Kind</th><th title="The property key">Property Key</th><th title="The value in your file now">Current Value</th><th title="The default value in the release template">Template Default</th><th title="Why, or where it goes in the result">Notes</th></tr></thead><tbody>';
 
 			list.forEach(function(item)
 			{
@@ -4745,7 +4752,7 @@ var dbxConfUpdateAdmin = (function()
 				+   '<span class="fw-normal text-muted">&mdash; DbxCentral starts the collectors from these (see the "DBMS Servers" section). A save keeps a timestamped <code>.bak</code>.</span></div>'
 				+ '<div style="width:100%; overflow-x:auto;">'
 				+ '<table class="table table-sm table-bordered table-hover align-middle mb-0" style="width:100%; white-space:nowrap;">'
-				+   '<thead class="table-light"><tr><th>Actions</th><th>File</th><th>Shipped Template</th><th class="text-end">Size</th><th>Last Modified</th></tr></thead>'
+				+   '<thead class="table-light"><tr><th title="Edit the file (a save keeps a timestamped .bak), or compare it with its .bak backups">Actions</th><th title="SERVER_LIST, or a start script in ~/.dbxtune/dbxc">File</th><th title="The template of this file shipped with the release">Shipped Template</th><th class="text-end" title="File size">Size</th><th title="When the file was last changed">Last Modified</th></tr></thead>'
 				+   '<tbody>' + rows + '</tbody>'
 				+ '</table></div>');
 		}

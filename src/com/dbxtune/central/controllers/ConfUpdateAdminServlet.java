@@ -361,6 +361,7 @@ extends HttpServlet
 				m.put("addedActiveKeysCount",    res.countChanges(ChangeType.ADDED_ACTIVE_KEY));
 				m.put("addedCommentedKeysCount", res.countChanges(ChangeType.ADDED_COMMENTED_KEY));
 				m.put("warningsCount",           res.warnings.size());
+				m.put("warnings",                res.warnings); // the texts, for the tooltip in the list
 			}
 
 			String tplPath = tpl != null ? tpl.getAbsolutePath() : "";
