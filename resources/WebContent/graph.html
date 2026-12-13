@@ -379,7 +379,7 @@ at pc:
 			box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.25);
 			position: fixed;
 			right: 0px;
-			top: 120px;
+			top: 155px;
 			z-index: 900;
 			transition: background 0.25s;
 			outline: blue;
@@ -403,7 +403,7 @@ at pc:
 			box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.25);
 			position: fixed;
 			right: 0px;
-			top: 190px;
+			top: 225px;
 			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
@@ -506,7 +506,7 @@ at pc:
 			box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.25);
 			position: fixed;
 			right: 0px;
-			top: 225px;
+			top: 260px;
 			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
@@ -657,7 +657,7 @@ at pc:
 			box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.25);
 			position: fixed;
 			right: 0px;
-			top: 155px;
+			top: 190px;
 			z-index: 900;
 			transition: background 0.25s;
 			outline: none;
@@ -1655,6 +1655,9 @@ at pc:
 	<!-- Show Active SQL Statements -->
 	<button id="active-statements-btn" class="active-statements-btn-class" onclick="openActiveStatementsWindow();" title="Active Statements"><i class="fa fa-bolt"></i><span id="active-stmt-count" class="badge rounded-pill text-bg-danger" style="display:none;"></span></button>
 
+	<!-- Toggle Cross-Vendor Top SQL Explorer Panel -->
+	<button id="top-sql-btn" onclick="topSqlToggle();" title="Top SQL Explorer (Last X Hours)"><i class="fa fa-fire"></i></button>
+
 	<!-- Toggle CM Detail Panel -->
 	<button id="cm-detail-btn" onclick="cmDetailToggle();" title="Counter Details"><i class="fa fa-table"></i></button>
 
@@ -1668,9 +1671,6 @@ at pc:
 
 	<!-- Toggle Query Store Panel (SQL Server only — shown by JS when SqlServerTune is detected) -->
 	<button id="query-store-btn" onclick="queryStoreToggle();" title="Query Store (SQL Server)" style="display:none;"><i class="fa fa-database"></i></button>
-
-	<!-- Toggle Cross-Vendor Top SQL Explorer Panel -->
-	<button id="top-sql-btn" onclick="topSqlToggle();" title="Top SQL Explorer (Last X Hours)"><i class="fa fa-fire"></i></button>
 
 	<!-- CM Detail Panel — fixed overlay, draggable & resizable like Active Statements -->
 	<div id="cm-detail-panel" class="cm-detail-class">
