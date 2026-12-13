@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
 
 import org.apache.logging.log4j.LogManager;
@@ -47,6 +48,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.MathUtils;
+import com.dbxtune.pcs.PersistWriterBase;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -313,6 +315,15 @@ extends CountersModel
 //		return new CmActiveStatementsPanel(this);
 //	}
 	
+	@Override
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		// Top SQL "Table Information" reads this per table (PostgresAbstract), also on the live day: the same columns as the DSR index
+		if (type == PersistWriterBase.DIFF) return Collections.singletonList(new String[] { "dbname", "schemaname", "relname" });
+		if (type == PersistWriterBase.ABS ) return Collections.singletonList(new String[] { "dbname", "schemaname", "relname", "SessionSampleTime" });
+		return Collections.emptyList();
+	}
+
 	@Override
 	public List<String> getPkForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{

@@ -50,7 +50,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.config.dict.AseErrorMessageDictionary;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
@@ -1287,14 +1287,14 @@ extends SqlCaptureBrokerAbstract
 			CpuTime               = rs.getInt      (pos_CpuTime              );
 			WaitTime              = rs.getInt      (pos_WaitTime             );
 			MemUsageKB            = rs.getInt      (pos_MemUsageKB           );
-			PhysicalReads         = rs.getInt      (pos_PhysicalReads        );
-			LogicalReads          = rs.getInt      (pos_LogicalReads         );
+			PhysicalReads         = getIntClamped  (rs, pos_PhysicalReads    ); // bigint in newer ASE
+			LogicalReads          = getIntClamped  (rs, pos_LogicalReads     ); // bigint in newer ASE
 			RowsAffected          = rs.getInt      (pos_RowsAffected         );
 			ErrorStatus           = rs.getInt      (pos_ErrorStatus          );
 			ProcNestLevel         = rs.getInt      (pos_ProcNestLevel        );
 			StatementNumber       = rs.getInt      (pos_StatementNumber      );
-			QueryOptimizationTime = rs.getInt      (pos_QueryOptimizationTime);
-			PagesModified         = rs.getInt      (pos_PagesModified        );
+			QueryOptimizationTime = getIntClamped  (rs, pos_QueryOptimizationTime); // bigint in newer ASE
+			PagesModified         = getIntClamped  (rs, pos_PagesModified    ); // bigint in newer ASE
 			PacketsSent           = rs.getInt      (pos_PacketsSent          );
 			PacketsReceived       = rs.getInt      (pos_PacketsReceived      );
 			NetworkPacketSize     = rs.getInt      (pos_NetworkPacketSize    );
@@ -1404,6 +1404,21 @@ extends SqlCaptureBrokerAbstract
 		}
 
 		return pos + 1;
+	}
+
+	/**
+	 * Read a monSysStatement counter that is 'bigint' in ASE 16.0 SP2 PL5 / 15.7 SP138 and later
+	 * (PhysicalReads, LogicalReads, PagesModified, QueryOptimizationTime), but 'int' in the PCS table.
+	 * rs.getInt() throws "JZ00B: Numeric overflow" on a value above 2^31, so read it as a long and
+	 * clamp it into the int range: a huge value is stored as Integer.MAX_VALUE instead of failing the read.
+	 */
+	private static int getIntClamped(ResultSet rs, int pos)
+	throws SQLException
+	{
+		long val = rs.getLong(pos);
+		if (val > Integer.MAX_VALUE) return Integer.MAX_VALUE;
+		if (val < Integer.MIN_VALUE) return Integer.MIN_VALUE;
+		return (int) val;
 	}
 
 	@Override
@@ -2577,15 +2592,12 @@ extends SqlCaptureBrokerAbstract
 					rowCount++;
 //					statementReadCount++;
 
-					int physicalReads = -1; //TODO; // change this to a 'long' at some stage it is 'bigint' in ASE... PhysicalReads, LogicalReads, PagesModified, QueryOptimizationTime is bigint in ASE in version: 16.0 SP2 PL5 and 15.7 SP138
-					
 					int SPID          = rs.getInt(pos_SPID);
 					int KPID          = rs.getInt(pos_KPID);
 					int BatchID       = rs.getInt(pos_BatchID);
 					int elapsedTime   = rs.getInt(pos_Elapsed_ms);
-					int logicalReads  = rs.getInt(pos_LogicalReads);
-//					int physicalReads = rs.getInt(pos_PhysicalReads); // throws: java.sql.SQLException: JZ00B: Numeric overflow. sometimes
-					try { physicalReads = rs.getInt(pos_PhysicalReads); } catch (SQLException ex) { _logger.warn("Problems reading column 'PhysicalReads', strVal='" + rs.getString(pos_PhysicalReads) + "', setting this to -1 and continuing. Caught: " + ex); }
+					int logicalReads  = getIntClamped(rs, pos_LogicalReads);  // bigint in newer ASE: rs.getInt() throws "JZ00B: Numeric overflow" above 2^31
+					int physicalReads = getIntClamped(rs, pos_PhysicalReads); // bigint in newer ASE
 					int errorStatus   = rs.getInt(pos_ErrorStatus);
 
 					int cpuTime       = rs.getInt(pos_CpuTime);
@@ -2604,7 +2616,7 @@ extends SqlCaptureBrokerAbstract
 
 					int QueryOptimizationTime = -1;
 					if (pos_QueryOptimizationTime != -1)
-						QueryOptimizationTime = rs.getInt(pos_QueryOptimizationTime);
+						QueryOptimizationTime = getIntClamped(rs, pos_QueryOptimizationTime); // bigint in newer ASE
 
 					int totalTime = elapsedTime;
 
@@ -2668,9 +2680,9 @@ extends SqlCaptureBrokerAbstract
 									// if it's a statement cache entry, populate it into the cache so that the DDL Lookup wont have to sleep 
 									if (procName.startsWith("*ss") || procName.startsWith("*sq") ) // *sq in ASE 15.7 esd#2, DynamicSQL can/will end up in statement cache
 									{
-										if (XmlPlanCache.hasInstance())
+										if (ExecPlanCache.hasInstance())
 										{
-											XmlPlanCache xmlPlanCache = XmlPlanCache.getInstance();
+											ExecPlanCache xmlPlanCache = ExecPlanCache.getInstance();
 											if ( ! xmlPlanCache.isPlanCached(procName) )
 											{
 												// Only bring it into the cache. The value is of no interest here
@@ -2679,7 +2691,7 @@ extends SqlCaptureBrokerAbstract
 										}
 										else
 										{
-											_logger.info("XmlPlanCache do not have an instance. Skipping XML Plan lookup for name '" + procName + "'.");
+											_logger.info("ExecPlanCache do not have an instance. Skipping XML Plan lookup for name '" + procName + "'.");
 										}
 									}
 									

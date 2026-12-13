@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using DbxInstaller.Wizard;
@@ -12,15 +13,31 @@ namespace DbxInstaller
             a.Equals("-remove",  StringComparison.OrdinalIgnoreCase) ||
             a.Equals("/remove",  StringComparison.OrdinalIgnoreCase);
 
+        static bool IsDiagnose(string a) =>
+            a.Equals("--diagnose", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("-diagnose",  StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("/diagnose",  StringComparison.OrdinalIgnoreCase);
+
+        static bool IsReport(string a) =>
+            a.Equals("--report", StringComparison.OrdinalIgnoreCase) || a.Equals("-report", StringComparison.OrdinalIgnoreCase);
+
         [STAThread]
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
-            var unknown = args.Where(a => !IsRemove(a)).ToArray();
-            if (unknown.Length > 0)
+            // --diagnose [--report <dir>]: the value after --report is not an unknown argument
+            int reportIdx = Array.FindIndex(args, IsReport);
+            string? reportDir = reportIdx >= 0 && reportIdx + 1 < args.Length ? args[reportIdx + 1] : null;
+            var unknown = args.Where((a, i) => !IsRemove(a) && !IsDiagnose(a) && !(reportIdx >= 0 && (i == reportIdx || i == reportIdx + 1))).ToArray();
+            if (unknown.Length > 0 || (reportIdx >= 0 && (reportDir == null || !args.Any(IsDiagnose))))
             {
-                ShowUsage(unknown);
-                return;
+                ShowUsage(unknown.Length > 0 ? unknown : new[] { "--report" });
+                return 3;
             }
+            bool diagnose = args.Any(IsDiagnose);
+
+            // --diagnose --report <dir>: no window — the report + zip into <dir>, exit code 0 OK / 1 WARN / 2 FAIL.
+            if (diagnose && reportDir != null)
+                return DiagnoseToFolder(reportDir);
 
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -42,6 +59,20 @@ namespace DbxInstaller
 
             try
             {
+                if (diagnose)
+                {
+                    // --diagnose: the "Check installation…" dialog on its own
+                    var ctx = new WizardContext(new InstallConfig { Mode = InstallMode.Diagnose });
+                    Pages.WelcomePage.DetectExistingInstall(ctx);
+                    if (!ctx.ExistingInstallDetected)
+                    {
+                        MessageBox.Show("No DbxTune installation found on this machine (no DbxStarterService, no C:\\Users\\dbxtune).",
+                                        "DbxInstaller — Check installation", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return 2;
+                    }
+                    app.Run(Pages.HealthCheckPage.CreateDiagnoseWindow(ctx, owner: null));
+                    return 0;
+                }
                 var config = new InstallConfig { Mode = args.Any(IsRemove) ? InstallMode.Remove : InstallMode.Install };
                 var window = new MainWizardWindow(config, skipWelcome: args.Any(IsRemove));
                 app.Run(window);
@@ -49,6 +80,38 @@ namespace DbxInstaller
             catch (Exception ex)
             {
                 ShowFatal("Startup error", ex);
+            }
+            return 0;
+        }
+
+        // --diagnose --report <dir>: runs every check (no waiting), writes DbxInstaller_diagnose_<ts>.log
+        // and DbxTune_diagnose_<machine>_<ts>.zip into <dir>. Exit code 0 = all OK, 1 = WARN, 2 = FAIL.
+        private static int DiagnoseToFolder(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var ctx = new WizardContext(new InstallConfig { Mode = InstallMode.Diagnose });
+                Pages.WelcomePage.DetectExistingInstall(ctx);
+                string ts = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
+                string logFile = Path.Combine(dir, $"DbxInstaller_diagnose_{ts}.log");
+                if (!ctx.ExistingInstallDetected)
+                {
+                    File.WriteAllText(logFile, "No DbxTune installation found on this machine." + Environment.NewLine);
+                    return 2;
+                }
+                var config = Pages.HealthCheckPage.BuildDiagnoseConfig(ctx);
+                var results = HealthCheck.RunAllAsync(config, HealthCheckMode.Diagnose, serviceExpected: true,
+                    _ => { }, _ => { }, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+                string report = HealthCheck.ReportText(config, HealthCheckMode.Diagnose, results);
+                File.WriteAllText(logFile, report.Replace("\r\n", "\n").Replace("\n", Environment.NewLine));
+                HealthCheck.SaveReportZip(dir, config, report);
+                return HealthCheck.ExitCode(results);
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(Path.Combine(dir, "DbxInstaller_diagnose_error.log"), ex.ToString()); } catch { }
+                return 2;
             }
         }
 
@@ -65,7 +128,14 @@ namespace DbxInstaller
                 "\n" +
                 "  DbxInstaller.exe  --remove\n" +
                 "        Open the setup wizard directly in Remove mode\n" +
-                "        Aliases: -remove  /remove\n";
+                "        Aliases: -remove  /remove\n" +
+                "\n" +
+                "  DbxInstaller.exe  --diagnose\n" +
+                "        Check the existing installation (changes nothing)\n" +
+                "\n" +
+                "  DbxInstaller.exe  --diagnose --report <folder>\n" +
+                "        The same without a window: writes the report (.log) and a .zip with the logs and\n" +
+                "        config files (secrets masked) into <folder>. Exit code 0 = OK, 1 = WARN, 2 = FAIL\n";
 
             MessageBox.Show(msg, "DbxInstaller — Usage", MessageBoxButton.OK, MessageBoxImage.Warning);
         }

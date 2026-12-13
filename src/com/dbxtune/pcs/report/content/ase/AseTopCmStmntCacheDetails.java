@@ -421,10 +421,10 @@ public class AseTopCmStmntCacheDetails extends AseAbstract
 		String col_TotalLio__sum              = !dummyRstm.hasColumnNoCase("TotalLioDiff"          ) ? "" : " ,sum([TotalLioDiff])           as [TotalLio__sum] \n"; 
 		String col_TotalLioMb__sum            = !dummyRstm.hasColumnNoCase("TotalLioDiff"          ) ? "" : " ,cast (sum([TotalLioDiff]) / " + asePageSizeDivider + " as bigint) as [TotalLioMb__sum] \n"; // bigint / val in h2 version 1.4.200, seems to return DECIMAL instead of bigint
 		String col_TotalPio__sum              = !dummyRstm.hasColumnNoCase("TotalPioDiff"          ) ? "" : " ,sum([TotalPioDiff])           as [TotalPio__sum] \n"; 
-		String col_LockWaits__sum             = !dummyRstm.hasColumnNoCase("LockWaitsDiff"         ) ? "" : " ,sum([LockWaitsDiff])          as [LockWaits__sum] \n"; 
+		String col_LockWaits__sum             = !dummyRstm.hasColumnNoCase("LockWaitsDiff"         ) ? "" : " ,sum(GREATEST([LockWaitsDiff], 0))          as [LockWaits__sum] \n"; 
 		String col_LockWaitTime__sum          = !dummyRstm.hasColumnNoCase("LockWaitTimeDiff"      ) ? "" : " ,sum([LockWaitTimeDiff])       as [LockWaitTime__sum] \n"; 
-		String col_SortCount__sum             = !dummyRstm.hasColumnNoCase("SortCountDiff"         ) ? "" : " ,sum([SortCountDiff])          as [SortCount__sum] \n"; 
-		String col_SortSpilledCount__sum      = !dummyRstm.hasColumnNoCase("SortSpilledCount"      ) ? "" : " ,sum([SortSpilledCount])       as [SortSpilledCount__sum] \n"; 
+		String col_SortCount__sum             = !dummyRstm.hasColumnNoCase("SortCountDiff"         ) ? "" : " ,sum(GREATEST([SortCountDiff], 0))          as [SortCount__sum] \n"; 
+		String col_SortSpilledCount__sum      = !dummyRstm.hasColumnNoCase("SortSpilledCount"      ) ? "" : " ,sum(GREATEST([SortSpilledCount], 0))       as [SortSpilledCount__sum] \n"; 
 		String col_TotalSortTime__sum         = !dummyRstm.hasColumnNoCase("TotalSortTimeDiff"     ) ? "" : " ,sum([TotalSortTimeDiff])      as [TotalSortTime__sum] \n"; 
 
 		String col_AvgElapsedTime             = !dummyRstm.hasColumnNoCase("TotalElapsedTimeDiff"  ) ? "" : " ,sum([TotalElapsedTimeDiff])*1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgElapsedTime] \n";
@@ -433,10 +433,10 @@ public class AseTopCmStmntCacheDetails extends AseAbstract
 		String col_AvgLIO                     = !dummyRstm.hasColumnNoCase("TotalLioDiff"          ) ? "" : " ,sum([TotalLioDiff])        *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgLIO] \n";
 		String col_AvgLioMb                   = !dummyRstm.hasColumnNoCase("TotalLioDiff"          ) ? "" : " ,sum([TotalLioDiff]) * 1.0 / " + asePageSizeDivider + " / nullif(sum([UseCountDiff]), 0)  as [AvgLioMb] \n";
 		String col_AvgPIO                     = !dummyRstm.hasColumnNoCase("TotalPioDiff"          ) ? "" : " ,sum([TotalPioDiff])        *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgPIO] \n";
-		String col_AvgLockWaits               = !dummyRstm.hasColumnNoCase("LockWaitsDiff"         ) ? "" : " ,sum([LockWaitsDiff])       *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgLockWaits] \n";
+		String col_AvgLockWaits               = !dummyRstm.hasColumnNoCase("LockWaitsDiff"         ) ? "" : " ,sum(GREATEST([LockWaitsDiff], 0))       *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgLockWaits] \n";
 		String col_AvgLockWaitTime            = !dummyRstm.hasColumnNoCase("LockWaitTimeDiff"      ) ? "" : " ,sum([LockWaitTimeDiff])    *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgLockWaitTime] \n";
-		String col_AvgSortCount               = !dummyRstm.hasColumnNoCase("SortCountDiff"         ) ? "" : " ,sum([SortCountDiff])       *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgSortCount] \n";
-		String col_AvgSortSpilledCount        = !dummyRstm.hasColumnNoCase("SortSpilledCount"      ) ? "" : " ,sum([SortSpilledCount])    *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgSortSpilledCount] \n";
+		String col_AvgSortCount               = !dummyRstm.hasColumnNoCase("SortCountDiff"         ) ? "" : " ,sum(GREATEST([SortCountDiff], 0))       *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgSortCount] \n";
+		String col_AvgSortSpilledCount        = !dummyRstm.hasColumnNoCase("SortSpilledCount"      ) ? "" : " ,sum(GREATEST([SortSpilledCount], 0))    *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgSortSpilledCount] \n";
 		String col_AvgSortTime                = !dummyRstm.hasColumnNoCase("TotalSortTimeDiff"     ) ? "" : " ,sum([TotalSortTimeDiff])   *1.0 / nullif(sum([UseCountDiff]), 0)  as [AvgSortTime] \n";
 		
 		String col_MaxSortTime__max           = !dummyRstm.hasColumnNoCase("MaxSortTime"           ) ? "" : " ,max([MaxSortTime])            as [MaxSortTime_max] \n"; 
@@ -781,7 +781,7 @@ public class AseTopCmStmntCacheDetails extends AseAbstract
 						.setDbmsTableName            ("CmStmntCacheDetails_diff")
 						.setDbmsSampleTimeColumnName ("SessionSampleTime")
 //						.setDbmsDataValueColumnName  ("LockWaitsDiff")
-						.setDbmsDataValueColumnName  ("sum(1.0*[LockWaitsDiff]) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
+						.setDbmsDataValueColumnName  ("sum(1.0*GREATEST([LockWaitsDiff], 0)) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
 						.setDbmsWhereKeyColumnName   (whereKeyColumn)
 						.setDbmsExtraWhereClause     (whereFilter_skipNewDiffRateRows)
 						.validate()));
@@ -811,7 +811,7 @@ public class AseTopCmStmntCacheDetails extends AseAbstract
 						.setDbmsTableName            ("CmStmntCacheDetails_diff")
 						.setDbmsSampleTimeColumnName ("SessionSampleTime")
 //						.setDbmsDataValueColumnName  ("SortCountDiff")
-						.setDbmsDataValueColumnName  ("sum(1.0*[SortCountDiff]) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
+						.setDbmsDataValueColumnName  ("sum(1.0*GREATEST([SortCountDiff], 0)) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
 						.setDbmsWhereKeyColumnName   (whereKeyColumn)
 						.setDbmsExtraWhereClause     (whereFilter_skipNewDiffRateRows)
 						.validate()));
@@ -826,7 +826,7 @@ public class AseTopCmStmntCacheDetails extends AseAbstract
 						.setDbmsTableName            ("CmStmntCacheDetails_diff")
 						.setDbmsSampleTimeColumnName ("SessionSampleTime")
 //						.setDbmsDataValueColumnName  ("SortSpilledCount")
-						.setDbmsDataValueColumnName  ("sum(1.0*[SortSpilledCount]) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
+						.setDbmsDataValueColumnName  ("sum(1.0*GREATEST([SortSpilledCount], 0)) / nullif(sum([UseCountDiff]), 0)").setGroupDataAggregationType(AggType.USER_PROVIDED).setDecimalScale(1)
 						.setDbmsWhereKeyColumnName   (whereKeyColumn)
 						.setDbmsExtraWhereClause     (whereFilter_skipNewDiffRateRows)
 						.validate()));

@@ -85,6 +85,12 @@ public class PropertyCatalogTest
 		pc.addJsonLine("{\"key\":\"x.window.width\",\"level\":\"UI_STATE\",\"desc\":\"width\"}");
 		pc.addJsonLine("{\"key\":\"all.tools\",\"desc\":\"for all\"}");
 		pc.addJsonLine("this is not json"); // skipped with a warning
+		pc.addJsonLine("{\"key\":\"conn.only\",\"tools\":[\"collectors\"],\"desc\":\"collectors only\"}");
+		pc.addJsonLine("{\"key\":\"reg.token\",\"tools\":[\"collectors\",\"central\"],\"desc\":\"both\"}");
+		pc.addJsonLine("{\"key\":\"{CLASSNAME}.{KEY}.url\",\"desc\":\"curly pattern\"}");
+		pc.addJsonLine("{\"key\":\"Pick.x\",\"tools\":[\"ase\"],\"desc\":\"pick ase\"}");
+		pc.addJsonLine("{\"key\":\"Pick.x\",\"tools\":[\"collectors\"],\"desc\":\"pick collectors\"}");
+		pc.addJsonLine("{\"key\":\"Pick.x\",\"desc\":\"pick all\"}");
 
 		assertEquals("exact postpone",   pc.lookup("CmSummary.postponeTime", null).desc,         "exact before pattern");
 		assertEquals("pattern postpone", pc.lookup("CmActiveStatements.postponeTime", null).desc, "pattern");
@@ -102,12 +108,48 @@ public class PropertyCatalogTest
 		assertTrue(pc.lookupAnyLevel("x.secret", null) != null,   "INTERNAL is known");
 		assertTrue(pc.lookup("x.window.width", null) == null,     "UI_STATE is not returned");
 		assertTrue(pc.lookup("no.such.key", null) == null,        "unknown key");
-		assertEquals(9, pc.size(), "size (the bad line is skipped)");
+
+		// "collectors" = every collector tool, not DbxCentral
+		assertEquals("collectors only", pc.lookup("conn.only", "oracle").desc, "collectors: a collector tool");
+		assertTrue(pc.lookup("conn.only", "central") == null,                  "collectors: not for central");
+		assertTrue(pc.lookup("conn.only", null) != null,                       "collectors: no tool = any");
+		assertTrue(pc.lookup("reg.token", "central") != null && pc.lookup("reg.token", "rs") != null, "collectors + central: both");
+		assertEquals("pick ase",        pc.lookup("Pick.x", "ase").desc,       "best: own tool first");
+		assertEquals("pick collectors", pc.lookup("Pick.x", "db2").desc,       "best: then collectors");
+		assertEquals("pick all",        pc.lookup("Pick.x", "central").desc,   "best: then all tools");
+		assertTrue(  pc.lookup("Pick.x", "db2").isForTool("db2") && ! pc.lookup("Pick.x", "db2").isForTool("central"), "isForTool: collectors");
+		assertEquals("curly pattern", pc.lookup("PersistWriterToHttpJson.Splunk.url", null).desc, "{CLASSNAME}.{KEY} is a pattern");
+		assertEquals(15, pc.size(), "size (the bad line is skipped)");
 
 		// Same key and tools: replaced (a @PropDoc text replaces a harvested one)
 		pc.addJsonLine("{\"key\":\"all.tools\",\"desc\":\"for all v2\"}");
 		assertEquals("for all v2", pc.lookup("all.tools", null).desc, "replaced");
-		assertEquals(9, pc.size(), "size after replace");
+		assertEquals(15, pc.size(), "size after replace");
+
+		// A secret's default is not in the JSON for the UI
+		pc.addJsonLine("{\"key\":\"x.password\",\"sensitive\":true,\"default\":\"s3cret\",\"desc\":\"pwd\"}");
+		assertTrue( ! pc.lookup("x.password", null).toMap().containsKey("default"), "toMap: no default for a secret");
+
+		// CM name lines (harvest): kept apart from the keys, per tool
+		int before = pc.size();
+		pc.addJsonLine("{\"cm\":\"CmNoSettings\",\"tools\":[\"ase\"],\"desc\":\"No settings\"}");
+		pc.addJsonLine("{\"cm\":\"CmOsVmstat\",\"desc\":\"OS vmstat\"}");
+		assertEquals(before, pc.size(), "CM names: not keys");
+		assertEquals(null, pc.lookupAnyLevel("CmNoSettings", "ase"), "CM names: no lookup");
+		assertEquals(2, pc.getCounterModels("ase").size(),     "CM names: ase has its own + the host monitor CM");
+		assertEquals(1, pc.getCounterModels("central").size(), "CM names: DbxCentral only the host monitor CM");
+		assertEquals("CM", pc.getCounterModels("ase").get(0).toMap().get("kind"), "CM names: kind CM in the API");
+
+		// The processor's tool rules (PropDocProcessor.toolsFor)
+		assertEquals("[sqlserver]",  Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune",              "CounterControllerSqlServer")), "toolsFor: class name suffix");
+		assertEquals("[db2]",        Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.config.dbms", "Db2Config")),                  "toolsFor: class name prefix");
+		assertEquals("[ase]",        Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.pcs.report.content.ase", "AseDbSize")),       "toolsFor: package part");
+		assertEquals("[postgres]",   Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.cache",       "ExecPlanCachePostgres")),      "toolsFor: vendor before collectors");
+		assertEquals("[collectors]", Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.cache",       "ExecPlanCache")),              "toolsFor: collector package");
+		assertEquals("[collectors]", Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune",             "CounterCollectorThreadNoGui")), "toolsFor: collector class");
+		assertEquals("[]",           Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.utils",       "AseConnectionFactory")),       "toolsFor: shared utils stay all");
+		assertEquals("[]",           Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.pcs",         "PersistWriterJdbc")),          "toolsFor: DbxCentral's local metrics use it");
+		assertEquals("[central]",    Arrays.toString(PropDocProcessor.toolsFor("com.dbxtune.central.pcs", "CentralPersistWriterJdbc")),   "toolsFor: central");
 	}
 
 	/** PropertyCatalog.getDefault(): per tool, only exact keys, only "config defaults" (DEFAULT_ constant or CM option) */
@@ -263,7 +305,8 @@ public class PropertyCatalogTest
 		assertTrue(pc.lookup("CmWho.postponeTime", "sqlserver") != null, "prefix <CM_NAME>.");
 		assertTrue(pc.lookupAnyLevel("x.secret", null) != null, "INTERNAL listed");
 		String text = new String(Files.readAllBytes(jsonl.toPath()), StandardCharsets.UTF_8);
-		assertTrue( ! text.contains("secret text"), "INTERNAL: no desc in the file");
+		assertTrue(text.contains("secret text"), "INTERNAL: the desc is in the file (the config file editor shows it, with a disclaimer)");
+		assertTrue(pc.lookup("x.secret", null) == null, "INTERNAL: still hidden from lookup()");
 		assertEquals("abc", pc.getDefault("x.secret", "sqlserver"), "INTERNAL: the default is kept (Configuration uses it)");
 		assertTrue(pc.lookup("b.password", null).sensitive, "sensitive");
 		assertEquals("provider max tokens", pc.lookup("llm.claude.maxTokens", null).desc,       "repeated @PropDoc: 1st");
@@ -317,6 +360,16 @@ public class PropertyCatalogTest
 
 		PropertyCatalog.Entry e = pc.lookup("AlarmWriterToMail.smtp.hostname", "sqlserver");
 		assertTrue(e != null && e.desc != null && ! e.desc.isEmpty(), "harvested AlarmWriterToMail.smtp.hostname");
+
+		// The tool scopes in the real catalog
+		assertTrue(pc.lookup("AlarmWriterToMail.smtp.hostname", "central") != null,    "real: alarm writers are for DbxCentral too");
+		assertTrue(pc.lookup("PersistWriterToDbxCentral.url", "central") == null,       "real: harvested persist writer = collectors");
+		assertTrue(pc.lookup("PersistWriterToDbxCentral.url", "postgres") != null,      "real: ... for a collector");
+		assertTrue(pc.lookup("conn.dbmsDisplayName", "central") == null,                "real: CounterCollectorThreadNoGui = collectors");
+		assertTrue(pc.lookup("DbxTune.central.registration.token", "central") != null
+		        && pc.lookup("DbxTune.central.registration.token", "ase") != null,      "real: the registration token is for both");
+		assertTrue(pc.lookup("PersistentCounterHandler.WriterClass", "central") != null, "real: DbxCentral's local metrics use PersistentCounterHandler");
+		assertTrue(pc.lookup("CounterControllerSqlServer.deadlock.blitzLock.force", "ase") == null, "real: CounterControllerSqlServer = sqlserver");
 		assertTrue(e.since != null && e.since.matches("\\d{4}-\\d{2}-\\d{2}"), "since date: " + (e == null ? null : e.since));
 
 		List<PropertyCatalog.Entry> all = pc.getAll();

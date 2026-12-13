@@ -31,7 +31,7 @@ namespace DbxInstaller.Pages
             "Check logon rights",
             "Stop service if running", "Locate package", "Create directory structure",
             "Extract package", "Set DbxTune directories", "Initialize DbxTune home",
-            "Verify DbxTune directories", "Copy DbxStarter executables", "Configure service account",
+            "Verify DbxTune directories", "Defender exclusion for recordings", "Copy DbxStarter executables", "Configure service account",
         };
 
         private readonly StackPanel _railPanel = new();
@@ -138,9 +138,19 @@ namespace DbxInstaller.Pages
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 try
                 {
-                    await InstallActions.StartServiceCore(ctx.Config, msg => AppendLog("  " + msg, "FgBrush"), startService: true, launchClient: false);
-                    row.SetDone();
-                    AppendLog("  Done", "GreenBrush");
+                    bool running = await InstallActions.StartServiceCore(ctx.Config, msg => AppendLog("  " + msg, "FgBrush"), startService: true, launchClient: false);
+                    ctx.ServiceRunning = running;
+                    if (running)
+                    {
+                        row.SetDone();
+                        AppendLog("  Done", "GreenBrush");
+                    }
+                    else
+                    {
+                        row.SetFailed();
+                        AppendLog("  Failed — DbxStarterService is not running, see the diagnosis above.", "RedBrush");
+                        allOk = false;
+                    }
                 }
                 catch (Exception ex) { AppendLog("  ERROR: " + ex.Message, "RedBrush"); row.SetFailed(); allOk = false; }
             }

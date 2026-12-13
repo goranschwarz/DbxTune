@@ -31,6 +31,7 @@ import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -311,6 +312,21 @@ implements IDailySummaryReport
 		catch (IOException ex)
 		{
 			_logger.error("Problems writing Daily Report to file '" + saveToFileName + "'. Caught: " + ex, ex);
+		}
+
+		// The "AI Analysis" digest next to the report: DbxCentral (AI Analysis, MCP) reads it without reading the whole report.
+		// It is removed with the report (removeOldReports() removes all old files in the directory)
+		if (StringUtil.hasValue(content.getLlmDigestJson()) && saveToFile.isFile())
+		{
+			File digestFile = DailySummaryReportDefault.getLlmDigestFile(saveToFile);
+			try
+			{
+				Files.writeString(digestFile.toPath(), content.getLlmDigestJson(), StandardCharsets.UTF_8);
+			}
+			catch (IOException ex)
+			{
+				_logger.warn("Problems writing the Daily Report's AI digest to file '" + digestFile + "'. DbxCentral reads it from the report instead. Caught: " + ex);
+			}
 		}
 	}
 	

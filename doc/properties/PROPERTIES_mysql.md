@@ -1,7 +1,7 @@
 # MySqlTune (MySQL / MariaDB) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
@@ -118,4 +118,26 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `CmTableSize.sample.topRows` | `200` | Only get the ## largest tables. 0 = all.<br>*since 2026-10-22* |
+
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.MySqlLongRunningStmnts.minBlockingInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list connections that blocked others (row or metadata locks, the root cause) for at least this long.<br>*since 2026-10-22* |
+| `DailySummaryReport.MySqlLongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list statements that ran for at least this long.<br>*since 2026-10-22* |
+| `DailySummaryReport.MySqlLongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, MySQL long running statements: list transactions that were open at least this long while the connection did nothing.<br>*since 2026-10-22* |
+| `DailySummaryReport.MySqlWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, MySQL wait statistics: the chart sums the wait time per wait class into periods of this many minutes.<br>*since 2026-10-22* |
+
+### MySqlChattyStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `MySqlChattyStatements.nplusone.skip.systemStmt`<br>**ADVANCED** | `true` | Daily Summary Report, MySQL chatty statements: statements with `IS_SYSTEM_STMT = Y` (MySQL's or DbxTune's own SQL) are listed but not taken as N+1. `false` = they are taken as N+1 too.<br>*since 2026-11-09* |
+
+### MySqlConfig
+
+| Property | Default | Description |
+|---|---|---|
+| `MySqlConfig.nonDefault.always`<br>**ADVANCED** | `basedir, datadir, socket, mysqlx_socket, pid_file, secure_file_priv, log_error, plugin_dir, tmpdir, lc_messages_dir, character_sets_dir, general_log_file, slow_query_log_file` | Comma separated list of MySQL variables that the installation must set (paths and files): they are never marked NonDefault.<br>*since 2026-10-22* |
+| `MySqlConfig.nonDefault.skipWhenSetAtRuntime`<br>**ADVANCED** | `autocommit, character_set_client, character_set_connection, character_set_results, collation_connection, foreign_key_checks, unique_checks, sql_log_bin, sql_select_limit, net_read_timeout, net_write_timeout, transaction_isolation, transaction_read_only, time_zone` | Comma separated list of MySQL variables that clients and drivers set for their own session: when one of them is set at runtime it is not marked NonDefault.<br>*since 2026-10-22* |
 

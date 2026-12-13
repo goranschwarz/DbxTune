@@ -162,7 +162,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DbxCentral.llm.<PROVIDER>.extraHeaders` |  | LLM Optimization Advice: a JSON object with extra (or replacing) HTTP headers for every request. Never logged. `${ENV_VAR}` can be used for secrets.<br>*secret, since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.format` |  | LLM Optimization Advice: Google Cloud and Bedrock only, for model ids that do not follow today's naming. vertex: `anthropic` or `gemini`; bedrock: `messages` or `converse`.<br>*since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.maxTokens` |  | LLM Optimization Advice: the most tokens an answer may use (thinking included), for all models of the provider. Default 16000. The answer is cut where it is hit.<br>*unit: tokens, since 2026-07-12* |
-| `DbxCentral.llm.<PROVIDER>.model` |  | LLM Optimization Advice: the models offered in the dropdown, comma separated (the first is the provider's default). A name is the model id, unless `<name>.model` is set: then it is a short name of your own, with its own settings.<br>*since 2026-07-12* |
+| `DbxCentral.llm.<PROVIDER>.model` |  | LLM Optimization Advice: the models offered in the dropdown, comma separated (the first is the provider's default, unless `DbxCentral.llm.model.default` names another one). A name is the model id, unless `<name>.model` is set: then it is a short name of your own, with its own settings.<br>*since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.profile` |  | LLM Optimization Advice, Amazon Bedrock: a named AWS profile (in ~/.aws) to log in with. Not set: the standard AWS credential chain.<br>*since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.projectId` |  | LLM Optimization Advice, Google Vertex AI: the GCP project id (the models are billed to it).<br>*since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.region` |  | LLM Optimization Advice: the cloud region. Amazon Bedrock: an AWS region, for example `us-east-1`. Google Vertex AI: `global` (recommended), `us`, `eu` or a region like `us-east5`.<br>*since 2026-07-12* |
@@ -177,6 +177,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DbxCentral.llm.extraProviders` |  | LLM Optimization Advice: more providers (comma separated names of your own) for services that speak the same API as a built-in one (Mistral, DeepSeek, a company gateway, ...). Each one is configured like a built-in provider under its own name, plus `DbxCentral.llm.<name>.type`.<br>*since 2026-10-31* |
 | `DbxCentral.llm.log.keep.days` | `90` days | LLM Optimization Advice: remove saved questions/answers older than this. 0 or less = never remove.<br>*since 2026-10-04* |
 | `DbxCentral.llm.log.save` | `true` | LLM Optimization Advice: save each question and answer as an HTML file (the link under each answer, to share it).<br>*since 2026-10-04* |
+| `DbxCentral.llm.model.default` |  | LLM Optimization Advice: the model used by default, a name or model id from a `DbxCentral.llm.<PROVIDER>.model` list. The first configured provider that has it becomes the default provider (`DbxCentral.llm.provider` still chooses when several have it). Empty = the first model of the default provider.<br>*since 2026-12-07* |
 | `DbxCentral.llm.provider` |  | LLM Optimization Advice: the provider used by default (claude, openai, gemini, vertex, bedrock, foundry, ollama, or a name from `DbxCentral.llm.extraProviders`). Empty = the first one that is configured.<br>*since 2026-07-09* |
 | `DbxCentral.llm.serverContext` | `true` | LLM Optimization Advice: send the server's configuration and hardware (from its collector) with the question, so the advice fits the server.<br>*since 2026-11-01* |
 | `DbxCentral.login.entra.clientId` |  | Log in with Microsoft: the Application (client) ID of the app registration in Entra ID.<br>*since 2026-04-09* |
@@ -200,10 +201,11 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `DbxCentralRealm.user.admin.fallback`<br>**ADVANCED** |  | Password of the `admin` user while it is not stored in DbxCentral's database (normally this machine's IP address), used when the IP address can't be found.<br>*secret, since 2019-01-26* |
 
-### dbxtune
+### DbxTune
 
 | Property | Default | Description |
 |---|---|---|
+| `DbxTune.central.registration.token`<br>**ADVANCED** |  | Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.<br>*secret, since 2026-03-23* |
 | `dbxtune.h2.RETENTION_TIME`<br>**ADVANCED** | `45000` ms | H2 option RETENTION_TIME added to DbxCentral's database URL: how long H2 keeps old, already written data before it reuses the space. -1 = not added (H2 default).<br>*restart required, since 2019-04-07* |
 | `dbxtune.h2.REUSE_SPACE`<br>**ADVANCED** |  | H2 option REUSE_SPACE (TRUE/FALSE) added to DbxCentral's database URL. Empty = the H2 default.<br>*restart required, since 2019-04-07* |
 
@@ -221,12 +223,17 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DbxTuneCentral.login.newAccount.notifyEmail` |  | Mail address(es) that get a mail when a new account asks for access (comma separated). Empty = all admins that have a mail address.<br>*since 2026-06-22* |
 | `DbxTuneCentral.login.newAccount.requireApproval` | `-1` | Must an admin approve a new account (self registered or from OAuth) before it can log in? `true`, `false` (approved at once, role USER), or `-1` = the same as `DbxTuneCentral.login.mandatory`.<br>*since 2026-06-22* |
 | `DbxTuneCentral.login.whitelist.extra` |  | When login is mandatory: more URL paths (prefixes, comma separated) that are open without a login, for example `/my/custom/api`.<br>*restart required, since 2026-06-22* |
-| `DbxTuneCentral.mcp.allowedHosts` | `*` | MCP: IP addresses that may call /mcp (comma separated). `*` or empty = any.<br>*restart required, since 2026-04-17* |
-| `DbxTuneCentral.mcp.apiToken` |  | MCP: the token a client must send (`Authorization: Bearer <token>`). Empty = a DbxCentral login (session cookie) is needed instead.<br>*restart required, secret, since 2026-04-17* |
+| `DbxTuneCentral.mcp.allow.anonymous` | `false` | MCP: allow calls WITHOUT a token or login (anyone who can reach /mcp and passes `allowedHosts`). Only when no `apiToken` is set and `DbxTuneCentral.login.mandatory=false`. false = a client without a token is asked to log in with a DbxCentral user (OAuth); a client that can't do that is not let in.<br>*restart required, since 2026-12-07* |
+| `DbxTuneCentral.mcp.allowedHosts` | `*` | MCP: IP addresses that may call /mcp (comma separated), also ranges like `10.105.0.0/16` or `fd00::/8`. `*` or empty = any.<br>*restart required, since 2026-04-17* |
+| `DbxTuneCentral.mcp.apiToken` |  | MCP: a shared token clients can send (`Authorization: Bearer <token>`), for scripts and clients without OAuth. Clients with OAuth can instead log in with a DbxCentral user (they get a token of their own). Empty = only logged-in users (see `DbxTuneCentral.mcp.allow.anonymous`).<br>*restart required, secret, since 2026-04-17* |
 | `DbxTuneCentral.mcp.enabled` | `false` | Enable the MCP (Model Context Protocol) server at /mcp, so AI assistants can read DbxCentral's data (servers, metrics, alarms, top SQL, ...).<br>*restart required, since 2026-04-17* |
 | `DbxTuneCentral.mcp.exposeDbmsConfig` | `true` | MCP: allow the `get_dbms_config` tool (the DBMS configuration can hold sensitive settings).<br>*restart required, since 2026-04-17* |
 | `DbxTuneCentral.mcp.maxTimeRangeHours` | `168` hours | MCP: the longest time range one call may ask for (protects the database from very large queries).<br>*restart required, since 2026-04-17* |
+| `DbxTuneCentral.mcp.oauth.allowedRedirectUris` |  | MCP: OAuth callback addresses (`redirect_uri`) that are allowed besides the user's own computer (`localhost`, `127.0.0.1`, `[::1]`), comma separated, exact match. For MCP clients whose login returns to a web page, for example Antigravity: `https://antigravity.google/oauth-callback`. Only add addresses of clients you trust: the login code is sent there.<br>*restart required, since 2026-12-07* |
+| `DbxTuneCentral.mcp.oauth.tokenDays` | `90` days | MCP: how long the token an MCP client gets from the OAuth login (with a DbxCentral user) is valid. Then the client asks the user to log in again.<br>*since 2026-12-07* |
 | `DbxTuneCentral.mcp.sseNotificationsEnabled` | `false` | MCP: allow clients to subscribe to alarm events (server sent events at GET /mcp).<br>*restart required, since 2026-04-17* |
+| `DbxTuneCentral.mcp.usage.enabled` | `true` | MCP: log every MCP call (tool, resource, prompt) in the DbxCentral database (table `DbxCentralMcpUsage`): who, which client, which tool and server, how long, OK or error. Shown on the Admin page: MCP Usage.<br>*since 2026-12-09* |
+| `DbxTuneCentral.mcp.usage.keepDays` | `90` | MCP: keep the MCP usage log (table `DbxCentralMcpUsage`) this many days. Older rows are removed by the nightly cleanup (`CentralPcsJdbcCleaner`). 0 = keep all.<br>*since 2026-12-09* |
 | `DbxTuneCentral.shutdown.maxWaitTime`<br>**ADVANCED** | `180000` ms | At shutdown: how long to wait for the database to close cleanly. A database that is not closed cleanly can take hours to open at the next start.<br>*since 2023-06-28* |
 | `DbxTuneCentral.start.localMetricsCollector`<br>**ADVANCED** | `true` | Collect metrics of the DbxCentral machine itself (CPU, memory, disk: the host monitor Counter Models).<br>*since 2023-05-17* |
 | `DbxTuneCentral.starter.url`<br>**ADVANCED** | `http://localhost:8055` | URL of the DbxStarter service (Windows): when it is reachable, the server admin page asks it to start the collectors.<br>*since 2026-11-28* |
@@ -236,6 +243,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DbxTuneCentral.web.http.port.windows` | `80` | DbxCentral's web server port (HTTP) on Windows. The collectors send their samples to this port too.<br>*restart required, since 2025-11-30* |
 | `DbxTuneCentral.web.https.port` | `8443` | DbxCentral's web server port for HTTPS on Linux/Unix (used when a certificate is configured).<br>*restart required, since 2025-11-30* |
 | `DbxTuneCentral.web.https.port.windows` | `443` | DbxCentral's web server port for HTTPS on Windows (used when a certificate is configured).<br>*restart required, since 2025-11-30* |
+| `DbxTuneCentral.web.trustedProxies` |  | Reverse proxies / load balancers in front of DbxCentral (IPs or ranges like 10.104.0.0/24, comma separated) whose `X-Forwarded-For` header is trusted, so the real client IP is used (MCP usage log, MCP token 'last used from', `DbxTuneCentral.mcp.allowedHosts`). The client is the right-most address in the header that is not a trusted proxy. Localhost is always trusted. Empty = only localhost.<br>*since 2026-12-09* |
 
 ### download
 
@@ -253,9 +261,9 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `H2WriterStat.alarm.osLoadAverage.30m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverage` when the 30 minute OS load average is above this value. 99 = practically off.<br>*since 2019-04-25* |
 | `H2WriterStat.alarm.osLoadAverage.5m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverage` when the 5 minute OS load average is above this value. 99 = practically off.<br>*since 2019-04-18* |
 | `H2WriterStat.alarm.osLoadAverage.60m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverage` when the 60 minute OS load average is above this value. 99 = practically off.<br>*since 2019-04-25* |
-| `H2WriterStat.alarm.osLoadAverage.adjusted.15m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 15 minute OS load average divided by the number of CPUs is above this value.<br>*since 2019-04-25* |
+| `H2WriterStat.alarm.osLoadAverage.adjusted.15m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 15 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.<br>*since 2019-04-25* |
 | `H2WriterStat.alarm.osLoadAverage.adjusted.1m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 1 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.<br>*since 2019-04-25* |
-| `H2WriterStat.alarm.osLoadAverage.adjusted.30m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 30 minute OS load average divided by the number of CPUs is above this value.<br>*since 2019-04-25* |
+| `H2WriterStat.alarm.osLoadAverage.adjusted.30m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 30 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.<br>*since 2019-04-25* |
 | `H2WriterStat.alarm.osLoadAverage.adjusted.5m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 5 minute OS load average divided by the number of CPUs is above this value. 99 = practically off.<br>*since 2019-04-25* |
 | `H2WriterStat.alarm.osLoadAverage.adjusted.60m.gt`<br>**ADVANCED** |  | Alarm `AlarmEventOsLoadAverageAdjusted` when the 60 minute OS load average divided by the number of CPUs is above this value.<br>*since 2019-04-25* |
 | `H2WriterStat.sample.osLoadAverage`<br>**ADVANCED** | `true` | Sample the OS load average with the H2 writer statistics (and raise the `H2WriterStat.alarm.osLoadAverage.*` alarms). false = no load average and no alarms.<br>*restart required, since 2019-04-18* |

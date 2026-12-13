@@ -49,9 +49,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -68,8 +70,13 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
+import org.apache.commons.text.StringEscapeUtils;
+
 import com.dbxtune.Version;
 import com.dbxtune.cache.XmlPlanAseUtils;
+import com.dbxtune.cache.ExecPlanCachePostgres;
+import com.dbxtune.cloud.CloudQueryPlan;
+import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.central.controllers.Helper;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.pcs.PersistWriterJdbc;
@@ -80,14 +87,17 @@ import com.dbxtune.pcs.report.content.mysql.MySqlAbstract;
 import com.dbxtune.pcs.report.content.oracle.OracleAbstract;
 import com.dbxtune.pcs.report.content.postgres.PostgresAbstract;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerAbstract;
+import com.dbxtune.pcs.report.content.sqlserver.SqlServerLiteralSql;
 import com.dbxtune.sql.SqlParserUtils;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.showplan.postgres.PgPlanShape;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.pcs.report.content.NPlusOneParent;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.CounterController;
 import com.dbxtune.config.dbms.DbmsConfigManager;
 import com.dbxtune.config.dbms.IDbmsConfigEntry;
+import com.dbxtune.config.dict.MonWaitEventIdDictionary;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -127,6 +137,7 @@ extends HttpServlet
 	private static final int SQL_PREVIEW_MAX_LEN = 400;
 	private static final int SQL_FULL_MAX_LEN    = 16384;
 	private static final int MAX_PLANS_PER_STMT  = 10;
+	private static final int MAX_ASE_EXECUTIONS  = 500; // ASE SQL Capture: executions sent for the Inspector's Plan Samples chart (more = it uses the buckets)
 
 	public static final List<String> ALL_ANGLES = Collections.unmodifiableList(Arrays.asList(
 			"share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs",
@@ -196,6 +207,15 @@ extends HttpServlet
 		public Timestamp cmpEndTs;
 		public boolean   cmpCustomAutoEnd = false;  // true when compare=custom omitted cmpEndTime -> cmpEndTs = cmpStartTs + (endTs - startTs)
 		public long      minExecsCmp      = 10L;    // 'regressed': at least this many executions in both periods (else it is noise)
+		public boolean   groupVariants    = true;   // SQL Server Query Store: one row per query_hash (literal SQL variants together), false = one row per query_id
+		public String    queryIds         = "";     // SQL Server Query Store detail of a query_hash group: its query_ids (comma separated)
+		public String    traceId          = "";     // action=cloudPlanSample: the GCP Query Insights sample (Cloud Trace id)
+		public List<String> users         = new ArrayList<>(); // only these users (the source's user column, see DaySql.userExpr): their figures only
+		public List<String> excludeUsers  = new ArrayList<>(); // not these users (a row without a user is kept)
+		public List<String> databases        = new ArrayList<>(); // the list actions (topSql, chatty): only these databases (a row without a database is left out); 'dbname' is added here
+		public List<String> excludeDatabases = new ArrayList<>(); // the list actions: not these databases (a row without a database is kept)
+		public List<FigureCond> conds     = new ArrayList<>(); // 'cond': figure conditions on the period's totals ("avg.elapsed>500"), all must hold
+		public List<String> condErrors    = new ArrayList<>(); // the 'cond' entries that could not be parsed
 
 		/** The same request for another window (the compare period): no search, so all its statements are aggregated */
 		TopSqlRequest copyForWindow(Timestamp start, Timestamp end)
@@ -208,8 +228,100 @@ extends HttpServlet
 			c.source        = source;
 			c.newRowsMode   = newRowsMode;
 			c.excludeOwnSql = excludeOwnSql;
+			c.groupVariants = groupVariants;
+			c.users         = users;
+			c.excludeUsers  = excludeUsers;
+			c.databases        = databases;
+			c.excludeDatabases = excludeDatabases;
 			c.includeActive = false;
 			return c;
+		}
+
+		/** The list actions' database filter: false when 'databases' is set and does not have it, or 'excludeDatabases' has it (case insensitive) */
+		boolean dbPasses(String db)
+		{
+			if (!databases.isEmpty() && (db == null || databases.stream().noneMatch(x -> x.equalsIgnoreCase(db))))
+				return false;
+			if (db != null && excludeDatabases.stream().anyMatch(x -> x.equalsIgnoreCase(db)))
+				return false;
+			return true;
+		}
+	}
+
+	/**
+	 * One figure condition of the 'cond' parameter: "&lt;total|avg&gt;.&lt;metric&gt;&lt;'&gt;'|'&lt;'&gt;&lt;value&gt;", for example "avg.elapsed&gt;500".
+	 * The metric is an angle id (elapsed cpu wait lio pio write sort compile execs) or rows; the value is in the stored unit (ms, pages, counts).
+	 */
+	static class FigureCond
+	{
+		static final List<String> METRICS = Arrays.asList("elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs", "rows");
+
+		final boolean avg;     // false: the period's total, true: per execution
+		final String  metric;
+		final boolean gt;      // true: '>', false: '<'
+		final double  value;
+
+		FigureCond(boolean avg, String metric, boolean gt, double value)
+		{
+			this.avg    = avg;
+			this.metric = metric;
+			this.gt     = gt;
+			this.value  = value;
+		}
+
+		/** null when the text is not a condition */
+		static FigureCond parse(String text)
+		{
+			String t = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
+			int op = Math.max(t.indexOf('>'), t.indexOf('<'));
+			int dot = t.indexOf('.');
+			if (op <= 0 || dot <= 0 || dot > op)
+				return null;
+			String agg    = t.substring(0, dot);
+			String metric = t.substring(dot + 1, op).trim();
+			if (! ("total".equals(agg) || "avg".equals(agg)) || ! METRICS.contains(metric))
+				return null;
+			if ("avg".equals(agg) && ("execs".equals(metric) || "rows".equals(metric)))
+				return null; // one value only: the total
+			try
+			{
+				double v = Double.parseDouble(t.substring(op + 1).trim());
+				if (Double.isNaN(v) || Double.isInfinite(v))
+					return null;
+				return new FigureCond("avg".equals(agg), metric, t.charAt(op) == '>', v);
+			}
+			catch (NumberFormatException e)
+			{
+				return null;
+			}
+		}
+
+		@Override
+		public String toString()
+		{
+			return (avg ? "avg." : "total.") + metric + (gt ? ">" : "<") + (value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value));
+		}
+
+		/** True when the statement passes */
+		boolean test(StatementAgg sa)
+		{
+			double v;
+			switch (metric)
+			{
+				case "elapsed": v = sa.elapsedMs;    break;
+				case "cpu":     v = sa.cpuMs;        break;
+				case "wait":    v = sa.waitMs;       break;
+				case "lio":     v = sa.lio;          break;
+				case "pio":     v = sa.pio;          break;
+				case "write":   v = sa.writes;       break;
+				case "sort":    v = sa.sortSpill;    break;
+				case "compile": v = sa.compileCount; break;
+				case "execs":   v = sa.execs;        break;
+				default:        v = sa.rows;         break;
+			}
+			if (avg)
+				v = v / Math.max(1.0, (double) sa.execs);
+			return gt ? v > value : v < value;
 		}
 	}
 
@@ -228,6 +340,8 @@ extends HttpServlet
 		boolean compiledInWindow;
 		final Map<Integer, Long>   bucketExecs  = new HashMap<>();
 		final Map<Integer, Double> bucketElapMs = new HashMap<>();
+		final Map<Integer, Double> bucketCpuMs  = new HashMap<>(); // the Inspector's Plan Samples chart
+		final Map<Integer, Long>   bucketLio    = new HashMap<>();
 
 		void add(long ex, double elap, double cpu, long l, long p, long tsMs, String handle)
 		{
@@ -253,6 +367,7 @@ extends HttpServlet
 		String  waitClass      = "";
 		int     waitCategoryId = -1;
 		boolean isParallel;
+		String  description;  // HTML tooltip text for the Wait Statistics table (our own static texts)
 		double  totalWaitMs;
 		double  maxWaitMs;
 		long    waitCount;
@@ -308,6 +423,8 @@ extends HttpServlet
 		String  topPlanId   = "";   // a plan id of the statement (from the totals query), for the statement's planHandle
 		String  textHash    = "";   // the $dcc$ hash of the SQL text (the text is read for the top N only)
 		String  sampleHash  = "";   // the $dcc$ hash of the sample text (MySQL query sample, ASE normalized text)
+		long    variantCount;       // SQL Server: distinct texts (sql_handle / query_id) of this query_hash, i.e. literal SQL variants (0 = not counted)
+		final Set<String> variantIds = new LinkedHashSet<>(); // SQL Server Query Store, grouped by query_hash: the query_ids of the group
 		final Set<String>          compileKeys           = new HashSet<>();       // SQL Server: the plan_handle#plan_generation_num seen in the period
 		final Map<String, Integer> compileKeyFirstBucket = new LinkedHashMap<>(); // SQL Server: earliest bucket each plan_handle#pgn was seen in
 		final Set<Integer>         newRowBuckets         = new HashSet<>();       // buckets where a newly-compiled diff row (k_new > 0) appeared
@@ -381,6 +498,8 @@ extends HttpServlet
 				{
 					if (ex   > 0L) pa.bucketExecs .merge(bucketIdx, ex,   Long::sum);
 					if (elap > 0d) pa.bucketElapMs.merge(bucketIdx, elap, Double::sum);
+					if (cpu  > 0d) pa.bucketCpuMs .merge(bucketIdx, cpu,  Double::sum);
+					if (l    > 0L) pa.bucketLio   .merge(bucketIdx, l,    Long::sum);
 				}
 			}
 
@@ -454,6 +573,8 @@ extends HttpServlet
 					pa.compiledInWindow = true;
 				pa.bucketExecs .merge(b, ex,   Long::sum);
 				pa.bucketElapMs.merge(b, elap, Double::sum);
+				if (cpu > 0d) pa.bucketCpuMs.merge(b, cpu, Double::sum);
+				if (l   > 0L) pa.bucketLio  .merge(b, l,   Long::sum);
 			}
 		}
 
@@ -530,10 +651,11 @@ extends HttpServlet
 				extraStrings.put(k, val);
 		}
 
-		void addWaitCategory(String category, String waitClass, int catId, boolean isParallel, double ms, double maxMs, long count, int bucketIdx)
+		/** @return the wait row (null if nothing was added) */
+		WaitCatAgg addWaitCategory(String category, String waitClass, int catId, boolean isParallel, double ms, double maxMs, long count, int bucketIdx)
 		{
 			if (StringUtil.isNullOrBlank(category) || (ms <= 0d && count <= 0L))
-				return;
+				return null;
 			String key = category.trim();
 			WaitCatAgg w = waitCategories.computeIfAbsent(key, k -> {
 				WaitCatAgg x = new WaitCatAgg();
@@ -548,6 +670,7 @@ extends HttpServlet
 			if (isParallel)
 				w.isParallel = true;
 			w.add(ms, maxMs, count, bucketIdx);
+			return w;
 		}
 	}
 
@@ -605,6 +728,22 @@ extends HttpServlet
 		{
 			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 			om.writeValue(out, errMap("bad-param", ex.getMessage()));
+			out.flush();
+			return;
+		}
+
+		// GCP Query Insights samples of one statement: a Cloud API call, nothing read from the recording
+		if ("cloudPlans".equalsIgnoreCase(params.action))
+		{
+			om.writeValue(out, executeCloudPlans(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.sqlTextHint, params.dbname, params.startTs, params.endTs));
+			out.flush();
+			return;
+		}
+
+		// One GCP Query Insights sample (by its trace id) with its own plan text: the Plan Samples chart's clicked dot
+		if ("cloudPlanSample".equalsIgnoreCase(params.action))
+		{
+			om.writeValue(out, executeCloudPlanSample(ExecPlanCachePostgres.resolveDefaultCloudProvider(), params.statementId, params.sqlTextHint, params.dbname, params.startTs, params.endTs, params.traceId));
 			out.flush();
 			return;
 		}
@@ -732,9 +871,28 @@ extends HttpServlet
 		r.includeActive = !"false".equalsIgnoreCase(Helper.getParameter(req, "includeActive", "true").trim());
 		r.confirmLong   =  "true" .equalsIgnoreCase(Helper.getParameter(req, "confirmLong",   "false").trim());
 		r.excludeOwnSql =  "true" .equalsIgnoreCase(Helper.getParameter(req, "excludeOwnSql", "false").trim());
+		r.groupVariants = !"false".equalsIgnoreCase(Helper.getParameter(req, "groupVariants", "true").trim());
+		r.queryIds      = Helper.getParameter(req, "queryIds",      "").trim();
+		r.traceId       = Helper.getParameter(req, "traceId",       "").trim();
+		r.users         = StringUtil.parseCommaStrToList(Helper.getParameter(req, "users",        ""), true);
+		r.excludeUsers  = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeUsers", ""), true);
+		r.databases        = StringUtil.parseCommaStrToList(Helper.getParameter(req, "databases",        ""), true);
+		r.excludeDatabases = StringUtil.parseCommaStrToList(Helper.getParameter(req, "excludeDatabases", ""), true);
+		for (String c : StringUtil.parseCommaStrToList(Helper.getParameter(req, "cond", ""), true))
+		{
+			FigureCond fc = FigureCond.parse(c);
+			if (fc != null)
+				r.conds.add(fc);
+			else
+				r.condErrors.add(c);
+		}
 
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
+		// The list actions: 'dbname' (old links, MCP) = only that database. The detail actions: it is the statement's own database
+		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
+		if (!detailAction && StringUtil.hasValue(r.dbname) && r.databases.stream().noneMatch(x -> x.equalsIgnoreCase(r.dbname)))
+			r.databases.add(r.dbname);
 
 		if (!ALL_ANGLES.contains(r.rankBy))
 			r.rankBy = "share";
@@ -1191,6 +1349,8 @@ extends HttpServlet
 		long spanMs   = endMs - startMs;
 
 		VendorSpec spec = resolveVendorSpec(appName, req.source, dayConns);
+		if ("querystore".equals(spec.selectedSource) && req.groupVariants)
+			spec.idLabel = "query_hash"; // the literal SQL variants (query_ids) of a query_hash are one row
 
 		// A bucket is never shorter than how often the CM samples (SQL Server's CmExecQueryStats: every 10 minutes), else the timeline is zeros with spikes
 		int  sampleIntervalSec = "querystore".equals(spec.selectedSource) || spec.tableName == null ? 0 : resolveSampleIntervalSec(dayConns, spec, req);
@@ -1245,6 +1405,7 @@ extends HttpServlet
 
 		// The vendor table's SQL per day file (the columns can differ between days, after an upgrade), used again for the top N texts
 		Map<DayConnection, DaySql> daySqls = new LinkedHashMap<>();
+		Map<String, Long>          usersInPeriod = new HashMap<>(); // the users to choose from (userFilterSupported)
 		Map<String, Long> timingsMs = new LinkedHashMap<>(); // where the time went (in the response, for the provenance line)
 
 		if ("querystore".equals(spec.selectedSource))
@@ -1294,6 +1455,12 @@ extends HttpServlet
 						long t0 = System.currentTimeMillis();
 						rowsScanned = queryDay(dc.conn, ds, req, spec, alignedStartMs, bucketSec, bucketCount, timeline, stmtMap, seenDatabases, isNextDay && !markedAtDayBoundary);
 						timingsMs.put("day:" + dc.dateKey, System.currentTimeMillis() - t0);
+						if (ds.userExpr != null && !ds.userExpr.equals(ds.dbExpr))
+						{
+							long t1 = System.currentTimeMillis();
+							queryDayUsers(dc.conn, ds, req, usersInPeriod);
+							timingsMs.merge("users", System.currentTimeMillis() - t1, Long::sum);
+						}
 					}
 				}
 				if (dc.conn != null && StringUtil.hasValue(dc.dateKey))
@@ -1453,9 +1620,12 @@ extends HttpServlet
 
 		// Compute totals across all statements (before search/dbname filtering? After dbname filter so DB-scoped share % is meaningful!)
 		List<StatementAgg> candidates = new ArrayList<>();
+		Map<String, Long> dbExecs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER); // executions per database (the Filter's database list)
 		for (StatementAgg sa : stmtMap.values())
 		{
-			if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(sa.dbname))
+			if (!sa.inFlight && StringUtil.hasValue(sa.dbname))
+				dbExecs.merge(sa.dbname, sa.execs, Long::sum);
+			if (!req.dbPasses(sa.dbname))
 				continue;
 			if (req.minExecs > 0 && !sa.inFlight && sa.execs < req.minExecs)
 				continue;
@@ -1464,7 +1634,22 @@ extends HttpServlet
 			candidates.add(sa);
 		}
 
+		// The shares are of all statements (of the database): the figure conditions below only choose which are listed
 		computeShares(candidates, spec.supportedAngles);
+
+		// Figure conditions: on the period's totals, before the top N is picked; one on a metric this source does not record is not used
+		List<FigureCond> condUsed   = new ArrayList<>();
+		List<String>     condUnused = new ArrayList<>();
+		for (FigureCond fc : req.conds)
+		{
+			boolean rec = "execs".equals(fc.metric) || ("rows".equals(fc.metric) ? spec.rowsRecorded : spec.supportedAngles.contains(fc.metric));
+			if (rec)
+				condUsed.add(fc);
+			else
+				condUnused.add(fc.toString());
+		}
+		if (! condUsed.isEmpty())
+			candidates.removeIf(sa -> ! sa.inFlight && ! condUsed.stream().allMatch(fc -> fc.test(sa))); // in-flight: only the running part, so not tested
 
 		// The compare views: 'regressed' needs enough executions in both periods, 'new' is not in the compare period
 		final long minExecsCmp = req.minExecsCmp;
@@ -1516,7 +1701,10 @@ extends HttpServlet
 		// The SQL text of the top N only (from the $dcc$ dictionary by hash)
 		long tText = System.currentTimeMillis();
 		for (Map.Entry<DayConnection, DaySql> e : daySqls.entrySet())
+		{
 			queryTopNTextsForDay(e.getKey().conn, e.getValue(), req, topList);
+			queryTopNVariantsForDay(e.getKey().conn, e.getValue(), req, topList);
+		}
 		timingsMs.put("texts", System.currentTimeMillis() - tText);
 
 		// Final safety pass on topN rows: resolve any remaining raw MD5/SHA dictionary hashes or missing ASE cache SQL texts
@@ -1583,7 +1771,7 @@ extends HttpServlet
 			{
 				if (stmtMap.containsKey(c.key))
 					continue;
-				if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(c.dbname))
+				if (!req.dbPasses(c.dbname))
 					continue;
 				gone.add(c);
 			}
@@ -1618,6 +1806,11 @@ extends HttpServlet
 		resp.put("dbVendor",                 spec.dbVendorName);
 		resp.put("dbmsVersion",              resolveDbmsVersion(dayConns));
 		resp.put("idLabel",                  spec.idLabel);
+		if ("sqlserver".equals(spec.vendorKey))
+		{
+			resp.put("groupVariants",   "querystore".equals(spec.selectedSource) ? req.groupVariants : true); // the Plan Cache is always one row per query_hash
+			resp.put("literalSqlMin",   literalSqlMinVariants());
+		}
 		resp.put("sourceTable",              spec.tableName != null ? spec.tableName : "CmActiveStatements_abs");
 		resp.put("selectedSource",           spec.selectedSource);
 		resp.put("availableSources",         spec.availableSources);
@@ -1627,6 +1820,12 @@ extends HttpServlet
 		resp.put("angleNotes",               spec.angleNotes);
 		resp.put("planLabel",                spec.planLabel);
 		resp.put("planChangeSupported",      spec.planChangeSupported);
+		if ("postgres".equals(spec.vendorKey))
+		{
+			// Postgres on GCP Cloud SQL: the Inspector may ask for the Query Insights plan samples (action=cloudPlans)
+			CloudQueryPlanProvider cpp = ExecPlanCachePostgres.resolveDefaultCloudProvider();
+			resp.put("cloudPlansSupported", cpp != null && cpp.isAvailable());
+		}
 		int[] pageSize = new int[1];
 		String pageSizeNote = resolvePageSize(spec, dayConns, pageSize);
 		if (pageSize[0] > 0)
@@ -1634,9 +1833,26 @@ extends HttpServlet
 			resp.put("pageSizeBytes", pageSize[0]);  // lio/pio/write/sort (the 'pageAngles') are pages of this size: the page shows MB too
 			resp.put("pageSizeNote",  pageSizeNote);
 			resp.put("pageAngles",    spec.pageAngles);
+			resp.put("pageAnglesMin", spec.pageAnglesMin);
 		}
 		resp.put("sampleIntervalSec",        sampleIntervalSec);
 		resp.put("excludeOwnSql",            req.excludeOwnSql);
+		resp.put("userFilterSupported",      spec.userFilterSupported);
+		resp.put("objectFilterSupported",    spec.objectFilterSupported);
+		resp.put("rowsRecorded",             spec.rowsRecorded);
+		resp.put("conds",                    req.conds.stream().map(FigureCond::toString).collect(Collectors.toList()));
+		resp.put("condUnused",               condUnused);
+		resp.put("condErrors",               req.condErrors);
+		if (spec.userFilterSupported)
+		{
+			List<Map<String, Object>> ul = new ArrayList<>();
+			usersInPeriod.entrySet().stream()
+				.sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+				.forEach(e -> { Map<String, Object> m = new LinkedHashMap<>(); m.put("name", e.getKey()); m.put("execs", e.getValue()); ul.add(m); });
+			resp.put("users",        ul);
+			resp.put("usersFilter",  req.users);
+			resp.put("excludeUsers", req.excludeUsers);
+		}
 		resp.put("timingsMs",                timingsMs);
 		if (cmpMap != null)
 		{
@@ -1657,6 +1873,9 @@ extends HttpServlet
 		resp.put("startTime",                tsFmt.format(req.startTs));
 		resp.put("endTime",                  tsFmt.format(req.endTs));
 		resp.put("bucketSec",                bucketSec);
+		String[] cpuCol = dbmsCpuCountCol(spec.vendorKey);
+		resp.put("dbmsCpuCount",             cpuCol == null ? -1 : dbmsCpuCount(dayRes.dayConns, cpuCol[0], cpuCol[1]));
+		resp.put("dbmsCpuCountFrom",         cpuCol == null ? "" : cpuCol[2]);
 		resp.put("rankBy",                   req.rankBy);
 		resp.put("aggMode",                  req.aggMode);
 		resp.put("resolvedDays",             resolvedDays);
@@ -1679,6 +1898,9 @@ extends HttpServlet
 			resp.put("liveDayMissingQueryStore", liveDayMissingQueryStore);
 		}
 		resp.put("databases",                new ArrayList<>(seenDatabases));
+		resp.put("databaseExecs",            dbExecs);
+		resp.put("databasesFilter",          req.databases);
+		resp.put("excludeDatabases",         req.excludeDatabases);
 		resp.put("inFlightMerged",           inFlightMerged);
 		resp.put("totalMatched",             totalMatched);
 		resp.put("count",                    statementsOut.size());
@@ -1730,8 +1952,12 @@ extends HttpServlet
 		Map<String, String> angleNotes       = new LinkedHashMap<>(); // angle -> why it is not available (shown as the tab's tooltip)
 		String              planLabel        = "plans";               // ASE statement cache: "cached copies" (SSQLID is not a plan hash)
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
+		boolean             userFilterSupported = false;              // the table has a user column of its own (not the database/schema): users / excludeUsers
+		boolean             objectFilterSupported = false;            // the table records the procedure / package of a statement (the page's Procedure / package filter)
 		Set<String>         recordedAngles   = new LinkedHashSet<>();     // the angles some day file records (buildDaySql)
+		boolean             rowsRecorded     = false;                     // some day file records the rows (a 'cond' on rows needs it)
 		List<String>        pageAngles       = new ArrayList<>();         // the angles counted in pages (or blocks) of the DBMS page size: shown in MB too
+		List<String>        pageAnglesMin    = new ArrayList<>();         // of those, the ones where one count can be several pages (ASE large I/O): the MB is the least, shown as ">="
 	}
 
 	private static VendorSpec resolveVendorSpec(String appName, String requestedSource, List<DayConnection> dayConns)
@@ -1832,7 +2058,7 @@ extends HttpServlet
 			}
 			v.angleLabels.put("sort", "Sorts / Worktables");
 			v.unitNotes.put("lio", "pages read in the data cache; a page read again counts again");
-			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so no size is shown");
+			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so the size shown (pages x page size) is the least");
 			if ("sqlcap".equals(v.selectedSource))
 				v.unitNotes.put("write", "pages modified");
 		}
@@ -2041,7 +2267,7 @@ extends HttpServlet
 			for (String qsSchema : schs)
 			{
 				String dbName = qsSchema.substring(3);
-				if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(dbName))
+				if (!req.dbPasses(dbName))
 					continue;
 
 				dayRows += scanSingleQueryStoreSchema(
@@ -2360,7 +2586,9 @@ extends HttpServlet
 						addCompMs  = (addCompCnt > 0 ? addCompCnt : 1L) * Math.max(0d, avgCompUs) / 1000.0;
 					}
 
-					String stmtId     = String.valueOf(qid);
+					// Literal SQL: every text has its own query_id, the variants share the query_hash (grouped unless the page turned it off)
+					boolean byHash    = req.groupVariants && StringUtil.hasValue(qHashHex) && !qHashHex.matches("(?i)(0x)?0*");
+					String stmtId     = byHash ? qHashHex : String.valueOf(qid);
 					String planIdStr  = String.valueOf(planIdNum);
 					String planHandle = "qsplan:" + planIdNum;
 					String sqlText    = sqlByTextId.getOrDefault(qTextId, "");
@@ -2368,6 +2596,11 @@ extends HttpServlet
 					StatementAgg sa = getOrCreateStmt(stmtMap, seenDatabases, dbName, stmtId, schemaName, objName, sqlText, "");
 					sa.recordSample(anchorMs, bIdx, execs, elapsedMs, cpuMs, waitMs, lio, pio, writes, sortSpill,
 							addCompCnt, addCompMs, rows, planIdStr, planHandle, false);
+					if (byHash)
+					{
+						sa.variantIds.add(String.valueOf(qid));
+						sa.variantCount = sa.variantIds.size();
+					}
 
 					if (StringUtil.hasValue(qHashHex))
 						sa.setExtraStrIfEmpty("queryHash", qHashHex);
@@ -2395,7 +2628,45 @@ extends HttpServlet
 						for (QsWaitRow wr : wList)
 						{
 							boolean isPar = wr.catId == 16 || "Parallelism".equalsIgnoreCase(wr.catDesc);
-							sa.addWaitCategory(wr.catDesc, "", wr.catId, isPar, wr.totalMs, wr.maxMs, 0L, bIdx);
+							WaitCatAgg wca = sa.addWaitCategory(wr.catDesc, "", wr.catId, isPar, wr.totalMs, wr.maxMs, 0L, bIdx);
+							if (wca != null && wca.description == null)
+							{
+								// What the Query Store wait_category means + the wait types it holds (sys.query_store_wait_stats docs)
+								String what, types;
+								switch (wr.catId)
+								{
+									case 0:  what = "Wait types that Query Store does not map to a category.";                                                          types = "Unknown"; break;
+									case 1:  what = "The worker used its time slice (quantum) and yielded the scheduler, waiting to get on the CPU again. High values: CPU pressure.";  types = "SOS_SCHEDULER_YIELD"; break;
+									case 2:  what = "Waiting for a worker thread. The server is out of worker threads (too many concurrent requests or long blocking chains).";       types = "THREADPOOL"; break;
+									case 3:  what = "Waiting to acquire a lock held by another session (blocking).";                                                     types = "LCK_M_%"; break;
+									case 4:  what = "Non-buffer latches protecting internal structures (for example ACCESS_METHODS_DATASET_PARENT in parallel scans).";      types = "LATCH_%"; break;
+									case 5:  what = "Latch on a data page that is already in memory: hot pages (last-page insert, tempdb allocation pages).";                types = "PAGELATCH_%"; break;
+									case 6:  what = "Waiting for a data page to be read from disk into the buffer pool: physical reads (missing index, scans, slow storage, small buffer pool).";  types = "PAGEIOLATCH_%"; break;
+									case 7:  what = "Waiting for a compile memory gate: many concurrent or large compilations.";                                       types = "RESOURCE_SEMAPHORE_QUERY_COMPILE"; break;
+									case 8:  what = "SQL CLR (.NET code) waits.";                                                                                       types = "CLR%, SQLCLR%"; break;
+									case 9:  what = "Database Mirroring waits.";                                                                                       types = "DBMIRROR%"; break;
+									case 10: what = "Transaction management waits (distributed transactions, transaction marks, transaction mutex).";                  types = "XACT%, DTC%, TRAN_MARKLATCH_%, MSQL_XACT_%, TRANSACTION_MUTEX"; break;
+									case 11: what = "Idle / background sleep waits. Not a bottleneck.";                                                                 types = "SLEEP_%, LAZYWRITER_SLEEP, SQLTRACE_BUFFER_FLUSH, SQLTRACE_INCREMENTAL_FLUSH_SLEEP, SQLTRACE_WAIT_ENTRIES, FT_IFTS_SCHEDULER_IDLE_WAIT, XE_DISPATCHER_WAIT, REQUEST_FOR_DEADLOCK_SEARCH, LOGMGR_QUEUE, ONDEMAND_TASK_QUEUE, CHECKPOINT_QUEUE, XE_TIMER_EVENT"; break;
+									case 12: what = "The worker runs outside SQL Server scheduling, calling the operating system or external code (file system, authentication, linked servers, ...).";  types = "PREEMPTIVE_%"; break;
+									case 13: what = "Service Broker waits.";                                                                                            types = "BROKER_% (but not BROKER_RECEIVE_WAITFOR)"; break;
+									case 14: what = "Waiting for transaction log writes (commit/flush). High values: slow log disk or very many small commits.";      types = "LOGMGR, LOGBUFFER, LOGMGR_RESERVE_APPEND, LOGMGR_FLUSH, LOGMGR_PMM_LOG, CHKPT, WRITELOG"; break;
+									case 15: what = "Mostly ASYNC_NETWORK_IO: the client does not fetch the result fast enough (row-by-row processing in the application, large result sets, slow network).";  types = "ASYNC_NETWORK_IO, NET_WAITFOR_PACKET, PROXY_NETWORK_IO, EXTERNAL_SCRIPT_NETWORK_IOF"; break;
+									case 16: what = "Parallel query thread coordination (exchange operators). Adds up over all worker threads, so it often hides the real bottleneck.";  types = "CXPACKET, EXCHANGE, HT%, BMP%, BP%"; break;
+									case 17: what = "Waiting for memory, mostly a memory grant (RESOURCE_SEMAPHORE) for sorts and hashes. Look for large or over-estimated grants.";  types = "RESOURCE_SEMAPHORE, CMEMTHREAD, CMEMPARTITIONED, EE_PMOLOCK, MEMORY_ALLOCATION_EXT, RESERVED_MEMORY_ALLOCATION_EXT, MEMORY_GRANT_UPDATE"; break;
+									case 18: what = "Intentional waits asked for by the code (WAITFOR, WAITFOR RECEIVE). Not a server bottleneck.";                     types = "WAITFOR, WAIT_FOR_RESULTS, BROKER_RECEIVE_WAITFOR"; break;
+									case 19: what = "SQL Trace / Profiler waits.";                                                                                      types = "TRACEWRITE, SQLTRACE_LOCK, SQLTRACE_FILE_BUFFER, SQLTRACE_FILE_WRITE_IO_COMPLETION, SQLTRACE_FILE_READ_IO_COMPLETION, SQLTRACE_PENDING_BUFFER_WRITERS, SQLTRACE_SHUTDOWN, QUERY_TRACEOUT, TRACE_EVTNOTIFF"; break;
+									case 20: what = "Full-text search waits.";                                                                                          types = "FT_RESTART_CRAWL, FULLTEXT GATHERER, MSSEARCH, FT_METADATA_MUTEX, FT_IFTSHC_MUTEX, FT_IFTSISM_MUTEX, FT_IFTS_RWLOCK, FT_COMPROWSET_RWLOCK, FT_MASTER_MERGE, FT_PROPERTYLIST_CACHE, FT_MASTER_MERGE_COORDINATOR, PWAIT_RESOURCE_SEMAPHORE_FT_PARALLEL_QUERY_SYNC"; break;
+									case 21: what = "Other disk I/O than data pages and log (for example sort/hash spills to tempdb, backup, file growth).";            types = "ASYNC_IO_COMPLETION, IO_COMPLETION, BACKUPIO, WRITE_COMPLETION, IO_QUEUE_LIMIT, IO_RETRY"; break;
+									case 22: what = "Replication and Availability Group (HADR) waits, for example a synchronous secondary that commits slowly.";       types = "SE_REPL_%, REPL_%, HADR_% (but not HADR_THROTTLE_LOG_RATE_GOVERNOR), PWAIT_HADR_%, REPLICA_WRITES, FCB_REPLICA_WRITE, FCB_REPLICA_READ, PWAIT_HADRSIM"; break;
+									case 23: what = "Log generation is throttled by the log rate governor (Azure SQL / service tier limits).";                         types = "LOG_RATE_GOVERNOR, POOL_LOG_RATE_GOVERNOR, HADR_THROTTLE_LOG_RATE_GOVERNOR, INSTANCE_LOG_RATE_GOVERNOR"; break;
+									default: what = null; types = null; break;
+								}
+								if (what != null)
+									wca.description = "<b>" + StringEscapeUtils.escapeHtml4(wr.catDesc) + "</b> (Query Store wait_category " + wr.catId + ")"
+										+ "<p>" + what + "</p>"
+										+ "<h4>Wait types in this category</h4><p><code>" + types + "</code></p>"
+										+ "<div class='tsq-tip-src'>Source: Microsoft docs, sys.query_store_wait_stats</div>";
+							}
 							if (isPar)
 								sa.addExtraSum("waitParallelMs", wr.totalMs);
 							else
@@ -2470,11 +2741,14 @@ extends HttpServlet
 		final Map<String, String> extraMax = new LinkedHashMap<>();
 		final Map<String, String> extraStr = new LinkedHashMap<>();
 		String       compileKeyExpr;                           // SQL Server: plan_handle + '#' + plan_generation_num (a new one = a compilation), null = none
+		String       variantExpr;                              // SQL Server: sql_handle (one per text), counted per query_hash for the top N; null = not counted
 		String       newRowFlag;                               // SQL boolean: a "new" diff row (its counters are absolute values), null = no such column
 		String       compiledInWinExpr;                        // CASE WHEN creation >= ? THEN 1 ELSE 0 END, null = no creation column
 		Timestamp    compiledInWinParam;
-		String       where = "";                               // activity + new rows + own SQL
+		String       where = "";                               // activity + new rows + own SQL + users
 		final List<Object> whereParams  = new ArrayList<>();
+		String       whereNoUser = "";                         // ... without the users filter: the list of users to choose from
+		final List<Object> whereNoUserParams = new ArrayList<>();
 		String       searchCase;                               // CASE WHEN <the SQL text matches 'search'> THEN 1 ELSE 0 END, null = no search
 		final List<Object> searchParams = new ArrayList<>();
 	}
@@ -2547,6 +2821,7 @@ extends HttpServlet
 				String pgn   = col(cols, "plan_generation_num");
 				d.compileKeyExpr = (procs || d.handleExpr == null || pgn == null) ? null
 				                 : "CONCAT(RAWTOHEX(" + d.handleExpr + "), '#', CAST(" + pgn + " AS VARCHAR))";
+				d.variantExpr    = procs || !cols.containsKey("query_hash") ? null : col(cols, "sql_handle"); // literal SQL: one sql_handle per text
 				setText(d, conn, spec.dccBaseTable, cols, "sqltext", false);
 
 				String el  = div(col(cols, "total_elapsed_time"), 1000);
@@ -2854,6 +3129,9 @@ extends HttpServlet
 		d.extraStr.values().removeIf(v -> v == null);
 		if (d.planExpr != null && ! "ase".equals(spec.vendorKey))
 			spec.planChangeSupported = true;
+		// ASE Statement Cache: its object name is the cache's own name (*ss0123_4567ss*), not a procedure
+		if (d.objExpr != null && ! ("ase".equals(spec.vendorKey) && ! "sqlcap".equals(spec.selectedSource)))
+			spec.objectFilterSupported = true;
 
 		// New diff rows: a statement that was not in the previous sample has its absolute counters as the "diff"
 		boolean hasNewRows = !"sqlcap".equals(spec.selectedSource);
@@ -2891,6 +3169,25 @@ extends HttpServlet
 			String own = textCond(d, TopSqlServlet::ownSqlCond);
 			if (own != null)
 				w.append(" AND NOT COALESCE(").append(own).append(", FALSE)");
+
+			// SQL Server: the marker comment is only in the batch's FIRST statement, the other statements of the batch have
+			// their own text (without it) but the same plan_handle: leave out every statement of a batch that has the marker
+			if (own != null && "sqlserver".equals(spec.vendorKey) && d.handleExpr != null)
+			{
+				w.append(" AND NOT COALESCE(").append(d.handleExpr).append(" IN (SELECT ").append(d.handleExpr).append(" FROM ").append(d.table)
+				 .append(" WHERE ").append(d.tsCol).append(" >= ? AND ").append(d.tsCol).append(" <= ? AND ").append(own).append("), FALSE)");
+				d.whereParams.add(req.startTs);
+				d.whereParams.add(req.endTs);
+			}
+		}
+		d.whereNoUser = w.toString();
+		d.whereNoUserParams.addAll(d.whereParams);
+
+		// Users: only when the table has a user column of its own (MySQL / Db2 have only the schema, which is the Database filter)
+		if (d.userExpr != null && !d.userExpr.equals(d.dbExpr))
+		{
+			spec.userFilterSupported = true;
+			w.append(userCond(d.userExpr, req, d.whereParams));
 		}
 		d.where = w.toString();
 
@@ -2912,6 +3209,8 @@ extends HttpServlet
 			if (rec)
 				spec.recordedAngles.add(am[0]);
 		}
+		if (d.m[M_ROWS] != null)
+			spec.rowsRecorded = true;
 		return d;
 	}
 
@@ -2964,14 +3263,18 @@ extends HttpServlet
 		return "(" + textExpr + " LIKE '%Tune:%' OR " + textExpr + " LIKE '%/* Cm%')";
 	}
 
-	/** The SUM() of every measure and extra: [m_&lt;measure&gt;], [x_&lt;extra&gt;], [xmax_&lt;extra&gt;] */
+	/**
+	 * The SUM() of every measure and extra: [m_&lt;measure&gt;], [x_&lt;extra&gt;], [xmax_&lt;extra&gt;].
+	 * Each row counts as at least 0: a diff counter the DBMS lowered (ASE's SortSpilledCount, recorded with negativeDiffCountersToZero=false)
+	 * would otherwise take away from the other rows, and the total could even go negative.
+	 */
 	private static String sumList(DaySql d, boolean withStrings)
 	{
 		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < MEASURES.length; i++)
-			sb.append(", ").append(d.m[i] == null ? "0" : "COALESCE(SUM(" + d.m[i] + "), 0)").append(" AS [m_").append(MEASURES[i]).append("]");
+			sb.append(", ").append(d.m[i] == null ? "0" : "COALESCE(SUM(GREATEST(" + d.m[i] + ", 0)), 0)").append(" AS [m_").append(MEASURES[i]).append("]");
 		for (Map.Entry<String, String> e : d.extraSum.entrySet())
-			sb.append(", COALESCE(SUM(").append(e.getValue()).append("), 0) AS [x_").append(e.getKey()).append("]");
+			sb.append(", COALESCE(SUM(GREATEST(").append(e.getValue()).append(", 0)), 0) AS [x_").append(e.getKey()).append("]");
 		for (Map.Entry<String, String> e : d.extraMax.entrySet())
 			sb.append(", MAX(").append(e.getValue()).append(") AS [xmax_").append(e.getKey()).append("]");
 		if (withStrings)
@@ -3050,6 +3353,52 @@ extends HttpServlet
 			}
 		}
 		return samples < 2 ? 0 : (int) ((maxMs - minMs) / 1000L / (samples - 1));
+	}
+
+	/**
+	 * " AND user IN (?,..) AND (user IS NULL OR user NOT IN (?,..))" for the request's users / excludeUsers, "" when none; the values are added to params
+	 */
+	private static String userCond(String userExpr, TopSqlRequest req, List<Object> params)
+	{
+		StringBuilder sb = new StringBuilder();
+		if (!req.users.isEmpty())
+		{
+			sb.append(" AND ").append(userExpr).append(" IN (").append(String.join(",", Collections.nCopies(req.users.size(), "?"))).append(")");
+			params.addAll(req.users);
+		}
+		if (!req.excludeUsers.isEmpty())
+		{
+			sb.append(" AND (").append(userExpr).append(" IS NULL OR ").append(userExpr).append(" NOT IN (").append(String.join(",", Collections.nCopies(req.excludeUsers.size(), "?"))).append("))");
+			params.addAll(req.excludeUsers);
+		}
+		return sb.toString();
+	}
+
+	/** The users of one day file in the period (without the users filter, so the page can offer all of them), with their executions */
+	private static void queryDayUsers(DbxConnection conn, DaySql d, TopSqlRequest req, Map<String, Long> users)
+	throws SQLException, IOException
+	{
+		String execs = d.m[M_EXECS] != null ? "SUM(" + d.m[M_EXECS] + ")" : "COUNT(*)";
+		String sql = "SELECT " + d.userExpr + " AS [k_user], " + execs + " AS [k_execs]"
+				+ " FROM " + d.table
+				+ " WHERE " + d.tsCol + " >= ? AND " + d.tsCol + " <= ?" + d.whereNoUser
+				+ " GROUP BY " + d.userExpr;
+		try (PreparedStatement ps = prepare(conn, sql))
+		{
+			int p = 1;
+			ps.setTimestamp(p++, req.startTs);
+			ps.setTimestamp(p++, req.endTs);
+			for (Object o : d.whereNoUserParams) ps.setObject(p++, o);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				while (rs.next())
+				{
+					String u = rs.getString(1);
+					if (StringUtil.hasValue(u))
+						users.merge(u, rs.getLong(2), Long::sum);
+				}
+			}
+		}
 	}
 
 	/**
@@ -3242,6 +3591,43 @@ extends HttpServlet
 	{
 		readTexts(conn, d, req, topList, false);
 		readTexts(conn, d, req, topList, true);
+	}
+
+	/**
+	 * SQL Server Plan Cache, the top N: how many texts (sql_handle) each query_hash had in one day file, i.e. its literal SQL variants.
+	 * A distinct count can't be added up over days: the largest day is kept (so it is "at least").
+	 */
+	private static void queryTopNVariantsForDay(DbxConnection conn, DaySql d, TopSqlRequest req, List<StatementAgg> topList)
+	throws SQLException, IOException
+	{
+		if (d.variantExpr == null)
+			return;
+		Map<String, StatementAgg> top = keyedForQuery(topList);
+		if (top.isEmpty())
+			return;
+		String sql = "SELECT " + dbSel(d) + " AS [k_db], " + d.keyExpr + " AS [k_key], COUNT(DISTINCT " + d.variantExpr + ") AS [k_variants]"
+				+ " FROM " + d.table
+				+ " WHERE " + d.tsCol + " >= ? AND " + d.tsCol + " <= ?" + d.where
+				+ " GROUP BY " + groupKeys(d); // all keys (a few hundred rows): faster than an IN list of the top N, which costs H2 more than the scan
+		try (PreparedStatement ps = prepare(conn, sql))
+		{
+			int p = 1;
+			ps.setTimestamp(p++, req.startTs);
+			ps.setTimestamp(p++, req.endTs);
+			for (Object o : d.whereParams)     ps.setObject(p++, o);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				ColIndex idx = new ColIndex(rs.getMetaData());
+				while (rs.next())
+				{
+					String key = nullToEmpty(idx.getHexOrString(rs, "k_key"));
+					String db  = nullToEmpty(idx.getString(rs, "k_db"));
+					StatementAgg sa = top.get((StringUtil.hasValue(db) ? db + "|" : "") + key);
+					if (sa != null)
+						sa.variantCount = Math.max(sa.variantCount, idx.getLong(rs, "k_variants"));
+				}
+			}
+		}
 	}
 
 	private static void readTexts(DbxConnection conn, DaySql d, TopSqlRequest req, List<StatementAgg> topList, boolean sample)
@@ -3506,6 +3892,16 @@ extends HttpServlet
 						if (!onlyActiveSource && elapMs < 1000d)
 							continue;
 
+						// the users filter: the session's user (sessions with no user column are kept, but not when only some users are asked for)
+						if (!req.users.isEmpty() || !req.excludeUsers.isEmpty())
+						{
+							String user = firstNonBlank(idx, rs, "usename", "login", "loginname", "username", "user_name");
+							if (!req.users.isEmpty() && (user == null || !req.users.contains(user)))
+								continue;
+							if (user != null && req.excludeUsers.contains(user))
+								continue;
+						}
+
 						String compositeKey = (StringUtil.hasValue(dbname) ? dbname + "|" : "") + stmtId;
 						if (!onlyActiveSource && stmtMap.containsKey(compositeKey))
 						{
@@ -3712,12 +4108,22 @@ extends HttpServlet
 		    || containsCi(sa.dbname,       q)
 		    || containsCi(sa.schemaOrUser, q)
 		    || containsCi(sa.objectName,   q)
-		    || containsCi(sa.sqlText,      q);
+		    || containsCi(sa.sqlText,      q)
+		    || sa.variantIds.contains(q); // a query_id of a Query Store query_hash group (literal SQL variants)
 	}
 
 	private static boolean containsCi(String s, String qLower)
 	{
 		return s != null && !s.isEmpty() && s.toLowerCase(Locale.ROOT).contains(qLower);
+	}
+
+	/** The query_ids of a Query Store query_hash group sent to the page (the detail looks them up; the count is in variantCount) */
+	private static final int MAX_VARIANT_IDS = 50;
+
+	/** Literal SQL: this many texts (variants) per query_hash or more, the same threshold as the DSR's "Literal SQL" section */
+	private static int literalSqlMinVariants()
+	{
+		return Configuration.getCombinedConfiguration().getIntProperty(SqlServerLiteralSql.PROPKEY_minPlanCount, SqlServerLiteralSql.DEFAULT_minPlanCount);
 	}
 
 	private static Map<String, Object> serializeStatement(StatementAgg sa, int bucketCount, SimpleDateFormat tsFmt, boolean planChangeSupported)
@@ -3779,6 +4185,14 @@ extends HttpServlet
 		// Badges & Plans
 		int planCount = Math.max(1, sa.planMap.size());
 		m.put("planCount",        planCount);
+		if (sa.variantCount > 1)
+		{
+			// Literal SQL: the texts (variants) of this query_hash; at the DSR's "Literal SQL" threshold it is flagged
+			m.put("variantCount", sa.variantCount);
+			m.put("literalSql",   sa.variantCount >= literalSqlMinVariants());
+		}
+		if (!sa.variantIds.isEmpty()) // Query Store query_hash group (also of one): the detail looks its plans up by these
+			m.put("queryIds", sa.variantIds.stream().limit(MAX_VARIANT_IDS).collect(Collectors.toList()));
 		m.put("hasMultiplePlans", sa.planMap.size() > 1);
 		if (sa.storedPlanCount > 0)
 			m.put("storedPlanCount", sa.storedPlanCount);
@@ -3813,6 +4227,18 @@ extends HttpServlet
 				pm.put("pio",          p.pio);
 				pm.put("firstSeen",    p.firstSeenMs < Long.MAX_VALUE ? tsFmt.format(new Date(p.firstSeenMs)) : "");
 				pm.put("lastSeen",     p.lastSeenMs  > Long.MIN_VALUE ? tsFmt.format(new Date(p.lastSeenMs))  : "");
+				// The Inspector's Plan Samples chart: [bucketIdx, execs, elapsedMs, cpuMs, lio] per bucket the plan ran in (2+ plans only, keeps the response small)
+				if (sa.planMap.size() > 1)
+				{
+					List<Object[]> series = new ArrayList<>();
+					for (Integer b : new TreeSet<>(p.bucketExecs.keySet()))
+					{
+						long ex = p.bucketExecs.getOrDefault(b, 0L);
+						if (ex > 0L)
+							series.add(new Object[] { b, ex, round1(p.bucketElapMs.getOrDefault(b, 0d)), round1(p.bucketCpuMs.getOrDefault(b, 0d)), p.bucketLio.getOrDefault(b, 0L) });
+					}
+					pm.put("series", series);
+				}
 				plansOut.add(pm);
 			}
 			if (planChangeSupported && sa.planMap.size() > 1 && minAvg > 0d && minAvg < Double.MAX_VALUE && (maxAvg / minAvg) >= 2.0)
@@ -3933,6 +4359,8 @@ extends HttpServlet
 					wm.put("waitCategoryId", w.waitCategoryId);
 				if (w.isParallel)
 					wm.put("isParallel", true);
+				if (StringUtil.hasValue(w.description))
+					wm.put("description", w.description);
 				wm.put("waitMs",    round1(w.totalWaitMs));
 				wm.put("pct",       totalCatMs > 0d ? round1(100.0 * w.totalWaitMs / totalCatMs) : 0d);
 				wm.put("avgWaitMs", round2(w.totalWaitMs / denom));
@@ -3973,41 +4401,49 @@ extends HttpServlet
 		if ("oracle".equals(spec.vendorKey))
 		{
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "userIoWaitMs",  "User I/O",            "", 0L);
-			sum += addWaitFromExtra(sa, "appWaitMs",     "Application (Locks)", "", 0L);
-			sum += addWaitFromExtra(sa, "concWaitMs",    "Concurrency",         "", 0L);
-			sum += addWaitFromExtra(sa, "clusterWaitMs", "Cluster (RAC)",       "", 0L);
+			sum += addWaitFromExtra(sa, "userIoWaitMs",  "User I/O",            "<b>User I/O</b><p>Oracle wait class <code>User I/O</code> (USER_IO_WAIT_TIME): reading blocks from disk, like <i>db file sequential read</i> (index access) and <i>db file scattered read</i> / <i>direct path read</i> (full scans). High values: missing index, full scans, or slow storage.</p>", 0L);
+			sum += addWaitFromExtra(sa, "appWaitMs",     "Application (Locks)", "<b>Application</b><p>Oracle wait class <code>Application</code> (APPLICATION_WAIT_TIME): mostly row lock waits (<i>enq: TX - row lock contention</i>) and table locks (<i>enq: TM</i>), caused by the application holding locks (uncommitted transactions, unindexed foreign keys).</p>", 0L);
+			sum += addWaitFromExtra(sa, "concWaitMs",    "Concurrency",         "<b>Concurrency</b><p>Oracle wait class <code>Concurrency</code> (CONCURRENCY_WAIT_TIME): internal resources like latches, mutexes and <i>buffer busy waits</i> (hot blocks, hard parsing, library cache).</p>", 0L);
+			sum += addWaitFromExtra(sa, "clusterWaitMs", "Cluster (RAC)",       "<b>Cluster</b><p>Oracle wait class <code>Cluster</code> (CLUSTER_WAIT_TIME): RAC global cache transfers between instances (<i>gc cr / gc current</i> requests). Only on RAC.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "V$SQLSTATS (CmSqlStats_diff)";
 				double rem = sa.waitMs - sum;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other / Unaccounted", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other / Unaccounted", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other / Unaccounted</b><p>Elapsed - CPU - the four wait classes above. Other Oracle wait classes (Commit, Network, Configuration, Scheduler, System I/O, ...) and time not measured as a wait.</p>";
+				}
 			}
 		}
 		else if ("db2".equals(spec.vendorKey))
 		{
 			long lockCnt = Math.max(0L, Math.round(sa.extraSums.getOrDefault("lockWaits", 0d)));
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "lockWaitMs",    "Lock Wait",             "", lockCnt);
-			sum += addWaitFromExtra(sa, "poolReadMs",    "Buffer Pool Read I/O",  "", 0L);
-			sum += addWaitFromExtra(sa, "directReadMs",  "Direct Read I/O",       "", 0L);
-			sum += addWaitFromExtra(sa, "logDiskWaitMs", "Log Disk Wait",         "", 0L);
+			sum += addWaitFromExtra(sa, "lockWaitMs",    "Lock Wait",             "<b>Lock Wait</b><p>Db2 LOCK_WAIT_TIME: waiting for locks held by other applications. See Lock Waits for the number of waits.</p>", lockCnt);
+			sum += addWaitFromExtra(sa, "poolReadMs",    "Buffer Pool Read I/O",  "<b>Buffer Pool Read I/O</b><p>Db2 POOL_READ_TIME: synchronous reads of data and index pages into the buffer pool (physical reads). High values: scans, missing index, small buffer pool, or slow storage.</p>", 0L);
+			sum += addWaitFromExtra(sa, "directReadMs",  "Direct Read I/O",       "<b>Direct Read I/O</b><p>Db2 DIRECT_READ_TIME: reads that bypass the buffer pool (LOB, LONG and XML data).</p>", 0L);
+			sum += addWaitFromExtra(sa, "logDiskWaitMs", "Log Disk Wait",         "<b>Log Disk Wait</b><p>Db2 LOG_DISK_WAIT_TIME: waiting for transaction log records to be written to disk (commit). High values: slow log disk or very many small commits.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "Package Cache (MON_GET_PKG_CACHE_STMT)";
 				double rem = sa.waitMs - sum;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other Wait", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other Wait", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other Wait</b><p>Total wait time - the wait columns above: other Db2 waits like FCM, prefetch, latches, agent and network waits.</p>";
+				}
 			}
 		}
 		else if ("postgres".equals(spec.vendorKey))
 		{
 			double sum = 0d;
-			sum += addWaitFromExtra(sa, "blkReadMs",    "Shared Block Read I/O",  "", 0L);
-			sum += addWaitFromExtra(sa, "blkWriteMs",   "Shared Block Write I/O", "", 0L);
-			sum += addWaitFromExtra(sa, "tempBlkIoMs",  "Temp Block I/O",         "", 0L);
-			sum += addWaitFromExtra(sa, "localBlkIoMs", "Local Block I/O",        "", 0L);
+			sum += addWaitFromExtra(sa, "blkReadMs",    "Shared Block Read I/O",  "<b>Shared Block Read I/O</b><p>pg_stat_statements <code>shared_blk_read_time</code> (<code>blk_read_time</code> before PG 17): time reading table and index blocks that were not in shared buffers (from the OS cache or disk). Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "blkWriteMs",   "Shared Block Write I/O", "<b>Shared Block Write I/O</b><p>pg_stat_statements <code>shared_blk_write_time</code>: time the backend itself wrote dirty shared blocks (when bgwriter/checkpointer did not keep up). Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "tempBlkIoMs",  "Temp Block I/O",         "<b>Temp Block I/O</b><p>pg_stat_statements <code>temp_blk_read_time + temp_blk_write_time</code> (PG 15+): sorts and hashes that spilled to temp files. Check <code>work_mem</code> and the plan. Needs <code>track_io_timing = on</code>.</p>", 0L);
+			sum += addWaitFromExtra(sa, "localBlkIoMs", "Local Block I/O",        "<b>Local Block I/O</b><p>pg_stat_statements <code>local_blk_read_time + local_blk_write_time</code> (PG 17+): reading and writing blocks of temporary tables. Needs <code>track_io_timing = on</code>.</p>", 0L);
 			if (sum > 0d)
 			{
 				sa.waitStatsSource = "pg_stat_statements (Block I/O)";
@@ -4017,18 +4453,23 @@ extends HttpServlet
 		else if ("ase".equals(spec.vendorKey) && "cache".equals(spec.selectedSource))
 		{
 			long lockCnt = Math.max(0L, Math.round(sa.extraSums.getOrDefault("lockWaits", 0d)));
-			double lockMs = addWaitFromExtra(sa, "lockWaitMs", "Lock Wait", "", lockCnt);
+			double lockMs = addWaitFromExtra(sa, "lockWaitMs", "Lock Wait", "<b>Lock Wait</b><p>ASE monCachedStatement <code>LockWaitTime</code>: time the statement waited for locks held by other sessions (WaitEventID 150). See Lock Waits for the number of waits.</p>", lockCnt);
 			if (lockMs > 0d)
 			{
 				sa.waitStatsSource = "Statement Cache (monCachedStatement)";
 				double rem = sa.waitMs - lockMs;
 				if (rem > 1.0)
-					sa.addWaitCategory("Other Est. Wait", "", -1, false, rem, 0d, 0L, -1);
+				{
+					WaitCatAgg w = sa.addWaitCategory("Other Est. Wait", "", -1, false, rem, 0d, 0L, -1);
+					if (w != null)
+						w.description = "<b>Other Est. Wait</b><p>Estimated: Elapsed - CPU - Lock Wait. monCachedStatement has no breakdown of the other waits (disk I/O, network, run queue, ...). The SQL Capture source has the WaitEventIDs.</p>";
+				}
 			}
 		}
 	}
 
-	private static double addWaitFromExtra(StatementAgg sa, String extraKey, String label, String waitClass, long waitCount)
+	/** @param description HTML tooltip for the Wait Statistics row */
+	private static double addWaitFromExtra(StatementAgg sa, String extraKey, String label, String description, long waitCount)
 	{
 		double val = sa.extraSums.getOrDefault(extraKey, 0d);
 		if (val <= 0d)
@@ -4042,18 +4483,21 @@ extends HttpServlet
 				double bv = e.getValue() != null ? e.getValue().doubleValue() : 0d;
 				if (bv > 0d)
 				{
-					sa.addWaitCategory(label, waitClass, -1, false, bv, 0d, first ? waitCount : 0L, e.getKey().intValue());
+					sa.addWaitCategory(label, "", -1, false, bv, 0d, first ? waitCount : 0L, e.getKey().intValue());
 					first = false;
 				}
 			}
 			// Fallback if bucket entries were all zero despite positive total
 			if (first)
-				sa.addWaitCategory(label, waitClass, -1, false, val, 0d, waitCount, -1);
+				sa.addWaitCategory(label, "", -1, false, val, 0d, waitCount, -1);
 		}
 		else
 		{
-			sa.addWaitCategory(label, waitClass, -1, false, val, 0d, waitCount, -1);
+			sa.addWaitCategory(label, "", -1, false, val, 0d, waitCount, -1);
 		}
+		WaitCatAgg w = sa.waitCategories.get(label.trim());
+		if (w != null)
+			w.description = description;
 		return val;
 	}
 
@@ -4108,6 +4552,7 @@ extends HttpServlet
 	{
 		out[0] = 0;
 		spec.pageAngles.clear();
+		spec.pageAnglesMin.clear();
 		switch (spec.vendorKey)
 		{
 			case "sqlserver":
@@ -4118,7 +4563,7 @@ extends HttpServlet
 			{
 				int bs = dbmsConfigInt("block_size");
 				out[0] = bs > 0 ? bs : 8192;
-				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort"));
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio", "write", "sort", "extra:sharedBlksWritten", "extra:tempBlksRead"));
 				return bs > 0 ? "block_size = " + bs + " (pg_settings)" : "block_size not known: the default 8 KB is used";
 			}
 			case "oracle":
@@ -4133,7 +4578,8 @@ extends HttpServlet
 			{
 				int ps = asePageSize(dayConns);
 				out[0] = ps > 0 ? ps : 2048;
-				spec.pageAngles.add("lio"); // not "pio": the physical I/O counters are I/Os, and a large I/O reads up to 8 pages
+				spec.pageAngles.addAll(Arrays.asList("lio", "pio"));
+				spec.pageAnglesMin.add("pio"); // the physical I/O counters are I/Os, and a large I/O reads up to 8 pages: pages x page size is the least
 				if ("sqlcap".equals(spec.selectedSource))
 					spec.pageAngles.add("write"); // SQL Capture's PagesModified
 				return ps > 0 ? "@@maxpagesize = " + ps : "@@maxpagesize not known: 2 KB is used";
@@ -4167,6 +4613,51 @@ extends HttpServlet
 		{
 			return -1;
 		}
+	}
+
+	/**
+	 * Where the DBMS itself records the CPU count of its host: { CM, column, description }, null = it does not.
+	 * Used by the Top SQL Explorer page to draw the SQL CPU as % of the host CPUs when no OS counters are recorded.
+	 */
+	private static String[] dbmsCpuCountCol(String vendorKey)
+	{
+		if ("oracle"   .equals(vendorKey)) return new String[] { "CmSummary", "NUM_CPUS",        "V$OSSTAT NUM_CPUS" };
+		if ("sqlserver".equals(vendorKey)) return new String[] { "CmSummary", "scheduler_count", "sys.dm_os_sys_info scheduler_count" };
+		return null;
+	}
+
+	/** The DBMS's own CPU count (see dbmsCpuCountCol): from the running collector, else the newest recording; -1 if not known */
+	private static int dbmsCpuCount(List<DayConnection> dayConns, String cmName, String colName)
+	{
+		try
+		{
+			if (CounterController.hasInstance())
+			{
+				CountersModel cm = CounterController.getInstance().getCmByName(cmName);
+				Integer cnt = cm == null || !cm.hasAbsData() ? null : cm.getAbsValueAsInteger(0, colName);
+				if (cnt != null && cnt > 0)
+					return cnt;
+			}
+		}
+		catch (RuntimeException ignored) {}
+
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DayConnection dc = dayConns.get(i);
+			if (dc.conn == null || !hasTable(dc.conn, cmName + "_abs"))
+				continue;
+			String col = firstPresentCol(getTableColumnsCi(dc.conn, cmName + "_abs"), colName);
+			if (col == null)
+				continue;
+			try (PreparedStatement ps = prepare(dc.conn, "SELECT MAX([" + col + "]) FROM [" + cmName + "_abs]");
+			     ResultSet rs = ps.executeQuery())
+			{
+				if (rs.next() && rs.getInt(1) > 0)
+					return rs.getInt(1);
+			}
+			catch (SQLException ignored) {}
+		}
+		return -1;
 	}
 
 	/** ASE's page size: CmSummary's asePageSize (@@maxpagesize) of the running collector, else from the recording; -1 if not known */
@@ -4214,6 +4705,7 @@ extends HttpServlet
 		String  textBase;        // the CM name: the $dcc$ dictionary is <textBase>$dcc$<textCol>
 		String  textCol;
 		String  db;              // null = none
+		String  user;            // the user column (users / excludeUsers), null = none
 		String  key;
 		String  exec, rows, elapsedMs, roundTripMs, execPerSec;   // roundTripMs null = executions * roundTripMsPerExec
 		double  roundTripMsPerExec;
@@ -4245,6 +4737,7 @@ extends HttpServlet
 				c.textBase    = "CmPgStatements";
 				c.textCol     = "query";
 				c.db          = "[datname]";
+				c.user        = "[usename]";
 				c.key         = "[queryid]";
 				c.exec        = "[calls]";
 				c.rows        = "[rows]";
@@ -4364,7 +4857,14 @@ extends HttpServlet
 			if (dcc != null)
 				dccTables.put(dc.conn, dcc);
 			String rowState = col(cols, "cmrowstate");
+			String ownCond  = req.excludeOwnSql && dcc != null ? "[" + hashCol + "] IN (SELECT [hashId] FROM [" + dcc + "] WHERE " + ownSqlCond("[colVal]") + ")" : null;
+			String handle   = col(cols, "plan_handle"); // SQL Server: the other statements of a marked batch (same plan_handle), see buildDaySql()
+			String ownBatch = ownCond != null && handle != null
+					? " AND NOT COALESCE(" + handle + " IN (SELECT " + handle + " FROM [" + c.table + "] WHERE [SessionSampleTime] >= ? AND [SessionSampleTime] <= ? AND " + ownCond + "), FALSE)"
+					: "";
 
+			List<Object> userParams = new ArrayList<>();
+			String userWhere = c.user != null && cols.containsKey(c.user.substring(1, c.user.length() - 1).toLowerCase(Locale.ROOT)) ? userCond(c.user, req, userParams) : "";
 			String sql = "SELECT [SessionSampleTime] AS [k_ts], " + (c.db != null ? c.db : "CAST(NULL AS VARCHAR)") + " AS [k_db], " + c.key + " AS [k_key]"
 					+ ", SUM(" + c.exec + ") AS [k_exec], SUM(" + c.rows + ") AS [k_rows]"
 					+ ", SUM(" + nz(elapsed) + ") AS [k_el]"
@@ -4374,13 +4874,22 @@ extends HttpServlet
 					+ " FROM [" + c.table + "]"
 					+ " WHERE [SessionSampleTime] >= ? AND [SessionSampleTime] <= ? AND " + c.exec + " > 0"
 					+ (c.skipNewRows && rowState != null ? " AND " + dc.conn.toBitAnd(rowState, CountersModel.ROW_STATE__IS_DIFF_OR_RATE_ROW) + " = 0" : "")
-					+ (req.excludeOwnSql && dcc != null ? " AND NOT COALESCE([" + hashCol + "] IN (SELECT [hashId] FROM [" + dcc + "] WHERE " + ownSqlCond("[colVal]") + "), FALSE)" : "")
+					+ (ownCond != null ? " AND NOT COALESCE(" + ownCond + ", FALSE)" : "")
+					+ ownBatch
+					+ userWhere
 					+ " GROUP BY [SessionSampleTime], " + (c.db != null ? c.db + ", " : "") + c.key;
 
 			try (PreparedStatement ps = prepare(dc.conn, sql))
 			{
 				ps.setTimestamp(1, req.startTs);
 				ps.setTimestamp(2, req.endTs);
+				int p = 3;
+				if (!ownBatch.isEmpty())
+				{
+					ps.setTimestamp(p++, req.startTs);
+					ps.setTimestamp(p++, req.endTs);
+				}
+				for (Object o : userParams) ps.setObject(p++, o);
 				try (ResultSet rs = ps.executeQuery())
 				{
 					ColIndex idx = new ColIndex(rs.getMetaData());
@@ -4397,7 +4906,7 @@ extends HttpServlet
 						long      ex  = idx.getLong(rs, "k_exec");
 						long      rw  = idx.getLong(rs, "k_rows");
 						String    ck  = (db.isEmpty() ? "" : db + "|") + key;
-						if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(db))
+						if (!req.dbPasses(db))
 							continue;
 
 						ChattyAgg a = aggs.computeIfAbsent(ck, k -> { ChattyAgg x = new ChattyAgg(); x.key = k; x.statementId = key; x.dbname = db; return x; });
@@ -4541,7 +5050,7 @@ extends HttpServlet
 			{
 				DbxConnection conn = dayConns.get(i).conn;
 				if (conn == null) continue;
-				lookupPlansInQueryStore(conn, req.dbname, req.statementId, req.planHandle, seenPlans, plansFound);
+				lookupPlansInQueryStore(conn, req.dbname, queryStoreIds(req), req.planHandle, seenPlans, plansFound);
 			}
 			// If Query Store detail request omitted sqlText (e.g. truncated GET fallback), load full query_sql_text from Query Store
 			if (isQueryStore && StringUtil.isNullOrBlank(req.sqlTextHint))
@@ -4550,7 +5059,7 @@ extends HttpServlet
 				{
 					DbxConnection conn = dayConns.get(i).conn;
 					if (conn == null) continue;
-					String qsTxt = lookupSqlTextInQueryStore(conn, req.dbname, req.statementId);
+					String qsTxt = lookupSqlTextInQueryStore(conn, req.dbname, queryStoreIds(req));
 					if (StringUtil.hasValue(qsTxt))
 						req.sqlTextHint = qsTxt;
 				}
@@ -4577,6 +5086,10 @@ extends HttpServlet
 				}
 			}
 		}
+
+		// ASE SQL Capture: no cached XML plan in MonDdlStorage -> the plans that were seen for the executions themselves
+		if (plansFound.isEmpty() && "ase".equals(spec.vendorKey) && "sqlcap".equals(spec.selectedSource) && StringUtil.hasValue(req.statementId))
+			lookupAsePlansFromSqlCapture(dayConns, req, seenPlans, plansFound);
 
 		// Fallback: check CmActiveStatements_abs if no plan was in MonDdlStorage
 		if (plansFound.isEmpty() && StringUtil.hasValue(req.statementId))
@@ -4690,9 +5203,11 @@ extends HttpServlet
 		}
 
 		// ASE SQL Capture: on-demand SPID-correlated per-statement wait events from MonSqlCapWaitInfo (same method as DSR)
+		// ... and the executions themselves (one dot per execution in the Plan Samples chart), read by the same query
 		List<Map<String, Object>> aseWaitStats = null;
+		List<Object[]>            aseExecs     = new ArrayList<>();
 		if ("ase".equals(spec.vendorKey) && "sqlcap".equals(spec.selectedSource) && StringUtil.hasValue(req.statementId))
-			aseWaitStats = lookupAseSqlCapWaitStats(dayConns, req);
+			aseWaitStats = lookupAseSqlCapWaitStats(dayConns, req, aseExecs);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("vendor",        spec.vendorKey);
@@ -4710,6 +5225,13 @@ extends HttpServlet
 			out.put("waitStatsSource", "ASE SQL Capture (MonSqlCapWaitInfo)");
 			out.put("waitStatsNote",   "SPID-level waits from MonSqlCapWaitInfo correlated within +/-1s of statement execution (ASE monSysStatement does not record per-statement WaitEventIDs). Can include waits from other statements or idle time (e.g. [250]) on that SPID -- be skeptical and use as guidance only (avg is per wait event).");
 		}
+		if (aseExecs.size() > MAX_ASE_EXECUTIONS)
+			out.put("executionsTruncated", true);
+		else if (!aseExecs.isEmpty())
+		{
+			aseExecs.sort(Comparator.comparingLong(e -> (Long) e[0]));
+			out.put("executions", aseExecs); // [startMs, elapsedMs, cpuMs, lio, planId]
+		}
 		out.put("tables",        tablesFound);
 		out.put("ddlContext",    ddlContext != null ? ddlContext.trim() : "");
 		out.put("tableInfoHtml", tableInfoHtml != null ? tableInfoHtml.trim() : "");
@@ -4719,8 +5241,11 @@ extends HttpServlet
 	/**
 	 * Queries {@code MonSqlCapStatements} joined to {@code MonSqlCapWaitInfo} across resolved daily PCS files
 	 * for one statement key, matching {@link AseAbstract}'s DSR SPID-correlated wait event breakdown.
+	 * <p>
+	 * The executions read for that are also added to {@code outExecs} as {@code [startMs, elapsedMs, cpuMs, lio, planId]}
+	 * (at most {@link #MAX_ASE_EXECUTIONS} + 1, so the caller can see there were more), for the Plan Samples chart.
 	 */
-	private static List<Map<String, Object>> lookupAseSqlCapWaitStats(List<DayConnection> dayConns, TopSqlRequest req)
+	private static List<Map<String, Object>> lookupAseSqlCapWaitStats(List<DayConnection> dayConns, TopSqlRequest req, List<Object[]> outExecs)
 	{
 		if (dayConns == null || dayConns.isEmpty() || StringUtil.isNullOrBlank(req.statementId))
 			return Collections.emptyList();
@@ -4729,11 +5254,11 @@ extends HttpServlet
 		for (DayConnection dc : dayConns)
 		{
 			DbxConnection conn = dc.conn;
-			if (conn == null || !hasTable(conn, "MonSqlCapStatements") || !hasTable(conn, "MonSqlCapWaitInfo"))
+			if (conn == null || !hasTable(conn, "MonSqlCapStatements"))
 				continue;
 
 			Map<String, String> capCols = getTableColumnsCi(conn, "MonSqlCapStatements");
-			Map<String, String> wCols   = getTableColumnsCi(conn, "MonSqlCapWaitInfo");
+			Map<String, String> wCols   = hasTable(conn, "MonSqlCapWaitInfo") ? getTableColumnsCi(conn, "MonSqlCapWaitInfo") : Collections.emptyMap();
 			String spidCol  = col(capCols, "spid");
 			String kpidCol  = col(capCols, "kpid");
 			String stCol    = col(capCols, "starttime");
@@ -4747,9 +5272,18 @@ extends HttpServlet
 			String wCnt     = col(wCols,   "waits_diff");
 			String wTime    = col(wCols,   "waittime_diff");
 
-			if (spidCol == null || kpidCol == null || stCol == null || etCol == null
-					|| wSpid == null || wKpid == null || wSample == null || wEvId == null || wTime == null)
+			if (stCol == null)
 				continue;
+			boolean canWaits = spidCol != null && kpidCol != null && etCol != null
+					&& wSpid != null && wKpid != null && wSample != null && wEvId != null && wTime != null;
+
+			// the plan id as the Top SQL list has it (PlanID, else SSQLID), so the chart can match an execution to its plan
+			String elCol  = col(capCols, "elapsed_ms"),   cpuCol  = col(capCols, "cputime"),
+			       lioCol = col(capCols, "logicalreads"), planCol = col(capCols, "planid"), ssqlCol = col(capCols, "ssqlid");
+			String planExpr = (planCol != null && ssqlCol != null) ? "CASE WHEN cap." + planCol + " > 0 THEN cap." + planCol + " WHEN cap." + ssqlCol + " > 0 THEN cap." + ssqlCol + " ELSE 0 END"
+					: planCol != null ? "cap." + planCol
+					: ssqlCol != null ? "cap." + ssqlCol
+					: "0";
 
 			String n = col(capCols, "normjavasqlhashcode"), j = col(capCols, "javasqlhashcode"),
 			       h = col(capCols, "hashkey"),             p = col(capCols, "procname");
@@ -4759,28 +5293,26 @@ extends HttpServlet
 					kExpr.append(" WHEN cap.").append(c).append(" IS NOT NULL AND cap.").append(c).append(" NOT IN (-1, 0) THEN CAST(cap.").append(c).append(" AS VARCHAR)");
 			kExpr.append(" ELSE ").append(p != null ? ("cap." + p) : "NULL").append(" END");
 
+			// Two steps: first the executions of the statement, then their wait rows.
+			// As one query (cap as a CTE) H2 drove the join from MonSqlCapWaitInfo and ran the cap filter (a CASE, no index) once per wait row:
+			// 27 million rows read for one statement of a 25K statement day, ~6 s with the DSR indexes, and it grows with (statements * waits)
 			boolean filterDb = StringUtil.hasValue(req.dbname) && dbCol != null;
-			String sql = "WITH cap AS ("
-					+ " SELECT cap." + spidCol + " AS [SPID], cap." + kpidCol + " AS [KPID],"
-					+ "        cap." + stCol   + " AS [StartTime], cap." + etCol + " AS [EndTime]"
+			String capSql = "SELECT cap." + stCol + " AS [st]"
+					+ (canWaits ? ", cap." + spidCol + " AS [spid], cap." + kpidCol + " AS [kpid], cap." + etCol + " AS [et]" : "")
+					+ ", " + (elCol  != null ? "cap." + elCol  : "NULL") + " AS [el_ms]"
+					+ ", " + (cpuCol != null ? "cap." + cpuCol : "NULL") + " AS [cpu_ms]"
+					+ ", " + (lioCol != null ? "cap." + lioCol : "NULL") + " AS [lio]"
+					+ ", " + planExpr + " AS [plan_id]"
 					+ " FROM [MonSqlCapStatements] cap"
 					+ " WHERE cap." + stCol + " >= ? AND cap." + stCol + " <= ?"
 					+ "   AND (" + kExpr + ") = ?"
-					+ (filterDb ? " AND LOWER(cap." + dbCol + ") = LOWER(?)" : "")
-					+ ") "
-					+ "SELECT sw." + wEvId + " AS [ev_id]"
-					+ ", " + (wClsId != null ? "MAX(sw." + wClsId + ")" : "-1") + " AS [cls_id]"
-					+ ", " + (wCnt   != null ? "COALESCE(SUM(sw." + wCnt + "), 0)" : "0") + " AS [w_cnt]"
-					+ ", COALESCE(SUM(sw." + wTime + "), 0) AS [w_ms]"
-					+ ", COALESCE(MAX(sw." + wTime + "), 0) AS [w_max]"
-					+ " FROM [MonSqlCapWaitInfo] sw"
-					+ " INNER JOIN cap"
-					+ "   ON sw." + wSpid + " = cap.[SPID] AND sw." + wKpid + " = cap.[KPID]"
-					+ "  AND sw." + wSample + " BETWEEN DATEADD(SECOND, -1, cap.[StartTime]) AND DATEADD(SECOND, 1, cap.[EndTime])"
-					+ " WHERE sw." + wTime + " > 0"
-					+ " GROUP BY sw." + wEvId;
+					+ (filterDb ? " AND LOWER(cap." + dbCol + ") = LOWER(?)" : "");
 
-			try (PreparedStatement ps = prepare(conn, sql))
+			List<Object> capSpid = new ArrayList<>();
+			List<Object> capKpid = new ArrayList<>();
+			List<Object> capSt   = new ArrayList<>();
+			List<Object> capEt   = new ArrayList<>();
+			try (PreparedStatement ps = prepare(conn, capSql))
 			{
 				int idx = 1;
 				ps.setTimestamp(idx++, req.startTs);
@@ -4788,6 +5320,55 @@ extends HttpServlet
 				ps.setString(idx++, req.statementId);
 				if (filterDb)
 					ps.setString(idx++, req.dbname);
+
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next())
+					{
+						Timestamp st = rs.getTimestamp("st");
+						if (canWaits)
+						{
+							capSpid.add(rs.getInt("spid"));
+							capKpid.add(rs.getInt("kpid"));
+							capSt  .add(st);
+							capEt  .add(rs.getTimestamp("et"));
+						}
+						if (outExecs != null && outExecs.size() <= MAX_ASE_EXECUTIONS && st != null)
+						{
+							String planId = rs.getString("plan_id");
+							outExecs.add(new Object[] { st.getTime(), round1(rs.getDouble("el_ms")), round1(rs.getDouble("cpu_ms")), rs.getLong("lio"),
+									(planId == null || "0".equals(planId)) ? "" : planId });
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("TopSqlServlet.lookupAseSqlCapWaitStats (executions) failed: " + ex.getMessage());
+				continue;
+			}
+			if (capSpid.isEmpty())
+				continue;
+
+			// The executions as an H2 TABLE() of arrays: H2 reads it first and finds the wait rows of each execution with the [sampleTime, SPID, KPID] index
+			String sql = "SELECT sw." + wEvId + " AS [ev_id]"
+					+ ", " + (wClsId != null ? "MAX(sw." + wClsId + ")" : "-1") + " AS [cls_id]"
+					+ ", " + (wCnt   != null ? "COALESCE(SUM(sw." + wCnt + "), 0)" : "0") + " AS [w_cnt]"
+					+ ", COALESCE(SUM(sw." + wTime + "), 0) AS [w_ms]"
+					+ ", COALESCE(MAX(sw." + wTime + "), 0) AS [w_max]"
+					+ " FROM TABLE([SPID] INT = ?, [KPID] INT = ?, [StartTime] TIMESTAMP = ?, [EndTime] TIMESTAMP = ?) cap"
+					+ " INNER JOIN [MonSqlCapWaitInfo] sw"
+					+ "   ON sw." + wSpid + " = cap.[SPID] AND sw." + wKpid + " = cap.[KPID]"
+					+ "  AND sw." + wSample + " BETWEEN DATEADD(SECOND, -1, cap.[StartTime]) AND DATEADD(SECOND, 1, cap.[EndTime])"
+					+ " WHERE sw." + wTime + " > 0"
+					+ " GROUP BY sw." + wEvId;
+
+			try (PreparedStatement ps = prepare(conn, sql))
+			{
+				ps.setArray(1, conn.createArrayOf("INTEGER",   capSpid.toArray()));
+				ps.setArray(2, conn.createArrayOf("INTEGER",   capKpid.toArray()));
+				ps.setArray(3, conn.createArrayOf("TIMESTAMP", capSt  .toArray()));
+				ps.setArray(4, conn.createArrayOf("TIMESTAMP", capEt  .toArray()));
 
 				try (ResultSet rs = ps.executeQuery())
 				{
@@ -4808,6 +5389,11 @@ extends HttpServlet
 							x.category       = "[" + id + "] " + (StringUtil.hasValue(evDesc) ? evDesc : ("WaitEvent " + id));
 							x.waitClass      = clsDesc != null ? clsDesc : "";
 							x.waitCategoryId = id;
+							x.description    = MonWaitEventIdDictionary.getInstance().getWebToolTip(id);
+							if (x.description == null)
+								x.description = "<b>Event " + id + ": " + StringEscapeUtils.escapeHtml4(StringUtil.hasValue(evDesc) ? evDesc : "unknown") + "</b>"
+									+ (StringUtil.hasValue(clsDesc) ? "<p>Wait class: " + StringEscapeUtils.escapeHtml4(clsDesc) + "</p>" : "")
+									+ "<p><i>No detailed write-up for this event in DbxTune (SAP documents only the most common events).</i></p>";
 							return x;
 						});
 						agg.add(ms, maxMs, cnt, -1);
@@ -4837,6 +5423,8 @@ extends HttpServlet
 			if (StringUtil.hasValue(w.waitClass))
 				m.put("waitClass",  w.waitClass);
 			m.put("waitCategoryId", w.waitCategoryId);
+			if (StringUtil.hasValue(w.description))
+				m.put("description", w.description);
 			m.put("waitMs",         round1(w.totalWaitMs));
 			m.put("pct",            totalMs > 0d ? round1(100.0 * w.totalWaitMs / totalMs) : 0d);
 			m.put("avgWaitMs",      w.waitCount > 0L ? round2(w.totalWaitMs / w.waitCount) : round2(w.totalWaitMs));
@@ -5711,17 +6299,33 @@ extends HttpServlet
 		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
+	/**
+	 * The Query Store query_ids of a detail request: the statementId when it is a query_id, plus the 'queryIds' the page sent
+	 * for a query_hash group (literal SQL variants, see TopSqlRequest.groupVariants).
+	 */
+	private static Set<Long> queryStoreIds(TopSqlRequest req)
+	{
+		Set<Long> ids = new LinkedHashSet<>();
+		for (String part : (req.statementId + "," + req.queryIds).split(","))
+		{
+			String p = part.trim();
+			if (isPositiveNumeric(p))
+			{
+				try { ids.add(Long.parseLong(p)); }
+				catch (NumberFormatException ignored) {}
+			}
+		}
+		return ids;
+	}
+
 	private static void lookupPlansInQueryStore(
 			DbxConnection conn,
 			String dbname,
-			String statementId,
+			Set<Long> queryIds,
 			String planHandleHint,
 			Set<String> seenPlans,
 			List<Map<String, Object>> plansFound)
 	{
-		long queryId;
-		try { queryId = Long.parseLong(statementId.trim()); }
-		catch (NumberFormatException ex) { return; }
 
 		// Parse any observed qsplan:<id> handles so those exact plan_ids are prioritized even if a query has >10 historical plans
 		Set<Long> preferredPlanIds = new LinkedHashSet<>();
@@ -5737,6 +6341,9 @@ extends HttpServlet
 				}
 			}
 		}
+
+		if (queryIds.isEmpty() && preferredPlanIds.isEmpty())
+			return;
 
 		List<String> qsSchemas = listQueryStoreSchemas(conn);
 		for (String qsSch : qsSchemas)
@@ -5776,12 +6383,13 @@ extends HttpServlet
 					+ ", " + cLastComp
 					+ ", " + cPlanXml
 					+ " FROM " + qsTab(qsSch, "query_store_plan")
-					+ " WHERE " + cQueryId + " = ?"
+					// the query_ids (a query_hash group has several), or the plans seen in the window (a plan_id is unique in the database)
+					+ " WHERE " + (queryIds.isEmpty() ? "FALSE" : cQueryId + " IN (" + joinLongs(queryIds) + ")")
+					+ (preferredPlanIds.isEmpty() ? "" : " OR " + cPlanId + " IN (" + joinLongs(preferredPlanIds) + ")")
 					+ " ORDER BY " + orderPrefix + cPlanId + " DESC LIMIT 10");
 
 			try (PreparedStatement ps = conn.prepareStatement(sql))
 			{
-				ps.setLong(1, queryId);
 				try (ResultSet rs = ps.executeQuery())
 				{
 					while (rs.next())
@@ -5816,11 +6424,18 @@ extends HttpServlet
 		}
 	}
 
-	private static String lookupSqlTextInQueryStore(DbxConnection conn, String dbname, String statementId)
+	/** The numbers as a SQL IN list (numbers only: nothing to bind) */
+	private static String joinLongs(Set<Long> ids)
 	{
-		long queryId;
-		try { queryId = Long.parseLong(statementId.trim()); }
-		catch (NumberFormatException ex) { return ""; }
+		return ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+	}
+
+	/** The SQL text of the first of the query_ids (the variants of a query_hash group differ only in their literals) */
+	private static String lookupSqlTextInQueryStore(DbxConnection conn, String dbname, Set<Long> queryIds)
+	{
+		if (queryIds.isEmpty())
+			return "";
+		long queryId = queryIds.iterator().next();
 
 		for (String qsSch : listQueryStoreSchemas(conn))
 		{
@@ -5885,8 +6500,8 @@ extends HttpServlet
 				+ (hasOptdiag ? ", [optdiagText]" : "")
 				+ " FROM [MonDdlStorage]"
 				+ " WHERE LOWER([dbname]) = LOWER(?) AND ("
-				+ "   LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?)"
-				+ " ) LIMIT 10");
+				+ "   LOWER([objectName]) = LOWER(?) OR LOWER([objectName]) LIKE LOWER(?) ESCAPE '\\'"
+				+ " ) LIMIT 60"); // Postgres: one row per plan shape (queryId, queryId_<shapeHash>), at most 50 a day
 
 		for (String k : keys)
 		{
@@ -5894,7 +6509,7 @@ extends HttpServlet
 			{
 				ps.setString(1, PersistentCounterHandler.STATEMENT_CACHE_NAME);
 				ps.setString(2, k);
-				ps.setString(3, k + "_%");
+				ps.setString(3, k.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%") + "\\_%"); // SQL Server: plan_handle_query_plan_hash (a later plan of the same plan_handle)
 				try (ResultSet rs = ps.executeQuery())
 				{
 					while (rs.next())
@@ -5917,6 +6532,9 @@ extends HttpServlet
 						Timestamp st = rs.getTimestamp(3);
 						pm.put("sampleTime", st != null ? new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(st) : "");
 						pm.put("planText",   planText);
+						String shape = PgPlanShape.shapeHash(planText); // Postgres plans (JSON / text): the plan shape, to merge with the GCP samples by shape
+						if (shape != null)
+							pm.put("shapeHash", shape);
 						plansFound.add(pm);
 					}
 				}
@@ -6650,6 +7268,173 @@ extends HttpServlet
 		catch (Exception ignored) {}
 	}
 
+	/**
+	 * ASE SQL Capture, when MonDdlStorage has no cached XML plan for the statement: the plans seen for its
+	 * slowest executions in the window (newest day first, identical plans only once):
+	 * <ol>
+	 *   <li>MonSqlCapStatements.PlanText - monSysPlanText, when the SQL Capture collects plan text</li>
+	 *   <li>else CmActiveStatements_abs CachedPlanInXml, or ShowPlanText (sp_showplan), sampled while that
+	 *       execution ran: same SPID, KPID and BatchID, SessionSampleTime between StartTime and EndTime</li>
+	 * </ol>
+	 */
+	private static void lookupAsePlansFromSqlCapture(List<DayConnection> dayConns, TopSqlRequest req, Set<String> seenPlans, List<Map<String, Object>> plansFound)
+	{
+		final int maxPlans = 5;
+		for (int i = dayConns.size() - 1; i >= 0 && plansFound.size() < maxPlans; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "MonSqlCapStatements"))
+				continue;
+
+			Map<String, String> capCols = getTableColumnsCi(conn, "MonSqlCapStatements");
+			String spid  = col(capCols, "spid");
+			String kpid  = col(capCols, "kpid");
+			String batch = col(capCols, "batchid");
+			String st    = col(capCols, "starttime");
+			String et    = col(capCols, "endtime");
+			String el    = col(capCols, "elapsed_ms");
+			String db    = col(capCols, "dbname");
+			String pt    = textColExpr(conn, "MonSqlCapStatements", capCols, "plantext");
+			String p     = col(capCols, "procname");
+			String n     = col(capCols, "normjavasqlhashcode");
+			String j     = col(capCols, "javasqlhashcode");
+			String h     = col(capCols, "hashkey");
+			if (spid == null || kpid == null || batch == null || st == null || et == null || p == null)
+				continue;
+
+			// The statement id, same expression as the Top SQL list (see buildDaySql(), case "ase")
+			StringBuilder kExpr = new StringBuilder("CASE");
+			for (String c : new String[] { n, j, h })
+				if (c != null)
+					kExpr.append(" WHEN ").append(c).append(" IS NOT NULL AND ").append(c).append(" NOT IN (-1, 0) THEN CAST(").append(c).append(" AS VARCHAR)");
+			kExpr.append(" ELSE ").append(p).append(" END");
+
+			// The CmActiveStatements plan columns of this day (an older recording can lack them)
+			Map<String, String> actCols = hasTable(conn, "CmActiveStatements_abs") ? getTableColumnsCi(conn, "CmActiveStatements_abs") : Collections.emptyMap();
+			String actXml  = textColExpr(conn, "CmActiveStatements", actCols, "cachedplaninxml");
+			String actText = textColExpr(conn, "CmActiveStatements", actCols, "showplantext");
+			String actSql  = null;
+			if ((actXml != null || actText != null) && col(actCols, "spid") != null && col(actCols, "kpid") != null && col(actCols, "batchid") != null && col(actCols, "sessionsampletime") != null)
+			{
+				actSql = "SELECT [SessionSampleTime], " + (actXml != null ? actXml : "NULL") + ", " + (actText != null ? actText : "NULL")
+						+ " FROM [CmActiveStatements_abs]"
+						+ " WHERE [SPID] = ? AND [KPID] = ? AND [BatchID] = ?"
+						+ "   AND [SessionSampleTime] >= ? AND [SessionSampleTime] <= ?"
+						+ " ORDER BY [SessionSampleTime] DESC"
+						+ " LIMIT 10";
+			}
+			if (pt == null && actSql == null)
+				continue;
+
+			boolean filterDb   = StringUtil.hasValue(req.dbname) && db != null;
+			boolean filterTime = req.startTs != null && req.endTs != null;
+			String sql = "SELECT " + spid + ", " + kpid + ", " + batch + ", " + st + ", " + et + ", " + (pt != null ? pt : "NULL")
+					+ " FROM [MonSqlCapStatements]"
+					+ " WHERE (" + kExpr + ") = ?"
+					+ (filterTime ? " AND " + st + " >= ? AND " + st + " <= ?" : "")
+					+ (filterDb   ? " AND LOWER(" + db + ") = LOWER(?)" : "")
+					+ (el != null ? " ORDER BY " + el + " DESC" : "")
+					+ " LIMIT 20";
+			try (PreparedStatement ps = prepare(conn, sql))
+			{
+				int idx = 1;
+				ps.setString(idx++, req.statementId);
+				if (filterTime)
+				{
+					ps.setTimestamp(idx++, req.startTs);
+					ps.setTimestamp(idx++, req.endTs);
+				}
+				if (filterDb)
+					ps.setString(idx++, req.dbname);
+
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next() && plansFound.size() < maxPlans)
+					{
+						int       execSpid  = rs.getInt(1);
+						int       execKpid  = rs.getInt(2);
+						int       execBatch = rs.getInt(3);
+						Timestamp execStart = rs.getTimestamp(4);
+						Timestamp execEnd   = rs.getTimestamp(5);
+						String    planText  = readClobOrString(rs, 6);
+						if (!planText.contains("QUERY PLAN FOR"))
+							planText = "";
+						String    source    = "SQL Capture (monSysPlanText)";
+						String    shortSrc  = "monSysPlanText";
+						Timestamp planTime  = execStart;
+
+						if (StringUtil.isNullOrBlank(planText) && actSql != null && execStart != null && execEnd != null)
+						{
+							try (PreparedStatement aps = prepare(conn, actSql))
+							{
+								aps.setInt      (1, execSpid);
+								aps.setInt      (2, execKpid);
+								aps.setInt      (3, execBatch);
+								aps.setTimestamp(4, execStart);
+								aps.setTimestamp(5, execEnd);
+								try (ResultSet ars = aps.executeQuery())
+								{
+									while (ars.next() && StringUtil.isNullOrBlank(planText))
+									{
+										// Only real plans: the columns also hold "Not Available", a show_cached_plan_in_xml()
+										// header with a null result, or sp_showplan messages like "The current batch id ... does not match"
+										String xml  = stripAseXmlPreamble(readClobOrString(ars, 2));
+										String text = readClobOrString(ars, 3);
+										int    preS = text.indexOf("<pre>");
+										int    preE = text.lastIndexOf("</pre>");
+										if (text.startsWith("<html>") && preS >= 0 && preE > preS) // AseConnectionUtils.getShowplan(..., addHtmlTags=true)
+											text = text.substring(preS + "<pre>".length(), preE);
+										planTime = ars.getTimestamp(1);
+										if (xml != null)
+										{
+											planText = xml;
+											source   = "Active Statements (show_cached_plan_in_xml)";
+											shortSrc = "cached XML";
+										}
+										else if (text.contains("QUERY PLAN FOR"))
+										{
+											planText = text;
+											source   = "Active Statements (sp_showplan)";
+											shortSrc = "sp_showplan";
+										}
+									}
+								}
+							}
+						}
+
+						if (StringUtil.isNullOrBlank(planText) || !seenPlans.add("ase_sqlcap_" + planText.trim().hashCode()))
+							continue;
+
+						Map<String, Object> pm = new LinkedHashMap<>();
+						pm.put("planKey",    shortSrc + ", SPID " + execSpid);
+						pm.put("source",     source);
+						pm.put("planText",   planText);
+						pm.put("sampleTime", planTime != null ? planTime.toString() : "");
+						plansFound.add(pm);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("TopSqlServlet.lookupAsePlansFromSqlCapture failed: " + ex.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * SQL expression for a text column that can be dictionary compressed: the value from the
+	 * {@code <dccBase>$dcc$<col>} table when the row holds the {@code <col>$dcc$} hash, else the plain column.
+	 * null when the table has neither.
+	 */
+	private static String textColExpr(DbxConnection conn, String dccBase, Map<String, String> cols, String colLower)
+	{
+		String hashCol  = cols.get(colLower + "$dcc$");
+		String dccTable = hashCol == null ? null : resolveDccTable(conn, dccBase, hashCol);
+		if (dccTable != null)
+			return "(SELECT [colVal] FROM [" + dccTable + "] WHERE [hashId] = [" + hashCol + "])";
+		return col(cols, colLower);
+	}
+
 	private static void lookupTablesInDdlStorage(
 			DbxConnection conn,
 			String dbname,
@@ -7148,6 +7933,244 @@ extends HttpServlet
 	private static double round2(double v)
 	{
 		return Math.round(v * 100.0) / 100.0;
+	}
+
+	// =========================================================================
+	// Cloud plan samples (GCP Cloud SQL Query Insights) of one statement
+	// =========================================================================
+
+	private static final int  CLOUD_PLANS_MAX_SAMPLES = 200;
+	private static final long CLOUD_PLANS_TIMEOUT_MS  = 8_000L;
+	private static final long CLOUD_PLANS_CACHE_TTL_MS = 3 * 60_000L;
+	private static final int  CLOUD_PLANS_CACHE_SIZE   = 50;
+
+	/** (query_id, window rounded to the minute) -> [createdMs, payload]: clicking around in the Inspector does not call GCP again */
+	private static final Map<String, Object[]> CLOUD_PLANS_CACHE = Collections.synchronizedMap(new LinkedHashMap<String, Object[]>(16, 0.75f, true)
+	{
+		private static final long serialVersionUID = 1L;
+		@Override protected boolean removeEldestEntry(Map.Entry<String, Object[]> eldest) { return size() > CLOUD_PLANS_CACHE_SIZE; }
+	});
+
+	private static final java.util.concurrent.ExecutorService CLOUD_PLANS_EXECUTOR = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+		Thread t = new Thread(r, "TopSqlServlet-CloudPlans");
+		t.setDaemon(true);
+		return t;
+	});
+
+	/** trace id -> the sample (with its own plan text: actual times and rows), for {@link #executeCloudPlanSample}. Filled by executeCloudPlans, LRU */
+	private static final int  CLOUD_SAMPLES_CACHE_SIZE = 1000;
+	static final Map<String, CloudQueryPlan> CLOUD_SAMPLES_CACHE = Collections.synchronizedMap(new LinkedHashMap<String, CloudQueryPlan>(16, 0.75f, true)
+	{
+		private static final long serialVersionUID = 1L;
+		@Override protected boolean removeEldestEntry(Map.Entry<String, CloudQueryPlan> eldest) { return size() > CLOUD_SAMPLES_CACHE_SIZE; }
+	});
+
+	/** At most this many cloud ids of one statement are read (the same SQL text in several databases or by several users) */
+	private static final int  CLOUD_PLANS_MAX_IDS      = 3;
+
+	/**
+	 * The sampled execution plans of one Postgres statement (query_id) in [startTs, endTs], grouped by plan shape.
+	 * <p>
+	 * The cloud has its own statement id (GCP Query Insights: query_hash, "Query ID" in the GCP Console), not the pg queryid:
+	 * it is looked up by the statement's SQL text first, and returned in {@code cloudQueryIds} (empty = not found in the period).
+	 * <pre>
+	 * { available, reason, truncated, source, cloudQueryIds: [ "&lt;id&gt;" ],
+	 *   plans:      [ { shapeHash, planText, samples, avgMs, maxMs, firstSeen, lastSeen } ],   (planText = the latest sample)
+	 *   executions: [ { startMs, elapsedMs, planId: "pgshape:&lt;hash&gt;", traceId, cloudQueryId } ] }
+	 * </pre>
+	 */
+	public static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs)
+	{
+		return executeCloudPlans(provider, queryId, sqlText, dbname, startTs, endTs, true);
+	}
+
+	/** @param useCache false: ask the cloud again even if the answer is cached (a sample's plan text was dropped from CLOUD_SAMPLES_CACHE) */
+	private static Map<String, Object> executeCloudPlans(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs, boolean useCache)
+	{
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("available",  false);
+		res.put("reason",     "");
+		res.put("truncated",  false);
+		res.put("cloudQueryIds", new ArrayList<>());
+		res.put("plans",      new ArrayList<>());
+		res.put("executions", new ArrayList<>());
+
+		if (provider == null || !provider.isAvailable())
+		{
+			res.put("reason", "No cloud plan source on this collector (GCP Cloud SQL Query Insights).");
+			return res;
+		}
+		long qid;
+		try { qid = Long.parseLong(StringUtil.hasValue(queryId) ? queryId.trim() : ""); }
+		catch (NumberFormatException ex)
+		{
+			res.put("reason", "Not a Postgres query_id: '" + queryId + "'.");
+			return res;
+		}
+		res.put("source", provider.getSourceName());
+		if (StringUtil.isNullOrBlank(sqlText))
+		{
+			res.put("reason", "The SQL text of the statement is not known: it is needed to find the statement in " + provider.getSourceName() + ".");
+			return res;
+		}
+
+		long nowMs   = System.currentTimeMillis();
+		long endMs   = endTs   != null ? Math.min(endTs.getTime(), nowMs) : nowMs;
+		long startMs = startTs != null ? startTs.getTime() : endMs - 3600_000L;
+		java.time.Duration retention = provider.getRetention();
+		if (retention != null)
+			startMs = Math.max(startMs, nowMs - retention.toMillis());
+		if (startMs >= endMs)
+		{
+			res.put("reason", "The period is older than what " + provider.getSourceName() + " keeps" + (retention != null ? " (" + retention.toDays() + " days)" : "") + ".");
+			return res;
+		}
+
+		String cacheKey = qid + "|" + (startMs / 60_000L) + "|" + (endMs / 60_000L);
+		Object[] cached = CLOUD_PLANS_CACHE.get(cacheKey);
+		if (useCache && cached != null && nowMs - (Long) cached[0] < CLOUD_PLANS_CACHE_TTL_MS)
+		{
+			@SuppressWarnings("unchecked")
+			Map<String, Object> payload = (Map<String, Object>) cached[1];
+			return payload;
+		}
+
+		final java.time.Instant since = java.time.Instant.ofEpochMilli(startMs);
+		final java.time.Instant until = java.time.Instant.ofEpochMilli(endMs);
+		final List<String>         cloudIds = Collections.synchronizedList(new ArrayList<>());
+		final List<CloudQueryPlan> samples  = Collections.synchronizedList(new ArrayList<>());
+		java.util.concurrent.Future<?> fut = CLOUD_PLANS_EXECUTOR.submit(() -> {
+			// the cloud's own id(s) of the statement, by its SQL text, then the samples of each
+			for (String id : provider.findQueryIdsBySql(sqlText, dbname, since, until))
+			{
+				if (cloudIds.size() >= CLOUD_PLANS_MAX_IDS || samples.size() >= CLOUD_PLANS_MAX_SAMPLES)
+					break;
+				cloudIds.add(id);
+				for (CloudQueryPlan p : provider.fetchPlansForQueryId(id, since, until, CLOUD_PLANS_MAX_SAMPLES - samples.size()))
+					samples.add(p);
+			}
+			return null;
+		});
+		try
+		{
+			fut.get(CLOUD_PLANS_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+		}
+		catch (java.util.concurrent.TimeoutException ex)
+		{
+			fut.cancel(true);
+			res.put("reason", provider.getSourceName() + " did not answer within " + (CLOUD_PLANS_TIMEOUT_MS / 1000) + " seconds.");
+			return res;
+		}
+		catch (Exception ex)
+		{
+			Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+			_logger.info("TopSqlServlet: cloudPlans for query_id " + qid + " failed: " + cause.getMessage());
+			res.put("reason", provider.getSourceName() + ": " + cause.getMessage());
+			return res;
+		}
+
+		// Group the samples by plan shape (oldest first, so the latest sample's plan text wins)
+		List<CloudQueryPlan> sorted;
+		synchronized (samples) { sorted = new ArrayList<>(samples); }
+		sorted.sort(Comparator.comparing(p -> p.getCapturedAt() != null ? p.getCapturedAt() : java.time.Instant.EPOCH));
+
+		Map<String, Map<String, Object>> byShape = new LinkedHashMap<>();
+		List<Map<String, Object>> executions = new ArrayList<>();
+		for (CloudQueryPlan p : sorted)
+		{
+			String shape = PgPlanShape.shapeHash(p.getPlanText());
+			if (shape == null)
+				continue;
+			long   atMs = p.getCapturedAt() != null ? p.getCapturedAt().toEpochMilli() : 0L;
+			double ms   = p.getExecutionTimeMs();
+
+			Map<String, Object> plan = byShape.computeIfAbsent(shape, k -> {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("shapeHash", k);
+				m.put("samples",   0);
+				m.put("sumMs",     0d);
+				m.put("maxMs",     0d);
+				m.put("firstSeen", atMs);
+				return m;
+			});
+			plan.put("planText", p.getPlanText());
+			plan.put("lastSeen", atMs);
+			plan.put("samples",  (Integer) plan.get("samples") + 1);
+			plan.put("sumMs",    (Double)  plan.get("sumMs") + ms);
+			plan.put("maxMs",    Math.max((Double) plan.get("maxMs"), ms));
+
+			Map<String, Object> e = new LinkedHashMap<>();
+			e.put("startMs",   atMs);
+			e.put("elapsedMs", ms);
+			e.put("planId",    "pgshape:" + shape);
+			e.put("traceId",   p.getTraceId());
+			if (StringUtil.hasValue(p.getTraceId()))
+				CLOUD_SAMPLES_CACHE.put(p.getTraceId(), p);
+			e.put("cloudQueryId", p.getQueryHash());
+			executions.add(e);
+		}
+		List<Map<String, Object>> plans = new ArrayList<>();
+		for (Map<String, Object> plan : byShape.values())
+		{
+			double sumMs = (Double) plan.remove("sumMs");
+			int    cnt   = (Integer) plan.get("samples");
+			plan.put("avgMs", cnt > 0 ? sumMs / cnt : 0d);
+			plans.add(plan);
+		}
+
+		res.put("available",  true);
+		synchronized (cloudIds) { res.put("cloudQueryIds", new ArrayList<>(cloudIds)); }
+		res.put("truncated",  sorted.size() >= CLOUD_PLANS_MAX_SAMPLES);
+		res.put("plans",      plans);
+		res.put("executions", executions);
+		CLOUD_PLANS_CACHE.put(cacheKey, new Object[] { nowMs, res });
+		return res;
+	}
+
+	/**
+	 * One GCP Query Insights sample of a statement, by its trace id, with its own plan text (actual times and rows of that execution).
+	 * The samples come from {@link #executeCloudPlans}; when it is not in the cache any more, they are fetched again for the period.
+	 * <pre>
+	 * { available, reason, traceId, cloudQueryId, capturedAt (ms), elapsedMs, shapeHash, source, planText }
+	 * </pre>
+	 */
+	public static Map<String, Object> executeCloudPlanSample(CloudQueryPlanProvider provider, String queryId, String sqlText, String dbname, Timestamp startTs, Timestamp endTs, String traceId)
+	{
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("available", false);
+		res.put("reason",    "");
+		res.put("traceId",   traceId);
+		if (StringUtil.isNullOrBlank(traceId))
+		{
+			res.put("reason", "No trace id given.");
+			return res;
+		}
+
+		CloudQueryPlan p = CLOUD_SAMPLES_CACHE.get(traceId);
+		if (p == null)
+		{
+			// not cached: the answer for the period may still be (its samples were pushed out of CLOUD_SAMPLES_CACHE), so ask the cloud again
+			Map<String, Object> all = executeCloudPlans(provider, queryId, sqlText, dbname, startTs, endTs, false);
+			if (!Boolean.TRUE.equals(all.get("available")))
+			{
+				res.put("reason", all.get("reason"));
+				return res;
+			}
+			p = CLOUD_SAMPLES_CACHE.get(traceId);
+		}
+		if (p == null)
+		{
+			res.put("reason", "The sample " + traceId + " is not in the period any more.");
+			return res;
+		}
+		res.put("available",    true);
+		res.put("cloudQueryId", p.getQueryHash());
+		res.put("capturedAt",   p.getCapturedAt() != null ? p.getCapturedAt().toEpochMilli() : 0L);
+		res.put("elapsedMs",    p.getExecutionTimeMs());
+		res.put("shapeHash",    PgPlanShape.shapeHash(p.getPlanText()));
+		res.put("source",       p.getSource());
+		res.put("planText",     p.getPlanText());
+		return res;
 	}
 
 	private static Map<String, Object> errMap(String code, String message)

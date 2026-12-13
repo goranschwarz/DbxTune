@@ -47,6 +47,7 @@ import com.dbxtune.central.llm.LlmClientRegistry;
 import com.dbxtune.central.llm.LlmClientVertex;
 import com.dbxtune.central.llm.LlmServerContextBuilder;
 import com.dbxtune.central.mcp.McpController;
+import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.oauth.EntraIdOAuthProvider;
 import com.dbxtune.central.oauth.GoogleOAuthProvider;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
@@ -123,6 +124,8 @@ public class DbxCentralConfTemplateWriter
 				"This can be used if DbxCentral physical hostname is not the same as the PUBLIC name",
 				"Possibly if it's behind some Proxy Server or load balancer etc...");
 		example(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, "http://dbxtune.acme.com");
+		blank();
+		example(DbxTuneCentral.PROPKEY_web_trustedProxies, "10.104.0.20");
 		blank();
 
 		section("Hostname or IP that H2 clients use to reach this machine",
@@ -276,6 +279,9 @@ public class DbxCentralConfTemplateWriter
 				"    }",
 				"  }",
 				"",
+				"  Or without a token in the client: clients with OAuth (Claude Code, Cursor, VS Code, Codex, ...)",
+				"  log in with a DbxCentral user in the browser, and get a token of their own (Admin -> Users: revoke).",
+				"",
 				"  Available MCP tools:",
 				"    list_servers, list_metrics, get_metric_data, get_performance_summary,",
 				"    get_wait_stats, get_blocking_info, get_top_queries, get_active_statements,",
@@ -283,10 +289,15 @@ public class DbxCentralConfTemplateWriter
 				"    get_active_alarms, get_alarm_history, get_dbms_config (if enabled below)");
 		set    (McpController.PROPKEY_enabled,           "false");
 		example(McpController.PROPKEY_apiToken,          "your-secret-token-here");
+		set    (McpController.PROPKEY_allowAnonymous,    "false");
 		set    (McpController.PROPKEY_allowedHosts,      "127.0.0.1");
 		set    (McpController.PROPKEY_maxTimeRangeHours, "168");
 		set    (McpController.PROPKEY_exposeDbmsConfig,  "false");
+		set    (McpController.PROPKEY_oauthTokenDays,    "90");
+		example(McpController.PROPKEY_oauthAllowedRedirectUris, "https://antigravity.google/oauth-callback");
 		set    (McpController.PROPKEY_sseNotifications,  "false");
+		set    (McpUsageLog.PROPKEY_enabled,         "true");
+		set    (McpUsageLog.PROPKEY_keepDays,        "90");
 		end("MCP - Model Context Protocol Server");
 	}
 
@@ -299,18 +310,22 @@ public class DbxCentralConfTemplateWriter
 				"  where available, its execution plan) to an LLM and show back an",
 				"  optimization suggestion. Configure at least one provider below.",
 				"",
-				"  API keys may be stored encrypted instead of in plain text: encrypt with",
-				"  Configuration.encryptPropertyValue(propName, apiKey) and store the",
-				"  resulting \"encrypted:...\" string as the property value.");
+				"  API keys (and the other passwords and tokens) can be stored encrypted",
+				"  instead of in plain text: edit the file in DbxCentral (Admin, Config",
+				"  Files) and press 'Encrypt secrets', or answer 'Encrypt them and save'.",
+				"  The value is then \"encrypted:...\". Encrypted = hidden, not secure:",
+				"  the file's permissions are the real protection.");
 		example(LlmClientRegistry.PROPKEY_ENABLED,          "false");
 		example(LlmClientRegistry.PROPKEY_DEFAULT_PROVIDER, "claude");
+		example(LlmClientRegistry.PROPKEY_DEFAULT_MODEL,    "claude-opus-5-5");
 		example(LlmClientRegistry.PROPKEY_ALLOW_ANONYMOUS,  "false");
 		example(LlmServerContextBuilder.PROPKEY_ENABLED,    "true");
 		example(LlmAdviceLog.PROPKEY_save,                  "true");
 		example(LlmAdviceLog.PROPKEY_keepDays,              "90");
 
 		sub("Models and model settings - the same for every provider",
-				"'model' is a comma separated list: all are offered in the dropdown, the first is the provider's default.",
+				"'model' is a comma separated list: all are offered in the dropdown, the first is the provider's default",
+				"(unless 'DbxCentral.llm.model.default' names another one).",
 				"    DbxCentral.llm.claude.model=claude-opus-5-5, claude-sonnet-5-5",
 				"",
 				"A name in the list is the model id, unless '<provider>.<name>.model' is set: then the name is your own",

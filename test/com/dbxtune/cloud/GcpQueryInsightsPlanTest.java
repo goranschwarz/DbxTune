@@ -33,7 +33,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
 import com.dbxtune.pcs.PersistWriterBase;
@@ -54,7 +54,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *       and HTTP 403 auto-disable</li>
  *   <li>{@link PersistWriterJdbc#getDdlDetailsExtraInfoText} real H2 L2 MonDdlStorage read-back
  *       and {@link ObjectLookupInspectorPostgres} source handling</li>
- *   <li>{@link XmlPlanCachePostgres} full L1 -> L2 -> L3 flow, OOM purge recovery, midnight rollover
+ *   <li>{@link ExecPlanCachePostgres} full L1 -> L2 -> L3 flow, OOM purge recovery, midnight rollover
  *       re-persist, SQL-text fallback correlation, negative-cache suppression, and zero PG JDBC connections</li>
  * </ul>
  */
@@ -73,7 +73,7 @@ public class GcpQueryInsightsPlanTest
 		run("testQueryIdHashAndSqlCorrelation",             test::testQueryIdHashAndSqlCorrelation);
 		run("testGcpTraceClientBatchFetchAnd403Disable",    test::testGcpTraceClientBatchFetchAnd403Disable);
 		run("testPersistWriterJdbcL2MonDdlStorageReadBack", test::testPersistWriterJdbcL2MonDdlStorageReadBack);
-		run("testXmlPlanCachePostgresFull3TierFlow",        test::testXmlPlanCachePostgresFull3TierFlow);
+		run("testExecPlanCachePostgresFull3TierFlow",        test::testExecPlanCachePostgresFull3TierFlow);
 		run("testLiveCloudSqlQueryInsightsTraceVerbatim",   test::testLiveCloudSqlQueryInsightsTraceVerbatim);
 
 		System.out.println("");
@@ -362,6 +362,49 @@ public class GcpQueryInsightsPlanTest
 		assertEquals("d096a9f08a7c1c00", plans.get(0).getQueryHash(), "Extracted query_hash");
 		assertEquals(1, traceCalls.get(), "Exactly 1 trace HTTP call");
 
+		// One statement: GCP has its own Query ID (query_hash), NOT the pg queryid (sandbox 2026-12-11:
+		// queryid 4561126129288862906 = Query ID 6569231375067037679), so it is found by the SQL text first
+		final List<String> urls = new java.util.ArrayList<>();
+		final String[] monPages = {
+			"{ \"timeSeries\": ["
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"postgres\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"111\", \"querystring\": \"select 1\" } } },"
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"other-proj:other-inst\", \"database\": \"app\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"999\", \"querystring\": \"SELECT * FROM orders WHERE id = ?\" } } }"
+			+ "], \"nextPageToken\": \"p2\" }",
+			"{ \"timeSeries\": ["
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"postgres\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"6569231375067037679\", \"querystring\": \"SELECT *  FROM orders WHERE id = ?\" } } },"
+			+ "{ \"resource\": { \"labels\": { \"database_id\": \"proj-1:pg-1\", \"database\": \"app\" } },"
+			+ "  \"metric\": { \"labels\": { \"query_hash\": \"13998542600356745778\", \"querystring\": \"select * from orders where id = ?\" } } }"
+			+ "] }" };
+		GcpHttpClient urlHttp = GcpHttpClient.forTesting((method, url, token, body, timeout) -> {
+			urls.add(url);
+			if (url.contains("monitoring.googleapis.com"))
+				return new GcpHttpClient.Response(200, url.contains("pageToken=p2") ? monPages[1] : monPages[0]);
+			return new GcpHttpClient.Response(200, tracesBody);
+		});
+		GcpTraceClient qClient = new GcpTraceClient(cfg, stubCreds, urlHttp);
+		Instant qSince = Instant.now().minusSeconds(3600);
+		List<String> ids = qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "postgres", qSince, Instant.now());
+		assertEquals(java.util.Arrays.asList("6569231375067037679"), ids, "findQueryIdsBySql: matched by SQL text, this instance, 2 pages, the database first");
+		assertTrue(urls.get(0).contains("view=HEADERS"), "findQueryIdsBySql: series headers only, was: " + urls.get(0));
+		assertEquals(java.util.Arrays.asList("6569231375067037679", "13998542600356745778"), qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "", qSince, Instant.now()),
+			"findQueryIdsBySql: no database -> every database of the instance");
+		assertEquals(java.util.Arrays.asList("6569231375067037679", "13998542600356745778"), qClient.findQueryIdsBySql("SELECT * FROM orders WHERE id = $1", "nodb", qSince, Instant.now()),
+			"findQueryIdsBySql: not seen in that database -> the other databases");
+		assertEquals(0, qClient.findQueryIdsBySql("select 2", "postgres", qSince, Instant.now()).size(), "findQueryIdsBySql: other SQL text -> not found");
+
+		// Cloud Trace filter +query_hash:"<id>", quoted (unquoted, a value above 2^63 is HTTP 400 "into an int64")
+		List<CloudQueryPlan> qPlans = qClient.fetchPlansForQueryId("13998542600356745778", qSince, Instant.now(), 200);
+		assertEquals(1, qPlans.size(), "fetchPlansForQueryId: the DB plan trace");
+		String lastUrl = urls.get(urls.size() - 1);
+		assertTrue(lastUrl.contains("filter=%2Bquery_hash%3A%2213998542600356745778%22"), "fetchPlansForQueryId: quoted filter in the URL, was: " + lastUrl);
+		int before = urls.size();
+		assertEquals(0, qClient.fetchPlansForQueryId("1\" OR x", qSince, Instant.now(), 200).size(), "fetchPlansForQueryId: not digits -> nothing");
+		assertEquals(before, urls.size(), "fetchPlansForQueryId: not digits -> no call");
+		assertEquals(java.time.Duration.ofDays(30), qClient.getRetention(), "Cloud Trace retention 30 days");
+
 		Map<String, String> hashToSql = client.fetchRecentQueryHashToSqlMap(Instant.now().minusSeconds(600), Instant.now());
 		assertEquals("SELECT * FROM orders WHERE id = ?", hashToSql.get("d096a9f08a7c1c00"), "Monitoring hash->SQL bridge");
 
@@ -450,15 +493,15 @@ public class GcpQueryInsightsPlanTest
 	}
 
 	// -------------------------------------------------------------------------
-	// 6. XmlPlanCachePostgres full 3-tier L1 -> L2 -> L3 + OOM purge + rollover + SQL fallback
+	// 6. ExecPlanCachePostgres full 3-tier L1 -> L2 -> L3 + OOM purge + rollover + SQL fallback
 	// -------------------------------------------------------------------------
-	public void testXmlPlanCachePostgresFull3TierFlow() throws Exception
+	public void testExecPlanCachePostgresFull3TierFlow() throws Exception
 	{
-		// ConnectionProvider that fails if XmlPlanCache ever tries to open a monitored Postgres JDBC connection
+		// ConnectionProvider that fails if ExecPlanCache ever tries to open a monitored Postgres JDBC connection
 		ConnectionProvider forbidPgConn = new ConnectionProvider()
 		{
-			@Override public DbxConnection getNewConnection(String appname) { throw new AssertionError("XmlPlanCachePostgres must NOT open a PG JDBC connection!"); }
-			@Override public DbxConnection getConnection()                  { throw new AssertionError("XmlPlanCachePostgres must NOT call getConnection()!"); }
+			@Override public DbxConnection getNewConnection(String appname) { throw new AssertionError("ExecPlanCachePostgres must NOT open a PG JDBC connection!"); }
+			@Override public DbxConnection getConnection()                  { throw new AssertionError("ExecPlanCachePostgres must NOT call getConnection()!"); }
 		};
 
 		// In-memory fake MonDdlStorage bridge tracking reads & writes
@@ -467,7 +510,7 @@ public class GcpQueryInsightsPlanTest
 		AtomicInteger ddlReadCalls  = new AtomicInteger(0);
 		AtomicInteger ddlWriteCalls = new AtomicInteger(0);
 
-		XmlPlanCachePostgres.DdlStorageBridge fakeDdl = new XmlPlanCachePostgres.DdlStorageBridge()
+		ExecPlanCachePostgres.DdlStorageBridge fakeDdl = new ExecPlanCachePostgres.DdlStorageBridge()
 		{
 			@Override public boolean isPlanStored(String queryId) { return monDdlStore.containsKey(queryId); }
 			@Override public String  readPlan(String queryId)     { ddlReadCalls.incrementAndGet(); return monDdlStore.get(queryId); }
@@ -528,7 +571,7 @@ public class GcpQueryInsightsPlanTest
 			}
 		};
 
-		XmlPlanCachePostgres cache = new XmlPlanCachePostgres(forbidPgConn);
+		ExecPlanCachePostgres cache = new ExecPlanCachePostgres(forbidPgConn);
 		try
 		{
 			cache.setDdlStorageBridge(fakeDdl);
@@ -539,14 +582,19 @@ public class GcpQueryInsightsPlanTest
 			assertNull(cache.getPlan(qidA),       "Cold miss returns null immediately (non-blocking) and opens 0 PG conns");
 			assertNull(cache.getPlan(qidMissing), "Cold miss for un-sampled query returns null immediately");
 
-			// Wait for any async poll triggered by getPlan() to finish (deterministic, no race)
+			// Wait for the poll getPlan() queued: it sets 'in flight' only when it starts, so wait for the plan itself
+			// (a forced poll while the queued one runs is skipped: only poll here when none is running)
 			long deadline = System.currentTimeMillis() + 5000L;
+			while (!cache.isPlanCached(qidA) && System.currentTimeMillis() < deadline)
+			{
+				if (!cache.isPollInFlight())
+					cache.runCloudPlanPollNow(true);
+				Thread.sleep(10);
+			}
 			while (cache.isPollInFlight() && System.currentTimeMillis() < deadline)
 				Thread.sleep(10);
-			if (!cache.isPlanCached(qidA))
-				cache.runCloudPlanPollNow(true);
 
-			// Both plans must be stored in BOTH MonDdlStorage and L1 XmlPlanCache
+			// Both plans must be stored in BOTH MonDdlStorage and L1 ExecPlanCache
 			assertTrue(cache.isPlanCached(qidA), "qidA in L1");
 			assertTrue(cache.isPlanCached(qidB), "qidB in L1");
 			assertTrue(monDdlStore.containsKey(qidA), "qidA in MonDdlStorage");
@@ -581,7 +629,7 @@ public class GcpQueryInsightsPlanTest
 			assertEquals(cloudBeforeL1, cloudFetchCalls.get(), "L1 hit must not call Cloud API");
 			assertEquals(ddlReadsBeforeL1, ddlReadCalls.get(), "L1 hit must not read MonDdlStorage");
 
-			// 3. Simulate low-memory / OOM purge of XmlPlanCache -> L2 MonDdlStorage reloads transparently!
+			// 3. Simulate low-memory / OOM purge of ExecPlanCache -> L2 MonDdlStorage reloads transparently!
 			cache.outOfMemoryHandler();
 			assertEquals(0, cache.size(), "OOM handler cleared L1 cache");
 

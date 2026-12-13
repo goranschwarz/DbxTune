@@ -46,13 +46,14 @@ public class Log4jLogRecord
 	private Throwable _throwable;
 	private String _message;
 
-	private LogEvent _log4jLogEvent;
+	/** Only the level is kept, not the LogEvent: an event holds the message parameters (rows, objects) and can be reused by log4j */
+	private Level _log4jLevel;
 
 	/** This one should be used */
 	public Log4jLogRecord(LogEvent log4jLogEvent)
 	{
 		_sequence      = ++_globalSequence;
-		_log4jLogEvent = log4jLogEvent;
+		_log4jLevel    = log4jLogEvent.getLevel();
 
 		setTimeMs    (log4jLogEvent.getTimeMillis());
 		setLevel     (log4jLogEvent.getLevel() + "");
@@ -89,7 +90,7 @@ public class Log4jLogRecord
 		boolean isWarning = false;
 //		if ( LogLevel.WARN.equals(getLevel()) )
 //			isWarning = true;
-		if ( _log4jLogEvent.getLevel().isInRange(Level.WARN, Level.WARN) )
+		if ( _log4jLevel.isInRange(Level.WARN, Level.WARN) )
 			isWarning = true;
 		return isWarning;
 	}
@@ -99,7 +100,7 @@ public class Log4jLogRecord
 		boolean isSevere = false;
 //		if (LogLevel.ERROR.equals(getLevel()) || LogLevel.FATAL.equals(getLevel()))
 //			isSevere = true;
-		if ( _log4jLogEvent.getLevel().isMoreSpecificThan(Level.ERROR) )
+		if ( _log4jLevel.isMoreSpecificThan(Level.ERROR) )
 			isSevere = true;
 		return isSevere;
 	}

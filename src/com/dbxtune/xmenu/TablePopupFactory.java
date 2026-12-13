@@ -113,7 +113,7 @@ public class TablePopupFactory
 //					String selection = SwingUtils.tableToString(table.getModel());
 					String selection = SwingUtils.tableToString(table);
 
-					StringSelection data = new StringSelection(selection);
+					StringSelection data = new StringSelection(SwingUtils.toClipboardSafe(selection));
 					Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
 					clipboard.setContents(data, data);
 				}
@@ -136,7 +136,7 @@ public class TablePopupFactory
 //					String selection = SwingUtils.tableToString(table.getModel(), selectedRow);
 					String selection = SwingUtils.tableToString(table, selectedRows);
 
-					StringSelection data = new StringSelection(selection);
+					StringSelection data = new StringSelection(SwingUtils.toClipboardSafe(selection));
 					Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
 					clipboard.setContents(data, data);
 				}
@@ -168,7 +168,7 @@ public class TablePopupFactory
 					}
 					selection = StringUtil.removeLastNewLine(selection);
 
-					StringSelection data = new StringSelection(selection);
+					StringSelection data = new StringSelection(SwingUtils.toClipboardSafe(selection));
 					Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
 					clipboard.setContents(data, data);
 				}

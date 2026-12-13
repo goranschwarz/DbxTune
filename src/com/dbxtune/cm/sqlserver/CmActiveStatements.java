@@ -75,6 +75,7 @@ import com.dbxtune.utils.SqlServerUtils.LockRecord;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -196,6 +197,7 @@ extends CountersModel
 	public static final String  PROPKEY_sample_liveQueryPlan      = PROP_PREFIX + ".sample.liveQueryPlan";
 	public static final boolean DEFAULT_sample_liveQueryPlan      = true;
 
+	@PropDoc(desc = "Also sample the sessions that block others but are not active or already listed as holding locks (for example a sleeping session that holds an application lock): the BLOCKER section of the SQL.")
 	public static final String  PROPKEY_sample_blocker            = PROP_PREFIX + ".sample.BLOCKER";
 	public static final boolean DEFAULT_sample_blocker            = true;
 
@@ -299,6 +301,33 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("rt_row_count",                "<html>How many rows the operator has actually processed.<br><b>Note</b>: If diff/rate calculated: it will be diff or rowsPerSecond</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasRtOperators",              "<html>True if 'RtOperators' columns has values.<br>Hover to show ALL Operators and there statistics</html>");
 		setLocalToolTipTextOnTableColumnHeader("RtOperators",                 "<html>Table of Runtime values for executing Operators<br>Hover to show ALL Operators and there statistics</html>");
+
+		setLocalToolTipTextOnTableColumnHeader("sess_status",                 "<html>Status of the session, from sys.dm_exec_sessions.status: running, sleeping, dormant or preconnect.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_status",                 "<html>Status of the request, from sys.dm_exec_requests.status: running, runnable, suspended (waiting), sleeping, background, rollback, pending.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_wait_type",              "<html>What the request is waiting for right now (sys.dm_exec_requests.wait_type). NULL if it is not waiting.</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_id",                     "<html>ID of the transaction this session has open (sys.dm_tran_session_transactions.transaction_id).</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_begin_time",             "<html>When the open transaction was started (sys.dm_tran_active_transactions.transaction_begin_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_name",                   "<html>Name of the open transaction (sys.dm_tran_active_transactions.name), for example 'user_transaction' or the name given in BEGIN TRAN.</html>");
+		setLocalToolTipTextOnTableColumnHeader("wal_record_count",            "<html>Number of transaction log records the open transaction has written so far (sum over all databases it touches).</html>");
+		setLocalToolTipTextOnTableColumnHeader("wal_kb_used",                 "<html>KB of transaction log the open transaction has used so far (sum over all databases it touches).</html>");
+		setLocalToolTipTextOnTableColumnHeader("ProcName",                    "<html>Schema and name of the stored procedure (or function/trigger) that is executing. Only '.' for ad-hoc SQL.</html>");
+		setLocalToolTipTextOnTableColumnHeader("StmntStart",                  "<html>Start position (in bytes) of the current statement inside the batch or procedure (sys.dm_exec_requests.statement_start_offset).</html>");
+		setLocalToolTipTextOnTableColumnHeader("HOST_NAME",                   "<html>Name of the client computer the session comes from (sys.dm_exec_sessions.host_name).</html>");
+		setLocalToolTipTextOnTableColumnHeader("database_name",               "<html>Database the request is executing in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_cpu_time",               "<html>CPU time in milliseconds used by this request (sys.dm_exec_requests.cpu_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_reads",                  "<html>Number of physical reads (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_logical_reads",          "<html>Number of logical reads (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_writes",                 "<html>Number of writes (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_phys_reads_mb",          "<html>Same as 'exec_reads' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_logical_reads_mb",       "<html>Same as 'exec_logical_reads' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_writes_mb",              "<html>Same as 'exec_writes' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_cpu_time",               "<html>CPU time in milliseconds used by this session since it logged in (sys.dm_exec_sessions.cpu_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_reads",                  "<html>Number of physical reads (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_logical_reads",          "<html>Number of logical reads (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_writes",                 "<html>Number of writes (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("context_info_str",            "<html>CONTEXT_INFO of the request as text (set by the application with SET CONTEXT_INFO).<br>" + SqlServerCmUtils.HELPTEXT_howToDisable__context_info_str + "</html>");
+		setLocalToolTipTextOnTableColumnHeader("estimated_compl_time_dhms",   "<html>Same as 'estimated_completion_time' but in a more readable format (days, hours, minutes, seconds).</html>");
+		setLocalToolTipTextOnTableColumnHeader("estimated_finish_time",       "<html>Wall clock time when the request is estimated to be finished: now + 'estimated_completion_time'.<br>Only for commands that report progress, like BACKUP, RESTORE, DBCC, ALTER INDEX REORGANIZE, ROLLBACK.</html>");
 	}
 
 	@Override
@@ -378,21 +407,20 @@ extends CountersModel
 		String LiveQueryPlanBlocked = "    ,LiveQueryPlan = convert(nvarchar(max), null) \n";
 
 
-		String HasBufferSqlText_1  = "";
-		String LastBufferSqlText_1 = "";
-		String HasBufferSqlText_2  = "";
-		String LastBufferSqlText_2 = "";
+		// Always deliver the columns (same table layout for all versions), below 2014 they are "empty"
+		String HasBufferSqlText_1  = "    ,HasBufferSqlText    = convert(bit,0) \n";
+		String LastBufferSqlText_1 = "    ,LastBufferSqlText = convert(nvarchar(max), null) /* 'dm_exec_input_buffer(...)' is only available in 2014 and above */ \n";
+		String HasBufferSqlText_2  = HasBufferSqlText_1;
+		String LastBufferSqlText_2 = LastBufferSqlText_1;
 		if (srvVersion >= Ver.ver(2014))
 		{
 			boolean getSpidInputBuffer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sample_spidInputBuffer, DEFAULT_sample_spidInputBuffer);
 
 			// First SQL Statement (added to variable: sql1)
-			HasBufferSqlText_1  = "    ,HasBufferSqlText    = convert(bit,0) \n";
-			LastBufferSqlText_1 = "    ,LastBufferSqlText = (select 'type=''' + eib.event_type + ''', params=' + cast(eib.parameters as nvarchar(10)) + ': ' + char(10) + eib.event_info from sys.dm_exec_input_buffer(der.session_id, der.request_id) eib) \n"; 
+			LastBufferSqlText_1 = "    ,LastBufferSqlText = (select 'type=''' + eib.event_type + ''', params=' + cast(eib.parameters as nvarchar(10)) + ': ' + char(10) + eib.event_info from sys.dm_exec_input_buffer(der.session_id, der.request_id) eib) \n";
 
 			// Second SQL Statement (added to variable: sql2_cols)
-			HasBufferSqlText_2  = HasBufferSqlText_1;
-			LastBufferSqlText_2 = LastBufferSqlText_1.replace("dm_exec_input_buffer(der.session_id, der.request_id)", "dm_exec_input_buffer(p1.spid, NULL)");
+			LastBufferSqlText_2 =LastBufferSqlText_1.replace("dm_exec_input_buffer(der.session_id, der.request_id)", "dm_exec_input_buffer(p1.spid, NULL)");
 
 			// if NOT enabled... keep the columns, but make them "empty"
 			if ( ! getSpidInputBuffer )
@@ -412,12 +440,12 @@ extends CountersModel
 // possibly use: dm_exec_query_profiles 
 // possibly use: dm_exec_query_plan_stats instead... at least it will give the ACTUAL plan... https://blog.matesic.info/post/Last-Actual-Plan-with-sysdm_exec_query_plan_stats
 
-		String dop_active = "";
-		String dop_locks  = "";
+		// Always deliver the column (same table layout for all versions), below 2016 it's -1
+		String dop_active = "    ,dop = convert(int, -1) /* 'dm_exec_requests.dop' is only available in 2016 and above */ \n";
+		String dop_locks  = "    ,-1 as dop \n";
 		if (srvVersion >= Ver.ver(2016))
 		{
 			dop_active = "    ,der.dop \n";
-			dop_locks  = "    ,-1 as dop \n";
 		}
 		
 		// Is 'context_info_str' enabled (if it causes any problem, it can be disabled)

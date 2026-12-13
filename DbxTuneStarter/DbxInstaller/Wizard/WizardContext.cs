@@ -40,6 +40,13 @@ namespace DbxInstaller.Wizard
         // read by the corresponding Finish page.
         public string? LogFilePath { get; set; }
 
+        // Set when the wizard started DbxStarterService (Firewall + Start Service page / Upgrade
+        // "Restart service"): is it running? null = not started by the wizard. Read by FinishPage.
+        public bool? ServiceRunning { get; set; }
+
+        // "Health check: all OK." / "Health check: 2 FAIL, 1 WARN." — set by HealthCheckPage, read by FinishPage.
+        public string? HealthSummary { get; set; }
+
         public WizardContext(InstallConfig config) => Config = config;
     }
 }

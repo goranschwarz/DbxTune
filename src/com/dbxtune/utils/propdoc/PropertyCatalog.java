@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -71,13 +72,18 @@ public class PropertyCatalog
 	/** The collector tools (DbxCentral is "central") */
 	private static final String[] TOOLS = { "ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax" };
 
+	/** A "tool" for every collector, but not DbxCentral: a key only the collectors read (written by PropDocProcessor / PropCatalogHarvest) */
+	public static final String COLLECTORS = "collectors";
+	/** DbxCentral's tool name */
+	public static final String CENTRAL    = "central";
+
 	/** One described key (or key pattern), for one or more tools */
 	public static class Entry
 	{
 		public String       key;
 		public String       level = "PUBLIC";
 		public String       kind  = "PROPERTY";
-		public Set<String>  tools = new LinkedHashSet<>(); // empty = all tools
+		public Set<String>  tools = new LinkedHashSet<>(); // empty = all tools (DbxCentral too), "collectors" = all collector tools
 		public String       desc;
 		public String       type;
 		public String       defaultValue;
@@ -87,6 +93,7 @@ public class PropertyCatalog
 		public boolean      restartRequired;
 		public List<String> related = new ArrayList<>();
 		public String       src;
+		public String       validator;   // the class that checks a value (CmSettingsHelper.RegExpInputValidator, ...), null = only the type
 		/** A PROPKEY_ constant without a @PropDoc (listed by the processor: INTERNAL, but its default is known) */
 		public boolean      undocumented;
 
@@ -94,7 +101,9 @@ public class PropertyCatalog
 
 		public boolean isPattern()  { return _pattern != null; }
 		public boolean isVisible()  { return "PUBLIC".equals(level) || "ADVANCED".equals(level); }
-		public boolean isForTool(String tool) { return tools.isEmpty() || tool == null || tools.contains(tool); }
+		public boolean isForTool(String tool) { return tools.isEmpty() || tool == null || tools.contains(tool) || isForCollectorTool(tool); }
+		/** "collectors" and a collector tool (not DbxCentral) */
+		boolean isForCollectorTool(String tool) { return tool != null && ! CENTRAL.equals(tool) && tools.contains(COLLECTORS); }
 		/** A default Configuration may use: a property, from a DEFAULT_ constant (src = class name) or a CM option (src = "CM:...") */
 		public boolean hasConfigDefault()
 		{
@@ -111,7 +120,8 @@ public class PropertyCatalog
 			if ( ! tools.isEmpty() )         m.put("tools", tools);
 			m.put("desc", desc);
 			if (type         != null) m.put("type", type);
-			if (defaultValue != null) m.put("default", defaultValue);
+			if (validator    != null) m.put("check", validator.replaceAll(".*[.$]", "").replace("InputValidator", "").replace("Validator", ""));   // RegExp, Url, Json, CronTimeRange, ...
+			if (defaultValue != null && ! sensitive) m.put("default", defaultValue); // a secret's default is not shown
 			if (sensitive)            m.put("sensitive", true);
 			if (unit         != null) m.put("unit", unit);
 			if (since        != null) m.put("since", since);
@@ -139,6 +149,8 @@ public class PropertyCatalog
 	private final Map<String, List<Entry>> _exact   = new LinkedHashMap<>();
 	/** pattern entries, the most specific (longest literal part) first */
 	private final List<Entry>              _patterns = new ArrayList<>();
+	/** The Counter Models of the tools (kind CM, key = the CM name, desc = its display name): not keys, kept apart from them */
+	private final List<Entry>              _cms      = new ArrayList<>();
 	/** class name -> its class level @PropDoc */
 	private final Map<String, Entry>       _classDocs = new LinkedHashMap<>();
 	/** The key of a class level @PropDoc line */
@@ -202,13 +214,25 @@ public class PropertyCatalog
 		{
 			JsonNode n = _om.readTree(line);
 			Entry e = new Entry();
+			// A CM name line from the harvest: {"cm":"CmXxx","tools":[...],"desc":"display name"}
+			if (n.has("cm"))
+			{
+				e.key   = text(n, "cm");
+				e.kind  = "CM";
+				e.level = "INTERNAL";
+				e.desc  = text(n, "desc");
+				for (JsonNode t : n.path("tools")) e.tools.add(t.asText());
+				_cms.add(e);
+				return;
+			}
 			e.key             = text(n, "key");
 			e.level           = n.has("level") ? text(n, "level") : "PUBLIC";
 			e.kind            = n.has("kind")  ? text(n, "kind")  : "PROPERTY";
 			e.desc            = text(n, "desc");
 			e.type            = text(n, "type");
+			e.validator       = text(n, "validator");
 			e.defaultValue    = text(n, "default");
-			e.sensitive       = n.path("sensitive").asBoolean(false);
+			e.sensitive       = n.path("sensitive").asBoolean(false) || isSecretKeyName(e.key); // the harvested writer settings have no 'sensitive'
 			e.unit            = text(n, "unit");
 			e.since           = text(n, "since");
 			e.restartRequired = n.path("restartRequired").asBoolean(false);
@@ -230,7 +254,44 @@ public class PropertyCatalog
 		return (v == null || v.isNull()) ? null : v.asText();
 	}
 
-	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>");
+	// The last part of a property key (after the last '.') that holds a secret. Only the END of it: 'maxTokens' and
+	// 'PasswordExpiresInDays' are not secrets.
+	private static final Pattern SECRET_KEY_END = Pattern.compile("(?i).*(password|passwd|pwd|secret|apikey|api_key|apitoken|token|bearer|basic|privatekey|accesskey|authorization|extraheaders)");
+	// An extra HTTP header of a REST/Slack alarm writer or an HTTP/InfluxDB persist writer: 'xxx.header.1' = 'Authorization: Bearer ...'
+	private static final Pattern HEADER_KEY_END = Pattern.compile("(?i).*\\.header\\.[0-9]+");
+
+	/**
+	 * Is this property key a secret (password, API key, token, client secret, ...)? The catalog's 'sensitive' (also for a
+	 * key that matches a pattern, like <code>DbxCentral.llm.&lt;PROVIDER&gt;.apiKey</code>) or the name: see {@link #isSecretKeyName(String)}.
+	 */
+	public static boolean isSecretKey(String key)
+	{
+		if (isSecretKeyName(key))
+			return true;
+		Entry e = getInstance().lookupAnyLevel(key, null);
+		return e != null && e.sensitive;
+	}
+
+	/**
+	 * Is this property key a secret by its name? Only the end of the key's last part is checked: 'mail.smtp.password' and
+	 * 'DbxCentral.llm.foundry.clientSecret' are, 'maxTokens' is not. An extra HTTP header ('AlarmWriterToRest.header.1') is
+	 * too: it is how an 'Authorization: ...' header is configured.
+	 */
+	public static boolean isSecretKeyName(String key)
+	{
+		if (key == null)
+			return false;
+		return SECRET_KEY_END.matcher(key.substring(key.lastIndexOf('.') + 1)).matches() || isHttpHeaderKey(key);
+	}
+
+	/** An extra HTTP header: 'xxx.header.1' (the value is 'Name: value') */
+	public static boolean isHttpHeaderKey(String key)
+	{
+		return key != null && HEADER_KEY_END.matcher(key).matches();
+	}
+
+	/** A name part in a key: &lt;CM_NAME&gt; or {CLASSNAME} (the PCS writers use {KEY} and {CLASSNAME}) */
+	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>|\\{[A-Za-z_]+\\}");
 
 	/** Add an entry; an existing entry for the same key and the same tools is replaced */
 	public void add(Entry e)
@@ -371,15 +432,16 @@ public class PropertyCatalog
 		return e != null ? e : bestForToolInList(list, tool);
 	}
 
-	/** An entry for this tool first, then one for all tools, then (tool == null) the first one */
+	/** An entry for this tool first, then one for all collectors (not for DbxCentral), then one for all tools, then (tool == null) the first one */
 	private static Entry bestForToolInList(List<Entry> list, String tool)
 	{
 		if (list == null || list.isEmpty())
 			return null;
 		if (tool != null)
 		{
-			for (Entry e : list) if (e.tools.contains(tool)) return e;
-			for (Entry e : list) if (e.tools.isEmpty())      return e;
+			for (Entry e : list) if (e.tools.contains(tool))         return e;
+			for (Entry e : list) if (e.isForCollectorTool(tool))     return e;
+			for (Entry e : list) if (e.tools.isEmpty())              return e;
 			return null;
 		}
 		for (Entry e : list) if (e.tools.isEmpty()) return e;
@@ -399,6 +461,22 @@ public class PropertyCatalog
 				e.since = _since.getProperty(e.key);
 		}
 		return Collections.unmodifiableList(all);
+	}
+
+	/**
+	 * The Counter Models of a tool, also those without settings of their own (for <code>&lt;CM_NAME&gt;</code> in the config file editor)
+	 * @param tool  ase, sqlserver, ..., central (null = all)
+	 * @return entries of kind CM: key = the CM name, desc = its display name; sorted by name
+	 */
+	public List<Entry> getCounterModels(String tool)
+	{
+		Map<String, Entry> byName = new TreeMap<>();
+		for (Entry e : _cms)
+		{
+			if (e.isForTool(tool))
+				byName.putIfAbsent(e.key, e);
+		}
+		return new ArrayList<>(byName.values());
 	}
 
 	public int size()

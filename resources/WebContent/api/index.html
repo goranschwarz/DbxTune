@@ -85,16 +85,42 @@
 
 		<h6>Authentication</h6>
 		<p>
-			Set <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code> and pass it as:<br>
-			<code>Authorization: Bearer &lt;token&gt;</code><br>
-			Protected Resource Metadata (RFC 9728) is served at <code>/.well-known/oauth-protected-resource/mcp</code> (and <code>/.well-known/oauth-protected-resource</code>).
+			<code>/mcp</code> accepts any of these (it is open to all only when there is no <code>apiToken</code> and <code>DbxTuneCentral.login.mandatory=false</code>):
+		</p>
+		<ul>
+			<li><b>A user's own token (OAuth login)</b> &mdash; clients with OAuth (Claude Code, Cursor, VS Code, Codex, Gemini CLI, ...) get
+				<code>401</code> + <code>WWW-Authenticate: Bearer resource_metadata="..."</code>, then log in in the browser with a DbxCentral user
+				(password, AD, Google, ...), the user presses <b>Allow</b> on a consent page, and the client gets a token for that user.
+				Valid <code>DbxTuneCentral.mcp.oauth.tokenDays</code> (90) days; only a SHA-256 hash is kept (DbxCentral database, table <code>DbxCentralMcpTokens</code>).
+				A locked, rejected or deleted user's tokens stop working at once. Admins see and revoke them in <b>Admin &rarr; Users &rarr; MCP Clients</b>.
+				The callback must be a <code>localhost</code> / <code>127.0.0.1</code> address (local clients), or one of the exact addresses
+				in <code>DbxTuneCentral.mcp.oauth.allowedRedirectUris</code> (clients whose login returns to a web page, like Antigravity:
+				<code>https://antigravity.google/oauth-callback</code>).</li>
+			<li><b>The shared token</b> &mdash; <code>DbxTuneCentral.mcp.apiToken</code> in <code>DBX_CENTRAL.conf</code>, sent as <code>Authorization: Bearer &lt;token&gt;</code>
+				(scripts, clients without OAuth)</li>
+			<li><b>A DbxCentral login session</b> (the browser)</li>
+		</ul>
+		<p>
+			Every MCP call (<code>tools/call</code>, <code>resources/read</code>, <code>prompts/get</code>) is logged: who (the user, or <code>apiToken</code> / <code>anonymous</code>),
+			the client, IP, tool, server, arguments, duration, size and OK/error, in the DbxCentral database (table <code>DbxCentralMcpUsage</code>,
+			kept <code>DbxTuneCentral.mcp.usage.keepDays</code> (90) days, off with <code>DbxTuneCentral.mcp.usage.enabled=false</code>).
+			Admins see it in <b>Admin &rarr; MCP Usage</b> (<code>/admin/mcp-usage?op=summary|recent&amp;hours=168</code>).
+		</p>
+		<p>
+			OAuth endpoints: Protected Resource Metadata (RFC 9728) <code>/.well-known/oauth-protected-resource/mcp</code>,
+			Authorization Server Metadata (RFC 8414) <code>/.well-known/oauth-authorization-server</code>,
+			<code>POST /register</code> (RFC 7591), <code>/oauth/authorize</code> (login + consent, PKCE S256 required), <code>POST /oauth/token</code>.
 		</p>
 
-		<h6>MCP Client Configuration (Claude Desktop example)</h6>
+		<h6>MCP Client Configuration</h6>
+		<p>Log in with a DbxCentral user (Claude Code: then <code>/mcp</code> &rarr; <b>Authenticate</b>):</p>
+		<pre>claude mcp add --transport http dbxtune https://dbxtune.acme.com/mcp</pre>
+		<p>Or with the shared token (<code>.mcp.json</code>, Cursor, ...; VS Code uses <code>"servers"</code> as the top key):</p>
 		<pre>{
   "mcpServers": {
-    "dbxcentral": {
-      "url": "http://your-host:8080/mcp",
+    "dbxtune": {
+      "type": "http",
+      "url": "https://dbxtune.acme.com/mcp",
       "headers": { "Authorization": "Bearer your-secret-token-here" }
     }
   }
@@ -103,14 +129,17 @@
 		<h6>Available Tools</h6>
 		<table>
 			<tr><th>Tool</th><th>Description</th></tr>
+			<tr><td>get_servers_overview</td><td>Start here: per server the collector status, active alarms, alarm counts of the period, the latest daily report level and issues</td></tr>
 			<tr><td>list_servers</td><td>List all monitored servers currently registered in DbxCentral</td></tr>
-			<tr><td>list_metrics</td><td>List available graph metrics for a server (CmName + graphName)</td></tr>
+			<tr><td>list_metrics</td><td>List available graph metrics for a server (cmName + graphName), filter by cmName / category</td></tr>
 			<tr><td>list_cms</td><td>List all Counter Models on the collector with active/data status</td></tr>
-			<tr><td>get_metric_data</td><td>Fetch raw or aggregated time-series data for a specific graph</td></tr>
-			<tr><td>get_performance_summary</td><td>CPU, I/O, memory, connections overview (CmSummary)</td></tr>
+			<tr><td>get_metric_data</td><td>One graph: min/avg/max/last per series, or the time series with raw=true</td></tr>
+			<tr><td>get_performance_summary</td><td>CPU, I/O, memory, connections overview (CmSummary): min/avg/max/last per series, raw=true for the time series</td></tr>
 			<tr><td>get_wait_stats</td><td>Top wait types ranked by total time (CmWaitStats / vendor equivalents)</td></tr>
 			<tr><td>get_blocking_info</td><td>Current and historical blocking chains</td></tr>
-			<tr><td>get_top_queries</td><td>Most expensive queries ranked by share, elapsed, cpu, wait, lio, pio, write, sort, compile, or execs</td></tr>
+			<tr><td>get_top_queries</td><td>Most expensive queries ranked by share, elapsed, cpu, wait, lio, pio, write, sort, compile, or execs (sparklines/plans with includeDetails=true); compare='1d'/'7d'/'custom' with rankBy regressed/new; DbxTune's own SQL left out (excludeOwnSql); source = where the statements are read from (SQL Server cache/procs/querystore, ASE sqlcap/cache; also on get_top_query_detail and get_chatty_statements)</td></tr>
+			<tr><td>get_top_query_detail</td><td>One statement: figures, time line, plans and plan changes, plan texts, tables and indexes</td></tr>
+			<tr><td>get_chatty_statements</td><td>Cheap statements that run very often, with their N+1 parent</td></tr>
 			<tr><td>get_active_statements</td><td>Live active SQL statements with session context, referenced tables, and execution plans</td></tr>
 			<tr><td>get_spid_waits</td><td>Per-session wait breakdown from the collector</td></tr>
 			<tr><td>get_memory_analysis</td><td>Memory clerk allocations and grant wait analysis</td></tr>
@@ -121,6 +150,7 @@
 			<tr><td>get_object_ddl</td><td>DDL definitions, table metadata, and execution plans from MonDdlStorage</td></tr>
 			<tr><td>compare_baseline</td><td>Diff performance between two time windows (summary, waits, queries)</td></tr>
 			<tr><td>list_daily_reports</td><td>List available Daily Summary Report (DSR) files</td></tr>
+			<tr><td>get_daily_report_digest</td><td>The digest of a DSR (the day's levels, reasons and key numbers per section, no SQL text)</td></tr>
 			<tr><td>get_daily_report_section</td><td>Extract a named section from a DSR as plain text</td></tr>
 			<tr><td>trigger_query_store_extract</td><td>SQL Server: trigger an on-demand Query Store / Deadlock / Job extraction; poll with action=status</td></tr>
 			<tr><td>get_query_store_databases</td><td>SQL Server: list databases with captured Query Store data + health/storage metrics</td></tr>
@@ -128,8 +158,9 @@
 			<tr><td>get_query_store_query_detail</td><td>SQL Server: full detail for a query_id &mdash; all plans, wait stats, timeline, plan regression signal</td></tr>
 			<tr><td>get_deadlocks</td><td>SQL Server: deadlock summary, timeline, and details from CmDeadlocks / sp_BlitzLock</td></tr>
 			<tr><td>get_job_history</td><td>SQL Server: SQL Agent job overview, history, errors, and p95 duration outliers</td></tr>
-			<tr><td>get_active_alarms</td><td>Currently active alarms across all or one server</td></tr>
-			<tr><td>get_alarm_history</td><td>Historical alarm events in a time range</td></tr>
+			<tr><td>get_active_alarms</td><td>Currently active alarms across all or one server (extended descriptions with includeExtended=true)</td></tr>
+			<tr><td>get_alarm_history</td><td>Alarms in a time range: one row per alarm with event counts, or the events with includeDetails=true</td></tr>
+			<tr><td>get_errors</td><td>Problems with the monitoring itself: in-memory WARN/ERROR messages (grouped), health findings and CM problems (duplicate PK, PCS insert, SQL errors) of a Collector, DbxCentral, or all Collectors</td></tr>
 			<tr><td>get_dbms_config</td><td>Full DBMS configuration (gated by <code>mcp.exposeDbmsConfig=true</code>)</td></tr>
 		</table>
 
@@ -145,9 +176,12 @@
 		<table>
 			<tr><th>Property</th><th>Default</th><th>Description</th></tr>
 			<tr><td>DbxTuneCentral.mcp.enabled</td><td>false</td><td>Enable the /mcp endpoint</td></tr>
-			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Bearer token for authentication (empty = DbxCentral login session when login.mandatory=true)</td></tr>
-			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>Comma-separated IP allowlist (recommended: 127.0.0.1 or specific client IPs)</td></tr>
+			<tr><td>DbxTuneCentral.mcp.apiToken</td><td>(none)</td><td>Shared Bearer token (scripts, clients without OAuth). Empty = only logged-in users / OAuth tokens</td></tr>
+			<tr><td>DbxTuneCentral.mcp.allow.anonymous</td><td>false</td><td>true = no token or login needed (only allowedHosts), when no apiToken is set and login.mandatory=false</td></tr>
+			<tr><td>DbxTuneCentral.mcp.allowedHosts</td><td>*</td><td>Comma-separated IP allowlist, also ranges like 10.105.0.0/16 (recommended: 127.0.0.1 or specific client IPs/ranges)</td></tr>
+			<tr><td>DbxTuneCentral.web.trustedProxies</td><td></td><td>Reverse proxies / load balancers (IPs or ranges) whose <code>X-Forwarded-For</code> is trusted, so <code>allowedHosts</code>, the MCP usage log and the token "last used from" see the real client IP, not the proxy's. Localhost is always trusted.</td></tr>
 			<tr><td>DbxTuneCentral.mcp.maxTimeRangeHours</td><td>168</td><td>Max query window (hours)</td></tr>
+			<tr><td>DbxTuneCentral.mcp.oauth.tokenDays</td><td>90</td><td>How long a token from the OAuth login is valid (days)</td></tr>
 			<tr><td>DbxTuneCentral.mcp.exposeDbmsConfig</td><td>true</td><td>Enable get_dbms_config tool</td></tr>
 			<tr><td>DbxTuneCentral.mcp.sseNotificationsEnabled</td><td>false</td><td>Legacy v1 only: enable SSE GET /mcp (unused in MCP v2)</td></tr>
 		</table>

@@ -181,6 +181,7 @@ extends CountersModel
 
 		pkCols.add("session_id");
 		pkCols.add("request_id");
+		pkCols.add("plan_handle"); // A request can run more than one plan at the same time (a module calling another: function, procedure, trigger), each numbers its nodes from 0
 		pkCols.add("node_id");
 		pkCols.add("thread_id");
 
@@ -221,7 +222,7 @@ extends CountersModel
 				
 				+ "FROM sys.dm_exec_query_profiles \n"
 				+ "WHERE session_id != @@spid \n"
-				+ "ORDER BY session_id, node_id, thread_id \n"
+				+ "ORDER BY session_id, request_id, plan_handle, node_id, thread_id \n"
 				+ "";
 
 		return sql;

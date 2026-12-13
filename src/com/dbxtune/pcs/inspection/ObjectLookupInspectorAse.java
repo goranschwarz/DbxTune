@@ -40,8 +40,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.Version;
 import com.dbxtune.cache.XmlPlanAseUtils;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCacheAse;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCacheAse;
 import com.dbxtune.cm.sql.VersionInfo;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.DdlDetails;
@@ -590,10 +590,10 @@ extends ObjectLookupInspectorAbstract
 			String ssqlid = objectName.substring(3, sep);
 			//haskey = objectName.substring(sep+1, objectName.length()-3);
 
-			// Get the XmlPlanCache
-			if (XmlPlanCache.hasInstance())
+			// Get the ExecPlanCache
+			if (ExecPlanCache.hasInstance())
 			{
-				XmlPlanCache xmlPlanCache = XmlPlanCache.getInstance();
+				ExecPlanCache xmlPlanCache = ExecPlanCache.getInstance();
 				if ( xmlPlanCache.isPlanCached(objectName) )
 				{
 					entry.setObjectText( "Xml Plan was cached, so only showing the XML Plan... fetched with: select show_cached_plan_in_xml(" + ssqlid + ", 0, 0)" ); 
@@ -693,12 +693,12 @@ extends ObjectLookupInspectorAbstract
 						String xmlStr = rs.getString(1); 
 						sb.append(xmlStr);
 
-						rejectPlan = XmlPlanCacheAse.rejectPlan(objectName, xmlStr);
+						rejectPlan = ExecPlanCacheAse.rejectPlan(objectName, xmlStr);
 						
-						// Add it to the XmlPlanCache
-						if (XmlPlanCache.hasInstance() && ! rejectPlan)
+						// Add it to the ExecPlanCache
+						if (ExecPlanCache.hasInstance() && ! rejectPlan)
 						{
-							XmlPlanCache.getInstance().setPlan(objectName, xmlStr);
+							ExecPlanCache.getInstance().setPlan(objectName, xmlStr);
 							xmlPlan = xmlStr;
 						}
 					}

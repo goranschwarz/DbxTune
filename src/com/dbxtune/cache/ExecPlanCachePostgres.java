@@ -22,6 +22,7 @@ package com.dbxtune.cache;
 
 import java.lang.invoke.MethodHandles;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,6 +46,7 @@ import com.dbxtune.hostmon.HostMonitorConnection;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.sql.showplan.postgres.PgPlanShape;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
@@ -54,43 +56,47 @@ import com.dbxtune.utils.propdoc.PropDoc.Level;
 /**
  * PostgreSQL execution-plan cache implementing a 3-tier lookup pipeline:
  * <ol>
- *   <li><b>L1 ({@link XmlPlanCache} RAM):</b> O(1) in-memory map populated by {@code CmErrorLog} ({@code auto_explain}),
+ *   <li><b>L1 ({@link ExecPlanCache} RAM):</b> O(1) in-memory map populated by {@code CmErrorLog} ({@code auto_explain}),
  *       L2 reloads, and L3 cloud polls. Can be purged by {@link #lowOnMemoryHandler()} / {@link #outOfMemoryHandler()}.</li>
  *   <li><b>L2 ({@code MonDdlStorage} in PCS H2/JDBC):</b> Gated by an O(1) in-memory {@code isDdlDetailsStored} check
  *       (0 SQL on miss); transparently reloads plans evicted from RAM or present from earlier today after a collector
  *       restart without re-calling the Cloud API.</li>
  *   <li><b>L3 (Cloud Provider API, e.g. GCP Cloud SQL Query Insights via Cloud Trace):</b> Non-blocking, rate-limited
  *       batched pull on a single background daemon thread. Every matched plan is stored in <b>both</b>
- *       {@code MonDdlStorage} and L1 {@link XmlPlanCache}.</li>
+ *       {@code MonDdlStorage} and L1 {@link ExecPlanCache}.</li>
  * </ol>
  */
-public class XmlPlanCachePostgres
-extends XmlPlanCache
+public class ExecPlanCachePostgres
+extends ExecPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	@PropDoc(level = Level.ADVANCED, desc = "Postgres plan cache: when a query_id is not in memory (for example after a low-memory purge or restart), try to reload the plan from MonDdlStorage.")
-	public static final String  PROPKEY_monDdlStorage_lookupEnabled      = "XmlPlanCachePostgres.monDdlStorage.lookup.enabled";
+	public static final String  PROPKEY_monDdlStorage_lookupEnabled      = "ExecPlanCachePostgres.monDdlStorage.lookup.enabled";
 	public static final boolean DEFAULT_monDdlStorage_lookupEnabled      = true;
 
 	@PropDoc(level = Level.ADVANCED, desc = "Postgres plan cache: when a query_id is missing from both memory and MonDdlStorage, fetch sampled execution plans asynchronously from the configured Cloud provider API (for example GCP Cloud SQL Query Insights / Cloud Trace).")
-	public static final String  PROPKEY_cloudPlanLookup_enabled          = "XmlPlanCachePostgres.cloudPlanLookup.enabled";
+	public static final String  PROPKEY_cloudPlanLookup_enabled          = "ExecPlanCachePostgres.cloudPlanLookup.enabled";
 	public static final boolean DEFAULT_cloudPlanLookup_enabled          = true;
 
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Postgres plan cache: minimum seconds between batched Cloud API plan polls.")
-	public static final String  PROPKEY_cloudPlanLookup_pollIntervalSec  = "XmlPlanCachePostgres.cloudPlanLookup.pollIntervalSec";
+	public static final String  PROPKEY_cloudPlanLookup_pollIntervalSec  = "ExecPlanCachePostgres.cloudPlanLookup.pollIntervalSec";
 	public static final int     DEFAULT_cloudPlanLookup_pollIntervalSec  = 60;
 
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Postgres plan cache: lookback window used on the very first batched Cloud API plan poll.")
-	public static final String  PROPKEY_cloudPlanLookup_initialLookbackSec = "XmlPlanCachePostgres.cloudPlanLookup.initialLookbackSec";
+	public static final String  PROPKEY_cloudPlanLookup_initialLookbackSec = "ExecPlanCachePostgres.cloudPlanLookup.initialLookbackSec";
 	public static final int     DEFAULT_cloudPlanLookup_initialLookbackSec = 900;
 
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Postgres plan cache: how long to suppress repeated Cloud API lookups for a query_id that had no sampled plan in the latest batch.")
-	public static final String  PROPKEY_cloudPlanLookup_negativeCacheTtlSec = "XmlPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec";
+	public static final String  PROPKEY_cloudPlanLookup_negativeCacheTtlSec = "ExecPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec";
 	public static final int     DEFAULT_cloudPlanLookup_negativeCacheTtlSec = 300;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).")
+	public static final String  PROPKEY_planShapes_maxPerQueryId = "ExecPlanCachePostgres.planShapes.maxPerQueryId";
+	public static final int     DEFAULT_planShapes_maxPerQueryId = 50;
+
 	/** Prefix used when re-persisting an L1 cached plan after a midnight H2 PCS database rollover. */
-	public static final String SOURCE_XML_PLAN_CACHE = "XmlPlanCache";
+	public static final String SOURCE_EXEC_PLAN_CACHE = "ExecPlanCache";
 
 	/** Overlap applied to incremental Cloud Trace poll windows to tolerate ingestion lag. */
 	private static final long POLL_OVERLAP_SEC = 30L;
@@ -99,6 +105,7 @@ extends XmlPlanCache
 	private static final int MAX_SQL_HINT_ENTRIES    = 2000;
 	private static final int MAX_STAGED_PLAN_ENTRIES = 500;
 	private static final int MAX_NEGATIVE_ENTRIES    = 4000;
+	private static final int MAX_SHAPE_ENTRIES       = 4000;
 
 	/**
 	 * Lightweight bridge to PCS {@code MonDdlStorage} (defaulting to {@link PersistentCounterHandler#getInstance()},
@@ -134,13 +141,13 @@ extends XmlPlanCache
 		{
 			if (!PersistentCounterHandler.hasInstance())
 				return;
-			String srcPrefix = StringUtil.hasValue(source) ? source.trim() : SOURCE_XML_PLAN_CACHE;
+			String srcPrefix = StringUtil.hasValue(source) ? source.trim() : SOURCE_EXEC_PLAN_CACHE;
 			PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, srcPrefix + "|" + planText);
 		}
 	};
 
 	private volatile DdlStorageBridge                 _ddlStorage            = DEFAULT_DDL_BRIDGE;
-	private volatile Supplier<CloudQueryPlanProvider> _cloudProviderSupplier = XmlPlanCachePostgres::resolveDefaultCloudProvider;
+	private volatile Supplier<CloudQueryPlanProvider> _cloudProviderSupplier = ExecPlanCachePostgres::resolveDefaultCloudProvider;
 
 	/** Bounded hint maps (queryId <-> SQL) populated by CmPgStatements / CmActiveStatements. */
 	private final ConcurrentHashMap<String, String> _queryIdToRawSql  = new ConcurrentHashMap<>();
@@ -153,6 +160,11 @@ extends XmlPlanCache
 	/** Pending query_ids waiting for the next batched cloud poll, plus negative-cache expiration timestamps. */
 	private final Set<String>                     _pendingQueryIds     = ConcurrentHashMap.newKeySet();
 	private final ConcurrentHashMap<String, Long> _negativeCacheUntil  = new ConcurrentHashMap<>();
+
+	/** Plan shapes stored in MonDdlStorage per query_id today (see storePlanPerShape), and the query_ids that hit the cap. */
+	private final ConcurrentHashMap<String, Set<String>> _storedShapes = new ConcurrentHashMap<>();
+	private final Set<String>                             _shapeCapHit  = ConcurrentHashMap.newKeySet();
+	private volatile LocalDate                            _storedShapesDay = null;
 
 	private final AtomicBoolean _pollInFlight = new AtomicBoolean(false);
 	private final AtomicBoolean _closed       = new AtomicBoolean(false);
@@ -169,8 +181,9 @@ extends XmlPlanCache
 	private final AtomicLong _statL3CloudPolls       = new AtomicLong(0);
 	private final AtomicLong _statL3CloudPlansStored = new AtomicLong(0);
 	private final AtomicLong _statRolloverRepersists = new AtomicLong(0);
+	private final AtomicLong _statNewShapesStored    = new AtomicLong(0);
 
-	public XmlPlanCachePostgres(ConnectionProvider connProvider)
+	public ExecPlanCachePostgres(ConnectionProvider connProvider)
 	{
 		super(connProvider);
 	}
@@ -185,12 +198,13 @@ extends XmlPlanCache
 	public void setCloudQueryPlanProvider(CloudQueryPlanProvider provider)
 	{
 		if (provider == null)
-			_cloudProviderSupplier = XmlPlanCachePostgres::resolveDefaultCloudProvider;
+			_cloudProviderSupplier = ExecPlanCachePostgres::resolveDefaultCloudProvider;
 		else
 			_cloudProviderSupplier = () -> provider;
 	}
 
-	private static CloudQueryPlanProvider resolveDefaultCloudProvider()
+	/** The Cloud plan provider of this collector (GCP Query Insights), or null when the host monitor is not a cloud one */
+	public static CloudQueryPlanProvider resolveDefaultCloudProvider()
 	{
 		if (!CounterController.hasInstance())
 			return null;
@@ -250,12 +264,18 @@ extends XmlPlanCache
 			// Trigger L1 rollover re-persist check via getPlan only if MonDdlStorage doesn't have it yet
 			if (!_ddlStorage.isPlanStored(qid))
 				getPlan(qid);
+
+			// Keep polling on the poll interval: a later sample may be a plan of another shape
+			triggerCloudPollIfDue();
 			return;
 		}
 
-		// L2 already stored in MonDdlStorage? No need to call Cloud API (on-demand L2 reload will serve it)
+		// L2 already stored in MonDdlStorage? The on-demand L2 reload serves it; keep polling for other plan shapes
 		if (_ddlStorage.isPlanStored(qid))
+		{
+			triggerCloudPollIfDue();
 			return;
+		}
 
 		// Check staging cache first (may already be fetched from an earlier cloud batch)
 		String staged = promoteStagedPlan(qid);
@@ -303,7 +323,7 @@ extends XmlPlanCache
 		// -----------------------------------------------------------------
 		// L2: Try MonDdlStorage (recovers after lowOnMemory/OOM purge or restart)
 		// -----------------------------------------------------------------
-		boolean l2Enabled = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_monDdlStorage_lookupEnabled, DEFAULT_monDdlStorage_lookupEnabled);
+		boolean l2Enabled = Configuration.getCombinedConfiguration().getBooleanProperty(propKey(PROPKEY_monDdlStorage_lookupEnabled), DEFAULT_monDdlStorage_lookupEnabled);
 		if (l2Enabled)
 		{
 			try
@@ -351,7 +371,7 @@ extends XmlPlanCache
 	 * Execute one batched Cloud API poll synchronously (used by the background daemon worker and directly by unit tests).
 	 *
 	 * @param forceIgnoreCooldown if {@code true}, skips the {@code pollIntervalSec} cooldown check (useful in tests)
-	 * @return number of plans stored into {@code MonDdlStorage} + L1 {@code XmlPlanCache} during this poll
+	 * @return number of plans stored into {@code MonDdlStorage} + L1 {@code ExecPlanCache} during this poll
 	 */
 	public int runCloudPlanPollNow(boolean forceIgnoreCooldown)
 	{
@@ -359,7 +379,7 @@ extends XmlPlanCache
 			return 0;
 
 		Configuration conf = Configuration.getCombinedConfiguration();
-		if (!conf.getBooleanProperty(PROPKEY_cloudPlanLookup_enabled, DEFAULT_cloudPlanLookup_enabled))
+		if (!conf.getBooleanProperty(propKey(PROPKEY_cloudPlanLookup_enabled), DEFAULT_cloudPlanLookup_enabled))
 			return 0;
 
 		CloudQueryPlanProvider provider = getCloudProviderSafe();
@@ -367,7 +387,7 @@ extends XmlPlanCache
 			return 0;
 
 		long nowMs = System.currentTimeMillis();
-		int pollIntervalSec = Math.max(10, conf.getIntProperty(PROPKEY_cloudPlanLookup_pollIntervalSec, DEFAULT_cloudPlanLookup_pollIntervalSec));
+		int pollIntervalSec = Math.max(10, conf.getIntProperty(propKey(PROPKEY_cloudPlanLookup_pollIntervalSec), DEFAULT_cloudPlanLookup_pollIntervalSec));
 		long effectiveCooldownMs = pollIntervalSec * 1000L * Math.min(8, 1 << Math.min(3, _consecutivePollErrors));
 
 		if (!forceIgnoreCooldown && _lastPollEndMs > 0 && (nowMs - _lastPollEndMs) < effectiveCooldownMs)
@@ -383,7 +403,7 @@ extends XmlPlanCache
 			Instant since;
 			if (_lastPollWindowEnd == null)
 			{
-				int lookbackSec = Math.max(60, conf.getIntProperty(PROPKEY_cloudPlanLookup_initialLookbackSec, DEFAULT_cloudPlanLookup_initialLookbackSec));
+				int lookbackSec = Math.max(60, conf.getIntProperty(propKey(PROPKEY_cloudPlanLookup_initialLookbackSec), DEFAULT_cloudPlanLookup_initialLookbackSec));
 				since = until.minusSeconds(lookbackSec);
 			}
 			else
@@ -464,7 +484,7 @@ extends XmlPlanCache
 			}
 
 			// Mark remaining pending query_ids that were not found in this batch in the negative cache
-			int negTtlSec = Math.max(30, conf.getIntProperty(PROPKEY_cloudPlanLookup_negativeCacheTtlSec, DEFAULT_cloudPlanLookup_negativeCacheTtlSec));
+			int negTtlSec = Math.max(30, conf.getIntProperty(propKey(PROPKEY_cloudPlanLookup_negativeCacheTtlSec), DEFAULT_cloudPlanLookup_negativeCacheTtlSec));
 			long negUntil = System.currentTimeMillis() + (negTtlSec * 1000L);
 			if (_negativeCacheUntil.size() >= MAX_NEGATIVE_ENTRIES)
 				_negativeCacheUntil.clear();
@@ -476,14 +496,14 @@ extends XmlPlanCache
 
 			if (storedCount > 0)
 			{
-				_logger.info("XmlPlanCachePostgres: stored " + storedCount + " execution plan(s) from "
-					+ provider.getSourceName() + " into MonDdlStorage and XmlPlanCache.");
+				_logger.info("ExecPlanCachePostgres: stored " + storedCount + " execution plan(s) from "
+					+ provider.getSourceName() + " into MonDdlStorage and ExecPlanCache.");
 			}
 		}
 		catch (Exception ex)
 		{
 			_consecutivePollErrors++;
-			_logger.warn("XmlPlanCachePostgres: batched Cloud plan poll failed (attempt #" + _consecutivePollErrors + "): " + ex.getMessage());
+			_logger.warn("ExecPlanCachePostgres: batched Cloud plan poll failed (attempt #" + _consecutivePollErrors + "): " + ex.getMessage());
 		}
 		finally
 		{
@@ -499,7 +519,7 @@ extends XmlPlanCache
 			return;
 
 		Configuration conf = Configuration.getCombinedConfiguration();
-		if (!conf.getBooleanProperty(PROPKEY_cloudPlanLookup_enabled, DEFAULT_cloudPlanLookup_enabled))
+		if (!conf.getBooleanProperty(propKey(PROPKEY_cloudPlanLookup_enabled), DEFAULT_cloudPlanLookup_enabled))
 			return;
 
 		CloudQueryPlanProvider provider = getCloudProviderSafe();
@@ -512,8 +532,28 @@ extends XmlPlanCache
 			return;
 
 		_pendingQueryIds.add(queryId);
+		triggerCloudPollIfDue();
+	}
 
-		int pollIntervalSec = Math.max(10, conf.getIntProperty(PROPKEY_cloudPlanLookup_pollIntervalSec, DEFAULT_cloudPlanLookup_pollIntervalSec));
+	/**
+	 * Start a batched Cloud poll in the background if the poll interval has passed.
+	 * Also called for query_ids that already have a plan: each poll can bring a plan of a new shape (see storePlanPerShape).
+	 */
+	private void triggerCloudPollIfDue()
+	{
+		if (_closed.get())
+			return;
+
+		Configuration conf = Configuration.getCombinedConfiguration();
+		if (!conf.getBooleanProperty(propKey(PROPKEY_cloudPlanLookup_enabled), DEFAULT_cloudPlanLookup_enabled))
+			return;
+
+		CloudQueryPlanProvider provider = getCloudProviderSafe();
+		if (provider == null || !provider.isAvailable())
+			return;
+
+		long now = System.currentTimeMillis();
+		int pollIntervalSec = Math.max(10, conf.getIntProperty(propKey(PROPKEY_cloudPlanLookup_pollIntervalSec), DEFAULT_cloudPlanLookup_pollIntervalSec));
 		long effectiveCooldownMs = pollIntervalSec * 1000L * Math.min(8, 1 << Math.min(3, _consecutivePollErrors));
 		if (_lastPollEndMs > 0 && (now - _lastPollEndMs) < effectiveCooldownMs)
 			return;
@@ -569,7 +609,7 @@ extends XmlPlanCache
 		CloudQueryPlan resolved = matched.withResolvedMetadata(queryId, rawSql);
 		try
 		{
-			_ddlStorage.storePlan(queryId, resolved.getSource(), resolved.getPlanText());
+			storePlanPerShape(queryId, resolved.getSource(), resolved.getPlanText());
 		}
 		catch (Throwable t)
 		{
@@ -581,6 +621,91 @@ extends XmlPlanCache
 		return resolved.getPlanText();
 	}
 
+	/**
+	 * Store a plan in MonDdlStorage, one plan per plan shape and query_id:
+	 * the first plan as {@code queryId} (as before, so all readers of that key work as today),
+	 * each plan of another shape as {@code queryId_<shapeHash>} (the Top SQL Explorer finds both with {@code queryId_%}).
+	 * At most {@link #PROPKEY_planShapes_maxPerQueryId} shapes per query_id and day.
+	 * <p>
+	 * Used by the Cloud plan poll (GCP Query Insights) and by CmErrorLog (auto_explain).
+	 *
+	 * @return true if the plan was stored (a new query_id or a new shape)
+	 */
+	public boolean storePlanPerShape(String queryId, String source, String planText)
+	{
+		if (StringUtil.isNullOrBlank(queryId) || StringUtil.isNullOrBlank(planText))
+			return false;
+
+		String qid   = queryId.trim();
+		String shape = PgPlanShape.shapeHash(planText);
+
+		// A new day = a new MonDdlStorage (midnight rollover): start over with the shapes
+		LocalDate today = LocalDate.now();
+		if (!today.equals(_storedShapesDay))
+		{
+			_storedShapes.clear();
+			_shapeCapHit.clear();
+			_storedShapesDay = today;
+		}
+
+		Set<String> shapes = shapesFor(qid);
+		synchronized (shapes)
+		{
+			// Nothing stored for the query_id today: store it under the plain key
+			// (the shapes set covers the plans queued but not yet written: the store is asynchronous)
+			if (shapes.isEmpty() && !_ddlStorage.isPlanStored(qid))
+			{
+				_ddlStorage.storePlan(qid, source, planText);
+				if (shape != null)
+					shapes.add(shape);
+				return true;
+			}
+
+			// Not a readable plan: keep the old behaviour (first plan only)
+			if (shape == null)
+				return false;
+
+			// After a restart: learn the shape of the plan stored under the plain key (1 PK lookup, once per query_id)
+			if (shapes.isEmpty())
+			{
+				String storedShape = PgPlanShape.shapeHash(_ddlStorage.readPlan(qid));
+				if (storedShape != null)
+					shapes.add(storedShape);
+			}
+			if (shapes.contains(shape))
+				return false;
+
+			String shapeKey = qid + "_" + shape;
+			if (_ddlStorage.isPlanStored(shapeKey))
+			{
+				shapes.add(shape);
+				return false;
+			}
+
+			int maxShapes = Configuration.getCombinedConfiguration().getIntProperty(propKey(PROPKEY_planShapes_maxPerQueryId), DEFAULT_planShapes_maxPerQueryId);
+			if (shapes.size() >= maxShapes)
+			{
+				if (_shapeCapHit.add(qid))
+					_logger.info("ExecPlanCachePostgres: query_id '" + qid + "' has " + shapes.size() + " different plan shapes today; no more are stored for it today (property '" + PROPKEY_planShapes_maxPerQueryId + "' = " + maxShapes + ").");
+				return false;
+			}
+
+			_ddlStorage.storePlan(shapeKey, source, planText);
+			shapes.add(shape);
+			_statNewShapesStored.incrementAndGet();
+			if (_logger.isDebugEnabled())
+				_logger.debug("storePlanPerShape(): new plan shape '" + shape + "' for query_id '" + qid + "' stored as '" + shapeKey + "' (source=" + source + ").");
+			return true;
+		}
+	}
+
+	private Set<String> shapesFor(String queryId)
+	{
+		if (_storedShapes.size() >= MAX_SHAPE_ENTRIES && !_storedShapes.containsKey(queryId))
+			_storedShapes.clear(); // re-learned from MonDdlStorage on the next plan for each query_id
+		return _storedShapes.computeIfAbsent(queryId, k -> ConcurrentHashMap.newKeySet());
+	}
+
 	private boolean storeResolvedPlan(String queryId, CloudQueryPlan plan, String sqlFallback)
 	{
 		if (StringUtil.isNullOrBlank(queryId) || plan == null || StringUtil.isNullOrBlank(plan.getPlanText()))
@@ -589,15 +714,11 @@ extends XmlPlanCache
 		String rawSql = StringUtil.hasValue(sqlFallback) ? sqlFallback : _queryIdToRawSql.get(queryId);
 		CloudQueryPlan resolved = plan.withResolvedMetadata(queryId, rawSql);
 
-		// Persist to MonDdlStorage (if not already stored) AND populate L1 XmlPlanCache
+		// Persist to MonDdlStorage (a new query_id or a new plan shape) AND populate L1 ExecPlanCache
 		boolean storedAny = false;
 		try
 		{
-			if (!_ddlStorage.isPlanStored(queryId))
-			{
-				_ddlStorage.storePlan(queryId, resolved.getSource(), resolved.getPlanText());
-				storedAny = true;
-			}
+			storedAny = storePlanPerShape(queryId, resolved.getSource(), resolved.getPlanText());
 		}
 		catch (Throwable t)
 		{
@@ -691,7 +812,7 @@ extends XmlPlanCache
 	{
 		if (planText != null && planText.contains("GCP Cloud SQL Query Insights"))
 			return GcpTracePlanStitcher.SOURCE_NAME;
-		return SOURCE_XML_PLAN_CACHE;
+		return SOURCE_EXEC_PLAN_CACHE;
 	}
 
 	private CloudQueryPlanProvider getCloudProviderSafe()
@@ -717,7 +838,7 @@ extends XmlPlanCache
 		if (_cloudPollExecutor == null || _cloudPollExecutor.isShutdown())
 		{
 			_cloudPollExecutor = Executors.newSingleThreadExecutor(r -> {
-				Thread t = new Thread(r, "XmlPlanCachePostgres-CloudPoll");
+				Thread t = new Thread(r, "ExecPlanCachePostgres-CloudPoll");
 				t.setDaemon(true);
 				return t;
 			});
@@ -765,11 +886,12 @@ extends XmlPlanCache
 	public void printStatistics()
 	{
 		super.printStatistics();
-		_logger.info("XmlPlanCachePostgres Extended Statistics: L2DdlHits=" + _statL2DdlHits.get()
+		_logger.info("ExecPlanCachePostgres Extended Statistics: L2DdlHits=" + _statL2DdlHits.get()
 			+ ", StagingHits=" + _statStagingHits.get()
 			+ ", L3CloudPolls=" + _statL3CloudPolls.get()
 			+ ", L3CloudPlansStored=" + _statL3CloudPlansStored.get()
 			+ ", RolloverRepersists=" + _statRolloverRepersists.get()
+			+ ", NewShapesStored=" + _statNewShapesStored.get()
 			+ ", StagedByHash=" + _stagedPlansByHash.size()
 			+ ", NegativeCache=" + _negativeCacheUntil.size());
 	}
@@ -779,5 +901,6 @@ extends XmlPlanCache
 	public long    getStatL3CloudPolls()       { return _statL3CloudPolls.get(); }
 	public long    getStatL3CloudPlansStored() { return _statL3CloudPlansStored.get(); }
 	public long    getStatRolloverRepersists() { return _statRolloverRepersists.get(); }
+	public long    getStatNewShapesStored()    { return _statNewShapesStored.get(); }
 	public boolean isPollInFlight()            { return _pollInFlight.get(); }
 }

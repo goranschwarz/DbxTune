@@ -908,6 +908,78 @@ implements ICounterController
 	}
 
 
+	//----------------------------------------------------------------
+	// User Defined Counters: udc.<UDC_NAME>.xxx (read when the collector starts: a change needs a restart)
+	// displayName, description and graph.* are also read for hostmon.udc.<UDC_NAME>. (its own keys: HostMonitorMetaData)
+	//----------------------------------------------------------------
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: its name, the same as `<UDC_NAME>` in the key (mandatory). At most 20 letters and digits, and it can not start with `Cm` (the built-in Counter Models): start it with `Udc`. The User Defined Counters are read when the collector starts: restart it after a change.")
+	public static final String UDC_name                       = "name";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: the name shown on the tab and in DbxCentral (default: the name).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: the name shown on the tab and in DbxCentral (default: the name).")
+	public static final String UDC_displayName                = "displayName";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: what it shows (the tab's tooltip).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: what it shows (the tab's tooltip).")
+	public static final String UDC_description                = "description";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: the SQL that is run at every sample (mandatory), one row per primary key (`pk`).\n"
+			+ "A SQL on several lines: start the value with `\\` and each line with `\\` (that keeps the indent), end each line but the last with `\\n\\`, for example:\n"
+			+ "`udc.UdcX.sql = \\`\n`\\    select a, b \\n\\`\n`\\    from t`")
+	public static final String UDC_sql                        = "sql";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: a SQL for DBMS version `<VERSION>` and later (instead of `sql`); the highest version that the server has is used. `<VERSION>` is the version as one number.")
+	public static final String UDC_sqlForVersion              = "sql.<VERSION>";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: a SQL that is run once, before the first sample (for example to create a helper object).")
+	public static final String UDC_sqlInit                    = "sqlInit";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: a SQL that is run when the counter is closed (to clean up what `sqlInit` made).")
+	public static final String UDC_sqlClose                   = "sqlClose";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: the primary key, comma separated column names that make a row unique (mandatory). Used to find the same row in the previous sample for the difference / rate. (The old `pkPos` is no longer supported.)")
+	public static final String UDC_pk                         = "pk";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: comma separated columns that are counters (they only grow): for these the difference and the rate per second are calculated.")
+	public static final String UDC_diff                       = "diff";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: comma separated columns that are percentages (they must also be in `diff`).")
+	public static final String UDC_pct                        = "pct";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: a counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead.")
+	public static final String UDC_negativeDiffCountersToZero = "negativeDiffCountersToZero";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: comma separated roles the login must have, otherwise the counter is not sampled.")
+	public static final String UDC_needRole                   = "needRole";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: comma separated DBMS configurations that must be on, otherwise the counter is not sampled.")
+	public static final String UDC_needConfig                 = "needConfig";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: the lowest DBMS version (as one number) the counter needs, otherwise it is not sampled.")
+	public static final String UDC_needVersion                = "needVersion";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: the lowest ASE Cluster Edition version (as one number) the counter needs.")
+	public static final String UDC_needCeVersion              = "needCeVersion";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter: comma separated monitor tables whose column descriptions are used as tooltips for the columns.")
+	public static final String UDC_toolTipMonTables           = "toolTipMonTables";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter: true = add a graph (see `graph.type` and `graph.data.*`).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter: true = add a graph (see `graph.type` and `graph.data.*`).")
+	public static final String UDC_graph                      = "graph";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter graph: `byCol` = one line per column in `graph.data.cols` (the rows summed, averaged, ...); `byRow` = one line per row (only the first column in `graph.data.cols` is used).")
+	public static final String UDC_graph_type                 = "graph.type";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter graph: its internal name (default: the counter name + `Graph`).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Host Monitor Counter graph: its internal name (default: the counter name + `Graph`).")
+	public static final String UDC_graph_name                 = "graph.name";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter graph: the title of the graph (default: the counter name + ` Graph`).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter graph: the title of the graph (default: the counter name + ` Graph`).")
+	public static final String UDC_graph_label                = "graph.label";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter graph: a JSON text with graph settings (axis scaling, labels).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Host Monitor Counter graph: a JSON text with graph settings (axis scaling, labels).")
+	public static final String UDC_graph_props                = "graph.props";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Counter graph: the text in the GUI's graph menu (default: the label).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", level = Level.ADVANCED, desc = "User Defined Host Monitor Counter graph: the text in the GUI's graph menu (default: the label).")
+	public static final String UDC_graph_menuLabel            = "graph.menuLabel";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter graph: comma separated columns to draw (as many as in `graph.data.methods`).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter graph: comma separated columns to draw (as many as in `graph.data.methods`).")
+	public static final String UDC_graph_data_cols            = "graph.data.cols";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.\n"
+			+ "`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).\n"
+			+ "`byRow`: absVal, diffVal or rateVal.")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter graph: how each column in `graph.data.cols` is calculated, comma separated, one per column.\n"
+			+ "`byCol`: absMax, absMin, absAvg, absAvgGtZero, absSum and the same with diff / rate (for example `rateSum` = the rate of all rows added together).\n"
+			+ "`byRow`: absVal, diffVal or rateVal.")
+	public static final String UDC_graph_data_methods         = "graph.data.methods";
+	@PropDoc(prefix = "udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names).")
+	@PropDoc(prefix = "hostmon.udc.<UDC_NAME>.", tools = "collectors", desc = "User Defined Host Monitor Counter graph: comma separated names of the lines (as many as in `graph.data.cols`; default: the column names).")
+	public static final String UDC_graph_data_labels          = "graph.data.labels";
+
 	public static int createUserDefinedCounterModels(ICounterController counterController, IGuiController guiController, Configuration conf)
 	{
 		if (conf == null)
@@ -935,21 +1007,21 @@ implements ICounterController
 			_logger.info("Loading/Initializing User Defined Counter '" + name + "'.");
 
 			// Get the individual properties
-			final String  udcName          = conf.getProperty(startKey    + "name");
-			final String  udcDisplayName   = conf.getProperty(startKey    + "displayName", udcName);
-			final String  udcDescription   = conf.getProperty(startKey    + "description", "");
-			final String  udcSqlInit       = conf.getProperty(startKey    + "sqlInit");
-			final String  udcSqlClose      = conf.getProperty(startKey    + "sqlClose");
-			final String  udcSql           = conf.getProperty(startKey    + "sql");
-			final String  udcPk            = conf.getProperty(startKey    + "pk");
+			final String  udcName          = conf.getProperty(startKey    + UDC_name);
+			final String  udcDisplayName   = conf.getProperty(startKey    + UDC_displayName, udcName);
+			final String  udcDescription   = conf.getProperty(startKey    + UDC_description, "");
+			final String  udcSqlInit       = conf.getProperty(startKey    + UDC_sqlInit);
+			final String  udcSqlClose      = conf.getProperty(startKey    + UDC_sqlClose);
+			final String  udcSql           = conf.getProperty(startKey    + UDC_sql);
+			final String  udcPk            = conf.getProperty(startKey    + UDC_pk);
 			final String  udcPkPos         = conf.getProperty(startKey    + "pkPos");
-			final String  udcDiff          = conf.getProperty(startKey    + "diff");
-			final boolean udcNDCT0  = conf.getBooleanProperty(startKey    + "negativeDiffCountersToZero", false);
-			final String  udcNeedRole      = conf.getProperty(startKey    + "needRole");
-			final String  udcNeedConfig    = conf.getProperty(startKey    + "needConfig");
-			final int     udcNeedVersion   = conf.getIntProperty(startKey + "needVersion", 0);
-			final int     udcNeedCeVersion = conf.getIntProperty(startKey + "needCeVersion", 0);
-			final String  udcTTMT          = conf.getProperty(startKey    + "toolTipMonTables");
+			final String  udcDiff          = conf.getProperty(startKey    + UDC_diff);
+			final boolean udcNDCT0  = conf.getBooleanProperty(startKey    + UDC_negativeDiffCountersToZero, false);
+			final String  udcNeedRole      = conf.getProperty(startKey    + UDC_needRole);
+			final String  udcNeedConfig    = conf.getProperty(startKey    + UDC_needConfig);
+			final int     udcNeedVersion   = conf.getIntProperty(startKey + UDC_needVersion, 0);
+			final int     udcNeedCeVersion = conf.getIntProperty(startKey + UDC_needCeVersion, 0);
+			final String  udcTTMT          = conf.getProperty(startKey    + UDC_toolTipMonTables);
 
 			// The below values are read in method: addUdcGraph()
 //			int     udcGraphType        = -1;
@@ -990,7 +1062,7 @@ implements ICounterController
 			}
 
 			// Check/get version specific SQL strings
-			String sqlVersionPrefix = startKey + "sql" + ".";
+			String sqlVersionPrefix = startKey + UDC_sql + ".";
 			//int     sqlVersionHigh = -1;
 			for (String key : conf.getKeys(sqlVersionPrefix))
 			{
@@ -1099,16 +1171,16 @@ implements ICounterController
 	private static void addUdcGraph(CountersModel cm, String udcName, String startKey, Configuration conf)
 	{
 		int     udcGraphType        = -1;
-		boolean udcHasGraph  = conf.getBooleanProperty(startKey + "graph", false);
-		String  udcGraphTypeStr     = conf.getProperty(startKey + "graph.type", "byCol");
-		String  udcGraphName        = conf.getProperty(startKey + "graph.name");
-		String  udcGraphLabel       = conf.getProperty(startKey + "graph.label");
-		String  udcGraphProps       = conf.getProperty(startKey + "graph.props");
+		boolean udcHasGraph  = conf.getBooleanProperty(startKey + UDC_graph, false);
+		String  udcGraphTypeStr     = conf.getProperty(startKey + UDC_graph_type, "byCol");
+		String  udcGraphName        = conf.getProperty(startKey + UDC_graph_name);
+		String  udcGraphLabel       = conf.getProperty(startKey + UDC_graph_label);
+		String  udcGraphProps       = conf.getProperty(startKey + UDC_graph_props);
 //		String  udcGraphCategory    = conf.getProperty(startKey + "graph.category");
-		String  udcGraphMenuLabel   = conf.getProperty(startKey + "graph.menuLabel");
-		String  udcGraphDataCols    = conf.getProperty(startKey + "graph.data.cols");
-		String  udcGraphDataMethods = conf.getProperty(startKey + "graph.data.methods");
-		String  udcGraphDataLabels  = conf.getProperty(startKey + "graph.data.labels");
+		String  udcGraphMenuLabel   = conf.getProperty(startKey + UDC_graph_menuLabel);
+		String  udcGraphDataCols    = conf.getProperty(startKey + UDC_graph_data_cols);
+		String  udcGraphDataMethods = conf.getProperty(startKey + UDC_graph_data_methods);
+		String  udcGraphDataLabels  = conf.getProperty(startKey + UDC_graph_data_labels);
 
 		if ( ! udcHasGraph )
 			return;

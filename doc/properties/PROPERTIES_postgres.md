@@ -1,11 +1,29 @@
 # PostgresTune (PostgreSQL) - properties
 
 Generated from the property dictionary by `ant propdoc-docs`. Do not edit: change the `@PropDoc` text at the `PROPKEY_` constant instead.  
-[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md)
+[All tools](README.md) · [Properties common to all tools](PROPERTIES_all.md) · [Properties for all collectors](PROPERTIES_collectors.md)
 
 `<CM_NAME>`, `<COL_NAME>` and similar parts of a key are placeholders. **ADVANCED** = an expert / tuning setting.
 
 ## Configuration properties (.conf / .properties files)
+
+### AlarmEventPgInsufficientResources
+
+| Property | Default | Description |
+|---|---|---|
+| `AlarmEventPgInsufficientResources.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres Insufficient Resources error (SQLSTATE class 53, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
+
+### AlarmEventPgInternalError
+
+| Property | Default | Description |
+|---|---|---|
+| `AlarmEventPgInternalError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres Internal Error (SQLSTATE class XX, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
+
+### AlarmEventPgSystemError
+
+| Property | Default | Description |
+|---|---|---|
+| `AlarmEventPgSystemError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres System Error (SQLSTATE class 58, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
 
 ### CmActiveStatements
 
@@ -225,4 +243,59 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmSummary.alarm.system.if.oldestStatementInSec.gt`<br>**ADVANCED** | `10800` | If 'oldestStatementInSec' is greater than ## then send 'AlarmEventLongRunningStatement'.<br>*since 2026-11-14* |
 | `CmSummary.alarm.system.if.RoleChange`<br>**ADVANCED** | `true` | If the server switched between primary and standby since the previous sample (pg_is_in_recovery() changed), send 'AlarmEventPgRoleChange'.<br>*since 2026-11-14* |
 | `CmSummary.getBlockingLockCount`<br>**ADVANCED** | `true` | Get the column blocking_lock_count (number of not granted locks in `pg_locks`) on every sample. Used by the blocking lock graph and alarm.<br>*since 2022-11-26* |
+
+### CounterControllerPostgres
+
+| Property | Default | Description |
+|---|---|---|
+| `CounterControllerPostgres.ipToHostCache.ttl.ms`<br>**ADVANCED** | `600000` ms | How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.<br>*restart required, since 2022-11-26* |
+
+### DailySummaryReport
+
+| Property | Default | Description |
+|---|---|---|
+| `DailySummaryReport.Postgres.Autovacuum.bigTableRows`<br>**ADVANCED** | `1000000` rows | Daily Summary Report, Postgres autovacuum advice: tables with at least this many live rows are 'big', the only ones checked for too high scale factors and for an upcoming forced (anti-wraparound) vacuum.<br>*since 2026-11-14* |
+| `DailySummaryReport.Postgres.Autovacuum.freezeWarnPct`<br>**ADVANCED** | `50` percent | Daily Summary Report, Postgres autovacuum advice: warn for a big table when its transaction id (or multixact) age reaches this percent of `autovacuum_freeze_max_age` (or `autovacuum_multixact_freeze_max_age`).<br>*since 2026-11-14* |
+| `DailySummaryReport.Postgres.Autovacuum.pctSamplesAboveTrigger`<br>**ADVANCED** | `25` percent | Daily Summary Report, Postgres autovacuum advice: a table counts as 'autovacuum not keeping up' or 'stale statistics' when its dead rows (or changed rows) were above autovacuum's start point in at least this percent of the samples.<br>*since 2026-11-14* |
+| `DailySummaryReport.PostgresSrvWaitStats.samplePeriodInminutes` | `10` minutes | Daily Summary Report, Postgres wait statistics: the charts sum the wait time into periods of this many minutes.<br>*since 2024-01-26* |
+| `DailySummaryReport.PostgresSrvWaitStats.top.count` | `20` | Daily Summary Report, Postgres wait statistics: number of wait events in the top list for the whole period.<br>*since 2024-01-26* |
+
+### ExecPlanCachePostgres
+
+| Property | Default | Description |
+|---|---|---|
+| `ExecPlanCachePostgres.cloudPlanLookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is missing from both memory and MonDdlStorage, fetch sampled execution plans asynchronously from the configured Cloud provider API (for example GCP Cloud SQL Query Insights / Cloud Trace).<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.initialLookbackSec`<br>**ADVANCED** | `900` seconds | Postgres plan cache: lookback window used on the very first batched Cloud API plan poll.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.negativeCacheTtlSec`<br>**ADVANCED** | `300` seconds | Postgres plan cache: how long to suppress repeated Cloud API lookups for a query_id that had no sampled plan in the latest batch.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.cloudPlanLookup.pollIntervalSec`<br>**ADVANCED** | `60` seconds | Postgres plan cache: minimum seconds between batched Cloud API plan polls.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.monDdlStorage.lookup.enabled`<br>**ADVANCED** | `true` | Postgres plan cache: when a query_id is not in memory (for example after a low-memory purge or restart), try to reload the plan from MonDdlStorage.<br>*since 2026-12-02* |
+| `ExecPlanCachePostgres.planShapes.maxPerQueryId`<br>**ADVANCED** | `50` | Postgres plan cache: max number of different plan shapes stored in MonDdlStorage per query_id and day (the first plan as 'queryId', each other shape as 'queryId_shapeHash'). Protects against a statement whose plan keeps changing (or one plan per partition).<br>*since 2026-12-11* |
+
+### Other (&lt;APP_NAME&gt;)
+
+| Property | Default | Description |
+|---|---|---|
+| `<APP_NAME>.ObjectLookupInspectorPostgres.cursor.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a cursor (pg_cursors) is looked up, parse its SQL statement and send the tables it uses to the DDL Storage too.<br>*since 2023-05-17* |
+| `<APP_NAME>.ObjectLookupInspectorPostgres.function.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a function or procedure is looked up, parse its source and send the tables it uses to the DDL Storage too.<br>*since 2023-01-20* |
+| `<APP_NAME>.ObjectLookupInspectorPostgres.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
+| `<APP_NAME>.onMonConnect.set.dbms.option.`<br>**ADVANCED** |  | Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.<br>*since 2022-02-07* |
+
+### PostgresChattyStatements
+
+| Property | Default | Description |
+|---|---|---|
+| `PostgresChattyStatements.roundTripMs`<br>**ADVANCED** | `0.3` ms | Daily Summary Report, Postgres chatty statements: the assumed cost of one client round trip, used for the estimated round trip time (calls * this).<br>*since 2026-11-08* |
+
+### PostgresTopSql
+
+| Property | Default | Description |
+|---|---|---|
+| `PostgresTopSql.skip.dbname.csv` |  | Daily Summary Report, Postgres top SQL: comma separated database names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
+| `PostgresTopSql.skip.username.csv` |  | Daily Summary Report, Postgres top SQL: comma separated user names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
+
+### PostgresTune
+
+| Property | Default | Description |
+|---|---|---|
+| `PostgresTune.objectIdCahe.bulkLoadOnStart`<br>**ADVANCED** | `true` | Load the object id to name cache for all databases when the collector connects, instead of looking up each id the first time it is needed.<br>*since 2022-11-26* |
 

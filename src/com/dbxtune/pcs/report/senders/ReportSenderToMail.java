@@ -161,7 +161,7 @@ extends ReportSenderAbstract
 		{
 			String toPropVal = ", property: " + PROPKEY_to + "=" + Configuration.getCombinedConfiguration().getProperty(PROPKEY_to, _to);
 
-			_logger.info("Canceling sending Daily Report for server '" + serverName + "' due to NO mail recipiants. toList=" + toList + toPropVal);
+			_logger.info("Canceling sending Daily Report for server '" + serverName + "' due to NO mail recipients. toList=" + toList + toPropVal);
 			return;
 		}
 

@@ -23,4 +23,9 @@ package com.dbxtune.pcs.report.content;
 public class DailySummaryReportContent
 extends ReportContent
 {
+	/** The "AI Analysis" digest (JSON), see DailySummaryReportDefault.createLlmDigestScript(); null when there is none */
+	private String _llmDigestJson = null;
+
+	public String getLlmDigestJson()                   { return _llmDigestJson; }
+	public void   setLlmDigestJson(String llmDigestJson) { _llmDigestJson = llmDigestJson; }
 }

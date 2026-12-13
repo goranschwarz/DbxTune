@@ -50,7 +50,8 @@ import com.dbxtune.alarm.events.postgres.AlarmEventPgInternalError;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgSystemError;
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CmSettingsHelper;
@@ -1155,18 +1156,25 @@ extends CountersModelAppend
 
 			if (StringUtil.hasValue(queryId) && !"0".equals(queryId))
 			{
-				// Send it to the PCS DDL Storage
+				// Send it to the PCS DDL Storage: one plan per plan shape (queryId, then queryId_<shapeHash> for other shapes)
 				if (PersistentCounterHandler.hasInstance())
 				{
-					String pcsMessage = CM_NAME + "|" + message;
-					PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+					if (ExecPlanCache.hasInstance() && ExecPlanCache.getInstance() instanceof ExecPlanCachePostgres)
+					{
+						((ExecPlanCachePostgres) ExecPlanCache.getInstance()).storePlanPerShape(queryId, CM_NAME, message);
+					}
+					else
+					{
+						String pcsMessage = CM_NAME + "|" + message;
+						PersistentCounterHandler.getInstance().addDdl(PersistentCounterHandler.STATEMENT_CACHE_NAME, queryId, pcsMessage);
+					}
 				}
 				
 				// Add it to the "Plan Cache", so we can read it from CmActiveStatements (and CmPgStatements)
-				if (XmlPlanCache.hasInstance())
+				if (ExecPlanCache.hasInstance())
 				{
-					XmlPlanCache.getInstance().setPlan(queryId, message);
-//XmlPlanCache.getInstance().printStatistics();
+					ExecPlanCache.getInstance().setPlan(queryId, message);
+//ExecPlanCache.getInstance().printStatistics();
 				}
 			}
 			else
@@ -1179,7 +1187,7 @@ extends CountersModelAppend
 							+ "Fix: enable 'auto_explain.log_verbose = on' and 'compute_query_id = on' (or 'auto' with pg_stat_statements loaded).");
 				}
 			}
-//System.out.println("handleLogMessage_duration(): XmlPlanCache.hasInstance()=" + XmlPlanCache.hasInstance() + ", queryId='" + queryId + "', plan=" + (XmlPlanCache.hasInstance() ? XmlPlanCache.getInstance().getPlan(queryId) : "-no-XmlPlanInstance-" ));
+//System.out.println("handleLogMessage_duration(): ExecPlanCache.hasInstance()=" + ExecPlanCache.hasInstance() + ", queryId='" + queryId + "', plan=" + (ExecPlanCache.hasInstance() ? ExecPlanCache.getInstance().getPlan(queryId) : "-no-XmlPlanInstance-" ));
 //			TODO; // In CmActiveStatements get from PcsReader (hopefully backed by some "some cache" at least the QueryId)
 //			TODO; // Possibly in CmPgStatements (GUI) tool tip on QueryId, which gets the plan from above)
 		}

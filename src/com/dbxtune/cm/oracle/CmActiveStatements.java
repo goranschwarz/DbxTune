@@ -50,6 +50,7 @@ import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.oracle.AlarmEventOraBlockingSession;
 import com.dbxtune.alarm.events.oracle.AlarmEventOraLongRunningStatement;
+import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -2071,5 +2072,21 @@ extends CountersModel
 		                                                             + "<br>"
 		                                                             + "<b>SQL Monitoring is a part of the Oracle Tuning Pack, which is an extra-cost license.</b> So this column is empty unless<br>"
 		                                                             + "the property <code>" + OracleCmUtils.PROPKEY_licensedManagementPacks + "=DIAGNOSTIC+TUNING</code> is set (the default is NONE), and the database parameter <code>control_management_pack_access</code> allows it.</html>");
+	}
+
+	/**
+	 * Row colours for the web (DbxCentral: Counter Details), the same rules as in CmActiveStatementsPanel (Swing).
+	 * Lower priority first, a later match overrides: 'Blocked' (110) wins over 'Blocking Others' (105), so RED is only a root blocker.
+	 */
+	@Override
+	public List<CmHighlighterDescriptor> createHighlighterDescriptors()
+	{
+		List<CmHighlighterDescriptor> list = new ArrayList<>();
+		list.add(new CmHighlighterDescriptor().name("Multi-Sampled").notEmpty("MultiSampled").bgColor("#FFD480").priority(100));
+		list.add(new CmHighlighterDescriptor().name("Open Transaction, waits for the client").notEquals("STATUS", "ACTIVE").bgColor("#FFFF80").priority(101));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").notEmpty("BlockingOtherSids").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocked").gt("BlockedBySid", 0).bgColor("#FFB6C1").priority(110));
+
+		return list;
 	}
 }

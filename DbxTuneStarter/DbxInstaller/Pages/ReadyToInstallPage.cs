@@ -20,6 +20,13 @@ namespace DbxInstaller.Pages
             "connecting your selected database servers, OS monitoring setup, DbxCentral web settings, and " +
             "configuring the firewall and starting the service.");
 
+        private readonly CheckBox _chkDefender = new()
+        {
+            Content = "Exclude the recordings folder from Microsoft Defender scanning (recommended for performance)",
+            Margin = new Thickness(0, 12, 0, 2),
+        };
+        private readonly TextBlock _defenderNote = PageHelpers.Dim("");
+
         public ReadyToInstallPage()
         {
             _afterInstallNote.Margin = new Thickness(0, 16, 0, 0);
@@ -28,12 +35,20 @@ namespace DbxInstaller.Pages
                 PageHelpers.Title("Ready to Install"),
                 PageHelpers.Subtitle("Review the settings below, then click Next to begin. Use Back to change anything."),
                 _summary,
+                _chkDefender,
+                _defenderNote,
                 _afterInstallNote);
         }
+
+        public override void OnLeave(WizardContext ctx) => ctx.Config.DefenderExclusion = _chkDefender.IsChecked == true;
 
         public override void OnEnter(WizardContext ctx)
         {
             var c = ctx.Config;
+            string saveDir = c.DbxSaveDir.Length > 0 ? c.DbxSaveDir : System.IO.Path.Combine(c.DbxUserHome, "dbxc", "data");
+            _chkDefender.IsChecked = c.DefenderExclusion;
+            _defenderNote.Text = $"Folder: {saveDir} (the H2 recording databases — otherwise every write is scanned). " +
+                                 "Untick if your security team manages anti-virus exclusions; skipped when Defender is not the active anti-virus.";
             _summary.Text =
                 $"Service account   : {c.ServiceAccount}\n" +
                 $"Install directory : {c.InstallDir}\n" +

@@ -37,6 +37,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.lmetrics.LocalMetricsPersistWriterJdbc;
+import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistWriterBase;
 import com.dbxtune.central.pcs.CentralPersistWriterBase.Table;
@@ -198,6 +199,15 @@ extends Task
 		{
 			// Do cleanup here
 			doCleanupForLocalMetrics(conn, olderThan, olderThan);
+		}
+
+		// The MCP usage log (Admin -> MCP Usage) has a retention of its own
+		int mcpUsageKeepDays = McpUsageLog.getKeepDays();
+		if (mcpUsageKeepDays > 0)
+		{
+			Timestamp mcpUsageOlderThan = new Timestamp( DateUtils.addDays(new Date(), -mcpUsageKeepDays).getTime() );
+			_logger.info(_prefix + "Retention period for the MCP usage log is " + mcpUsageKeepDays + " days (older than '" + mcpUsageOlderThan + "'). This can be changed with property '" + McpUsageLog.PROPKEY_keepDays + "'.");
+			doCleanupForCentralDbxTable(conn, Table.CENTRAL_MCP_USAGE, mcpUsageOlderThan);
 		}
 		
 		
@@ -409,12 +419,16 @@ extends Task
 
 		String sql = null;
 		String sqlGetOldestEntry = null;
+		String timeColumn = null;
 		if      (Table.CENTRAL_VERSION_INFO  .equals(table)) return 0; // Do not delete from this
 		else if (Table.CENTRAL_GRAPH_PROFILES.equals(table)) return 0; // Do not delete from this
-		else if (Table.CENTRAL_SESSIONS      .equals(table)) 
+		else if (Table.CENTRAL_SESSIONS      .equals(table)) timeColumn = "SessionStartTime";
+		else if (Table.CENTRAL_MCP_USAGE     .equals(table)) timeColumn = "CallTime";
+
+		if (timeColumn != null)
 		{
-			sql               = "delete from " + fullTabName + " where " + lq + "SessionStartTime" + rq + " < ? ";
-			sqlGetOldestEntry = "select min(" + lq + "SessionStartTime" + rq + ") from " + fullTabName;
+			sql               = "delete from " + fullTabName + " where " + lq + timeColumn + rq + " < ? ";
+			sqlGetOldestEntry = "select min(" + lq + timeColumn + rq + ") from " + fullTabName;
 		}
 
 		if (StringUtil.isNullOrBlank(sql))
@@ -451,11 +465,11 @@ extends Task
 				{
 					oldestTs = rs.getTimestamp(1);
 				}
-				_logger.info(_prefix + ">>>> Oldest 'SessionStartTime' is '" + oldestTs + "' from DbxCentral table '" + shortTabName + "'.");
+				_logger.info(_prefix + ">>>> Oldest '" + timeColumn + "' is '" + oldestTs + "' from DbxCentral table '" + shortTabName + "'.");
 			}
 			catch(SQLException ex)
 			{
-				_logger.error(_prefix + "Problems getting last 'SessionStartTime' from DbxCentral table '" + shortTabName + "' using SQL=|" + sql + "|. Continuing anyway... Caught: " + ex);
+				_logger.error(_prefix + "Problems getting last '" + timeColumn + "' from DbxCentral table '" + shortTabName + "' using SQL=|" + sql + "|. Continuing anyway... Caught: " + ex);
 			}
 		}
 		

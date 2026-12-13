@@ -167,7 +167,7 @@ extends AlarmWriterAbstract
 		{
 			String toPropVal = ", property: " + PROPKEY_to + "=" + Configuration.getCombinedConfiguration().getProperty(PROPKEY_to, _to);
 
-			_logger.info("Canceling sending '" + action + "' Alarm '" + alarmEvent.getAlarmClassAbriviated() + "' for server '" + serverName + "' due to NO mail recipiants. toList=" + toList + toPropVal);
+			_logger.info("Canceling sending '" + action + "' Alarm '" + alarmEvent.getAlarmClassAbriviated() + "' for server '" + serverName + "' due to NO mail recipients. toList=" + toList + toPropVal);
 			return;
 		}
 

@@ -92,7 +92,8 @@ var _cmFilterApplySeq = 0;                   // bumped per cmDetailApplyFilter()
 var _cmDetailClickRows = null;               // {columns, tooltips, rows, rowMetas, aggRows, isNumeric, rawColumns, rawTooltips, isUnpivot} — row store for selection, detail modal & context menu
 var _cmSelectedRowMap  = {};                 // per-CM marked row descriptor: { pkKey, pkOccur, modelRowIdx, sampleKey, rowSig, naturalKey, unpivotCol }
 var _cmSelectedColMap  = {};                 // per-CM last clicked column name (for Copy Cell / cell outline)
-var _cmHiddenColsMap   = {};                 // per-CM hidden column names map { cmName: { colName: true } } (session only, reset via context menu)
+var _cmColLayoutCache  = {};                 // per-CM column layout { widths:{col:px}, hidden:{col:true}, order:[col...], pinUpTo:col } -- localStorage 'cmDetail-colLayout-<cm>', see _cmColLayout()
+var _cmColSuppressClickUntil = 0;            // header click (= sort) is ignored until this time: set by a column resize or a header drag
 // Auto-open restore: fire once on the first live/slider tick after page load
 var _cmAutoOpenChecked = false;
 // Pending CM to select after the panel opens (set by cmDetailOpenWithCm)
@@ -380,13 +381,32 @@ function _cmFormatProblemHtml(problemDesc)
 	return html;
 }
 
+/**
+ * The sticky column headers sit just below the sticky info bar (#cm-detail-sticky-top): '--cm-sticky-h' = its height.
+ * That height changes after the render too (the colour legend wraps onto more lines when the panel gets narrower,
+ * a warning banner is closed), so a ResizeObserver keeps it up to date. Call after every render of the info bar.
+ */
+var _cmStickyTopObserver = null;
+function _cmTrackStickyTopHeight()
+{
+	var tblEl = document.getElementById('cm-detail-table');
+	var topEl = document.getElementById('cm-detail-sticky-top');
+	if (!tblEl) return;
+	var apply = function() { tblEl.style.setProperty('--cm-sticky-h', (topEl ? topEl.offsetHeight : 0) + 'px'); };
+	apply();
+	if (!window.ResizeObserver) return;
+	if (!_cmStickyTopObserver) _cmStickyTopObserver = new ResizeObserver(function() { _cmStickyTopObserver._apply(); });
+	_cmStickyTopObserver.disconnect();
+	_cmStickyTopObserver._apply = apply;
+	if (topEl) _cmStickyTopObserver.observe(topEl);
+}
+
 function _cmDismissConfigWarning(key, btnEl)
 {
 	if (key) _cmDismissedConfigWarnings[key] = true;
 	var $banner = $(btnEl).closest('.cm-config-warning-banner');
 	$banner.remove();
-	var tblEl = document.getElementById('cm-detail-table');
-	if (tblEl) tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	_cmTrackStickyTopHeight();
 }
 
 function _cmBuildConfigWarningsBannerHtml(srvName, cmName, warnings, forCard)
@@ -870,8 +890,7 @@ function _cmUnpivotRender(r, filter)
 	_cmBindTableInteractions(r);
 
 	// Sticky column headers sit just below the sticky info bar
-	var tblEl = document.getElementById('cm-detail-table');
-	if (tblEl) tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	_cmTrackStickyTopHeight();
 
 	// Put the scroll position back. _cmRestoringScroll tells the scroll listener that the 'scroll' events this causes
 	// are ours and not the user's (a position that the browser has to clamp must not be saved as the new one).
@@ -1338,7 +1357,7 @@ function _cmFilterCancelPending()
 	_cmFilter = $('#cm-detail-filter-input').val() || '';
 }
 
-function cmDetailApplyFilter(filter)
+function cmDetailApplyFilter(filter, statusText)
 {
 	// Immediate apply (clear button, hide-zero, sort, Enter) supersedes any pending debounced one
 	clearTimeout(_cmFilterTimer);
@@ -1357,7 +1376,7 @@ function cmDetailApplyFilter(filter)
 	// Show a status text, then yield so the browser can paint it before the (synchronous)
 	// render blocks the UI. The render overwrites the text with the row count when done.
 	// rAF + setTimeout: the timeout runs after the frame that shows the text has been painted.
-	$('#cm-detail-filter-count').text('Applying filter...');
+	$('#cm-detail-filter-count').text(statusText || 'Applying filter...');
 	var seq = ++_cmFilterApplySeq;
 	requestAnimationFrame(function() {
 		setTimeout(function() {
@@ -1394,21 +1413,19 @@ function cmDetailRenderFiltered(r, filter)
 		? { key: _cmSrvName + '|' + r.cmName + '|' + r.type, lastRunMs: r.lastSampleMs }
 		: null;
 
+	// cursor 'progress' while sorting (cmDetailSortCol): the render is synchronous, so the reset shows when it is done
+	$('#cm-detail-table').css('cursor', '');
+
 	// UNPIVOT: the ONE row of this CM is shown one line per column (see _cmUnpivotLoad)
 	if (r._unpivot) { _cmUnpivotRender(r, filter); return; }
 
-	// Apply any user-hidden columns (from right-click -> Hide Column)
+	// Apply the user's column layout: order + hidden columns (right-click menu, Hide/View Column dialog, header drag)
 	var baseCols  = r.columns   || [];
 	var baseTT    = r.tooltips  || [];
 	var baseIsNum = r.isNumeric || [];
 	var baseRows  = r.rows      || [];
-	var hiddenSet = (r.cmName && _cmHiddenColsMap[r.cmName]) ? _cmHiddenColsMap[r.cmName] : null;
-	var visColIdxs = null;
-	if (hiddenSet && Object.keys(hiddenSet).length > 0) {
-		visColIdxs = [];
-		baseCols.forEach(function(c, i) { if (!hiddenSet[c]) visColIdxs.push(i); });
-		if (visColIdxs.length === 0) visColIdxs = null; // never hide 100% of columns
-	}
+	var colLayout  = _cmColLayout(r.cmName);
+	var visColIdxs = _cmColLayoutVisibleIdxs(baseCols, colLayout); // null = all columns in their original order
 	var dispCols  = visColIdxs ? visColIdxs.map(function(i) { return baseCols[i]; })  : baseCols;
 	var dispTT    = visColIdxs ? visColIdxs.map(function(i) { return baseTT[i]; })    : baseTT;
 	var dispIsNum = visColIdxs ? visColIdxs.map(function(i) { return baseIsNum[i]; }) : baseIsNum;
@@ -1616,6 +1633,11 @@ function cmDetailRenderFiltered(r, filter)
 				stickyColCandidateIdxs.push(scIdx);
 		});
 	}
+	// User pinned columns (right-click -> "Pin columns up to here"): every column from the left edge up to that one
+	var userPinIdx = colLayout.pinUpTo ? dispCols.indexOf(colLayout.pinUpTo) : -1;
+	for (var _pi = 0; _pi <= userPinIdx; _pi++) {
+		if (stickyColCandidateIdxs.indexOf(_pi) < 0) stickyColCandidateIdxs.push(_pi);
+	}
 	stickyColCandidateIdxs.sort(function(a, b) { return a - b; });
 
 	// Show "Sticky PK" (or "Sticky col" when driven by stickyColumns without a PK) checkbox in toolbar
@@ -1691,6 +1713,9 @@ function cmDetailRenderFiltered(r, filter)
 		var availableW = containerW * 1.1 - colCount * CELL_PAD;
 		truncLimit = Math.max(120, Math.floor(availableW / colCount / CHR_W));
 	}
+	// A column with a user width (resized) is cut by CSS ("...") instead, so it shows as much as fits
+	var userColW   = dispCols.map(function(c) { return colLayout.widths[c] || 0; });
+	var truncCols  = {};   // columns where some cell was cut by truncLimit: a resize must re-render them
 	// ---------------------------------------------------------------------------
 
 	// Row count — computed AFTER hide-zero so the displayed number matches what's visible
@@ -1711,12 +1736,31 @@ function cmDetailRenderFiltered(r, filter)
 	if (r.cmSampleMs  ) sampleInfo += '&nbsp; SampleMs: <b>'   + escHtml(String(r.cmSampleMs)) + '</b>';
 
 	// #cm-detail-sticky-top (info bar + postpone watermark) and <thead> stay pinned while scrolling (CSS in graph.html)
-	var h = '<div id="cm-detail-sticky-top"><p style="color:#6c757d;font-size:0.8em;margin:2px 0;">'
+	// Colour legend of the row/cell highlighters (same as in the CM tab tooltip), at the right edge of the info bar
+	var legendHtml = '', legendSeen = {};
+	(r.highlighterDescriptors || []).forEach(function(hd) {
+		var name = hd.name || hd.column || '';
+		var key  = name + '|' + (hd.bgColor || '') + '|' + (hd.fgColor || '');
+		if (!name || legendSeen[key]) return;
+		legendSeen[key] = true;
+		legendHtml += '<span title="' + escHtml(name) + (hd.scope === 'CELL' ? ' (colours the cell, not the row)' : '') + '">'
+			+ '<i class="cm-legend-swatch" style="background:' + escHtml(hd.bgColor || '#eeeeee') + ';"></i>'
+			+ escHtml(name) + (hd.scope === 'CELL' ? ' <small>(cell)</small>' : '') + '</span>';
+	});
+	// Not a highlighter, but a row colour too (the same colour as the Swing GUI, see the row loop below)
+	if (firstDiffSet.size > 0)
+		legendHtml += '<span title="New Diff or Rate entries: the first sample of this row, so there is no earlier value to calculate the Diff/Rate from (same as \'Mark new Diff or Rate entries with a Aqua Marine Green background color\' in the GUI)">'
+			+ '<i class="cm-legend-swatch" style="background:rgb(102,205,170);"></i>New Diff/Rate row</span>';
+
+	var h = '<div id="cm-detail-sticky-top"><p style="color:#6c757d;font-size:0.8em;margin:2px 0;display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;">'
+		+ '<span>'
 		+ 'CM: <b>' + escHtml(r.cmName) + '</b>'
 		+ '&nbsp; Type: <b>' + escHtml(r.type) + '</b>'
 		+ sampleInfo
-		+ '&nbsp; Rows: <b>' + r.rowCount + '</b></p></div>'
-		+ '<table class="table table-sm table-bordered table-hover" style="font-size:0.78em;white-space:nowrap;width:auto;">'
+		+ '&nbsp; Rows: <b>' + r.rowCount + '</b></span>'
+		+ (legendHtml ? '<span class="cm-legend">' + legendHtml + '</span>' : '')
+		+ '</p></div>'
+		+ '<table class="table table-sm table-bordered table-hover cm-lay-table" style="font-size:0.78em;white-space:nowrap;width:auto;">'
 		+ '<thead class="table-light"><tr>'
 		+ dispCols.map(function(c, i) {
 			var indicator = (_cmSort.col === i) ? (_cmSort.stage === 1 ? ' &#9660;' : ' &#9650;') : '';
@@ -1739,8 +1783,10 @@ function cmDetailRenderFiltered(r, filter)
 			}
 			if (isPct[i])                                  thStyle += 'color:var(--cm-pct-fg,#cc0000);';
 			else if (isDiff[i] && effectiveType !== 'abs') thStyle += 'color:var(--cm-diff-fg,#0066cc);';
+			var pkIcon = pkDisplayCols.some(function(pc) { return pc.dispIdx === i; }) ? '<span class="cm-pk-key">&#128273;</span>' : '';
 			return '<th data-ci="' + i + '"' + thCls + ' style="' + thStyle + '" onclick="cmDetailSortCol(' + i + ');"' + ttAttr + '>'
-				+ escHtml(c) + indicator + '</th>';
+				+ pkIcon + escHtml(c) + indicator
+				+ '<span class="cm-col-grip" title="Drag to resize the column &middot; Double-click: fit to content"></span></th>';
 		}).join('')
 		+ '</tr></thead><tbody>';
 
@@ -1768,6 +1814,7 @@ function cmDetailRenderFiltered(r, filter)
 			sampleKey:   sampleKey,
 			hasPk:       rawPkIdxs.length > 0,
 			isAppend:    !!r.isAppend,
+			truncCols:   truncCols,
 			cmData:      r
 		};
 		h += '<tr><td colspan="' + dispCols.length + '" style="text-align:center;color:#6c757d;">'
@@ -1790,6 +1837,7 @@ function cmDetailRenderFiltered(r, filter)
 			sampleKey:   sampleKey,
 			hasPk:       rawPkIdxs.length > 0,
 			isAppend:    !!r.isAppend,
+			truncCols:   truncCols,
 			cmData:      r
 		};
 		filteredRows.forEach(function(row, ri) {
@@ -1866,10 +1914,16 @@ function cmDetailRenderFiltered(r, filter)
 					// Format large numbers with thousands separators for readability
 					var formatted = isNumeric[i] ? _cmFmtNum(v) : null;
 					var s = formatted !== null ? formatted : String(v);
-					if (s.length > truncLimit) {
+					if (userColW[i] > 0) {
+						// User width: CSS cuts it; the full text as tooltip when it probably does not fit
+						cell = (s.length * CHR_W > userColW[i] - 8)
+							? '<span title="' + escHtml(s.replace(/<[^>]+>/g, '').trim().substring(0, 500)) + '">' + escHtml(s) + '</span>'
+							: escHtml(s);
+					} else if (s.length > truncLimit) {
 						var plain = s.replace(/<[^>]+>/g, '').trim();
 						cell = '<span title="' + escHtml(plain.substring(0, 500)) + '">'
 							+ escHtml(plain.substring(0, truncLimit)) + '\u2026</span>';
+						truncCols[dispCols[i]] = true;
 					} else {
 						cell = escHtml(s);
 					}
@@ -1924,10 +1978,11 @@ function cmDetailRenderFiltered(r, filter)
 					else {
 						var formatted = isNumeric[i] ? _cmFmtNum(v) : null;
 						var s = formatted !== null ? formatted : String(v);
-						if (s.length > truncLimit) {
+						if (s.length > truncLimit && !(userColW[i] > 0)) {
 							var plain = s.replace(/<[^>]+>/g, '').trim();
 							cellContent = sym + '<span title="' + escHtml(plain.substring(0, 500)) + '">'
 								+ escHtml(plain.substring(0, truncLimit)) + '\u2026</span>';
+							truncCols[dispCols[i]] = true;
 						} else {
 							cellContent = sym + escHtml(s);
 						}
@@ -1953,6 +2008,7 @@ function cmDetailRenderFiltered(r, filter)
 	// Destroy existing tooltip instances before replacing the DOM (prevents orphaned tooltip divs)
 	_cmDisposeTableTooltips();
 	$('#cm-detail-table').html(h);
+	_cmApplyColWidthCss(dispCols, colLayout);
 
 	// Postpone watermark: prepend a subtle banner when postpone is active.
 	// In history mode: show prev/next sample navigation instead of a live countdown.
@@ -2076,9 +2132,8 @@ function cmDetailRenderFiltered(r, filter)
 			$('#cm-detail-sticky-top').prepend(_cwHtml);
 	}
 
-	// Sticky column headers sit just below the sticky info bar -- its height varies (watermark or not)
-	var _tblEl = document.getElementById('cm-detail-table');
-	if (_tblEl) _tblEl.style.setProperty('--cm-sticky-h', ($('#cm-detail-sticky-top').outerHeight() || 0) + 'px');
+	// Sticky column headers sit just below the sticky info bar -- its height varies (watermark, legend lines)
+	_cmTrackStickyTopHeight();
 
 	// Activate Bootstrap tooltips on the freshly rendered column headers
 	$('#cm-detail-table th[data-bs-toggle="tooltip"]').tooltip({ container: '#cm-detail-panel' });
@@ -3018,7 +3073,7 @@ function cmDetailToggle()
 		});
 	}
 
-	$panel.css({ display: 'flex', 'z-index': ++window._dbxTopZ });
+	$panel.css({ display: 'flex', 'z-index': dbxNextTopZ() });
 	try { localStorage.setItem('cmDetail-panelOpen', '1'); } catch(e) {}
 	// Auto-load on first open (both live and history mode)
 	if (!_cmSrvName && (_cmGraphSrvName || (_serverList && _serverList.length > 0))) {
@@ -3164,6 +3219,9 @@ function cmDetailSliderRefresh(startTime)
 // Column sort: 3-stage cycle — desc → asc → original
 function cmDetailSortCol(colIdx)
 {
+	// The click that ends a column resize or a header drag is not a sort click
+	if (Date.now() < _cmColSuppressClickUntil) return;
+
 	// Force-hide any stuck Bootstrap tooltip before re-rendering the table
 	$('[data-bs-toggle="tooltip"]').tooltip('hide');
 
@@ -3187,7 +3245,14 @@ function cmDetailSortCol(colIdx)
 		} catch(e) {}
 	}
 
-	cmDetailApplyFilter($('#cm-detail-filter-input').val() || ''); // not '_cmFilter': it lags the input while a debounce is pending
+	// Busy feedback while a big table sorts: spinner in the clicked header + wait cursor (the render replaces both)
+	var thEl = document.querySelector('#cm-detail-table table.cm-lay-table > thead th[data-ci="' + colIdx + '"]');
+	if (thEl) {
+		var oldInd = thEl.querySelector('.cm-sort-busy');
+		if (!oldInd) thEl.insertAdjacentHTML('beforeend', ' <i class="fa fa-spinner fa-spin cm-sort-busy" title="Sorting..."></i>');
+	}
+	$('#cm-detail-table').css('cursor', 'progress');
+	cmDetailApplyFilter($('#cm-detail-filter-input').val() || '', 'Sorting...'); // not '_cmFilter': it lags the input while a debounce is pending
 }
 
 function cmDetailClose()
@@ -3214,6 +3279,7 @@ function cmDetailClose()
 	$('#cm-detail-filter-count').text('');
 	$('#cm-detail-row-count').text('');
 	_cmHideTableContextMenu();
+	cmColLayoutDialogClose();
 	_cmDisposeTableTooltips();
 	$('#cm-detail-table').html('');
 }
@@ -3371,6 +3437,7 @@ function _cmNavShowToast(msg)
 //   Enter                : open Row Detail modal for marked row
 //   ArrowUp / ArrowDown  : move marked row up / down
 $(document).on('keydown', function(e) {
+	if (document.getElementById('cm-coldlg')) return; // the Hide/View Column dialog has its own keys
 	if (e.key === 'Escape') {
 		var $ctx = $('#cm-table-context-menu');
 		if ($ctx.length && $ctx.is(':visible')) {
@@ -5038,7 +5105,9 @@ function _cmUpdateStickyColOffsets()
 	if (!thList || !thList.length) return;
 
 	var wrapW     = (tblWrap && tblWrap.clientWidth) ? tblWrap.clientWidth : 900;
-	var maxTotalW = Math.max(160, Math.floor(wrapW * 0.45));
+	// Columns the user pinned (right-click -> "Pin columns up to here") may take more of the pane
+	var userPinned = !!(_cmName && _cmColLayout(_cmName).pinUpTo);
+	var maxTotalW = Math.max(160, Math.floor(wrapW * (userPinned ? 0.75 : 0.45)));
 
 	// Reset sticky classes on all candidate columns first (in case pane grew wider again)
 	var totalK = thList.length;
@@ -5213,6 +5282,19 @@ function _cmBindTableInteractions(r)
 		} catch(ex) {}
 		_cmSelectRowAt(ri, isNaN(ci) ? -1 : ci);
 		_cmOpenDetailForRow(ri);
+	});
+
+	// Header: drag the right edge (grip) = resize, drag the header = move the column, double-click the grip = fit to content
+	$tbl.on('pointerdown.cmRowUx', 'table.cm-lay-table > thead th[data-ci]', function(e) {
+		if (e.button !== 0) return;
+		if ($(e.target).hasClass('cm-col-grip')) _cmColResizeStart(e, this);
+		else                                     _cmColMoveStart(e, this);
+	});
+	$tbl.on('dblclick.cmRowUx', 'table.cm-lay-table > thead .cm-col-grip', function(e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var colName = _cmColNameOfHeader($(this).closest('th[data-ci]')[0]);
+		if (colName) _cmColLayoutChange(function(lay) { delete lay.widths[colName]; });
 	});
 
 	// Right-click on body row or header cell: open Native-GUI-style table context menu
@@ -5514,51 +5596,611 @@ function _cmCopyTable(mode)
 }
 
 //-----------------------------------------------------------
-// COLUMN VISIBILITY & QUICK FILTER HELPERS
+// COLUMN LAYOUT: width, order, hidden and pinned columns, per CM
+// Mirrors the Swing GTable header popup (GTable.createTableHeaderPopupMenu) and GTableHeaderPropertiesDialog.
+// Kept in localStorage 'cmDetail-colLayout-<cmName>' = { widths:{col:px}, hidden:{col:true}, order:[col...], pinUpTo:col }
+// Columns are kept by NAME (display indexes move when columns are hidden or moved).
 //-----------------------------------------------------------
+
+function _cmColLayout(cmName)
+{
+	if (!cmName) return { widths: {}, hidden: {}, order: [], pinUpTo: null };
+	var lay = _cmColLayoutCache[cmName];
+	if (lay) return lay;
+	var s = null;
+	try { s = JSON.parse(localStorage.getItem('cmDetail-colLayout-' + cmName) || 'null'); } catch(e) {}
+	lay = {
+		widths:  (s && s.widths && typeof s.widths === 'object') ? s.widths : {},
+		hidden:  (s && s.hidden && typeof s.hidden === 'object') ? s.hidden : {},
+		order:   (s && Array.isArray(s.order)) ? s.order : [],
+		pinUpTo: (s && s.pinUpTo) ? s.pinUpTo : null
+	};
+	_cmColLayoutCache[cmName] = lay;
+	return lay;
+}
+
+function _cmColLayoutIsEmpty(lay)
+{
+	return !Object.keys(lay.widths).length && !Object.keys(lay.hidden).length && !lay.order.length && !lay.pinUpTo;
+}
+
+function _cmColLayoutSave(cmName)
+{
+	var lay = _cmColLayoutCache[cmName];
+	if (!cmName || !lay) return;
+	var key = 'cmDetail-colLayout-' + cmName;
+	try {
+		if (_cmColLayoutIsEmpty(lay)) localStorage.removeItem(key);
+		else                          localStorage.setItem(key, JSON.stringify(lay));
+	} catch(e) {}
+}
+
+/** All column indexes of 'baseCols' in the user's order (hidden ones included). Columns not in the saved order go last. */
+function _cmColLayoutFullOrder(baseCols, lay)
+{
+	var all = baseCols.map(function(c, i) { return i; });
+	if (!lay || !lay.order.length) return all;
+	var pos = {};
+	lay.order.forEach(function(c, k) { pos[c] = k; });
+	var known = [], unknown = [];
+	all.forEach(function(i) { (pos[baseCols[i]] !== undefined ? known : unknown).push(i); });
+	known.sort(function(a, b) { return pos[baseCols[a]] - pos[baseCols[b]]; });
+	return known.concat(unknown);
+}
+
+/** Visible column indexes of 'baseCols' in display order, or null when that is simply all columns in their original order */
+function _cmColLayoutVisibleIdxs(baseCols, lay)
+{
+	if (!lay || (!lay.order.length && !Object.keys(lay.hidden).length)) return null;
+	var full = _cmColLayoutFullOrder(baseCols, lay);
+	var vis  = full.filter(function(i) { return !lay.hidden[baseCols[i]]; });
+	if (vis.length === 0) vis = full; // never hide 100% of the columns
+	var identity = vis.length === baseCols.length && vis.every(function(v, k) { return v === k; });
+	return identity ? null : vis;
+}
+
+/**
+ * Change the layout of a CM, save it and re-render. The sorted column follows by name
+ * (hiding/moving an earlier column must not move the sort onto another column).
+ * 'cmName' defaults to the CM on screen; for another CM the change is only saved.
+ */
+function _cmColLayoutChange(mutate, cmName)
+{
+	cmName = cmName || _cmName;
+	if (!cmName) return;
+	var lay = _cmColLayout(cmName);
+	var onScreen = (cmName === _cmName && _cmCurrentData && !_cmCurrentData._unpivot);
+	var sortedColName = (onScreen && _cmDetailClickRows && _cmSort.col >= 0) ? _cmDetailClickRows.columns[_cmSort.col] : null;
+
+	mutate(lay);
+	_cmColLayoutSave(cmName);
+	if (!onScreen) return;
+
+	if (sortedColName) {
+		var baseCols = _cmCurrentData.columns || [];
+		var vis      = _cmColLayoutVisibleIdxs(baseCols, lay);
+		var dispCols = vis ? vis.map(function(i) { return baseCols[i]; }) : baseCols;
+		var newIdx   = dispCols.indexOf(sortedColName);
+		_cmSort = newIdx >= 0 ? { col: newIdx, stage: _cmSort.stage } : { col: -1, stage: 0 };
+		_cmSortMap[cmName] = { col: _cmSort.col, stage: _cmSort.stage };
+		try {
+			if (_cmSort.col >= 0) localStorage.setItem('cmDetail-sort-' + cmName, JSON.stringify(_cmSortMap[cmName]));
+			else                  localStorage.removeItem('cmDetail-sort-' + cmName);
+		} catch(e) {}
+	}
+	$('[data-bs-toggle="tooltip"]').tooltip('hide');
+	cmDetailRenderFiltered(_cmCurrentData, _cmFilter);
+}
+
+/**
+ * The user's column widths as ONE generated <style> (no inline style on every cell, cheap to change while dragging).
+ * Scoped to the normal (not unpivot) table: 'table.cm-lay-table'.
+ */
+function _cmApplyColWidthCss(dispCols, lay)
+{
+	var st = document.getElementById('cm-col-width-css');
+	if (!st) {
+		st = document.createElement('style');
+		st.id = 'cm-col-width-css';
+		document.head.appendChild(st);
+	}
+	var css = '';
+	(dispCols || []).forEach(function(c, i) {
+		var w = lay && lay.widths[c];
+		if (!w) return;
+		css += '#cm-detail-table table.cm-lay-table th[data-ci="' + i + '"], #cm-detail-table table.cm-lay-table td[data-ci="' + i + '"]'
+			+ ' { width:' + w + 'px; min-width:' + w + 'px; max-width:' + w + 'px; overflow:hidden; text-overflow:ellipsis; }\n';
+	});
+	if (st.textContent !== css) st.textContent = css;
+}
+
+function _cmColNameOfHeader(th)
+{
+	var store = _cmDetailClickRows;
+	if (!th || !store || store.isUnpivot) return null;
+	var ci = parseInt(th.getAttribute('data-ci'), 10);
+	return (ci >= 0 && ci < store.columns.length) ? store.columns[ci] : null;
+}
+
+/** Drag the grip at the right edge of a header: live width (min 30px), saved on release */
+function _cmColResizeStart(e, th)
+{
+	e.preventDefault();
+	e.stopPropagation();
+	var colName = _cmColNameOfHeader(th);
+	var cmName  = _cmName;
+	var store   = _cmDetailClickRows;
+	if (!colName || !cmName) return;
+
+	var lay    = _cmColLayout(cmName);
+	var grip   = e.target;
+	var startX = e.clientX;
+	var startW = th.getBoundingClientRect().width;
+	var moved  = false;
+	_cmColSuppressClickUntil = Infinity;
+	grip.classList.add('cm-active');
+	$(th).tooltip('hide');
+	document.body.style.userSelect = 'none';
+	document.body.style.cursor     = 'col-resize';
+
+	var onMove = function(ev) {
+		var w = Math.max(30, Math.round(startW + ev.clientX - startX));
+		if (!moved && Math.abs(ev.clientX - startX) < 2) return;
+		moved = true;
+		lay.widths[colName] = w;
+		_cmApplyColWidthCss(store.columns, lay);
+		_cmUpdateStickyColOffsets();
+	};
+	var onUp = function() {
+		document.removeEventListener('pointermove',   onMove);
+		document.removeEventListener('pointerup',     onUp);
+		document.removeEventListener('pointercancel', onUp);
+		grip.classList.remove('cm-active');
+		document.body.style.userSelect = '';
+		document.body.style.cursor     = '';
+		_cmColSuppressClickUntil = Date.now() + 300;
+		if (!moved) return;
+		_cmColLayoutSave(cmName);
+		// Cells cut by the char limit (truncLimit) need a re-render to show their full text in the new width
+		if (store === _cmDetailClickRows && store.truncCols && store.truncCols[colName] && _cmCurrentData)
+			cmDetailRenderFiltered(_cmCurrentData, _cmFilter);
+		else
+			_cmUpdateStickyColOffsets();
+	};
+	document.addEventListener('pointermove',   onMove);
+	document.addEventListener('pointerup',     onUp);
+	document.addEventListener('pointercancel', onUp);
+}
+
+/** Drag a header sideways (more than 6px) to move the column; a short press is still a normal sort click */
+function _cmColMoveStart(e, th)
+{
+	var colName = _cmColNameOfHeader(th);
+	var cmName  = _cmName;
+	var store   = _cmDetailClickRows;
+	if (!colName || !cmName) return;
+
+	var wrap     = document.getElementById('cm-detail-table-wrap');
+	var startX   = e.clientX;
+	var dragging = false;
+	var marker   = null;
+	var dropAt   = -1;     // display index to drop before (store.columns.length = at the end)
+	var lastX    = startX;
+	var scrollTimer = null;
+
+	var ths = function() { return Array.prototype.slice.call(th.parentNode.querySelectorAll('th[data-ci]')); };
+	var placeMarker = function() {
+		var list = ths();
+		if (!list.length || !th.isConnected) return;
+		dropAt = list.length;
+		for (var k = 0; k < list.length; k++) {
+			var rc = list[k].getBoundingClientRect();
+			if (lastX < rc.left + rc.width / 2) { dropAt = k; break; }
+		}
+		var edgeRc = dropAt < list.length ? list[dropAt].getBoundingClientRect() : list[list.length - 1].getBoundingClientRect();
+		var x      = dropAt < list.length ? edgeRc.left : edgeRc.right;
+		var wrapRc = wrap ? wrap.getBoundingClientRect() : { left: 0, right: window.innerWidth, bottom: window.innerHeight };
+		x = Math.max(wrapRc.left, Math.min(wrapRc.right - 2, x));
+		var top = th.getBoundingClientRect().top;
+		marker.style.left   = x + 'px';
+		marker.style.top    = top + 'px';
+		marker.style.height = Math.max(20, wrapRc.bottom - top) + 'px';
+	};
+	// Scroll the table sideways while the pointer is near the left/right edge of the pane
+	var autoScroll = function() {
+		if (!wrap) return;
+		var rc = wrap.getBoundingClientRect();
+		var dx = lastX > rc.right - 40 ? 25 : lastX < rc.left + 40 ? -25 : 0;
+		if (dx) { wrap.scrollLeft += dx; placeMarker(); }
+	};
+
+	var onMove = function(ev) {
+		lastX = ev.clientX;
+		if (!dragging) {
+			if (Math.abs(ev.clientX - startX) < 6) return;
+			dragging = true;
+			_cmColSuppressClickUntil = Infinity;
+			$('[data-bs-toggle="tooltip"]').tooltip('hide');
+			th.classList.add('cm-col-dragging');
+			document.body.style.userSelect = 'none';
+			document.body.style.cursor     = 'grabbing';
+			marker = document.createElement('div');
+			marker.className = 'cm-col-drop-marker';
+			document.body.appendChild(marker);
+			scrollTimer = setInterval(autoScroll, 60);
+		}
+		placeMarker();
+	};
+	var onUp = function() {
+		document.removeEventListener('pointermove',   onMove);
+		document.removeEventListener('pointerup',     onUp);
+		document.removeEventListener('pointercancel', onUp);
+		if (!dragging) return;
+		clearInterval(scrollTimer);
+		if (marker && marker.parentNode) marker.parentNode.removeChild(marker);
+		th.classList.remove('cm-col-dragging');
+		document.body.style.userSelect = '';
+		document.body.style.cursor     = '';
+		_cmColSuppressClickUntil = Date.now() + 300;
+
+		// The table was re-rendered meanwhile (live refresh / other CM): skip the move
+		if (store !== _cmDetailClickRows || cmName !== _cmName || !th.isConnected) return;
+		var fromIdx = store.columns.indexOf(colName);
+		if (dropAt < 0 || dropAt === fromIdx || dropAt === fromIdx + 1) return;
+		var beforeName = dropAt < store.columns.length ? store.columns[dropAt] : null;
+		_cmColMoveColumn(colName, beforeName);
+	};
+	document.addEventListener('pointermove',   onMove);
+	document.addEventListener('pointerup',     onUp);
+	document.addEventListener('pointercancel', onUp);
+}
+
+/** Move column 'colName' to just before 'beforeName' (null = last), in the full order (hidden columns included) */
+function _cmColMoveColumn(colName, beforeName)
+{
+	if (!_cmCurrentData) return;
+	var baseCols = _cmCurrentData.columns || [];
+	_cmColLayoutChange(function(lay) {
+		var names = _cmColLayoutFullOrder(baseCols, lay).map(function(i) { return baseCols[i]; });
+		names.splice(names.indexOf(colName), 1);
+		var at = beforeName ? names.indexOf(beforeName) : -1;
+		if (at < 0) names.push(colName); else names.splice(at, 0, colName);
+		lay.order = names;
+	});
+}
+
+/**
+ * "Reset all Counter Details settings...": clears every Counter Details key in localStorage (column layouts, sort,
+ * Abs/Diff/Rate, show-all, hide-unchanged, chart modes, divider/scroll positions...) and reloads the page.
+ * Kept: panel open + last viewed group/CM, so the reload comes back to the same CM. (Everything: Tools -> Reset Browser Settings)
+ */
+function _cmResetAllSettings()
+{
+	var keep = { 'cmDetail-panelOpen': 1, 'cmDetail-lastGroup': 1, 'cmDetail-lastCm': 1, 'cmDetail-lastCmPerGroup': 1 };
+	var keys = [];
+	try {
+		for (var i = 0; i < localStorage.length; i++) {
+			var k = localStorage.key(i);
+			// plain 'cmDetail-*' / 'cmChart-*', or with the screen-size prefix ('1920x1080_cmDetail-scroll-...')
+			if (!keep[k] && /^(\d+x\d+_)?(cmDetail-|cmChart-)/.test(k)) keys.push(k);
+		}
+	} catch(e) {}
+	if (keys.length === 0) { _cmNavShowToast('No saved Counter Details settings'); return; }
+	if (!confirm('Reset all saved Counter Details settings (' + keys.length + ' entries) in this browser?\n\n'
+			+ 'Column layouts (widths, order, hidden, pinned), sort, Abs/Diff/Rate, filter options, chart modes and positions are cleared, for ALL CMs.\n'
+			+ 'The page is reloaded afterwards.'))
+		return;
+	keys.forEach(function(k) { try { localStorage.removeItem(k); } catch(e) {} });
+	location.reload();
+}
 
 function _cmHideColumn(colName)
 {
-	if (!_cmName || !colName || !_cmCurrentData) return;
-	var sortedColName = (_cmDetailClickRows && _cmSort.col >= 0 && _cmDetailClickRows.columns[_cmSort.col])
-		? _cmDetailClickRows.columns[_cmSort.col]
-		: null;
+	if (!colName) return;
+	_cmColLayoutChange(function(lay) { lay.hidden[colName] = true; });
+}
 
-	if (!_cmHiddenColsMap[_cmName]) _cmHiddenColsMap[_cmName] = {};
-	_cmHiddenColsMap[_cmName][colName] = true;
-
-	// Re-resolve _cmSort.col so hiding an earlier column never shifts sort onto the wrong column
-	if (sortedColName) {
-		if (sortedColName === colName) {
-			_cmSort = { col: -1, stage: 0 };
-		} else {
-			var remCols = (_cmCurrentData.columns || []).filter(function(c) { return !_cmHiddenColsMap[_cmName][c]; });
-			var newIdx  = remCols.indexOf(sortedColName);
-			_cmSort.col = newIdx;
-			if (newIdx < 0) _cmSort.stage = 0;
-		}
-		_cmSortMap[_cmName] = { col: _cmSort.col, stage: _cmSort.stage };
-	}
-	cmDetailRenderFiltered(_cmCurrentData, _cmFilter);
+function _cmSetColumnVisible(colName, visible)
+{
+	if (!colName) return;
+	_cmColLayoutChange(function(lay) {
+		if (visible) delete lay.hidden[colName];
+		else         lay.hidden[colName] = true;
+	});
 }
 
 function _cmResetHiddenColumns()
 {
-	if (!_cmName || !_cmCurrentData) return;
-	var sortedColName = (_cmDetailClickRows && _cmSort.col >= 0 && _cmDetailClickRows.columns[_cmSort.col])
-		? _cmDetailClickRows.columns[_cmSort.col]
-		: null;
-	delete _cmHiddenColsMap[_cmName];
-
-	if (sortedColName) {
-		var fullCols = _cmCurrentData.columns || [];
-		var newIdx   = fullCols.indexOf(sortedColName);
-		_cmSort.col  = newIdx;
-		if (newIdx < 0) _cmSort.stage = 0;
-		_cmSortMap[_cmName] = { col: _cmSort.col, stage: _cmSort.stage };
-	}
-	cmDetailRenderFiltered(_cmCurrentData, _cmFilter);
+	_cmColLayoutChange(function(lay) { lay.hidden = {}; });
 }
+
+/** "Reset to Original Column Layout": the layout the CM ships with (server preferredColumnOrder) */
+function _cmColLayoutReset()
+{
+	_cmColLayoutChange(function(lay) { lay.widths = {}; lay.hidden = {}; lay.order = []; lay.pinUpTo = null; });
+}
+
+/**
+ * "Adjust Column Width": back to fit-to-content.
+ *   growOnly=false: every column (both shrink and grow)
+ *   growOnly=true:  only the resized columns that are too narrow for their content; wider ones keep their width
+ */
+function _cmColAdjustWidths(growOnly)
+{
+	var store   = _cmDetailClickRows;
+	var tableEl = document.querySelector('#cm-detail-table table.cm-lay-table');
+	if (!store || !tableEl) return;
+	var tooNarrow = {};
+	if (growOnly) {
+		store.columns.forEach(function(c, ci) {
+			var need = 0;
+			var cells = tableEl.querySelectorAll('th[data-ci="' + ci + '"], td[data-ci="' + ci + '"]');
+			for (var k = 0; k < cells.length; k++) need = Math.max(need, cells[k].scrollWidth);
+			if (need > cells[0].getBoundingClientRect().width + 1) tooNarrow[c] = true;
+		});
+	}
+	_cmColLayoutChange(function(lay) {
+		if (!growOnly) { lay.widths = {}; return; }
+		Object.keys(lay.widths).forEach(function(c) { if (tooNarrow[c]) delete lay.widths[c]; });
+	});
+}
+
+/** "Pin columns up to here": columns from the left edge up to 'colName' stay put on horizontal scroll (null = unpin) */
+function _cmColPinUpTo(colName)
+{
+	if (colName) {
+		// Pinning does nothing while "Sticky PK" is off -- turn it on
+		try { localStorage.setItem('cmDetail-stickyPk', '1'); } catch(e) {}
+		$('#cm-detail-sticky-pk').prop('checked', true);
+	}
+	_cmColLayoutChange(function(lay) { lay.pinUpTo = colName || null; });
+}
+
+/** "Copy Column to clipboard": header + the value of every visible row (display order), one per line */
+function _cmCopyColumn(ci)
+{
+	var store = _cmDetailClickRows;
+	if (!store || ci < 0 || ci >= store.columns.length) return;
+	var lines = [store.columns[ci]];
+	store.rows.forEach(function(row) {
+		var v = row[ci];
+		lines.push((v === null || v === undefined) ? 'NULL' : _cmCleanCellStr(v, 'NULL'));
+	});
+	_cmCopyToClipboard(lines.join('\n'), 'Copied column ' + store.columns[ci] + ' (' + store.rows.length + ' rows)');
+}
+
+//-----------------------------------------------------------
+// HIDE/VIEW COLUMN DIALOG (mirrors Swing GTableHeaderPropertiesDialog)
+// Self-contained floating dialog: movable (header), resizable (8 edges/corners), geometry per screen resolution.
+//-----------------------------------------------------------
+
+function _cmColDlgInjectCss()
+{
+	if (document.getElementById('cm-coldlg-css')) return;
+	var st = document.createElement('style');
+	st.id = 'cm-coldlg-css';
+	st.textContent = [
+		'#cm-coldlg-backdrop { position:fixed; inset:0; z-index:100400; background:rgba(0,0,0,0.25); }',
+		'#cm-coldlg { position:fixed; z-index:100401; display:flex; flex-direction:column; min-width:420px; min-height:260px;',
+		'  background:#fff; color:#212529; border:1px solid #adb5bd; border-radius:6px; box-shadow:0 8px 28px rgba(0,0,0,0.3); font-size:0.86em; }',
+		'#cm-coldlg .cm-coldlg-hdr { display:flex; align-items:center; gap:8px; padding:6px 10px; cursor:move; user-select:none;',
+		'  background:#f1f3f5; border-bottom:1px solid #dee2e6; border-radius:6px 6px 0 0; font-weight:600; }',
+		'#cm-coldlg .cm-coldlg-hdr .cm-coldlg-x { margin-left:auto; border:0; background:none; font-size:1.3em; line-height:1; cursor:pointer; color:inherit; }',
+		'#cm-coldlg .cm-coldlg-bar { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:6px 10px; border-bottom:1px solid #dee2e6; }',
+		'#cm-coldlg .cm-coldlg-bar input[type=text] { flex:1 1 160px; min-width:120px; }',
+		'#cm-coldlg .cm-coldlg-body { flex:1 1 auto; overflow:auto; min-height:0; }',
+		'#cm-coldlg table { width:100%; border-collapse:collapse; }',
+		'#cm-coldlg thead th { position:sticky; top:0; z-index:1; background:#f8f9fa; border-bottom:1px solid #dee2e6; padding:3px 6px; text-align:left; white-space:nowrap; }',
+		'#cm-coldlg tbody td { padding:2px 6px; border-bottom:1px solid #f1f3f5; vertical-align:top; }',
+		'#cm-coldlg tbody td.cm-coldlg-name { white-space:nowrap; font-family:monospace; }',
+		'#cm-coldlg tbody td.cm-coldlg-tt { color:#6c757d; max-width:0; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
+		'#cm-coldlg tbody tr { cursor:pointer; }',
+		'#cm-coldlg tbody tr.cm-coldlg-off td.cm-coldlg-name { color:#adb5bd; text-decoration:line-through; }',
+		'#cm-coldlg tbody tr.cm-coldlg-sel td { background:#d6e8ff; }',
+		'#cm-coldlg .cm-coldlg-ftr { display:flex; align-items:center; gap:6px; padding:6px 10px; border-top:1px solid #dee2e6; }',
+		'#cm-coldlg .cm-coldlg-msg { color:#b02a37; margin-right:auto; }',
+		'#cm-coldlg .cm-coldlg-rz { position:absolute; z-index:2; }',
+		'#cm-coldlg .cm-coldlg-rz-n  { top:-3px; left:6px; right:6px; height:6px; cursor:n-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-s  { bottom:-3px; left:6px; right:6px; height:6px; cursor:s-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-e  { right:-3px; top:6px; bottom:6px; width:6px; cursor:e-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-w  { left:-3px; top:6px; bottom:6px; width:6px; cursor:w-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-nw { left:-4px; top:-4px; width:10px; height:10px; cursor:nw-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-ne { right:-4px; top:-4px; width:10px; height:10px; cursor:ne-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-sw { left:-4px; bottom:-4px; width:10px; height:10px; cursor:sw-resize; }',
+		'#cm-coldlg .cm-coldlg-rz-se { right:-4px; bottom:-4px; width:10px; height:10px; cursor:se-resize; }',
+		'#cm-coldlg.cm-dark { background:#2b3035; color:#dee2e6; border-color:#495057; }',
+		'#cm-coldlg.cm-dark .cm-coldlg-hdr, #cm-coldlg.cm-dark thead th { background:#343a40; border-color:#495057; }',
+		'#cm-coldlg.cm-dark .cm-coldlg-bar, #cm-coldlg.cm-dark .cm-coldlg-ftr { border-color:#495057; }',
+		'#cm-coldlg.cm-dark tbody td { border-color:#3a3f44; }',
+		'#cm-coldlg.cm-dark tbody td.cm-coldlg-tt { color:#9aa4b2; }',
+		'#cm-coldlg.cm-dark tbody tr.cm-coldlg-off td.cm-coldlg-name { color:#6c757d; }',
+		'#cm-coldlg.cm-dark tbody tr.cm-coldlg-sel td { background:#1a3556; }'
+	].join('\n');
+	document.head.appendChild(st);
+}
+
+function cmColLayoutDialogClose()
+{
+	$('#cm-coldlg, #cm-coldlg-backdrop').remove();
+	$(document).off('keydown.cmColDlg');
+}
+
+/** Hide/View Column Dialog: Visible | Column Name | ToolTip Description, reorder with Up/Down */
+function cmColLayoutDialogOpen()
+{
+	var store  = _cmDetailClickRows;
+	var cmName = _cmName;
+	if (!store || store.isUnpivot || !cmName || !_cmCurrentData) return;
+	cmColLayoutDialogClose();
+	_cmColDlgInjectCss();
+
+	var baseCols = (_cmCurrentData.columns  || []).slice();
+	var baseTT   = _cmCurrentData.tooltips || [];
+	var ttByCol  = {};
+	baseCols.forEach(function(c, i) {
+		var t = baseTT[i] ? String(baseTT[i]) : '';
+		if (t) { var d = document.createElement('div'); d.innerHTML = t.replace(/<br\s*\/?>/gi, ' '); t = (d.textContent || '').replace(/\s+/g, ' ').trim(); }
+		ttByCol[c] = t;
+	});
+	var pkSet = {};
+	(_cmCurrentData.pkColumns || []).forEach(function(p) { pkSet[String(p).toLowerCase()] = true; });
+
+	// Working copy -- nothing changes until OK/Apply
+	var lay    = _cmColLayout(cmName);
+	var work   = { order: _cmColLayoutFullOrder(baseCols, lay).map(function(i) { return baseCols[i]; }), hidden: $.extend({}, lay.hidden) };
+	var selCol = null;
+
+	var $bd  = $('<div id="cm-coldlg-backdrop"></div>').appendTo(document.body);
+	var $dlg = $('<div id="cm-coldlg" role="dialog" aria-label="Hide/View Columns"></div>').appendTo(document.body);
+	$dlg.toggleClass('cm-dark', $('#cm-detail-panel').hasClass('cm-dark'));
+	var btn = function(act, icon, label, title) {
+		return '<button type="button" class="btn btn-sm btn-outline-secondary py-0" data-act="' + act + '" title="' + escHtml(title) + '">'
+			+ (icon ? '<i class="fa ' + icon + '"></i> ' : '') + label + '</button>';
+	};
+	$dlg.html(''
+		+ '<div class="cm-coldlg-hdr"><i class="fa fa-columns"></i><span>Hide/View Columns &mdash; ' + escHtml(cmName) + '</span>'
+		+ '<button type="button" class="cm-coldlg-x" data-act="cancel" title="Close (Esc)">&times;</button></div>'
+		+ '<div class="cm-coldlg-bar">'
+		+ '<input type="text" class="form-control form-control-sm cm-coldlg-filter" placeholder="Filter column name or description">'
+		+ btn('all',   'fa-check-square-o', 'Show All', 'Make all (filtered) columns visible')
+		+ btn('none',  'fa-square-o',       'Hide All', 'Hide all (filtered) columns')
+		+ btn('up',    'fa-arrow-up',       '',         'Move the selected column up (left in the table)')
+		+ btn('down',  'fa-arrow-down',     '',         'Move the selected column down (right in the table)')
+		+ btn('orig',  'fa-undo',           'To Original Order', 'Restore the column order the CM ships with')
+		+ '</div>'
+		+ '<div class="cm-coldlg-body"><table><thead><tr><th>Visible</th><th>Column Name</th><th>ToolTip Description</th></tr></thead><tbody></tbody></table></div>'
+		+ '<div class="cm-coldlg-ftr"><span class="cm-coldlg-msg"></span><span class="cm-coldlg-cnt" style="color:#6c757d;margin-right:auto;"></span>'
+		+ '<button type="button" class="btn btn-sm btn-primary"   data-act="ok">OK</button>'
+		+ '<button type="button" class="btn btn-sm btn-secondary" data-act="apply">Apply</button>'
+		+ '<button type="button" class="btn btn-sm btn-secondary" data-act="cancel">Cancel</button></div>'
+		+ ['n','s','e','w','nw','ne','sw','se'].map(function(d) { return '<div class="cm-coldlg-rz cm-coldlg-rz-' + d + '" data-rz="' + d + '"></div>'; }).join(''));
+
+	var $filter = $dlg.find('.cm-coldlg-filter');
+	var matches = function(c) {
+		var f = ($filter.val() || '').trim().toLowerCase();
+		return !f || c.toLowerCase().indexOf(f) >= 0 || (ttByCol[c] || '').toLowerCase().indexOf(f) >= 0;
+	};
+	var renderRows = function() {
+		var h = '';
+		work.order.forEach(function(c) {
+			if (!matches(c)) return;
+			var vis = !work.hidden[c];
+			h += '<tr data-col="' + escHtml(c) + '" class="' + (vis ? '' : 'cm-coldlg-off') + (c === selCol ? ' cm-coldlg-sel' : '') + '">'
+				+ '<td style="text-align:center;"><input type="checkbox" class="cm-coldlg-vis"' + (vis ? ' checked' : '') + '></td>'
+				+ '<td class="cm-coldlg-name">' + (pkSet[c.toLowerCase()] ? '<span title="Primary Key column">&#128273;</span>' : '') + escHtml(c) + '</td>'
+				+ '<td class="cm-coldlg-tt" title="' + escHtml(ttByCol[c] || '') + '">' + escHtml(ttByCol[c] || '') + '</td></tr>';
+		});
+		$dlg.find('tbody').html(h || '<tr><td colspan="3" style="color:#6c757d;text-align:center;">No column matches the filter</td></tr>');
+		var visCnt = work.order.filter(function(c) { return !work.hidden[c]; }).length;
+		$dlg.find('.cm-coldlg-cnt').text(visCnt + ' of ' + work.order.length + ' columns visible');
+		$dlg.find('.cm-coldlg-msg').text('');
+		var selRow = $dlg.find('tr.cm-coldlg-sel')[0];
+		if (selRow && selRow.scrollIntoView) selRow.scrollIntoView({ block: 'nearest' });
+	};
+	var apply = function() {
+		if (!work.order.some(function(c) { return !work.hidden[c]; })) {
+			$dlg.find('.cm-coldlg-msg').text('At least one column must be visible');
+			return false;
+		}
+		var isOrig = work.order.every(function(c, k) { return c === baseCols[k]; });
+		var hidden = {};
+		Object.keys(work.hidden).forEach(function(c) { if (work.hidden[c]) hidden[c] = true; });
+		_cmColLayoutChange(function(l) { l.order = isOrig ? [] : work.order.slice(); l.hidden = hidden; }, cmName);
+		return true;
+	};
+
+	$dlg.on('click', 'tbody tr[data-col]', function(e) {
+		var c = $(this).attr('data-col');
+		if ($(e.target).is('input.cm-coldlg-vis')) {
+			if (e.target.checked) delete work.hidden[c]; else work.hidden[c] = true;
+		}
+		selCol = c;
+		renderRows();
+	});
+	$dlg.on('dblclick', 'tbody td.cm-coldlg-name, tbody td.cm-coldlg-tt', function() {
+		var c = $(this).closest('tr').attr('data-col');
+		if (work.hidden[c]) delete work.hidden[c]; else work.hidden[c] = true;
+		renderRows();
+	});
+	$filter.on('input', renderRows);
+	$dlg.on('click', 'button[data-act]', function() {
+		var act = $(this).attr('data-act');
+		if (act === 'all' || act === 'none') {
+			work.order.forEach(function(c) { if (matches(c)) { if (act === 'all') delete work.hidden[c]; else work.hidden[c] = true; } });
+		} else if (act === 'up' || act === 'down') {
+			var k = selCol ? work.order.indexOf(selCol) : -1;
+			var j = act === 'up' ? k - 1 : k + 1;
+			if (k < 0 || j < 0 || j >= work.order.length) return;
+			work.order[k] = work.order[j];
+			work.order[j] = selCol;
+		} else if (act === 'orig') {
+			work.order = baseCols.slice();
+		} else if (act === 'apply') {
+			apply();
+			return;
+		} else if (act === 'ok') {
+			if (apply()) cmColLayoutDialogClose();
+			return;
+		} else if (act === 'cancel') {
+			cmColLayoutDialogClose();
+			return;
+		}
+		renderRows();
+	});
+	$(document).on('keydown.cmColDlg', function(e) {
+		if (e.key === 'Escape') { e.preventDefault(); cmColLayoutDialogClose(); }
+	});
+
+	// Geometry: saved per screen resolution
+	var geomKey = _scrPfx + 'cmDetail-colDlg-geom';
+	var g = null;
+	try { g = JSON.parse(localStorage.getItem(geomKey) || 'null'); } catch(e) {}
+	if (!g || !(g.w > 0)) {
+		var w0 = Math.min(720, window.innerWidth - 40), h0 = Math.min(560, window.innerHeight - 80);
+		g = { l: Math.round((window.innerWidth - w0) / 2), t: Math.round((window.innerHeight - h0) / 3), w: w0, h: h0 };
+	}
+	var setGeom = function(geo) {
+		geo.w = Math.max(420, Math.min(geo.w, window.innerWidth));
+		geo.h = Math.max(260, Math.min(geo.h, window.innerHeight));
+		geo.l = Math.max(0, Math.min(geo.l, window.innerWidth  - 80));
+		geo.t = Math.max(0, Math.min(geo.t, window.innerHeight - 40));
+		$dlg.css({ left: geo.l + 'px', top: geo.t + 'px', width: geo.w + 'px', height: geo.h + 'px' });
+		g = geo;
+	};
+	setGeom(g);
+	var dragOp = function(e, kind) {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		var sx = e.clientX, sy = e.clientY, g0 = $.extend({}, g);
+		var onMove = function(ev) {
+			var dx = ev.clientX - sx, dy = ev.clientY - sy, n = $.extend({}, g0);
+			if (kind === 'move') { n.l += dx; n.t += dy; }
+			else {
+				if (kind.indexOf('e') >= 0) n.w = g0.w + dx;
+				if (kind.indexOf('s') >= 0) n.h = g0.h + dy;
+				if (kind.indexOf('w') >= 0) { n.w = Math.max(420, g0.w - dx); n.l = g0.l + (g0.w - n.w); }
+				if (kind.indexOf('n') >= 0) { n.h = Math.max(260, g0.h - dy); n.t = g0.t + (g0.h - n.h); }
+			}
+			setGeom(n);
+		};
+		var onUp = function() {
+			document.removeEventListener('pointermove', onMove);
+			document.removeEventListener('pointerup',   onUp);
+			try { localStorage.setItem(geomKey, JSON.stringify(g)); } catch(ex) {}
+		};
+		document.addEventListener('pointermove', onMove);
+		document.addEventListener('pointerup',   onUp);
+	};
+	$dlg.on('pointerdown', '.cm-coldlg-hdr', function(e) { if (!$(e.target).closest('button, input').length) dragOp(e, 'move'); });
+	$dlg.on('pointerdown', '.cm-coldlg-rz',  function(e) { dragOp(e, $(this).attr('data-rz')); });
+
+	renderRows();
+	$filter.trigger('focus');
+}
+
+//-----------------------------------------------------------
+// QUICK FILTER HELPER
+//-----------------------------------------------------------
 
 function _cmQuickFilterCell(ri, ci, op)
 {
@@ -5819,7 +6461,8 @@ function _cmEnsureTableContextMenu()
 		'  border:1px solid #cbd5e1; border-radius:5px; box-shadow:0 4px 16px rgba(0,0,0,0.22); padding:4px 0; z-index:100000; }',
 		'#cm-table-context-menu.cm-ctx-dark .cm-ctx-sub { background:#2b3035; color:#dee2e6; border-color:#495057; box-shadow:0 4px 18px rgba(0,0,0,0.65); }',
 		'#cm-table-context-menu .cm-ctx-sub.cm-ctx-sub-left { left:auto; right:100%; }',
-		'#cm-table-context-menu .cm-ctx-has-sub:hover:not(.cm-ctx-disabled) > .cm-ctx-sub { display:block; }'
+		'#cm-table-context-menu .cm-ctx-has-sub:hover:not(.cm-ctx-disabled) > .cm-ctx-sub { display:block; }',
+		'#cm-table-context-menu .cm-ctx-sub-scroll { max-height:60vh; overflow-y:auto; }'
 	].join('\n');
 	document.head.appendChild(st);
 
@@ -5933,6 +6576,8 @@ function _cmShowTableContextMenu(clientX, clientY, ri, ci)
 		+ sep
 		+ addItem('fa-align-left', 'Column = Value list (vertical)',                   '',      function() { _cmCopyRow(ri, 'kv'); },      false);
 	html += addSubMenu('fa-bars', 'Copy Row to clipboard', copyRowSub, !onRow);
+	html += addItem('fa-ellipsis-v', 'Copy Column to clipboard' + (onCol ? ' <small style="opacity:0.8;">(' + escHtml(shortCol) + ')</small>' : ''), '',
+		function() { _cmCopyColumn(ci); }, !onCol || !store.rows.length);
 
 	var hasAnyRows = (store.rows && store.rows.length > 0) || (store.aggRows && store.aggRows.length > 0);
 	var copyTabSub = ''
@@ -5951,31 +6596,63 @@ function _cmShowTableContextMenu(clientX, clientY, ri, ci)
 		+ addItem('fa-hashtag',    'Markdown Table',                                    '',      function() { _cmCopyTable('md'); },        false);
 	html += addSubMenu('fa-clipboard', 'Copy Table to clipboard', copyTabSub, !hasAnyRows);
 
-	// 3) Quick Filter + Column visibility (mirrors Swing GTable popup helpers)
+	// 3) Quick Filter (mirrors Swing GTable popup helpers)
 	if (!store.isUnpivot) {
-		html += sep;
+		var qfHtml = '';
 		if (onRow && onCol) {
-			html += addItem('fa-filter', 'Filter: <code>' + escHtml(shortCol) + '</code> = cell value',  '', function() { _cmQuickFilterCell(ri, ci, '='); },  false);
-			html += addItem('fa-ban',    'Exclude: <code>' + escHtml(shortCol) + '</code> != cell value','', function() { _cmQuickFilterCell(ri, ci, '!='); }, false);
+			qfHtml += addItem('fa-filter', 'Filter: <code>' + escHtml(shortCol) + '</code> = cell value',  '', function() { _cmQuickFilterCell(ri, ci, '='); },  false);
+			qfHtml += addItem('fa-ban',    'Exclude: <code>' + escHtml(shortCol) + '</code> != cell value','', function() { _cmQuickFilterCell(ri, ci, '!='); }, false);
 		}
 		if (_cmFilter && _cmFilter.trim().length > 0) {
-			html += addItem('fa-times-circle', 'Clear Active Filter', '', function() {
+			qfHtml += addItem('fa-times-circle', 'Clear Active Filter', '', function() {
 				$('#cm-detail-filter-input').val('');
 				cmDetailApplyFilter('');
 			}, false);
 		}
-
-		var hiddenMap = (_cmName && _cmHiddenColsMap[_cmName]) ? _cmHiddenColsMap[_cmName] : null;
-		var hiddenCnt = hiddenMap ? Object.keys(hiddenMap).length : 0;
-		if (onCol && store.columns.length > 1) {
-			html += addItem('fa-eye-slash', "Hide column '" + escHtml(shortCol) + "'", '', function() { _cmHideColumn(colName); }, false);
-		}
-		if (hiddenCnt > 0) {
-			html += addItem('fa-eye', 'Reset Hidden Columns (' + hiddenCnt + ')', '', function() { _cmResetHiddenColumns(); }, false);
-		}
+		if (qfHtml) html += sep + qfHtml;
 	}
 
-	// 4) Unmark row / Counter Properties
+	// 4) Column Layout (mirrors Swing GTable.createTableHeaderPopupMenu)
+	if (!store.isUnpivot && _cmName && _cmCurrentData) {
+		var lay       = _cmColLayout(_cmName);
+		var baseCols  = _cmCurrentData.columns || [];
+		var hiddenCnt = baseCols.filter(function(c) { return lay.hidden[c]; }).length;
+		var hasWidths = Object.keys(lay.widths).length > 0;
+		html += sep;
+		html += addItem('fa-undo',      'Reset to Original Column Layout',           '', function() { _cmColLayoutReset(); },          _cmColLayoutIsEmpty(lay));
+		html += addItem('fa-arrows-h',  'Adjust Column Width, both shrink and grow', '', function() { _cmColAdjustWidths(false); },    !hasWidths);
+		html += addItem('fa-expand',    'Adjust Column Width, grow only',            '', function() { _cmColAdjustWidths(true); },     !hasWidths);
+		html += addItem('fa-columns',   'Hide/View Column Dialog&hellip;',           '', function() { cmColLayoutDialogOpen(); },      false);
+		if (onCol && store.columns.length > 1) {
+			html += addItem('fa-eye-slash', "Hide this column '" + escHtml(shortCol) + "'", '', function() { _cmHideColumn(colName); }, false);
+		}
+		if (hiddenCnt > 0) {
+			html += addItem('fa-eye', 'Show All Hidden Columns (' + hiddenCnt + ')', '', function() { _cmResetHiddenColumns(); }, false);
+		}
+		if (onCol && lay.widths[colName]) {
+			html += addItem('fa-compress', "Fit column '" + escHtml(shortCol) + "' to content", 'Dbl-click edge', function() {
+				_cmColLayoutChange(function(l) { delete l.widths[colName]; });
+			}, false);
+		}
+		if (onCol) {
+			html += addItem('fa-thumb-tack', "Pin columns up to '" + escHtml(shortCol) + "'", '', function() { _cmColPinUpTo(colName); }, lay.pinUpTo === colName);
+		}
+		if (lay.pinUpTo) {
+			html += addItem('fa-times', "Unpin columns <small style=\"opacity:0.8;\">(up to " + escHtml(lay.pinUpTo) + ')</small>', '', function() { _cmColPinUpTo(null); }, false);
+		}
+
+		// Columns > one checkbox per column (all columns, in the user's order)
+		var visCnt  = baseCols.length - hiddenCnt;
+		var colsSub = _cmColLayoutFullOrder(baseCols, lay).map(function(bi) {
+			var c   = baseCols[bi];
+			var vis = !lay.hidden[c];
+			return addItem(vis ? 'fa-check-square-o' : 'fa-square-o', escHtml(c), '', function() { _cmSetColumnVisible(c, !vis); }, vis && visCnt <= 1);
+		}).join('');
+		html += addSubMenu('fa-list', 'Columns', '<div class="cm-ctx-sub-scroll">' + colsSub + '</div>', baseCols.length === 0);
+		html += addItem('fa-trash-o', 'Reset all Counter Details settings&hellip;', 'all CMs', function() { _cmResetAllSettings(); }, false);
+	}
+
+	// 5) Unmark row / Counter Properties
 	html += sep;
 	if (_cmName && _cmSelectedRowMap[_cmName]) {
 		html += addItem('fa-eraser', 'Unmark Selected Row', 'Esc', function() { _cmClearRowSelection(); }, false);

@@ -127,6 +127,68 @@ var DbxTopSql = (function () {
 		try { window.localStorage.setItem(key, val); } catch (e) { /* not remembered */ }
 	}
 
+	// The Filter popover: users / excludeUsers / figure conditions are sent to the collector (the figures are theirs only),
+	// object and "only" are applied to the loaded rows. One string form for the URL and the remembered setting.
+	// A figure condition: { agg: 'total'|'avg', m: metric (an angle id or 'rows'), op: '>'|'<', v: number in the stored unit, null = not typed yet }
+	function emptyFilter() { return { dbs: [], xdbs: [], users: [], xusers: [], obj: '', objNot: false, only: [], inflight: 'show', conds: [] }; }
+	var COND_METRICS = ['elapsed', 'cpu', 'wait', 'lio', 'pio', 'write', 'sort', 'compile', 'execs', 'rows'];
+	var COND_TOTAL_ONLY = ['execs', 'rows'];
+	function condStr(c) { return c.agg + '.' + c.m + c.op + c.v; }
+	function condParse(t) {
+		var x = /^(total|avg)\.([a-z]+)([<>])(-?[0-9.]+)$/.exec(String(t || '').trim().toLowerCase());
+		if (!x || COND_METRICS.indexOf(x[2]) < 0 || isNaN(parseFloat(x[4]))) return null;
+		if (x[1] === 'avg' && COND_TOTAL_ONLY.indexOf(x[2]) >= 0) return null;
+		return { agg: x[1], m: x[2], op: x[3], v: parseFloat(x[4]) };
+	}
+	/** The conditions that have a value (a new row is not used until it has one) */
+	function activeConds(f) { return f.conds.filter(function (c) { return c.v != null; }); }
+	function csvList(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x; }); }
+	/** @param get function(name) -> string|null (URLSearchParams.get or an object lookup) */
+	function filterFromParams(get) {
+		var f = emptyFilter();
+		f.dbs    = csvList(get('dbs'));
+		f.xdbs   = csvList(get('xdbs'));
+		var oldDb = String(get('dbname') || '').trim(); // the old single "only this database" (links, remembered settings)
+		if (oldDb && oldDb.toUpperCase() !== 'ALL' && f.dbs.indexOf(oldDb) < 0) f.dbs.push(oldDb);
+		f.users  = csvList(get('users'));
+		f.xusers = csvList(get('xusers'));
+		var o = String(get('obj') || '');
+		f.objNot = o.charAt(0) === '!';
+		f.obj    = f.objNot ? o.slice(1) : o;
+		var only = csvList(get('only'));
+		f.only   = only.filter(function (x) { return ['planchg', 'literal'].indexOf(x) >= 0; });
+		// Running now (CmActiveStatements): show (default) | hide (not read) | only; 'only=inflight' is the old "Only: in-flight"
+		f.inflight = only.indexOf('inflight') >= 0 ? 'only' : String(get('inflight') || '') === 'hide' ? 'hide' : 'show';
+		f.conds  = csvList(get('cond')).map(condParse).filter(function (c) { return c; });
+		var minEx = Math.max(0, parseInt(get('minExecs'), 10) || 0); // the old "Min executions" (links, remembered settings)
+		if (minEx > 0 && !f.conds.some(function (c) { return c.m === 'execs'; })) f.conds.push({ agg: 'total', m: 'execs', op: '>', v: minEx - 1 });
+		return f;
+	}
+	/** @param set function(name, value): only the filters that are set */
+	function filterToParams(f, set) {
+		if (f.dbs.length)    set('dbs',    f.dbs.join(','));
+		if (f.xdbs.length)   set('xdbs',   f.xdbs.join(','));
+		if (f.users.length)  set('users',  f.users.join(','));
+		if (f.xusers.length) set('xusers', f.xusers.join(','));
+		if (f.obj)           set('obj',    (f.objNot ? '!' : '') + f.obj);
+		var only = f.only.concat(f.inflight === 'only' ? ['inflight'] : []);
+		if (only.length)     set('only',   only.join(','));
+		if (f.inflight === 'hide') set('inflight', 'hide');
+		if (activeConds(f).length) set('cond', activeConds(f).map(condStr).join(','));
+	}
+	/** The remembered filter of one server (users are per server) */
+	function loadFilterPref(srv) {
+		try {
+			var o = JSON.parse(loadPref('tsq.filter.' + (srv || ''), '{}')) || {};
+			return filterFromParams(function (k) { return o[k] == null ? null : String(o[k]); });
+		} catch (e) { return emptyFilter(); }
+	}
+	function saveFilterPref(srv, f) {
+		var o = {};
+		filterToParams(f, function (k, v) { o[k] = v; });
+		savePref('tsq.filter.' + (srv || ''), JSON.stringify(o));
+	}
+
 	function fmtLocalTs(d) {
 		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
 			+ ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
@@ -183,6 +245,18 @@ var DbxTopSql = (function () {
 		return h + 'h ' + rm + 'm';
 	}
 
+	/** Tooltip of a SQL Server statement with several texts (variants) of one query_hash: what literal SQL is and how to fix it */
+	function literalSqlTip(r, minVariants) {
+		var qs = r.queryIds && r.queryIds.length; // Query Store: exact; Plan Cache: the busiest day file (a distinct count can't be added over days)
+		return (qs ? '' : 'At least ') + fmtCount(r.variantCount) + ' different SQL texts with this query_hash in the window'
+			+ (qs ? ' (one query_id each)' : ' (one sql_handle each)') + ': the same statement with different constants.\n'
+			+ 'All numbers are for the variants together.\n'
+			+ (r.literalSql
+				? 'Literal SQL (at least ' + (minVariants || 10) + ' variants, as the Daily Summary Report): every variant is compiled and cached on its own.\n'
+					+ 'Fix: use parameters in the application (sp_executesql / prepared statements), or ALTER DATABASE ... SET PARAMETERIZATION FORCED, or a plan guide.'
+				: 'Below the Literal SQL threshold (' + (minVariants || 10) + ' variants, as the Daily Summary Report).');
+	}
+
 	function fmtCount(v) {
 		var n = Number(v) || 0;
 		if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
@@ -202,11 +276,15 @@ var DbxTopSql = (function () {
 		return Math.round(b) + ' B';
 	}
 
-	/** "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...] } from the response), else just the text */
+	/**
+	 * "123.4K (964 MB)" when the angle counts pages (pg = { bytes: page size, angles: [...], minAngles: [...] } from the response), else just the text.
+	 * An angle in minAngles counts I/Os that can be several pages (ASE large I/O): "(>= 964 MB)".
+	 */
 	function withMb(text, pages, angleId, pg) {
 		if (!pg || !pg.bytes || !Array.isArray(pg.angles) || pg.angles.indexOf(angleId) < 0) return text;
 		if (!(Number(pages) > 0)) return text;
-		return text + ' (' + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
+		var atLeast = Array.isArray(pg.minAngles) && pg.minAngles.indexOf(angleId) >= 0;
+		return text + ' (' + (atLeast ? '≥ ' : '') + fmtBytes((Number(pages) || 0) * pg.bytes) + ')';
 	}
 
 	/** Vendor-specific DSR label for the Rows KPI card */
@@ -219,6 +297,159 @@ var DbxTopSql = (function () {
 		db2:       'Rows Returned',
 		hana:      'Result Records'
 	};
+
+	/**
+	 * Server Load card: the DbxCentral graphs it can show next to the SQL Activity Timeline
+	 * (which graphs a server has: /api/graphs, the values: /api/graph/data).
+	 *  - os:       host monitor graphs (all vendors), preferred when the server records them
+	 *  - <vendor>: the DBMS graphs, keyed like state.data.vendor (as ROWS_LABELS)
+	 * An item:
+	 *  - id, label, unit, color
+	 *  - cm, graph:   CM and graph name; graph may be an array = the first one the server records (Linux vs Windows)
+	 *  - series:      series labels to draw (those that exist); none of them there (or no list) = all series
+	 *  - combine:     'max' | 'sum' = fold the drawn series into one line (per device / per database graphs)
+	 *  - agg:         'avg' | 'max' = how the samples inside one Top SQL bucket are combined
+	 *  - isCpu:       a CPU % graph (gets the Statement CPU lines)
+	 *  - hostCpu:     the host's CPU (all cores): the Statement CPU lines as % of the host's cores go on these
+	 *  - dbmsCpuPct:  % of the CPUs the DBMS sees: gets those lines too when the count is the DBMS's own (no Host Monitoring)
+	 *  - def:         in the default selection: only OS CPU (space), more with Metrics
+	 *  - cpuFallback: shown instead of OS CPU when the server has no OS counters
+	 * Graph names and series labels checked against the CM sources and real servers 2026-12-05.
+	 */
+	var SERVER_LOAD_CATALOG = {
+		os: [
+			{ id: 'osCpu',    cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU usage',          unit: '%',     color: '#0f766e', series: ['TotalPct (usr + sys + iowait)', '% Processor Time'], agg: 'avg', isCpu: true, hostCpu: true, def: true },
+			{ id: 'osIoWait', cm: 'CmOsMpstat', graph: 'MpSum',                             label: 'OS CPU iowait',         unit: '%',     color: '#14b8a6', series: ['iowaitPct'], agg: 'avg' },
+			{ id: 'osLoad',   cm: 'CmOsUptime', graph: ['AdjLoadAverage', 'WinLoadAverage'], label: 'OS load / run queue',   unit: '',      color: '#0891b2', series: ['adjLoadAverage_1Min', 'Processor Queue Length'], agg: 'avg' },
+			{ id: 'osMem',    cm: 'CmOsMeminfo', graph: 'MemAvailable',                     label: 'OS available memory',   unit: 'MB',    color: '#64748b', series: ['MemAvailable in MB'], agg: 'avg' },
+			{ id: 'osDisk',   cm: 'CmOsIostat', graph: 'IoBusyPct',                         label: 'OS disk busy (busiest)', unit: '%',    color: '#6366f1', series: ['_Total'], combine: 'max', agg: 'max' }
+		],
+		ase: [
+			{ id: 'aseCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',         label: 'ASE CPU (@@cpu_busy + @@cpu_io)', unit: '%',   color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, cpuFallback: true },
+			{ id: 'aseEng',   cm: 'CmEngines', graph: 'cpuSum',             label: 'ASE engine CPU',          unit: '%',   color: '#d97706', series: ['System+User CPU'], agg: 'avg', isCpu: true },
+			{ id: 'aseLR',    cm: 'CmSummary', graph: 'LogicalReadGraph',   label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['LogicalReads'], agg: 'avg' },
+			{ id: 'asePIO',   cm: 'CmSummary', graph: 'IoRwGraph',          label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['PhysicalReads', 'PhysicalWrites'], agg: 'avg' },
+			{ id: 'aseTran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Transactions',            unit: '/s',  color: '#059669', series: ['Transactions'], agg: 'avg' },
+			{ id: 'aseBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
+			{ id: 'aseConn',  cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'User connections',        unit: '',    color: '#7c3aed', series: ['UserConnections (abs)'], agg: 'max' },
+			{ id: 'aseTmp',   cm: 'CmSummary', graph: 'TempdbAccessGraph',  label: 'Tempdb objects / work tables', unit: '/s', color: '#a16207', agg: 'avg' }
+		],
+		sqlserver: [
+			{ id: 'mssCpu',   cm: 'CmSummary', graph: 'aaCpuGraph',          label: 'SQL Server CPU (@@cpu_busy + @@cpu_io)', unit: '%', color: '#b45309', series: ['System+User CPU (@@cpu_busy + @@cpu_io)'], agg: 'avg', isCpu: true, dbmsCpuPct: true, cpuFallback: true },
+			{ id: 'mssWfc',   cm: 'CmSummary', graph: 'WtWaitingForCpu',     label: 'Workers waiting for CPU', unit: '',   color: '#d97706', series: ['workersWaitingForCPU'], agg: 'max' },
+			{ id: 'mssBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph',  label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
+			{ id: 'mssWfw',   cm: 'CmSummary', graph: 'TasksWaitForWorkers', label: 'Requests waiting for workers', unit: '', color: '#ea580c', series: ['requestsWaitingForWorkers'], agg: 'max' },
+			{ id: 'mssWrk',   cm: 'CmSummary', graph: 'WorkersThreadUsage',  label: 'Worker threads (used / allocated)', unit: '', color: '#9333ea', series: ['usedWorkers', 'allocatedWorkers'], agg: 'max' },
+			{ id: 'mssMem',   cm: 'CmSummary', graph: 'MemoryPressure',      label: 'Memory pressure signals', unit: '',   color: '#64748b', agg: 'max' },
+			{ id: 'mssConn',  cm: 'CmSummary', graph: 'ConnectionsGraph',    label: 'User connections',        unit: '',   color: '#7c3aed', series: ['UserConnections (abs)'], agg: 'max' },
+			{ id: 'mssMaxEx', cm: 'CmSummary', graph: 'MaxSqlExecTimeInSec', label: 'Longest running SQL',     unit: 's',  color: '#be123c', agg: 'max' }
+		],
+		postgres: [
+			{ id: 'pgCommit', cm: 'CmPgDatabase', graph: 'Commits',        label: 'Commits (all DBs)',       unit: '/s', color: '#059669', series: ['ALL-DBs'], agg: 'avg' },
+			{ id: 'pgReads',  cm: 'CmPgDatabase', graph: 'TotalReads',     label: 'Block reads (all DBs)',   unit: '/s', color: '#2563eb', series: ['ALL-DBs'], agg: 'avg' },
+			{ id: 'pgOldX',   cm: 'CmSummary',    graph: 'oldestXactInSec', label: 'Oldest open transaction', unit: 's',  color: '#d97706', series: ['oldest_xact_start_in_sec'], agg: 'max' },
+			{ id: 'pgBlk',    cm: 'CmSummary',    graph: 'blkLockCount',   label: 'Blocking locks',          unit: '',   color: '#dc2626', series: ['blocking_lock_count'], agg: 'max' },
+			{ id: 'pgBlkW',   cm: 'CmSummary',    graph: 'blkMaxWaitTime', label: 'Longest lock wait',       unit: 's',  color: '#b91c1c', series: ['blocking_lock_wait_in_sec'], agg: 'max' },
+			{ id: 'pgConn',   cm: 'CmPgDatabase', graph: 'ConnectionsSum', label: 'Backends',                unit: '',   color: '#7c3aed', series: ['numbackends'], agg: 'max' }
+		],
+		oracle: [
+			{ id: 'oraAas',   cm: 'CmSummary', graph: 'AasGraph',           label: 'Average active sessions', unit: '',    color: '#d97706', series: ['Active Sessions [DB time]', 'On CPU [DB CPU]'], agg: 'avg' },
+			{ id: 'oraHost',  cm: 'CmSummary', graph: 'HostCpuGraph',       label: 'Host CPU (V$OSSTAT)',     unit: '%',   color: '#b45309', series: ['Total (User + System + IO Wait)'], agg: 'avg', isCpu: true, hostCpu: true, cpuFallback: true },
+			{ id: 'oraPhys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads / writes', unit: '/s',  color: '#1d4ed8', series: ['Physical Reads', 'Physical Writes'], agg: 'avg' },
+			{ id: 'oraLR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'oraBlk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Blocking locks',          unit: '',    color: '#dc2626', series: ['Blocking Locks'], agg: 'max' },
+			{ id: 'oraCalls', cm: 'CmSummary', graph: 'CallsGraph',         label: 'User calls / executions', unit: '/s',  color: '#059669', series: ['User Calls', 'Executions'], agg: 'avg' },
+			{ id: 'oraParse', cm: 'CmSummary', graph: 'ParseGraph',         label: 'Parses (total / hard)',   unit: '/s',  color: '#9333ea', series: ['Total', 'Hard'], agg: 'avg' },
+			{ id: 'oraRedo',  cm: 'CmSummary', graph: 'RedoGraph',          label: 'Redo',                    unit: 'KB/s', color: '#64748b', series: ['Redo KB'], agg: 'avg' }
+		],
+		mysql: [
+			{ id: 'myQ',      cm: 'CmSummary', graph: 'StatementsGraph',    label: 'Questions',               unit: '/s',  color: '#059669', series: ['Questions'], agg: 'avg' },
+			{ id: 'myRun',    cm: 'CmSummary', graph: 'ConnectionsGraph',   label: 'Threads running',         unit: '',    color: '#d97706', series: ['Threads_running'], agg: 'max' },
+			{ id: 'myBlk',    cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waits (row / metadata)', unit: '', color: '#dc2626', series: ['Row Lock Waits', 'Metadata Lock Waits'], agg: 'max' },
+			{ id: 'myPhys',   cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg' },
+			{ id: 'myLR',     cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'myTran',   cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
+			{ id: 'myHist',   cm: 'CmSummary', graph: 'HistoryListGraph',   label: 'InnoDB history list',     unit: '',    color: '#64748b', series: ['History List Length'], agg: 'max' }
+		],
+		db2: [
+			{ id: 'db2Cpu',   cm: 'CmSummary', graph: 'CpuGraph',           label: 'Db2 CPU',                 unit: 's',   color: '#b45309', series: ['CPU Seconds'], agg: 'avg', cpuFallback: true },
+			{ id: 'db2Phys',  cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Physical reads',          unit: '/s',  color: '#1d4ed8', series: ['Physical Reads'], agg: 'avg' },
+			{ id: 'db2LR',    cm: 'CmSummary', graph: 'ReadsGraph',         label: 'Logical reads',           unit: '/s',  color: '#2563eb', series: ['Logical Reads'], agg: 'avg' },
+			{ id: 'db2Blk',   cm: 'CmSummary', graph: 'BlockingLocksGraph', label: 'Lock waiters',            unit: '',    color: '#dc2626', series: ['Lock Waiters'], agg: 'max' },
+			{ id: 'db2Wait',  cm: 'CmSummary', graph: 'WaitPctGraph',       label: 'Wait time',               unit: '%',   color: '#e08b00', series: ['Wait Pct'], agg: 'avg' },
+			{ id: 'db2Tran',  cm: 'CmSummary', graph: 'TransGraph',         label: 'Commits / rollbacks',     unit: '/s',  color: '#16a34a', series: ['Commits', 'Rollbacks'], agg: 'avg' },
+			{ id: 'db2Sort',  cm: 'CmSummary', graph: 'SortsGraph',         label: 'Sorts / sort overflows',  unit: '/s',  color: '#9333ea', series: ['Sorts', 'Sort Overflows'], agg: 'avg' }
+		],
+		hana: [] // HanaTune's CmSummary has no load graphs yet: OS graphs only
+	};
+
+	/**
+	 * The Server Load items for one vendor (OS items first), each with what the server records:
+	 *  - recorded:  the server has the graph
+	 *  - graphName: the graph to read (the first recorded one when item.graph is a list)
+	 * graphs = Map "CmName/graphName" -> the /api/graphs entry (graphLabel, graphCategory, percentGraph), null = not known
+	 * (yet): then nothing is recorded.
+	 */
+	function serverLoadItems(vendor, graphs) {
+		var items = SERVER_LOAD_CATALOG.os.concat(SERVER_LOAD_CATALOG[vendor] || []);
+		// graphs picked with "More graphs..." (id 'g:CmName/graphName'), remembered with the vendor's other choices
+		var palette = ['#0ea5e9', '#e11d48', '#65a30d', '#c026d3', '#ea580c', '#0d9488', '#4f46e5', '#a16207'];
+		String(loadPref('tsq.srvLoad.metrics.' + vendor, '') || '').split(',').filter(function (id) { return id.indexOf('g:') === 0; }).forEach(function (id, i) {
+			var key  = id.substring(2), slash = key.indexOf('/');
+			var info = graphs && typeof graphs.get === 'function' ? graphs.get(key) : null;
+			var lbl  = info && info.graphLabel ? String(info.graphLabel) : key;
+			items.push({ id: id, cm: key.substring(0, slash), graph: key.substring(slash + 1), custom: true,
+				label: lbl.length > 46 ? lbl.substring(0, 44) + '...' : lbl, unit: info && info.percentGraph ? '%' : '',
+				color: palette[i % palette.length], agg: 'avg' });
+		});
+		return items.map(function (it) {
+			var names = Array.isArray(it.graph) ? it.graph : [it.graph];
+			var found = null;
+			for (var i = 0; i < names.length && graphs; i++) {
+				if (graphs.has(it.cm + '/' + names[i])) { found = names[i]; break; }
+			}
+			var r = Object.assign({}, it);
+			r.os        = it.custom ? it.cm.indexOf('CmOs') === 0 : SERVER_LOAD_CATALOG.os.indexOf(it) >= 0;
+			r.recorded  = !!found;
+			r.graphName = found || names[0];
+			return r;
+		});
+	}
+
+	/** The Server Load metrics the user chose for a vendor (localStorage), else the default items; unknown ids are dropped */
+	function serverLoadChosenIds(vendor, items) {
+		var saved = loadPref('tsq.srvLoad.metrics.' + vendor, null);
+		if (saved === null)
+			return items.filter(function (it) { return it.def; }).map(function (it) { return it.id; });
+		return saved.split(',').filter(function (id) {
+			return items.some(function (it) { return it.id === id; });
+		});
+	}
+
+	/**
+	 * The Server Load metrics to show for a vendor: the remembered choice (localStorage, per vendor),
+	 * else the default items; OS CPU is swapped for the vendor's DBMS CPU when the server has no OS CPU.
+	 * Returns { ids: [...], fallback: item|null } - fallback = the DBMS CPU item shown instead of OS CPU.
+	 * ids are in the order they were picked in (the charts' order, numbered in the Metrics menu).
+	 */
+	function serverLoadSelection(vendor, items) {
+		var byId = {};
+		items.forEach(function (it) { byId[it.id] = it; });
+		var ids = serverLoadChosenIds(vendor, items);
+
+		var fallback = null;
+		var osCpu = byId.osCpu;
+		if (osCpu && !osCpu.recorded && ids.indexOf('osCpu') >= 0) {
+			items.forEach(function (it) { if (!fallback && it.cpuFallback && it.recorded) fallback = it; });
+			if (!fallback) items.forEach(function (it) { if (!fallback && !it.os && !it.custom && it.recorded) fallback = it; });
+			ids = ids.filter(function (id) { return id !== 'osCpu'; });
+			if (fallback && ids.indexOf(fallback.id) < 0) ids.unshift(fallback.id);
+		}
+		return {
+			ids:      ids.filter(function (id) { return byId[id].recorded; }),
+			fallback: fallback
+		};
+	}
 
 	/**
 	 * Descriptions for every Top SQL statement source across vendors:
@@ -787,6 +1018,8 @@ var DbxTopSql = (function () {
 	}
 
 	var _tsqTableInfoTipBound = false;
+	// Table info: plain text in data-tooltip. Wait Statistics: data-tooltip-html, HTML that the server builds from our own static texts (wait event dictionaries).
+	var TSQ_HOVER_TIP_SELECTOR = '.tsq-tableinfo-wrap [data-tooltip], .tsq-wait-section [data-tooltip-html]';
 	function ensureTableInfoHoverTip() {
 		if (_tsqTableInfoTipBound || typeof document === 'undefined') return;
 		_tsqTableInfoTipBound = true;
@@ -810,27 +1043,29 @@ var DbxTopSql = (function () {
 		}
 
 		document.addEventListener('mouseover', function (ev) {
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (!target) return;
-			var txt = target.getAttribute('data-tooltip');
-			if (!txt) return;
+			var html = target.getAttribute('data-tooltip-html');
+			var txt  = html ? null : target.getAttribute('data-tooltip');
+			if (!html && !txt) return;
 			if (!tip) {
 				tip = document.createElement('div');
-				tip.className = 'tsq-tableinfo-tip';
 				document.body.appendChild(tip);
 			}
-			tip.textContent = txt;
+			tip.className = 'tsq-tableinfo-tip' + (html ? ' tsq-tip-html' : '');
+			if (html) tip.innerHTML = html;
+			else      tip.textContent = txt;
 			tip.style.display = 'block';
 			place(ev);
 		});
 		document.addEventListener('mousemove', function (ev) {
 			if (!tip || tip.style.display === 'none') return;
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (!target) { hide(); return; }
 			place(ev);
 		});
 		document.addEventListener('mouseout', function (ev) {
-			var target = ev.target && ev.target.closest ? ev.target.closest('.tsq-tableinfo-wrap [data-tooltip]') : null;
+			var target = ev.target && ev.target.closest ? ev.target.closest(TSQ_HOVER_TIP_SELECTOR) : null;
 			if (target && (!ev.relatedTarget || !target.contains(ev.relatedTarget))) hide();
 		});
 		document.addEventListener('scroll', hide, true);
@@ -1146,7 +1381,7 @@ var DbxTopSql = (function () {
 		var viewParts = [];
 		if (viewCtx.rankAngleLabel) viewParts.push('Ranked by ' + viewCtx.rankAngleLabel + ' (' + (viewCtx.aggModeLabel || data.aggMode || 'total') + ')');
 		if (viewCtx.rankPos > 0)    viewParts.push('Rank #' + viewCtx.rankPos + ' of ' + (data.totalMatched || viewCtx.totalRows || '?') + ' matched statements');
-		if (viewCtx.dbFilter)       viewParts.push('Database filter: ' + viewCtx.dbFilter);
+		if (viewCtx.filterDesc)     viewParts.push('Filter: ' + viewCtx.filterDesc);
 		if (viewParts.length) {
 			rows.push({ k: 'Current View', n: viewParts.join('; ') });
 		}
@@ -1527,11 +1762,22 @@ var DbxTopSql = (function () {
 			+     '<h6>1. What This Tool Does</h6>'
 			+     '<p>Top SQL Explorer aggregates captured SQL statement metrics directly from the collector\'s Persistent Counter Storage (PCS) over any chosen <b>Period</b> (from 15 minutes up to 30 days, Today/Yesterday, or any <b>Custom Range</b>). When a time window crosses midnight (<code>00:00</code>), the collector automatically opens each day\'s PCS recording database and stitches the numbers and timeline together (marked as a dashed <b>PCS Day Rollover</b> line). If part of the requested period has no PCS recording, available data is shown along with an amber coverage note and shaded timeline region.</p>'
 			+     '<h6>2. Views &amp; Timeline Execution Markers</h6>'
+			+     '<p><b>View</b> (on the <i>Show / View / Filter</i> line above the angle tabs):</p>'
 			+     '<ul>'
 			+       '<li><b>Workbench</b>: Interactive two-pane layout. Hover any bar in the <b>SQL Activity Timeline</b> for exact CPU/Wait/IO numbers, or drag across bars to zoom into a spike. <b>Clicking any SQL statement row marks every time bucket on the timeline where that statement executed</b> (violet highlight + execution count callout like <code>42x</code>, plus per-bucket selected SQL stats in the bar tooltip; click the purple <code>Selected: ...</code> pill in the timeline header to toggle the highlight, or click the selected row again to unselect it).</li>'
 			+       '<li><b>Share Matrix</b>: Weight-free overview table (same principle as the Daily Summary Report\'s <i>Top SQL Overview</i>). Each column shows the statement\'s <b>percentage share of all captured SQL work</b> in that dimension. Click any column header to sort by that angle, or click a row to open it in the Workbench.</li>'
 			+     '</ul>'
+			+     '<h6>Server Load: what the server was doing at the same time</h6>'
+			+     '<ul>'
+			+       '<li><b>Where</b>: the <b>Server Load</b> card above the SQL Activity Timeline (collapse it with the arrow in its header; <b>Hide</b> in its header replaces it with a thin bar, where <b>Show</b> brings it back). It shows graphs DbxCentral recorded for the server, on exactly the same time buckets as the timeline: a spike in one lines up with the other.</li>'
+			+       '<li><b>Metrics</b>: choose the graphs (remembered per DBMS vendor). By default only one graph is shown, the host CPU (to save space): add more here. <b>More graphs...</b> at the bottom lists every other graph DbxCentral records for the server (by category, with a filter); a picked graph shows under <i>Other graphs</i> and is removed again by unticking it. OS graphs (CPU, I/O wait, load average, available memory, disk busy) are used when the server has Host Monitoring; otherwise OS CPU is replaced by the DBMS\'s own CPU graph (a warning says so). Greyed graphs are not recorded for this server. Each chart is badged <span class="tsq-sl-badge tsq-sl-badge-os">OS</span> or <span class="tsq-sl-badge tsq-sl-badge-dbms">DBMS</span>; <b>graph.html</b> opens the same graphs for the period.</li>'
+			+       '<li><b>Statement CPU</b> (the <i>dotted</i> lines on the CPU charts; hover the button for a short version): the <b>green</b> line is the CPU time of <b>all</b> captured SQL per time bucket (the green CPU part of the SQL Activity Timeline bars), the <b>violet</b> line that of the <b>selected</b> statement only. Both come from the recorded statement statistics, not from the CPU counter of the DBMS engine. When the CPU count of the host is known (Host Monitoring records CPU usage per core; without it the CPU count the DBMS reports: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count, also on the SQL Server CPU chart), they are drawn as <b>% of the host CPU capacity</b> (CPU seconds / (bucket seconds * CPUs)) on the host CPU charts, on the same 0-100 % axis: the gap between the host CPU and the green line is CPU used by something else (SQL still running or below the top-N cut-off, DBMS background work, the OS, other programs), and the violet line shows how much of the host the selected statement used. Without the CPU count they are drawn paler, as a <b>relative shape, not %</b>, on all CPU charts: the busiest bucket at 80 % of the chart height, so only <i>when</i> they go up and down can be compared with the CPU line, not their height (the tooltip then shows CPU seconds). The CPU of a statement is counted when it finishes, so a long statement can show above the host CPU in one bucket. The tooltip shows the values. <i>Dashed</i> lines are the 2nd and 3rd series of a graph (e.g. allocated next to used worker threads), named with a line sample in the chart title.</li>'
+			+       '<li><b>Linked to the timeline</b>: hovering a chart marks the same bucket everywhere and adds the metric values to the tooltip, the selected SQL\'s buckets are shaded (when it ran in less than 60 % of them), and dragging across a chart zooms like on the timeline.</li>'
+			+       '<li><b>Layout</b>: <i>Stacked</i> (one chart per metric, &#x2715; on a chart removes it) or <i>Overlay</i> (one chart: % graphs on 0-100 %, the others each on 0 to its own maximum). Rates and % are averaged per bucket; counts and peaks (disk busy, blocking locks, connections, waiting workers, oldest transaction...) show the bucket\'s maximum.</li>'
+			+       '<li><b>Resolution</b>: <i>Avg</i> (one value per bucket, as above: on long periods a short spike is evened out, a 1-minute 100 % CPU spike in a 30-minute bucket shows as a few %), <i>Peaks</i> (the average line plus a light band up to the highest sample in each bucket: a spike is seen at any period length, but not exactly when in the bucket) or <i>Full</i> (the default: every recorded sample on the time axis, as in graph.html: the exact time and shape of each spike; on periods over about 33 hours the highest sample per few minutes). Peaks and Full show <i>avg &uarr;peak</i> in the chart and both in the tooltip; Full also the sample at the mouse (dashed line). The SQL timeline stays per bucket: to see which statements ran in a spike, drag across it to zoom in. In Full the Statement CPU lines are not shown (they are per bucket). One spike can raise the scale of a count graph.</li>'
+			+     '</ul>'
 			+     '<h6>3. Aggregation Modes: Total vs. Avg / Exec vs. % Share</h6>'
+			+     '<p><b>Show</b> (the <i>Show / View / Filter</i> line above the angle tabs):</p>'
 			+     '<ul>'
 			+       '<li><b>Total</b>: Ranks and displays the sum across all executions in the window &mdash; best for finding what consumed the most overall server capacity.</li>'
 			+       '<li><b>Avg / Exec</b>: Divides each metric by execution count &mdash; best for spotting slow individual executions that ran only a few times.</li>'
@@ -1539,9 +1785,11 @@ var DbxTopSql = (function () {
 			+     '</ul>'
 			+     '<h6>4. Active In-Flight SQL &amp; New Rows Handling</h6>'
 			+     '<ul>'
-			+       '<li><b>+ Active SQL</b>: Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. Keeping <b>+ Active SQL</b> checked also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed.</li>'
+			+       '<li><b>Running now</b> (Filter &rarr; Only statements: <i>Show</i> / <i>Hide</i> / <i>Only</i>): Plan-cache views (<code>dm_exec_query_stats</code>, <code>pg_stat_statements</code>, etc.) only update after an execution finishes. <i>Show</i> (the default) also merges currently running statements from <code>CmActiveStatements</code> (badged <span class="tsq-badge tsq-badge-err">IN-FLIGHT</span>) so stuck runaway queries are never missed; <i>Hide</i> leaves them out (not read at all); <i>Only</i> shows only them.</li>'
+			+       '<li><b>Literal SQL (SQL Server)</b>: the same statement with different constants (<code>where id = 1</code>, <code>where id = 10</code> ...) has one text per variant but one <code>query_hash</code>. The Plan Cache source is one row per <code>query_hash</code>; in Query Store each text has its own <code>query_id</code>, and <b>Group literal variants</b> (on by default) makes it one row per <code>query_hash</code> too. A <span class="tsq-badge">N variants</span> badge shows how many texts a row holds; at the Daily Summary Report\'s threshold (<code>DailySummaryReport.SqlServerLiteralSql.minPlanCount</code>, 10) it says <span class="tsq-badge tsq-badge-warn">Literal SQL</span>. Note: SQL Server already parameterizes simple statements itself (they are one text with <code>@1</code>); with <i>optimize for ad hoc workloads</i> a variant\'s first run is only a plan stub without statistics; and the collector\'s filter (<code>CmExecQueryStats.sample.extraWhereClause</code>) can leave out cheap variants. Query Store has the first runs too, but its capture mode AUTO (the default) leaves out rare, cheap statements.</li>'
 			+       '<li><b>New Rows (Auto / Strict Diff / Include All)</b>: When a cached plan appears for the first time in a PCS diff sample, its raw DBMS counters hold cumulative totals since the plan was compiled. <b>Strict Diff</b> skips all first-seen rows; <b>Auto</b> (recommended) keeps first-seen rows only when their compile/first-seen timestamp falls inside the sample window (essential for ad-hoc, Data Warehouse, and <code>RECOMPILE</code> queries, badged <span class="tsq-badge">new</span>) while excluding old cached plans; <b>Include All</b> includes every diff row.</li>'
-			+       '<li><b>Hide DbxTune SQL</b> (off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
+			+       '<li><b>Filter</b> (the line above the angle tabs): Database (click once for <i>only this one</i>, again for <i>not this one</i>, again for off; several can be picked), user (Postgres; SQL Server procedures: schema; HANA): click a user once for <i>only this one</i>, again for <i>not this one</i>, again for off; Hide DbxTune SQL; procedure / package contains / does not contain (where the source records one); only statements with plan changes or Literal SQL; running now: show / hide / only; Figures: conditions such as <i>Avg Elapsed Time &gt; 500 ms</i> or <i>Total Logical IO &gt; 1M</i> (times in ms or 2s / 1.5min, counts with K / M / G, pages also as MB). Database, user, DbxTune SQL and Figures are done by the collector, so the figures are of those statements only (the shares of Figures stay of all statements). Each active filter is a button: click it to change it, &times; to remove it. They are in the URL; users and the others are remembered per server.</li>'
+			+       '<li><b>Hide DbxTune SQL</b> (in the Filter, off by default): leaves out the SQL DbxTune itself runs to monitor the server (statements with a comment like <code>/* SqlServerTune:CmDatabases */</code>).</li>'
 			+     '</ul>'
 			+     '<h6>Compare to: compare with an earlier period</h6>'
 			+     '<ul>'
@@ -1564,6 +1812,8 @@ var DbxTopSql = (function () {
 			+     '<h6>More views</h6>'
 			+     '<ul>'
 			+       '<li><b>Plan Changes</b>: a statement that got a new execution plan in the period, ranked by how much slower the new plan is. The change is marked on the timeline (red = slower). Needs a recorded plan id (SQL Server, SAP ASE SQL Capture, Oracle, HANA).</li>'
+			+       '<li><b>Plan Samples</b>: when a statement ran with 2+ plans, the Statement Inspector shows when each plan ran and how fast it was: one dot per time bucket and plan (SAP ASE SQL Capture: one dot per captured execution), coloured by plan shape letter, with plan changes as dashed lines. Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow), view it, or compare it with another plan. Click a plan above the chart to hide/show it. Postgres on GCP Cloud SQL: one dot per GCP Query Insights plan sample, also for one plan shape (folded by default); click a dot to view the plan of that sample.</li>'
+			+       '<li><b>Plan Samples, Postgres on GCP Cloud SQL</b>: the Query Insights plan samples of the statement in the period are fetched from GCP (Cloud Trace keeps them 30 days) and merged with the stored plans by plan shape (the same plan with other costs or row counts is one shape). One dot per sample (elapsed time only), the grey line is the pg_stat_statements average of all executions. The collector also stores each new plan shape it sees (max 50 per statement and day, <code>ExecPlanCachePostgres.planShapes.maxPerQueryId</code>).</li>'
 			+       '<li><b>Chatty / N+1</b>: cheap statements that run very often, ranked by executions, with the <i>N+1 parent</i> (the statement whose returned rows each cause one execution), as in the Daily Summary Report.</li>'
 			+       '<li><b>Graphs</b>: opens graph.html for the period (or for when the selected statement ran), +/- 15 minutes, the period marked.</li>'
 			+     '</ul>'
@@ -1616,15 +1866,17 @@ var DbxTopSql = (function () {
 			viewMode:          opts.viewMode    || 'workbench', // workbench | matrix
 			rankBy:            opts.rankBy      || 'share',
 			aggMode:           opts.aggMode     || 'total',
-			dbname:            opts.dbname      || '',
 			source:            opts.source      || 'auto',
 			search:            opts.search      || '',
 			topN:              opts.topN        || 25,
-			includeActive:     opts.includeActive !== false,
 			newRowsMode:       opts.newRowsMode || 'auto',
 			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
+			groupVariants:     (opts.groupVariants || loadPref('tsq.groupVariants', 'true')) !== 'false', // SQL Server Query Store: one row per query_hash (literal SQL variants together)
+			filt:              opts.filter || loadFilterPref(opts.srv),   // the Filter popover (see emptyFilter): the URL's, else this server's remembered one
+			filtReload:        false,                                     // a collector filter (users, figures...) changed while the popover was open
+			fltOpen:           {},                                        // the open (not folded) sections of the Filter popover
 			compare:           opts.compare  || 'none', // none | 1d | 7d | custom: compare with 1d/7d ago or custom start time (equal duration)
 			cmpStart:          opts.cmpStart || '',
 			chatty:            null,   // the result of action=chatty (the Chatty / N+1 tab)
@@ -1644,13 +1896,29 @@ var DbxTopSql = (function () {
 			detailPromises:    {},
 			detailAttempted:   {},
 			detailLoading:     false,
+			cloudPlansCache:   {},                                       // Postgres on GCP: Query Insights plan samples per statement and window
+			cloudPlansAttempted: {},
+			cloudSampleCache:  {},                                       // Postgres on GCP: one sample with its own plan text, per trace id (the clicked dot)
 			selectedPlanIdx:   {},
 			planAnalysisCache: {},
+			planSampleSel:     {},                                       // Plan Samples chart: the clicked dot per statement { planId, t }
+			psHidden:          {},                                       // Plan Samples chart: plan ids hidden with the legend
+			psMetric:          loadPref('tsq.ps.metric', 'avg'),
+			psMode:            loadPref('tsq.ps.mode',   'exec'),        // exec | bucket (ASE SQL Capture only)
+			psLog:             loadPref('tsq.ps.psLog',  '0') === '1',
+			psSize:            loadPref('tsq.ps.psSize', '1') === '1',
+			psResizeObs:       null,
+			psOpen:            loadPref('tsq.ps.open', '1') === '1',     // Plan Samples card expanded
+			psOpenGcp1:        loadPref('tsq.ps.openGcp1', '0') === '1', // ... Postgres on GCP with one plan shape: folded by default (its own choice)
+			planChangesOpen:   loadPref('tsq.planChangesOpen', ''),      // '' = auto (open for up to 3 changes), '1' / '0' = last toggle
 			formatSql:         true,
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
 			waitOverrides:     loadWaitOverrides(),
 			llmEnabled:        false,
-			brushDrag:         null
+			brushDrag:         null,
+			// Server Load card: graphs = Set of "CmName/graphName" the server records (/api/graphs);
+			// data[itemId] = { loading } | { error } | { lines: [{ label, values per timeline bucket }] } for the window winKey
+			srvLoad:           { srv: '', graphs: null, winKey: '', data: {}, peak: {}, full: {}, fetches: {}, hoverT: null }
 		};
 
 		if (typeof dbxLlmAdvice !== 'undefined' && typeof dbxLlmAdvice.isEnabled === 'function') {
@@ -1672,8 +1940,6 @@ var DbxTopSql = (function () {
 			+       '<div class="tsq-ctrl-group">'
 			+         '<span class="tsq-label" title="Monitored DBMS collector instance to query">Server:</span>'
 			+         '<select id="' + uid + '_srv" class="tsq-select" title="Choose which monitored DBMS server to analyze"></select>'
-			+         '<span class="tsq-label" title="Filter statements to a single database, container, or schema">DB:</span>'
-			+         '<select id="' + uid + '_db" class="tsq-select" title="Filter to a specific database/schema (workload share % is recalculated within that database)"><option value="">All Databases</option></select>'
 			+         '<span id="' + uid + '_srcWrap" style="display:none;" class="tsq-ctrl-group">'
 			+           '<span class="tsq-label" title="Choose PCS statement source table">Source:</span>'
 			+           '<span class="tsq-src-dd">'
@@ -1694,36 +1960,57 @@ var DbxTopSql = (function () {
 			+           '<button type="button" id="' + uid + '_dtNow" class="tsq-btn" style="height:25px;padding:1px 6px;" title="Set the To field to the current date/time (click Apply to load)">Now</button>'
 			+           '<button type="button" id="' + uid + '_dtApply" class="tsq-btn tsq-btn-primary" style="height:25px;padding:1px 8px;" title="Apply custom start and end timestamps">Apply</button>'
 			+         '</span>'
+			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
 			+         (isPanel ? '<button type="button" id="' + uid + '_syncGraph" class="tsq-btn" title="Sync Server and Time Window from the currently visible graph.html charts / History View sample"><i class="fa fa-arrows-h"></i> Graph Range</button>' : '')
 			+       '</div>'
 			+       '<div class="tsq-ctrl-group">'
-			+         '<div class="tsq-seg">'
-			+           '<button type="button" id="' + uid + '_vwWb"  class="tsq-seg-btn active" title="Interactive Workbench: Timeline spike brush + ranked Top SQL list on the left + full Statement Inspector (SQL, plans, DDL, LLM advice) on the right">Workbench</button>'
-			+           '<button type="button" id="' + uid + '_vwMat" class="tsq-seg-btn" title="Multi-Angle Share Matrix: Heatmap table showing each statement\'s % share across ALL metrics side-by-side (Elapsed, CPU, Wait, IO, Sorts, Compiles, Execs)">Share Matrix</button>'
-			+         '</div>'
-			+         '<div class="tsq-seg">'
-			+           '<button type="button" data-agg="total" class="tsq-seg-btn tsq-agg-btn active" title="Total mode: Rank and display cumulative sums across all executions in the time window (shows what consumed the most overall server resources)">Total</button>'
-			+           '<button type="button" data-agg="avg"   class="tsq-seg-btn tsq-agg-btn" title="Avg / Exec mode: Rank and display average cost per single execution (Total divided by Executions - finds slow individual calls)">Avg / Exec</button>'
-			+           '<button type="button" data-agg="share" class="tsq-seg-btn tsq-agg-btn" title="% Share mode: Display each statement\'s percentage share (0-100%) of all captured SQL activity in the selected angle">% Share</button>'
-			+         '</div>'
-			+         '<label class="tsq-btn" title="Include currently running (unfinished) SQL statements from CmActiveStatements so long-running queries that have not entered the plan-cache diff stats yet are visible with an IN-FLIGHT badge">'
-			+           '<input type="checkbox" id="' + uid + '_active" checked> + Active SQL'
-			+         '</label>'
-			+         '<label class="tsq-btn" title="Leave out the SQL that DbxTune itself runs to monitor the server (statements with a comment like /* SqlServerTune:CmDatabases */)">'
-			+           '<input type="checkbox" id="' + uid + '_ownSql"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide DbxTune SQL'
+			+         '<label class="tsq-btn" id="' + uid + '_grpVarWrap" style="display:none;" title="Literal SQL: the same statement with different constants (where id = 1, where id = 10 ...) gets one query_id per text in Query Store, but they all have the same query_hash.\nChecked: one row per query_hash, its numbers are all variants together (the query_ids are listed in the Inspector).\nUnchecked: one row per query_id.">'
+			+           '<input type="checkbox" id="' + uid + '_grpVar"' + (state.groupVariants ? ' checked' : '') + '> Group literal variants'
 			+         '</label>'
 			+         '<select id="' + uid + '_newrows" class="tsq-select" title="Controls how first-seen rows in PCS _diff tables are handled:\n- Auto (Recommended): Skips old cached statements seen for the first time, but INCLUDES statements compiled inside this window (needed for ad-hoc / DW / RECOMPILE queries).\n- Strict Diff: Skips all first-seen rows (only counts deltas between 2+ samples).\n- Include All: Includes every row in _diff tables.">'
 			+           '<option value="auto" title="Include first-seen rows only if newly compiled inside the window; skip old cached plans">New Rows: Auto</option>'
 			+           '<option value="strict" title="Only include rows diffed across at least two samples (CmRowState diff flag = 0)">New Rows: Strict Diff</option>'
 			+           '<option value="all" title="Include all rows in _diff tables regardless of first-seen state">New Rows: Include All</option>'
 			+         '</select>'
-			+         '<button type="button" id="' + uid + '_refresh" class="tsq-btn" title="Re-query the collector for the selected server and time window"><i class="fa fa-refresh"></i> Refresh</button>'
 			+         '<button type="button" id="' + uid + '_export"  class="tsq-btn" title="Download a self-contained HTML report of the current Top SQL table and SQL texts"><i class="fa fa-download"></i> Export HTML</button>'
 			+         '<button type="button" id="' + uid + '_help"    class="tsq-btn" title="Open Help guide explaining how Top SQL Explorer, views, angles, and options work"><i class="fa fa-question-circle"></i> Help</button>'
 			+       '</div>'
 			+     '</div>'
 			+     '<div id="' + uid + '_prov" class="tsq-provenance"></div>'
 			+     '<div id="' + uid + '_banners"></div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_slCard" class="tsq-card tsq-sl-card" style="display:none;">'
+			+     '<div id="' + uid + '_slHead" class="tsq-toolbar-row tsq-sl-head">'
+			+       '<div class="tsq-ctrl-group">'
+			+         '<button type="button" id="' + uid + '_slFold" class="tsq-sl-fold" aria-expanded="true" title="Collapse / expand the Server Load charts"><i class="fa fa-chevron-down"></i></button>'
+			+         '<strong title="Server load from the DbxCentral graphs (OS counters when the server has them, else the DBMS\'s own), on the same time buckets as the SQL Activity Timeline below">Server Load</strong>'
+			+         '<span id="' + uid + '_slSub" class="tsq-sl-sub"></span>'
+			+       '</div>'
+			+       '<div class="tsq-ctrl-group tsq-sl-ctrls">'
+			+         '<button type="button" id="' + uid + '_slMetrics" class="tsq-btn" aria-haspopup="listbox" aria-expanded="false" title="Choose the graphs to show (remembered per DBMS vendor)"><i class="fa fa-line-chart"></i> <span>Metrics (<span id="' + uid + '_slCnt">0</span>)</span> <span class="tsq-src-caret" aria-hidden="true">&#9662;</span></button>'
+			+         '<div id="' + uid + '_slMenu" class="tsq-src-menu tsq-sl-menu" role="listbox" aria-multiselectable="true"></div>'
+			+         '<span class="tsq-label">Layout:</span>'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" id="' + uid + '_slLyStack" class="tsq-seg-btn" title="One small chart per metric">Stacked</button>'
+			+           '<button type="button" id="' + uid + '_slLyOver"  class="tsq-seg-btn" title="All metrics in one chart: % graphs on 0-100 %, the others each on 0 to its own maximum">Overlay</button>'
+			+         '</div>'
+			+         '<span class="tsq-label">Resolution:</span>'
+			+         '<div class="tsq-seg">'
+			+           '<button type="button" id="' + uid + '_slResAvg"  class="tsq-seg-btn" title="One value per time bucket: the average (the maximum for count and peak graphs). Short spikes are evened out.">Avg</button>'
+			+           '<button type="button" id="' + uid + '_slResPeak" class="tsq-seg-btn" title="The bucket average as a line, plus a light band up to the highest sample in each bucket: shows that a bucket had a spike, at any period length">Peaks</button>'
+			+           '<button type="button" id="' + uid + '_slResFull" class="tsq-seg-btn" title="Every recorded sample on the time axis, like graph.html: the exact time and shape of each spike (on long periods: the highest sample per few minutes). Hover and tooltip stay per bucket; the Statement CPU lines are per bucket and not shown here.">Full</button>'
+			+         '</div>'
+			+         '<label id="' + uid + '_slSqlCpuLbl" class="tsq-btn tsq-sl-cpubtn"><input type="checkbox" id="' + uid + '_slSqlCpu"> Statement CPU</label>'
+			+         '<a id="' + uid + '_slGraphs" class="tsq-btn" target="_blank" rel="noopener" title="Open these graphs in graph.html for this period"><i class="fa fa-external-link"></i> graph.html</a>'
+			+         '<button type="button" id="' + uid + '_slHide" class="tsq-btn" title="Hide the Server Load charts (a thin bar with a Show button stays in their place; remembered)"><i class="fa fa-eye-slash"></i> Hide</button>'
+			+       '</div>'
+			+     '</div>'
+			+     '<div id="' + uid + '_slBody" class="tsq-sl-body"></div>'
+			+     '<div id="' + uid + '_slTip" class="tsq-tl-tooltip"></div>'
+			+   '</div>'
+			+   '<div id="' + uid + '_slHidden" class="tsq-sl-hidden" style="display:none;">'
+			+     '<i class="fa fa-area-chart"></i> <b>Server Load</b> (hidden): OS and DBMS graphs on the same time axis as the SQL Activity Timeline'
+			+     '<button type="button" id="' + uid + '_slUnhide" class="tsq-btn" title="Show the Server Load charts again (remembered)"><i class="fa fa-eye"></i> Show</button>'
 			+   '</div>'
 			+   '<div id="' + uid + '_tlCard" class="tsq-card">'
 			+     '<div class="tsq-toolbar-row">'
@@ -1746,6 +2033,24 @@ var DbxTopSql = (function () {
 			+       '<canvas id="' + uid + '_canvas" class="tsq-timeline-canvas"></canvas>'
 			+       '<div id="' + uid + '_tlTip" class="tsq-tl-tooltip"></div>'
 			+     '</div>'
+			+   '</div>'
+			+   '<div class="tsq-fbar">'
+			+     '<span class="tsq-label" title="How the figures of the list are shown">Show:</span>'
+			+     '<div class="tsq-seg">'
+			+       '<button type="button" data-agg="total" class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'total' ? ' active' : '') + '" title="Total mode: Rank and display cumulative sums across all executions in the time window (shows what consumed the most overall server resources)">Total</button>'
+			+       '<button type="button" data-agg="avg"   class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'avg' ? ' active' : '') + '" title="Avg / Exec mode: Rank and display average cost per single execution (Total divided by Executions - finds slow individual calls)">Avg / Exec</button>'
+			+       '<button type="button" data-agg="share" class="tsq-seg-btn tsq-agg-btn' + (state.aggMode === 'share' ? ' active' : '') + '" title="% Share mode: Display each statement\'s percentage share (0-100%) of all captured SQL activity in the selected angle">% Share</button>'
+			+     '</div>'
+			+     '<span class="tsq-label" title="How the statements are laid out">View:</span>'
+			+     '<div class="tsq-seg">'
+			+       '<button type="button" id="' + uid + '_vwWb"  class="tsq-seg-btn active" title="Interactive Workbench: Timeline spike brush + ranked Top SQL list on the left + full Statement Inspector (SQL, plans, DDL, LLM advice) on the right">Workbench</button>'
+			+       '<button type="button" id="' + uid + '_vwMat" class="tsq-seg-btn" title="Multi-Angle Share Matrix: Heatmap table showing each statement\'s % share across ALL metrics side-by-side (Elapsed, CPU, Wait, IO, Sorts, Compiles, Execs)">Share Matrix</button>'
+			+     '</div>'
+			+     '<span class="tsq-flt-grp">' // Filter + its chips: wrap as one group
+			+     '<button type="button" id="' + uid + '_fltBtn" class="tsq-btn" aria-haspopup="dialog" aria-expanded="false" title="Filter the statements: database, user (only / not), DbxTune\'s own SQL, procedure / package, plan changed / Literal SQL, running now (show / hide / only), figures"><i class="fa fa-filter"></i> Filter<span id="' + uid + '_fltCnt" class="tsq-flt-cnt"></span></button>'
+			+     '<div id="' + uid + '_fltPop" class="tsq-src-menu tsq-flt-pop" role="dialog" aria-label="Filter"></div>'
+			+     '<span id="' + uid + '_fltChips" class="tsq-flt-chips"></span>'
+			+     '</span>'
 			+   '</div>'
 			+   '<div id="' + uid + '_angles" class="tsq-angle-bar"></div>'
 			+   '<div id="' + uid + '_wbView" class="tsq-workbench-grid">'
@@ -1946,8 +2251,9 @@ var DbxTopSql = (function () {
 			params.set('rankBy',  state.rankBy);
 			params.set('aggMode', state.aggMode);
 			if (state.viewMode !== 'workbench') params.set('view', state.viewMode);
-			if (state.dbname) params.set('dbname', state.dbname);
 			if (state.source && state.source !== 'auto') params.set('source', state.source);
+			if (!state.groupVariants) params.set('groupVariants', 'false');
+			filterToParams(state.filt, function (k, v) { params.set(k, v); });
 			if (state.compare !== 'none') {
 				if (state.compare !== 'custom' || state.cmpStart) params.set('compare', state.compare);
 				if (state.compare === 'custom' && state.cmpStart) params.set('cmpStartTime', state.cmpStart);
@@ -1979,6 +2285,863 @@ var DbxTopSql = (function () {
 					state.error = 'Failed to load server list: ' + err.message;
 					renderBody();
 				});
+		}
+
+		/**
+		 * Server Load card: which graphs the server records in DbxCentral (once per server).
+		 */
+		function loadServerLoadGraphs() {
+			if (!state.srv || state.srvLoad.srv === state.srv) return;
+			var srv = state.srv;
+			state.srvLoad = { srv: srv, graphs: null, winKey: '', data: {}, peak: {}, full: {}, fetches: {}, hoverT: null, cores: undefined };
+			fetch('/api/graphs?sessionName=' + encodeURIComponent(srv), { credentials: 'same-origin' })
+				.then(function (r) { return r.ok ? r.json() : []; })
+				.then(function (list) {
+					if (state.srvLoad.srv !== srv) return; // the server was changed meanwhile
+					state.srvLoad.graphs = new Map((Array.isArray(list) ? list : []).map(function (g) { return [g.cmName + '/' + g.graphName, g]; }));
+					renderServerLoad();
+				})
+				.catch(function () {
+					if (state.srvLoad.srv !== srv) return;
+					state.srvLoad.graphs = new Map(); // no graphs: the card says so
+					renderServerLoad();
+				});
+		}
+
+		/**
+		 * The Server Load card: header (sub line, layout, metric count, graph.html link) and one row per metric.
+		 * Hidden until Top SQL data (its vendor) is there, and when the user closed it. The charts: drawServerLoad().
+		 */
+		function renderServerLoad() {
+			var card = el('slCard');
+			if (!card) return;
+			var vendor = state.data && state.data.vendor;
+			var open   = loadPref('tsq.srvLoad.visible', 'true') !== 'false';
+			card.style.display = (vendor && open) ? '' : 'none';
+			el('slHidden').style.display = (vendor && !open) ? '' : 'none'; // hidden: a thin bar instead, so it never just disappears
+			if (!vendor || !open) { closeServerLoadMenu(); return; }
+
+			var folded = loadPref('tsq.srvLoad.folded', 'false') === 'true';
+			card.classList.toggle('tsq-sl-folded', folded);
+			el('slFold').setAttribute('aria-expanded', String(!folded));
+			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
+			el('slLyStack').classList.toggle('active', !overlay);
+			el('slLyOver').classList.toggle('active', overlay);
+			el('slSqlCpu').checked = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true';
+			var res = serverLoadRes();
+			el('slResAvg').classList.toggle('active', res === 'avg');
+			el('slResPeak').classList.toggle('active', res === 'peaks');
+			el('slResFull').classList.toggle('active', res === 'full');
+			el('slSqlCpu').disabled = res === 'full'; // per bucket: not next to the raw samples
+			el('slSqlCpuLbl').classList.toggle('tsq-sl-off', res === 'full');
+
+			var graphs = state.srvLoad.graphs;
+			var items  = serverLoadItems(vendor, graphs);
+			var sel    = serverLoadSelection(vendor, items);
+			var shown  = sel.ids.map(function (id) { return items.filter(function (it) { return it.id === id; })[0]; });
+			el('slCnt').textContent = shown.length;
+
+			var sub;
+			if (!graphs)
+				sub = 'Reading the graph list from DbxCentral...';
+			else if (graphs.size === 0)
+				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> DbxCentral has no graphs for this server</span>';
+			else if (folded)
+				sub = shown.length ? esc(shown.map(function (it) { return it.label; }).join(', ')) : 'no metrics chosen';
+			else if (sel.fallback)
+				sub = '<span class="tsq-sl-warn"><i class="fa fa-exclamation-triangle"></i> No OS counters recorded for this server: showing <b>' + esc(sel.fallback.label) + '</b> instead of OS CPU</span>';
+			else
+				sub = 'same time axis as the SQL Activity Timeline below';
+			if (graphs && graphs.size && !folded && res !== 'avg' && state.data.timeline && state.data.timeline.length) {
+				var fullStep = serverLoadFullStep();
+				sub += ' &middot; ' + (res === 'peaks' ? 'line = bucket average, band = up to the highest sample'
+					: fullStep ? 'highest sample per ' + fullStep + ' min (long period)' : 'every recorded sample');
+			}
+			el('slSub').innerHTML = sub;
+
+			var url = graphsUrl(state.data.startTime, state.data.endTime);
+			if (url && shown.length)
+				url += '&graphList=' + encodeURIComponent(shown.map(function (it) { return it.cm + '_' + it.graphName; }).join(','));
+			el('slGraphs').href = url || '/graph.html';
+
+			var body = el('slBody');
+			if (!graphs || graphs.size === 0) {
+				body.innerHTML = '';
+			} else if (!shown.length) {
+				body.innerHTML = '<div class="tsq-sl-empty">No metrics chosen: pick some with <b>Metrics</b>.</div>';
+			} else {
+				if (!folded && Array.isArray(state.data.timeline) && state.data.timeline.length) fetchServerLoad(shown);
+				var sqlLine = el('slSqlCpu').checked && res !== 'full';
+				var colCpu  = getComputedStyle(mountEl).getPropertyValue('--tsq-cpu').trim() || '#198754';
+				var rows = overlay ? [shown] : shown.map(function (it) { return [it]; });
+				var anySqlLine = !overlay && sqlLine && shown.some(serverLoadSqlCpuOn);
+				var cores      = serverLoadCores();
+				var colSel     = getComputedStyle(mountEl).getPropertyValue('--tsq-sel').trim() || '#7c3aed';
+				var hasSel     = !!serverLoadSelectedCpu();
+				var sqlKeyTxt  = '<span class="tsq-sl-key">' + serverLoadSwatch(colCpu, '1.5 3') + 'All SQL CPU' + (cores ? ' (% of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + ')' : ' (relative shape, not %)') + '</span>'
+					+ (hasSel ? ' <span class="tsq-sl-key">' + serverLoadSwatch(colSel, '1.5 3') + 'Selected SQL CPU</span>' : '');
+				body.innerHTML = rows.map(function (group) {
+					return '<div class="tsq-sl-row">'
+						+   '<div class="tsq-sl-title">' + group.map(function (it) {
+								// a graph with several series: which line is which (1st solid, the others dashed)
+								var d = state.srvLoad.data[it.id];
+								var series = !overlay && d && d.lines && d.lines.length > 1
+									? ' ' + d.lines.slice(0, 3).map(function (ln, li) {
+										return '<span class="tsq-sl-key">' + serverLoadSwatch(it.color, li === 0 ? '' : '4 3') + esc(ln.label) + '</span>';
+									}).join(' ') + (d.lines.length > 3 ? ' <span class="tsq-sl-key">(+' + (d.lines.length - 3) + ')</span>' : '')
+									: '';
+								return '<span><span class="tsq-sl-dot" style="background:' + it.color + ';"></span> ' + esc(it.label)
+									+ ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
+									+ series
+									+ (!overlay && sqlLine && serverLoadSqlCpuOn(it) ? ' ' + sqlKeyTxt : '')
+									+ serverLoadStatusHtml(it) + '</span>';
+							}).join(' &nbsp; ') + '</div>'
+						+   (overlay ? '' : '<button type="button" class="tsq-sl-remove" data-id="' + esc(group[0].id) + '" title="Remove this metric (add it again with Metrics)"><i class="fa fa-times"></i></button>')
+						+   '<canvas data-ids="' + esc(group.map(function (it) { return it.id; }).join(',')) + '" style="height:' + (overlay ? 200 : 78) + 'px;"></canvas>'
+						+ '</div>';
+				}).join('')
+				+ (anySqlLine
+					? '<div class="tsq-sl-note">' + serverLoadSwatch(colCpu, '1.5 3') + '<b>Statement CPU</b>: the CPU time of <b>all</b> captured SQL (green dotted) '
+						+ (hasSel ? 'and of the <b>selected</b> statement (violet dotted) ' : '')
+						+ (cores ? 'as % of the host CPU capacity (' + cores + (cores === 1 ? ' CPU' : ' CPUs') + (serverLoadCoresFrom() ? ', from ' + esc(serverLoadCoresFrom()) : '') + '). The gap up to the CPU line = CPU not used by the Top SQL. '
+						         : 'as a <b>relative shape, not %</b>: the CPU count of the host is not known, so the busiest bucket is drawn at 80 % of the chart '
+						         + 'height and the others in proportion. Compare <i>when</i> it goes up and down with the CPU line, not <i>how high</i> it is. ')
+						+ 'Hover the <b>Statement CPU</b> button for how to read it. Dashed lines = the 2nd and 3rd series of a graph.</div>'
+					: '');
+			}
+			if (isServerLoadMenuOpen()) renderServerLoadMenu();
+			drawServerLoad();
+		}
+
+		/** The selected statement's CPU ms per bucket (null = none selected, or it has no CPU) */
+		function serverLoadSelectedCpu() {
+			var row = state.highlightSelected ? getSelectedRow() : null;
+			var cpu = row && row.sparkSeries && Array.isArray(row.sparkSeries.cpu) ? row.sparkSeries.cpu.map(function (v) { return Number(v) || 0; }) : null;
+			return cpu && cpu.some(function (v) { return v > 0; }) ? cpu : null;
+		}
+
+		/**
+		 * The host's CPU count: from the per-core OS graph (Host Monitoring), else as the DBMS itself sees it (the top-sql
+		 * answer's dbmsCpuCount: Oracle V$OSSTAT NUM_CPUS, SQL Server scheduler_count); 0 = not known
+		 */
+		function serverLoadCores() {
+			if (state.srvLoad.cores > 0) return state.srvLoad.cores;
+			return state.data && Number(state.data.dbmsCpuCount) > 0 ? Number(state.data.dbmsCpuCount) : 0;
+		}
+
+		/** Where serverLoadCores() comes from, for the texts: '' = Host Monitoring (or not known) */
+		function serverLoadCoresFrom() { return state.srvLoad.cores > 0 || !serverLoadCores() ? '' : String(state.data.dbmsCpuCountFrom || 'the DBMS'); }
+
+		/**
+		 * The Statement CPU lines: with the OS core count = % of the host's CPU capacity, on the host CPU charts only (the DBMS
+		 * CPU graphs are % of its engines/schedulers, not of the host); with the DBMS's own count also on the DBMS CPU chart
+		 * that is % of the same CPUs (dbmsCpuPct); without a count = its shape only, on all CPU charts.
+		 */
+		function serverLoadSqlCpuOn(it) {
+			if (!it.isCpu) return false;
+			if (state.srvLoad.cores > 0) return !!it.hostCpu;
+			return serverLoadCores() ? !!(it.hostCpu || it.dbmsCpuPct) : true;
+		}
+
+		/** A short line sample for the legends: dash '' = solid, '4 3' = dashed (2nd+ series), '1.5 3' = dotted (SQL CPU) */
+		function serverLoadSwatch(color, dash) {
+			return '<svg class="tsq-sl-swatch" width="18" height="8" aria-hidden="true"><line x1="0" y1="4" x2="18" y2="4" stroke="' + color + '" stroke-width="2"'
+				+ (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/></svg>';
+		}
+
+		function isServerLoadMenuOpen() { return !!el('slMenu') && el('slMenu').style.display === 'block'; }
+
+		/** Show/hide the card: Hide in its header, Show in the thin bar that replaces it; remembered */
+		function setServerLoadVisible(on) {
+			savePref('tsq.srvLoad.visible', String(on));
+			renderServerLoad();
+			if (on) el('slCard').scrollIntoView({ block: 'nearest' });
+		}
+
+		function closeServerLoadMenu() {
+			if (!el('slMenu')) return;
+			el('slMenu').style.display = 'none';
+			el('slMetrics').setAttribute('aria-expanded', 'false');
+		}
+
+		/** The Metrics dropdown: OS graphs, then the vendor's; greyed = the server does not record it */
+		function renderServerLoadMenu() {
+			var vendor = state.data && state.data.vendor;
+			if (!vendor) return;
+			var items = serverLoadItems(vendor, state.srvLoad.graphs);
+			var sel   = serverLoadSelection(vendor, items);
+			var vName = { ase: 'SAP ASE', sqlserver: 'SQL Server', postgres: 'Postgres', oracle: 'Oracle', mysql: 'MySQL', db2: 'Db2', hana: 'SAP HANA' }[vendor] || vendor;
+
+			function itemHtml(it) {
+				// chosen: its place among the charts, in the order the metrics were picked in (1 = top)
+				var ord = sel.ids.indexOf(it.id) + 1, on = ord > 0;
+				return '<button type="button" class="tsq-sl-item" role="option" data-id="' + esc(it.id) + '"'
+					+ ' aria-selected="' + on + '"' + (it.recorded ? '' : ' aria-disabled="true"')
+					+ ' title="' + esc((on ? 'Chart ' + ord + ' of ' + sel.ids.length + ' (charts are in the order they were picked in). ' : '')
+						+ (it.recorded ? it.cm + ' / ' + it.graphName : 'Not recorded for this server')) + '">'
+					+   '<span class="tsq-sl-item-chk">' + (on ? '<span class="tsq-sl-item-ord">' + ord + '</span>' : '') + '</span>'
+					+   '<span class="tsq-sl-dot" style="background:' + it.color + ';"></span>'
+					+   esc(it.label)
+					+   ' <span class="tsq-sl-badge ' + (it.os ? 'tsq-sl-badge-os">OS' : 'tsq-sl-badge-dbms">DBMS') + '</span>'
+					+   '<span class="tsq-sl-item-src">' + esc(it.recorded ? it.cm + ' / ' + it.graphName : 'not recorded') + '</span>'
+					+ '</button>';
+			}
+			if (state.srvLoad.picker) { renderServerLoadPicker(vendor, items); return; }
+			var os     = items.filter(function (it) { return it.os && !it.custom; });
+			var dbms   = items.filter(function (it) { return !it.os && !it.custom; });
+			var custom = items.filter(function (it) { return it.custom; });
+			el('slMenu').innerHTML =
+				  '<div class="tsq-sl-menu-h">Operating system (preferred when recorded)</div>' + os.map(itemHtml).join('')
+				+ (dbms.length ? '<div class="tsq-sl-menu-h">' + esc(vName) + ' (DBMS counters)</div>' + dbms.map(itemHtml).join('') : '')
+				+ (custom.length ? '<div class="tsq-sl-menu-h">Other graphs (picked with More graphs)</div>' + custom.map(itemHtml).join('') : '')
+				+ '<button type="button" class="tsq-sl-item tsq-sl-more" data-act="more" title="Pick any other graph DbxCentral records for this server">'
+				+   '<span class="tsq-sl-item-chk"><i class="fa fa-plus"></i></span>More graphs... <span class="tsq-sl-item-src">all ' + (state.srvLoad.graphs ? state.srvLoad.graphs.size : 0) + ' recorded graphs</span></button>'
+				+ '<div class="tsq-sl-menu-foot">'
+				+   '<button type="button" class="tsq-btn" data-act="default">Reset to ' + esc(vName) + ' default</button>'
+				+   '<button type="button" class="tsq-btn" data-act="clear">Clear</button>'
+				+   '<span class="tsq-sl-sub">The numbers = the chart order (the order picked in). Remembered per DBMS vendor in this browser.</span>'
+				+ '</div>';
+		}
+
+		/** "More graphs...": every graph DbxCentral records for the server (not in the lists above), by category, with a filter */
+		function renderServerLoadPicker(vendor, items) {
+			var have = {};
+			items.forEach(function (it) { if (it.recorded) have[it.cm + '/' + it.graphName] = it; });
+			var chosen = serverLoadSelection(vendor, items).ids;
+			var flt    = (state.srvLoad.pickerFilter || '').toLowerCase();
+			var byCat  = {};
+			(state.srvLoad.graphs ? Array.from(state.srvLoad.graphs.values()) : []).forEach(function (g) {
+				var key = g.cmName + '/' + g.graphName;
+				var it  = have[key];
+				if (it && !it.custom) return; // in the lists already
+				var txt = (g.graphLabel || '') + ' ' + key;
+				if (flt && txt.toLowerCase().indexOf(flt) < 0) return;
+				(byCat[g.graphCategory || 'OTHER'] = byCat[g.graphCategory || 'OTHER'] || []).push(g);
+			});
+			var cats = Object.keys(byCat).sort();
+			el('slMenu').innerHTML =
+				  '<div class="tsq-sl-picker-top">'
+				+   '<button type="button" class="tsq-btn" data-act="back"><i class="fa fa-arrow-left"></i> Back</button>'
+				+   '<input type="search" class="tsq-sl-picker-flt" placeholder="Filter graphs..." value="' + esc(state.srvLoad.pickerFilter || '') + '">'
+				+ '</div>'
+				+ (cats.length ? cats.map(function (c) {
+					return '<div class="tsq-sl-menu-h">' + esc(c) + '</div>' + byCat[c].map(function (g) {
+						var id = 'g:' + g.cmName + '/' + g.graphName, on = chosen.indexOf(id) >= 0;
+						return '<button type="button" class="tsq-sl-item" role="option" data-id="' + esc(id) + '" aria-selected="' + on + '" title="' + esc((g.graphLabel || g.graphName) + ' - ' + g.cmName + ' / ' + g.graphName) + '">'
+							+ '<span class="tsq-sl-item-chk">' + (on ? '<i class="fa fa-check"></i>' : '') + '</span>'
+							+ '<span class="tsq-sl-pick-lbl">' + esc(g.graphLabel || g.graphName) + '</span></button>';
+					}).join('');
+				}).join('') : '<div class="tsq-sl-empty">No graph matches the filter.</div>');
+			var inp = el('slMenu').querySelector('.tsq-sl-picker-flt');
+			inp.addEventListener('input', function () {
+				state.srvLoad.pickerFilter = inp.value;
+				var pos = inp.selectionStart;
+				renderServerLoadMenu();
+				var again = el('slMenu').querySelector('.tsq-sl-picker-flt');
+				again.focus();
+				again.setSelectionRange(pos, pos);
+			});
+		}
+
+		/** Metrics dropdown click: tick/untick a metric (or reset/clear/More graphs/Back) and remember it for the vendor */
+		function onServerLoadMenuClick(ev) {
+			var vendor = state.data && state.data.vendor;
+			var t = ev.target.closest('[data-id],[data-act]');
+			if (!vendor || !t || t.getAttribute('aria-disabled') === 'true') return;
+			var key = 'tsq.srvLoad.metrics.' + vendor;
+			var act = t.getAttribute('data-act');
+			if (act === 'more' || act === 'back') {
+				state.srvLoad.picker = act === 'more';
+				state.srvLoad.pickerFilter = '';
+				renderServerLoadMenu();
+				var menu = el('slMenu'), r = el('slMetrics').getBoundingClientRect(); // the picker is wider: keep it on the screen
+				menu.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))) + 'px';
+				if (act === 'more') menu.querySelector('.tsq-sl-picker-flt').focus();
+				return;
+			} else if (act === 'default') {
+				try { window.localStorage.removeItem(key); } catch (e) { /* not remembered */ }
+			} else if (act === 'clear') {
+				savePref(key, '');
+			} else {
+				toggleServerLoadMetric(t.getAttribute('data-id'));
+				return;
+			}
+			renderServerLoad();
+		}
+
+		/** Show / hide one Server Load metric and remember it for the vendor (the dropdown and a row's remove button) */
+		function toggleServerLoadMetric(id) {
+			var vendor = state.data && state.data.vendor;
+			if (!vendor) return;
+			var items = serverLoadItems(vendor, state.srvLoad.graphs);
+			var ids   = serverLoadChosenIds(vendor, items);
+			var sel   = serverLoadSelection(vendor, items);
+			if (sel.ids.indexOf(id) >= 0) {
+				// shown -> off; the DBMS CPU shown instead of OS CPU also takes OS CPU with it
+				var isFallback = !!sel.fallback && sel.fallback.id === id;
+				ids = ids.filter(function (x) { return x !== id && !(isFallback && x === 'osCpu'); });
+				if (id.indexOf('g:') === 0 && !state.srvLoad.picker) ids = ids.filter(function (x) { return x !== id; });
+			} else if (ids.indexOf(id) < 0) {
+				ids.push(id);
+			}
+			savePref('tsq.srvLoad.metrics.' + vendor, ids.join(','));
+			renderServerLoad();
+		}
+
+		/**
+		 * Read the graph data of the shown Server Load metrics for the Top SQL window (only what is not read yet).
+		 * DbxCentral averages (MAX for agg 'max' items) over spans of a quarter bucket, at least 1 minute; the spans start
+		 * at its first sample, not on the bucket boundaries, so foldServerLoad() puts them into the timeline buckets here.
+		 * Items of the same graph and agg share one request. When it arrives: state.srvLoad.data[id], then renderServerLoad().
+		 */
+		function fetchServerLoad(shown) {
+			var buckets  = state.data.timeline;
+			var bucketMs = (Number(state.data.bucketSec) || 300) * 1000;
+			var winKey   = state.srv + '|' + buckets[0].epochMs + '|' + buckets.length + '|' + bucketMs;
+			if (state.srvLoad.winKey !== winKey) {
+				state.srvLoad.winKey  = winKey;
+				state.srvLoad.data    = {};
+				state.srvLoad.peak    = {};
+				state.srvLoad.full    = {};
+				state.srvLoad.fetches = {};
+			}
+			var minutes = Math.max(1, Math.floor(bucketMs / 60000 / 4));
+			var start   = fmtLocalTs(new Date(buckets[0].epochMs));
+			var end     = fmtLocalTs(new Date(buckets[buckets.length - 1].epochMs + bucketMs));
+
+			// the host's CPU count, for the Statement CPU lines in % (once per server): the c-0, c-1, ... series of the per-core OS graph
+			if (state.srvLoad.cores === undefined) {
+				var srv = state.srv;
+				if (!(state.srvLoad.graphs && state.srvLoad.graphs.has('CmOsMpstat/MpCpu'))) {
+					state.srvLoad.cores = 0;
+				} else {
+					state.srvLoad.cores = null; // reading
+					fetch('/api/graph/data?sessionName=' + encodeURIComponent(srv) + '&cmName=CmOsMpstat&graphName=MpCpu'
+						+ '&startTime=' + encodeURIComponent(start) + '&endTime=' + encodeURIComponent(end)
+						+ '&sampleType=MAX_OVER_MINUTES&sampleValue=' + Math.max(1, Math.floor(bucketMs / 60000)), { credentials: 'same-origin' })
+						.then(function (r) { return r.ok ? r.json() : []; })
+						.then(function (list) {
+							var n = 0;
+							(Array.isArray(list) ? list : []).forEach(function (row) {
+								n = Math.max(n, Object.keys(row.data || {}).filter(function (k) { return /^c-\d+$/.test(k); }).length);
+							});
+							if (state.srvLoad.srv === srv) { state.srvLoad.cores = n; renderServerLoad(); }
+						})
+						.catch(function () { if (state.srvLoad.srv === srv) { state.srvLoad.cores = 0; renderServerLoad(); } });
+				}
+			}
+
+			// one read into one of the caches (data = bucket average, peak = bucket max, full = the samples); same URL = one request
+			function read(cache, it, sampleType, sampleValue, toEntry) {
+				if (cache[it.id]) return; // read (or being read)
+				cache[it.id] = { loading: true };
+				var url = '/api/graph/data?sessionName=' + encodeURIComponent(state.srv)
+					+ '&cmName='      + encodeURIComponent(it.cm)
+					+ '&graphName='   + encodeURIComponent(it.graphName)
+					+ '&startTime='   + encodeURIComponent(start)
+					+ '&endTime='     + encodeURIComponent(end)
+					+ '&sampleType='  + sampleType
+					+ (sampleValue ? '&sampleValue=' + sampleValue : '');
+				if (!state.srvLoad.fetches[url]) {
+					state.srvLoad.fetches[url] = fetch(url, { credentials: 'same-origin' })
+						.then(function (r) {
+							if (!r.ok) throw new Error('HTTP ' + r.status);
+							return r.json();
+						});
+				}
+				state.srvLoad.fetches[url]
+					.then(function (list) {
+						if (state.srvLoad.winKey !== winKey) return; // another window meanwhile
+						cache[it.id] = toEntry(Array.isArray(list) ? list : []);
+						renderServerLoad();
+					})
+					.catch(function (err) {
+						if (state.srvLoad.winKey !== winKey) return;
+						cache[it.id] = { error: err.message || String(err) };
+						renderServerLoad();
+					});
+			}
+
+			var res      = serverLoadRes();
+			var fullStep = serverLoadFullStep();
+			shown.forEach(function (it) {
+				read(state.srvLoad.data, it, it.agg === 'max' ? 'MAX_OVER_MINUTES' : 'AVG_OVER_MINUTES', minutes, function (list) {
+					return { lines: foldServerLoad(it, list, buckets, bucketMs) };
+				});
+				if (res === 'peaks') // the highest sample per bucket: MAX over the same spans
+					read(state.srvLoad.peak, it, 'MAX_OVER_MINUTES', minutes, function (list) {
+						return { lines: serverLoadBucketMax(serverLoadSeries(it, list), buckets, bucketMs) };
+					});
+				if (res === 'full') { // every sample; on long periods MAX per few minutes (about 2000 points)
+					read(state.srvLoad.full, it, fullStep ? 'MAX_OVER_MINUTES' : 'ALL', fullStep, function (list) {
+						var series = serverLoadSeries(it, list);
+						return { series: series, peak: serverLoadBucketMax(series, buckets, bucketMs), stepMs: serverLoadMedianStep(series) };
+					});
+				}
+			});
+		}
+
+		/** The Server Load resolution: 'avg' (one value per bucket) | 'peaks' (+ band up to the bucket max) | 'full' (the samples, default) */
+		function serverLoadRes() {
+			var r = loadPref('tsq.srvLoad.res', 'full');
+			return r === 'avg' || r === 'peaks' ? r : 'full';
+		}
+
+		/** Full resolution: 0 = read every sample (periods up to about 33 hours), else MAX over this many minutes (about 2000 points) */
+		function serverLoadFullStep() {
+			var tl = state.data && state.data.timeline;
+			if (!Array.isArray(tl) || !tl.length) return 0;
+			var spanMin = tl.length * (Number(state.data.bucketSec) || 300) / 60;
+			return spanMin <= 2000 ? 0 : Math.ceil(spanMin / 2000);
+		}
+
+		/** The series names of an item that the graph data has: the item's series that exist, else all */
+		function serverLoadLabels(it, list) {
+			var have = {};
+			list.forEach(function (d) { Object.keys(d.data || {}).forEach(function (l) { have[l] = true; }); });
+			var labels = (it.series || []).filter(function (l) { return have[l]; });
+			return labels.length ? labels : Object.keys(have);
+		}
+
+		/**
+		 * Graph samples -> the drawn series as points [[epochMs, value], ...]: the same series (and names) as
+		 * foldServerLoad(), folded into one per sample when the item says combine 'max' | 'sum'. At most 6.
+		 */
+		function serverLoadSeries(it, list) {
+			var labels = serverLoadLabels(it, list);
+			var lines  = labels.map(function (label) { return { label: label, pts: [] }; });
+			var folded = (it.combine && labels.length > 1) ? { label: (it.combine === 'max' ? 'busiest of ' : 'sum of ') + labels.length, pts: [] } : null;
+			list.forEach(function (d) {
+				var t = Date.parse(d.sessionSampleTime);
+				if (!isFinite(t)) return;
+				var acc = null;
+				labels.forEach(function (label, li) {
+					var v = d.data ? d.data[label] : null;
+					if (v === null || v === undefined || !isFinite(v)) return;
+					if (folded) acc = (acc === null) ? v : (it.combine === 'max' ? Math.max(acc, v) : acc + v);
+					else lines[li].pts.push([t, v]);
+				});
+				if (folded && acc !== null) folded.pts.push([t, acc]);
+			});
+			return (folded ? [folded] : lines).slice(0, 6);
+		}
+
+		/** Sample series -> the highest value per timeline bucket (null = no sample), as foldServerLoad() lines */
+		function serverLoadBucketMax(series, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs;
+			return series.map(function (s) {
+				var max = new Array(n).fill(null);
+				s.pts.forEach(function (p) {
+					var i = Math.floor((p[0] - t0) / bucketMs);
+					if (i >= 0 && i < n && (max[i] === null || p[1] > max[i])) max[i] = p[1];
+				});
+				return { label: s.label, values: max };
+			});
+		}
+
+		/** The usual time between two samples (median), to see gaps (a stopped collector) in the Full resolution line */
+		function serverLoadMedianStep(series) {
+			var pts = series.length ? series[0].pts : [];
+			var d = [];
+			for (var i = 1; i < pts.length; i++) d.push(pts[i][0] - pts[i - 1][0]);
+			d.sort(function (a, b) { return a - b; });
+			return d.length ? d[Math.floor(d.length / 2)] : 60000;
+		}
+
+		/**
+		 * The periods without samples of an item, as [fromMs, toMs], the same as the drawn line breaks: Full = more than
+		 * 3 usual sample steps (at least 90 s) between two samples, or before the first / after the last; else = empty
+		 * buckets. Not after now. [] when the item has no values at all.
+		 */
+		function serverLoadGaps(id, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs, gaps = [];
+			var tEnd = Math.min(t0 + n * bucketMs, Date.now());
+			var full = serverLoadRes() === 'full' ? state.srvLoad.full[id] : null;
+			if (full && full.series && full.series[0]) {
+				var pts = full.series[0].pts, gapMs = Math.max(3 * full.stepMs, 90000);
+				if (!pts.length) return gaps;
+				if (pts[0][0] - t0 > gapMs) gaps.push([t0, pts[0][0]]);
+				for (var i = 1; i < pts.length; i++)
+					if (pts[i][0] - pts[i - 1][0] > gapMs) gaps.push([pts[i - 1][0], pts[i][0]]);
+				if (tEnd - pts[pts.length - 1][0] > gapMs) gaps.push([pts[pts.length - 1][0], tEnd]);
+				return gaps;
+			}
+			var d = state.srvLoad.data[id];
+			if (!d || !d.lines || !d.lines.length) return gaps;
+			var has = buckets.map(function (b, i) {
+				return t0 + i * bucketMs >= tEnd || d.lines.some(function (ln) { return ln.values[i] !== null; });
+			});
+			if (!d.lines.some(function (ln) { return ln.values.some(function (v) { return v !== null; }); })) return gaps;
+			for (var k = 0; k < n; k++) {
+				if (has[k]) continue;
+				var j = k;
+				while (j + 1 < n && !has[j + 1]) j++;
+				gaps.push([t0 + k * bucketMs, Math.min(t0 + (j + 1) * bucketMs, tEnd)]);
+				k = j;
+			}
+			return gaps;
+		}
+
+		/** A gap for the tooltip: "04:02 - 04:47 (45 min)", with the date when it is not the same day */
+		function fmtServerLoadGap(g) {
+			var a = new Date(g[0]), b = new Date(g[1]);
+			var day = function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' '; };
+			var sameDay = a.toDateString() === b.toDateString();
+			var min = Math.round((g[1] - g[0]) / 60000);
+			return (sameDay ? '' : day(a)) + a.toTimeString().slice(0, 5) + ' - ' + (sameDay ? '' : day(b)) + b.toTimeString().slice(0, 5)
+				+ ' (' + (min < 120 ? min + ' min' : (min / 60).toFixed(1) + ' h') + ')';
+		}
+
+		/** The bucket maxima of an item for the current resolution (null = Avg, or not read yet) */
+		function serverLoadPeak(id) {
+			var res = serverLoadRes();
+			var d = res === 'peaks' ? state.srvLoad.peak[id] : res === 'full' ? state.srvLoad.full[id] : null;
+			return d ? (d.lines || d.peak || null) : null;
+		}
+
+		/**
+		 * Graph samples -> one value per timeline bucket (null = no sample in that bucket), per drawn series:
+		 * the item's series that exist (else all), averaged (or MAX for agg 'max') per bucket,
+		 * folded into one line when the item says combine 'max' | 'sum'. At most 6 lines.
+		 */
+		function foldServerLoad(it, list, buckets, bucketMs) {
+			var n = buckets.length, t0 = buckets[0].epochMs;
+			var labels = serverLoadLabels(it, list);
+
+			var lines = labels.map(function (label) {
+				var sum = new Array(n).fill(0), cnt = new Array(n).fill(0), max = new Array(n).fill(null);
+				list.forEach(function (d) {
+					var i = Math.floor((Date.parse(d.sessionSampleTime) - t0) / bucketMs);
+					var v = d.data ? d.data[label] : null;
+					if (!(i >= 0 && i < n) || v === null || v === undefined || !isFinite(v)) return;
+					sum[i] += v;
+					cnt[i]++;
+					if (max[i] === null || v > max[i]) max[i] = v;
+				});
+				return {
+					label:  label,
+					values: cnt.map(function (c, i) { return c ? (it.agg === 'max' ? max[i] : sum[i] / c) : null; })
+				};
+			});
+
+			if (it.combine && lines.length > 1) {
+				var folded = new Array(n).fill(null);
+				lines.forEach(function (ln) {
+					ln.values.forEach(function (v, i) {
+						if (v === null) return;
+						folded[i] = (folded[i] === null) ? v : (it.combine === 'max' ? Math.max(folded[i], v) : folded[i] + v);
+					});
+				});
+				lines = [{ label: it.combine === 'max' ? 'busiest of ' + lines.length : 'sum of ' + lines.length, values: folded }];
+			}
+			return lines.slice(0, 6);
+		}
+
+		/** A row's read state, shown after its title: reading / no data / error ('' when there are values) */
+		function serverLoadStatusHtml(it) {
+			var d = state.srvLoad.data && state.srvLoad.data[it.id];
+			if (!d || d.loading)
+				return ' <span class="tsq-sl-status"><i class="fa fa-spinner fa-spin"></i> reading...</span>';
+			if (d.error)
+				return ' <span class="tsq-sl-status tsq-sl-warn" title="' + esc(d.error) + '"><i class="fa fa-exclamation-triangle"></i> could not read the graph data</span>';
+			var any = d.lines.some(function (ln) { return ln.values.some(function (v) { return v !== null; }); });
+			if (!any) return ' <span class="tsq-sl-status">no data in DbxCentral for this period</span>';
+			// Peaks / Full: their own read (until then the bucket average is drawn)
+			var res = serverLoadRes();
+			var x = res === 'peaks' ? state.srvLoad.peak[it.id] : res === 'full' ? state.srvLoad.full[it.id] : null;
+			if (x && x.loading)
+				return ' <span class="tsq-sl-status"><i class="fa fa-spinner fa-spin"></i> reading ' + (res === 'full' ? 'the samples' : 'the peaks') + '...</span>';
+			if (x && x.error)
+				return ' <span class="tsq-sl-status tsq-sl-warn" title="' + esc(x.error) + '"><i class="fa fa-exclamation-triangle"></i> could not read ' + (res === 'full' ? 'the samples' : 'the peaks') + ': showing the average</span>';
+			return '';
+		}
+
+		/** A Server Load value: 2 decimals under 1, 1 under 100, then compact counts ("12.3K") */
+		function fmtLoadValue(v) {
+			var a = Math.abs(v);
+			if (a < 1)   return v.toFixed(2);
+			if (a < 100) return v.toFixed(1);
+			return fmtCount(v);
+		}
+
+		/**
+		 * Draw the Server Load charts: the bucket x positions are the SQL Activity Timeline's (slot i = i * W/n, no
+		 * gutter), so a spike lines up with the bars below. Per item its first series is a filled line, more series
+		 * are dashed; empty buckets break the line. % items are scaled 0..100, the others 0..their max rounded up.
+		 * Stacked: one canvas per item, with the SQL CPU (timeline) as a dotted line on CPU items when switched on.
+		 * Overlay: one canvas, every item on its own scale. hoverIdx: the bucket under the mouse (-1 = none).
+		 * Resolution Peaks: + a band from the first series up to the highest sample of each bucket. Full: the samples
+		 * on the time axis instead of the bucket line (until they are read: the bucket line), no SQL CPU lines.
+		 */
+		function drawServerLoad(hoverIdx) {
+			var body = el('slBody');
+			if (!body || !body.offsetParent || !state.data || !Array.isArray(state.data.timeline)) return;
+			var buckets = state.data.timeline, n = buckets.length;
+			if (!n) return;
+			if (hoverIdx === undefined) hoverIdx = -1;
+
+			var cs      = getComputedStyle(mountEl);
+			var colMute = cs.getPropertyValue('--tsq-muted').trim()   || '#777';
+			var colGrid = cs.getPropertyValue('--tsq-sl-grid').trim() || '#eef0f3';
+			var colCpu  = cs.getPropertyValue('--tsq-cpu').trim()     || '#198754';
+			var colFg   = cs.getPropertyValue('--tsq-fg').trim()      || '#1f2328';
+			var colBase = cs.getPropertyValue('--tsq-sl-base').trim() || '#9aa3ad';
+			var colCard = cs.getPropertyValue('--tsq-card').trim()    || '#ffffff';
+			var overlay = loadPref('tsq.srvLoad.layout', 'stack') === 'overlay';
+			var res     = serverLoadRes();
+			var sqlLine = loadPref('tsq.srvLoad.sqlCpu', 'false') === 'true' && res !== 'full';
+			var byId = {};
+			serverLoadItems(state.data.vendor, state.srvLoad.graphs).forEach(function (it) { byId[it.id] = it; });
+
+			var sqlCpu = buckets.map(function (b) { return Number(b.cpuMs) || 0; });
+			var sqlMax = Math.max.apply(null, sqlCpu);
+			var sqlCores = serverLoadCores();
+			var sqlBucketMs = (Number(state.data.bucketSec) || 300) * 1000;
+
+			// the buckets where the selected SQL ran, shaded as in the timeline: only when it ran in < 60 % of them
+			var selRow = state.highlightSelected ? getSelectedRow() : null;
+			var selRan = buckets.map(function (b, i) {
+				return !!selRow && ((Number((selRow.sparkExecs || [])[i]) || 0) > 0 || (Number((selRow.sparkElapsedMs || [])[i]) || 0) > 0);
+			});
+			var selCnt = selRan.filter(Boolean).length;
+			var shadeSel = selCnt > 0 && selCnt < n * 0.6;
+			var colSelBg = cs.getPropertyValue('--tsq-sel-bg').trim() || 'rgba(124, 58, 237, 0.14)';
+			var colIo    = cs.getPropertyValue('--tsq-io').trim()     || '#0d6efd';
+			var colSel   = cs.getPropertyValue('--tsq-sel').trim()    || '#7c3aed';
+			// the selected statement's CPU per bucket (its sparkSeries.cpu), on the same scale as all SQL
+			var selCpu = serverLoadSelectedCpu();
+
+			body.querySelectorAll('canvas[data-ids]').forEach(function (canvas) {
+				var rect = canvas.getBoundingClientRect();
+				if (rect.width <= 0 || rect.height <= 0) return;
+				var dpr = window.devicePixelRatio || 1;
+				canvas.width  = Math.round(rect.width * dpr);
+				canvas.height = Math.round(rect.height * dpr);
+				var ctx = canvas.getContext('2d');
+				ctx.scale(dpr, dpr);
+				var W = rect.width, H = rect.height, slotW = W / n;
+				var titleEl = canvas.parentNode.querySelector('.tsq-sl-title');
+				var padT = (titleEl ? titleEl.offsetHeight : 14) + 4, padB = 3;
+				var plotH = Math.max(10, H - padT - padB);
+				ctx.clearRect(0, 0, W, H);
+
+				var items = canvas.getAttribute('data-ids').split(',')
+					.map(function (id) { return byId[id]; })
+					.filter(function (it) { var d = it && state.srvLoad.data[it.id]; return d && d.lines; });
+
+				// selected SQL, hover column (not while brushing, as the timeline), grid (top / middle, dotted quarters),
+				// the 0 line darker (low values are read from it), the periods without samples hatched
+				if (shadeSel) {
+					ctx.fillStyle = colSelBg;
+					selRan.forEach(function (ran, i) { if (ran) ctx.fillRect(i * slotW, padT, slotW, plotH); });
+				}
+				if (hoverIdx >= 0 && hoverIdx < n && !state.brushDrag) {
+					ctx.fillStyle = 'rgba(128, 140, 160, 0.16)';
+					ctx.fillRect(hoverIdx * slotW, padT, slotW, plotH);
+				}
+				ctx.save();
+				ctx.lineWidth = 1;
+				[0, 0.25, 0.5, 0.75, 1].forEach(function (f) {
+					var gy = Math.round(padT + plotH * f) + 0.5;
+					ctx.strokeStyle = f === 1 ? colBase : colGrid;
+					ctx.setLineDash(f === 0.25 || f === 0.75 ? [2, 3] : []);
+					ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+				});
+				if (items.length) {
+					var gapT0 = buckets[0].epochMs, gapSpan = n * sqlBucketMs;
+					ctx.strokeStyle = colMute;
+					ctx.globalAlpha = 0.35;
+					serverLoadGaps(items[0].id, buckets, sqlBucketMs).forEach(function (g) {
+						var gx0 = (g[0] - gapT0) / gapSpan * W, gx1 = (g[1] - gapT0) / gapSpan * W;
+						ctx.save();
+						ctx.beginPath(); ctx.rect(gx0, padT, gx1 - gx0, plotH); ctx.clip();
+						for (var hx0 = gx0 - plotH; hx0 < gx1; hx0 += 5) {
+							ctx.beginPath(); ctx.moveTo(hx0, padT + plotH); ctx.lineTo(hx0 + plotH, padT); ctx.stroke();
+						}
+						ctx.restore();
+					});
+				}
+				ctx.restore();
+
+				function scaleOf(it) {
+					var mx = 0;
+					state.srvLoad.data[it.id].lines.concat(serverLoadPeak(it.id) || []).forEach(function (ln) {
+						ln.values.forEach(function (v) { if (v !== null && v > mx) mx = v; });
+					});
+					if (it.unit === '%' && mx <= 100) return 100;
+					if (!(mx > 0)) return 1;
+					var p = Math.pow(10, Math.floor(Math.log10(mx))); // round up to 1, 2, 2.5, 5 or 10 x 10^k
+					return [1, 2, 2.5, 5, 10].map(function (f) { return f * p; }).filter(function (s) { return s >= mx; })[0];
+				}
+				function line(values, scale, color, dash, width, fill) {
+					var ys = values.map(function (v) { return v === null ? null : padT + plotH - (Math.min(v, scale) / scale) * plotH; });
+					ctx.save();
+					ctx.strokeStyle = color;
+					ctx.fillStyle   = color;
+					ctx.lineWidth   = width;
+					ctx.setLineDash(dash);
+					for (var i = 0; i < n; i++) { // one stretch of non-empty buckets at a time
+						if (ys[i] === null) continue;
+						var j = i;
+						while (j + 1 < n && ys[j + 1] !== null) j++;
+						var x0 = i * slotW + slotW / 2;
+						if (j === i) {
+							ctx.beginPath(); ctx.arc(x0, ys[i], 1.6, 0, Math.PI * 2); ctx.fill();
+						} else {
+							ctx.beginPath();
+							for (var k = i; k <= j; k++) ctx.lineTo(k * slotW + slotW / 2, ys[k]);
+							ctx.stroke();
+							if (fill) {
+								ctx.lineTo(j * slotW + slotW / 2, padT + plotH);
+								ctx.lineTo(x0, padT + plotH);
+								ctx.closePath();
+								ctx.globalAlpha = 0.13;
+								ctx.fill();
+								ctx.globalAlpha = 1;
+							}
+						}
+						i = j;
+					}
+					ctx.restore();
+				}
+				// Peaks: a light band from the bucket average (lo) up to the bucket's highest sample (hi), hi as a thin dotted line
+				function band(lo, hi, scale, color) {
+					var y = function (v) { return padT + plotH - (Math.min(v, scale) / scale) * plotH; };
+					var ok = function (i) { return lo[i] !== null && hi[i] !== null && hi[i] !== undefined; };
+					ctx.save();
+					ctx.fillStyle = color;
+					ctx.globalAlpha = 0.22;
+					for (var i = 0; i < n; i++) {
+						if (!ok(i)) continue;
+						var j = i;
+						while (j + 1 < n && ok(j + 1)) j++;
+						ctx.beginPath();
+						for (var k = i; k <= j; k++) ctx.lineTo(k * slotW + slotW / 2, y(hi[k]));
+						for (k = j; k >= i; k--) ctx.lineTo(k * slotW + slotW / 2, y(lo[k]));
+						if (j === i) { ctx.lineTo(i * slotW + slotW / 2 + 1, y(lo[i])); ctx.lineTo(i * slotW + slotW / 2 + 1, y(hi[i])); }
+						ctx.closePath();
+						ctx.fill();
+						i = j;
+					}
+					ctx.restore();
+					line(hi, scale, color, [2, 2], 0.8, false);
+				}
+				// Full: the samples on the time axis (x = time, the same axis as the buckets); a gap > 3 samples breaks the line.
+				// fill: a light area down to 0 under each stretch (as the bucket line)
+				function samples(pts, stepMs, scale, color, dash, width, fill) {
+					var t0 = buckets[0].epochMs, spanMs = n * sqlBucketMs, gapMs = Math.max(3 * stepMs, 90000);
+					var xOf = function (t) { return (t - t0) / spanMs * W; };
+					var yOf = function (v) { return padT + plotH - (Math.min(v, scale) / scale) * plotH; };
+					var runs = [], run = null;
+					for (var i = 0; i < pts.length; i++) {
+						if (i === 0 || pts[i][0] - pts[i - 1][0] > gapMs) runs.push(run = []);
+						run.push(pts[i]);
+					}
+					ctx.save();
+					ctx.strokeStyle = color;
+					ctx.fillStyle   = color;
+					ctx.lineWidth   = width;
+					ctx.lineJoin    = 'round';
+					ctx.setLineDash(dash);
+					runs.forEach(function (r) {
+						if (r.length === 1) {
+							ctx.beginPath(); ctx.arc(xOf(r[0][0]), yOf(r[0][1]), 1.6, 0, Math.PI * 2); ctx.fill();
+							return;
+						}
+						ctx.beginPath();
+						r.forEach(function (p) { ctx.lineTo(xOf(p[0]), yOf(p[1])); });
+						ctx.stroke();
+						if (fill) {
+							ctx.lineTo(xOf(r[r.length - 1][0]), padT + plotH);
+							ctx.lineTo(xOf(r[0][0]), padT + plotH);
+							ctx.closePath();
+							ctx.globalAlpha = 0.13;
+							ctx.fill();
+							ctx.globalAlpha = 1;
+						}
+					});
+					ctx.restore();
+				}
+
+				var scaleTxt = '', midTxt = '', valueTxt = [];
+				items.forEach(function (it) {
+					var lines = state.srvLoad.data[it.id].lines;
+					var scale = scaleOf(it);
+					var peak  = serverLoadPeak(it.id);
+					var full  = res === 'full' ? state.srvLoad.full[it.id] : null;
+					if (full && full.series) {
+						full.series.forEach(function (s, li) {
+							samples(s.pts, full.stepMs, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.3 : 1.1, li === 0 && !overlay);
+						});
+					} else {
+						if (peak && peak[0] && lines[0]) band(lines[0].values, peak[0].values, scale, it.color);
+						lines.forEach(function (ln, li) {
+							line(ln.values, scale, it.color, li === 0 ? [] : [4, 3], li === 0 ? 1.6 : 1.2, li === 0 && !overlay);
+						});
+					}
+					if (!overlay) {
+						scaleTxt = fmtLoadValue(scale) + (it.unit ? ' ' + it.unit : '');
+						midTxt   = Number.isInteger(scale / 2) ? String(scale / 2) : fmtLoadValue(scale / 2);
+						if (sqlLine && sqlMax > 0 && serverLoadSqlCpuOn(it)) {
+							// with the core count: % of the host's CPU capacity, on its 0-100 % axis (a long statement's CPU,
+							// counted when it ends, can go above: cut at the top); without: the shape, all SQL at most 80 % high
+							var toY = function (v) { return sqlCores ? Math.min(v / (sqlBucketMs * sqlCores) * 100, scale) : v / sqlMax * scale * 0.8; };
+							ctx.save();
+							if (!sqlCores) ctx.globalAlpha = 0.5; // relative shape only: paler, it is not a % value
+							line(sqlCpu.map(toY), scale, colCpu, [1.5, 3], 1.8, false);
+							if (selCpu) line(selCpu.map(toY), scale, colSel, [1.5, 3], 2, false);
+							ctx.restore();
+						}
+						// the values, without the series names: the title names them with a line sample, in this order (at most 3, all in the tooltip)
+						var pick = function (values) { return hoverIdx >= 0 ? values[hoverIdx] : values.reduce(function (m, x) { return x !== null && (m === null || x > m) ? x : m; }, null); };
+						var vals = lines.slice(0, 3).map(function (ln, li) {
+							var v  = pick(ln.values);
+							var pv = peak && peak[li] ? pick(peak[li].values) : null; // Peaks / Full: and the highest sample
+							return (v === null || v === undefined ? '-' : fmtLoadValue(v)) + (pv === null || pv === undefined ? '' : ' \u2191' + fmtLoadValue(pv));
+						});
+						valueTxt.push(vals.join(' / ') + (it.unit ? ' ' + it.unit : ''));
+					}
+				});
+
+				// scale (left: the top under its grid line, the middle and 0 above theirs, with a halo over the lines)
+				// and value: max, or at the hovered bucket (right, above the plot)
+				ctx.font = '10px Consolas, monospace';
+				ctx.fillStyle = colMute;
+				ctx.save();
+				ctx.strokeStyle = colCard;
+				ctx.lineWidth = 3;
+				ctx.lineJoin = 'round';
+				var axisTxt = [[overlay ? '% graphs 0-100 %, others 0-their max' : scaleTxt, padT + 11], ['0', padT + plotH - 2]];
+				if (midTxt && plotH >= 40) axisTxt.push([midTxt, padT + plotH / 2 - 2]);
+				axisTxt.forEach(function (a) { ctx.strokeText(a[0], 3, a[1]); ctx.fillText(a[0], 3, a[1]); });
+				ctx.restore();
+				if (valueTxt.length) {
+					var txt = (hoverIdx >= 0 ? (buckets[hoverIdx].label || '') + '  ' : 'max  ') + valueTxt.join('  ');
+					ctx.font = '11px Consolas, monospace';
+					ctx.textAlign = 'right';
+					ctx.fillStyle = hoverIdx >= 0 ? colFg : colMute;
+					ctx.fillText(txt, W - 4, padT - 5);
+					ctx.textAlign = 'left';
+				}
+
+				// Full: the exact time under the mouse
+				if (res === 'full' && hoverIdx >= 0 && state.srvLoad.hoverT !== null && !state.brushDrag) {
+					var hx = Math.round((state.srvLoad.hoverT - buckets[0].epochMs) / (n * sqlBucketMs) * W) + 0.5;
+					ctx.save();
+					ctx.strokeStyle = colFg;
+					ctx.globalAlpha = 0.55;
+					ctx.setLineDash([3, 3]);
+					ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
+					ctx.restore();
+				}
+
+				// the brush (drag to zoom), as in the timeline
+				if (state.brushDrag) {
+					ctx.strokeStyle = colIo;
+					ctx.lineWidth = 1.5;
+					ctx.strokeRect(state.brushDrag[0] * slotW + 0.5, padT, (state.brushDrag[1] - state.brushDrag[0] + 1) * slotW - 1, plotH);
+				}
+			});
 		}
 
 		function setBusyUI(isBusy) {
@@ -2077,6 +3240,7 @@ var DbxTopSql = (function () {
 				renderBody();
 				return;
 			}
+			loadServerLoadGraphs();
 			if (state.rankBy === 'chatty') {
 				fetchChatty();
 				return;
@@ -2111,10 +3275,15 @@ var DbxTopSql = (function () {
 				}
 			}
 			qs.set('topN',          String(state.topN));
-			qs.set('includeActive', String(state.includeActive));
+			qs.set('includeActive', String(state.filt.inflight !== 'hide')); // Filter -> Running now: Hide = not read
 			qs.set('newRowsMode',   state.newRowsMode);
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
-			if (state.dbname) qs.set('dbname', state.dbname);
+			if (!state.groupVariants) qs.set('groupVariants', 'false');
+			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
+			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
+			if (activeConds(state.filt).length) qs.set('cond', activeConds(state.filt).map(condStr).join(','));
+			if (state.filt.dbs.length)  qs.set('databases',        state.filt.dbs.join(','));
+			if (state.filt.xdbs.length) qs.set('excludeDatabases', state.filt.xdbs.join(','));
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
 
@@ -2139,6 +3308,7 @@ var DbxTopSql = (function () {
 						state.data = json;
 						populateDynamicDropdowns(json);
 					}
+					renderFilterUi();
 					renderBody();
 				})
 				.catch(function (err) {
@@ -2171,7 +3341,10 @@ var DbxTopSql = (function () {
 			qs.set('action',        'chatty');
 			qs.set('topN',          String(state.topN));
 			qs.set('excludeOwnSql', String(state.excludeOwnSql));
-			if (state.dbname) qs.set('dbname', state.dbname);
+			if (state.filt.users.length)  qs.set('users',        state.filt.users.join(','));
+			if (state.filt.xusers.length) qs.set('excludeUsers', state.filt.xusers.join(','));
+			if (state.filt.dbs.length)  qs.set('databases',        state.filt.dbs.join(','));
+			if (state.filt.xdbs.length) qs.set('excludeDatabases', state.filt.xdbs.join(','));
 			if (state.source && state.source !== 'auto') qs.set('source', state.source);
 			var winInfo = prepareWindowQueryParams(qs);
 
@@ -2222,6 +3395,13 @@ var DbxTopSql = (function () {
 			return '/graph.html?' + q.toString();
 		}
 
+		/** Is the Inspector's plan-change list open: as last toggled in this browser, else open for up to 3 changes */
+		function planChangesOpen(count) {
+			if (state.planChangesOpen === '1') return true;
+			if (state.planChangesOpen === '0') return false;
+			return count <= 3;
+		}
+
 		/** The worst plan change of a statement (the most extra time), null if none */
 		function worstPlanChange(row) {
 			var list = Array.isArray(row.planChanges) ? row.planChanges : [];
@@ -2242,7 +3422,7 @@ var DbxTopSql = (function () {
 		/** Size the standalone page table container to fit up to 25 rows without internal vertical scrolling */
 		var MAX_VISIBLE_TABLE_ROWS = 25;
 		function applyTableWrapMaxHeight(tbodyEl) {
-			if (isPanel || !tbodyEl) return;
+			if (!tbodyEl) return;
 			var table = tbodyEl.parentNode;
 			var wrap  = table ? table.parentNode : null;
 			if (!wrap || !wrap.classList || !wrap.classList.contains('tsq-table-wrap')) return;
@@ -2264,20 +3444,9 @@ var DbxTopSql = (function () {
 
 		function populateDynamicDropdowns(data) {
 			if (!data) return;
-			var dbSel = el('db');
-			var dbs = Array.isArray(data.databases) ? data.databases : [];
-			var prevDb = state.dbname;
-			dbSel.innerHTML = '<option value="">All Databases (' + dbs.length + ')</option>'
-				+ dbs.map(function (d) {
-					return '<option value="' + esc(d) + '">' + esc(d) + '</option>';
-				}).join('');
-			if (prevDb && dbs.indexOf(prevDb) >= 0) {
-				dbSel.value = prevDb;
-			} else if (prevDb) {
-				dbSel.innerHTML += '<option value="' + esc(prevDb) + '">' + esc(prevDb) + '</option>';
-				dbSel.value = prevDb;
-			}
-
+			// "Group literal variants": only SQL Server's Query Store has one row per text (query_id); the Plan Cache is grouped by query_hash anyway
+			var grpWrap = el('grpVarWrap');
+			if (grpWrap) grpWrap.style.display = (data.vendor === 'sqlserver' && data.selectedSource === 'querystore') ? '' : 'none';
 			var srcs = Array.isArray(data.availableSources) ? data.availableSources : [];
 			var srcWrap = el('srcWrap');
 			var srcBtn  = el('srcBtn');
@@ -2341,10 +3510,16 @@ var DbxTopSql = (function () {
 				tip.style.display = 'none';
 				return;
 			}
-			tip.innerHTML = ''
+			placeTip(anchorEl, ''
 				+ '<div class="tsq-src-tip-title">' + esc(meta.title) + '</div>'
 				+ '<div class="tsq-src-tip-from"><strong>From:</strong> ' + esc(meta.from) + '</div>'
-				+ '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>';
+				+ '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>', alignBesideEl);
+		}
+
+		/** Show the (Source) tip with this HTML below the anchor (above when no room), or beside alignBesideEl */
+		function placeTip(anchorEl, html, alignBesideEl) {
+			var tip = el('srcTip');
+			tip.innerHTML = html;
 			tip.style.display = 'block';
 
 			var pad = 8;
@@ -2375,6 +3550,32 @@ var DbxTopSql = (function () {
 			top = Math.max(pad, Math.min(top, window.innerHeight - tipH - pad));
 			tip.style.left = Math.round(left) + 'px';
 			tip.style.top  = Math.round(top)  + 'px';
+		}
+
+		/** The Statement CPU button's tip: what the two dotted lines are, where the numbers come from, how to read them */
+		function showStatementCpuTip(anchorEl) {
+			var cores = serverLoadCores();
+			var sel   = state.highlightSelected ? getSelectedRow() : null;
+			placeTip(anchorEl, ''
+				+ '<div class="tsq-src-tip-title">Statement CPU: the CPU time of the captured SQL</div>'
+				+ '<div class="tsq-src-tip-from"><strong>From:</strong> the recorded statement statistics of the selected Source '
+				+   '(the same numbers as the green CPU part of the SQL Activity Timeline bars), not the CPU counter of the DBMS engine</div>'
+				+ '<div class="tsq-src-tip-desc">'
+				+   '<b>Green dotted</b> = all captured SQL statements in each time bucket.<br>'
+				+   '<b>Violet dotted</b> = the <b>selected</b> statement only (click a row in Top SQL Ranked by)'
+				+     (sel ? '' : ' - no statement is selected now') + '.<br><br>'
+				+   (cores
+					? 'Drawn as <b>% of the host CPU capacity</b> (' + cores + (cores === 1 ? ' CPU' : ' CPUs') + (serverLoadCoresFrom() ? ', as the DBMS sees it: ' + esc(serverLoadCoresFrom()) : ', from Host Monitoring')
+					+ '): CPU seconds / (bucket seconds * CPUs), on the same 0-100 % axis as the CPU chart. '
+					: 'The CPU count of the host is not known, so the lines are a paler <b>relative shape, not %</b>: the busiest bucket is drawn at '
+					+ '80 % of the chart height. Compare <i>when</i> they go up and down with the CPU line, not how high they are. ')
+				+   '<br><br><b>How to use it</b><br>'
+				+   '- Green close to the OS CPU: the CPU is spent on SQL. Tune the statements at the top of the list.<br>'
+				+   '- A big gap between the OS CPU and green: something else uses the CPU (SQL still running or below the top-N cut-off, '
+				+     'DBMS background work such as checkpoints or GC, the OS, other programs on the host).<br>'
+				+   '- Violet following the OS CPU peaks: the selected statement causes them. Its share of the host is the violet value in the tooltip.<br><br>'
+				+   '<i>Note:</i> a statement\'s CPU is counted when it finishes, so a long statement can show as a spike (even above the host CPU) in the bucket where it ended.'
+				+ '</div>', null);
 		}
 
 		function hideSourceTip() {
@@ -2420,13 +3621,20 @@ var DbxTopSql = (function () {
 		function getVisibleRows() {
 			if (!state.data || !Array.isArray(state.data.statements)) return [];
 			var q = (state.search || '').trim().toLowerCase();
+			var f = state.filt, fObj = f.obj.trim().toLowerCase(), objUsed = state.data.objectFilterSupported !== false;
 			var rows = state.data.statements.filter(function (r) {
+				// the Filter popover's row filters (users and min executions are done by the collector)
+				if (fObj && objUsed && ((String(r.objectName || '').toLowerCase().indexOf(fObj) >= 0) === f.objNot)) return false;
+				if (f.only.indexOf('planchg')  >= 0 && !r.hasMultiplePlans) return false;
+				if (f.only.indexOf('literal')  >= 0 && !r.literalSql)       return false;
+				if (f.inflight === 'only' && !r.inFlight)                    return false;
 				if (!q) return true;
 				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
 					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
 					|| (r.objectName && r.objectName.toLowerCase().indexOf(q) >= 0)
 					|| (r.schemaOrUser && r.schemaOrUser.toLowerCase().indexOf(q) >= 0)
-					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0);
+					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0)
+					|| (Array.isArray(r.queryIds) && r.queryIds.indexOf(q) >= 0); // a query_id of a query_hash group (literal SQL)
 			});
 			rows.sort(function (a, b) {
 				var diff = rawSortMetric(b, state.rankBy, state.aggMode) - rawSortMetric(a, state.rankBy, state.aggMode);
@@ -2647,7 +3855,7 @@ var DbxTopSql = (function () {
 		/** The page size of the IO counters ({ bytes, angles, note }), null when they are not pages (MySQL rows, HANA) */
 		function pageInfo() {
 			var d = state.data || state.chatty;
-			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], note: d.pageSizeNote || '' } : null;
+			return (d && d.pageSizeBytes) ? { bytes: d.pageSizeBytes, angles: d.pageAngles || [], minAngles: d.pageAnglesMin || [], note: d.pageSizeNote || '' } : null;
 		}
 
 		/** "plans", or for ASE's statement cache "cached copies" (SSQLID is not a plan hash) */
@@ -2671,6 +3879,85 @@ var DbxTopSql = (function () {
 				}
 			}
 			return { text: sql, warning: warning };
+		}
+
+		/**
+		 * The SQL preview of the statement tables (rows = what the table shows; tr data-rk or data-mkey = row.key):
+		 * hover = the whole statement, formatted (Format SQL) and highlighted, in a tooltip;
+		 * the open button = the SQL Text dialog (dbxSqlText.js: Format, Copy). A click on the row still selects it.
+		 */
+		var _sqlTip = null, _sqlTipTimer = null;
+		var SQL_TIP_MAX_LINES = 60;
+		function hideSqlTip() {
+			clearTimeout(_sqlTipTimer);
+			if (_sqlTip) _sqlTip.style.display = 'none';
+		}
+		function placeSqlTip(ev) {
+			if (!_sqlTip || _sqlTip.style.display === 'none') return;
+			var x = ev.clientX + 14, y = ev.clientY + 14;
+			var w = _sqlTip.offsetWidth, h = _sqlTip.offsetHeight;
+			if (x + w + 12 > window.innerWidth)  x = Math.max(12, ev.clientX - w - 14);
+			if (y + h + 12 > window.innerHeight) y = Math.max(12, window.innerHeight - h - 12);
+			_sqlTip.style.left = x + 'px';
+			_sqlTip.style.top  = y + 'px';
+		}
+		function wireSqlPreviews(tbody, rows) {
+			var vendorKey = (state.data && state.data.vendor) || (state.chatty && state.chatty.vendor) || '';
+			var byKey = {};
+			rows.forEach(function (r) { byKey[r.key] = r; });
+			if (!_sqlTip) {
+				_sqlTip = document.createElement('div');
+				_sqlTip.className = 'tsq-tableinfo-tip tsq-sql-tip';
+				document.body.appendChild(_sqlTip);
+				document.addEventListener('scroll',    hideSqlTip, true);
+				document.addEventListener('mousedown', hideSqlTip, true); // a click re-renders the table: no mouseleave
+			}
+			tbody.querySelectorAll('.tsq-sql-preview').forEach(function (div) {
+				var tr  = div.closest('tr');
+				var r   = tr && byKey[tr.getAttribute('data-rk') || tr.getAttribute('data-mkey')];
+				var sql = r && (r.sqlText || r.sqlTextPreview);
+				if (!sql) return;
+				div.removeAttribute('title');
+
+				if (window.dbxSqlText) {
+					var btn = document.createElement('button');
+					btn.type      = 'button';
+					btn.className = 'tsq-sql-open';
+					btn.title     = 'Open the SQL text in a dialog (Format, Copy)';
+					btn.innerHTML = '<i class="fa fa-up-right-from-square"></i>';
+					btn.addEventListener('click', function (ev) {
+						ev.stopPropagation(); // not the row's select
+						hideSqlTip();
+						window.dbxSqlText.open({
+							text:    sql,
+							title:   'SQL Text - ' + r.statementId + (r.dbname ? ' (' + r.dbname + ')' : ''),
+							dialect: sqlDialectForVendor(vendorKey),
+							format:  state.formatSql,
+							opener:  btn
+						});
+					});
+					div.insertBefore(btn, div.firstChild);
+				}
+
+				var mx = 0, my = 0; // the mouse, where the delayed tooltip shows
+				div.addEventListener('mouseenter', function (ev) {
+					clearTimeout(_sqlTipTimer);
+					mx = ev.clientX; my = ev.clientY;
+					_sqlTipTimer = setTimeout(function () { // a short delay: no flicker when the mouse moves down the list
+						var lines = (sql.length > 50000 ? sql : formatSqlForDisplay(sql, vendorKey).text).split('\n');
+						var more  = lines.length - SQL_TIP_MAX_LINES;
+						var text  = (more > 0 ? lines.slice(0, SQL_TIP_MAX_LINES) : lines).join('\n');
+						var code  = (window.Prism && Prism.languages.sql) ? Prism.highlight(text, Prism.languages.sql, 'sql') : esc(text);
+						_sqlTip.innerHTML = '<code class="language-sql">' + code + '</code>'
+							+ '<div class="tsq-tip-src">' + (more > 0 ? '... ' + more + ' more lines. ' : '')
+							+ (window.dbxSqlText ? 'The <i class="fa fa-up-right-from-square"></i> button opens it in a dialog (Format, Copy)' : '') + '</div>';
+						_sqlTip.style.display = 'block';
+						placeSqlTip({ clientX: mx, clientY: my });
+					}, 300);
+				});
+				div.addEventListener('mousemove',  function (ev) { mx = ev.clientX; my = ev.clientY; placeSqlTip(ev); });
+				div.addEventListener('mouseleave', hideSqlTip);
+			});
 		}
 
 		function getActivePeriodSpanMs() {
@@ -2953,6 +4240,7 @@ var DbxTopSql = (function () {
 
 			renderTimelineSelectionBadge();
 			drawTimeline();
+			renderServerLoad();
 
 			if (state.rankBy === 'chatty' || state.rankBy === 'gone') {
 				el('wbView').style.display  = '';
@@ -3165,6 +4453,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + esc(r.rowsPerExec) + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 			applyTableWrapMaxHeight(el('tbody'));
 			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
 				tr.addEventListener('click', function () {
@@ -3315,6 +4604,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-mono">' + esc(r.lastSeen || '') + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 			applyTableWrapMaxHeight(el('tbody'));
 			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
 				tr.addEventListener('click', function () {
@@ -3397,6 +4687,10 @@ var DbxTopSql = (function () {
 					+     (r.objectName ? '<span class="tsq-badge tsq-mono" title="Procedure / Package / Cached Object Name">' + esc(r.objectName) + '</span>' : '')
 					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
+					+     (Number(r.variantCount) > 1
+							? '<span class="tsq-badge' + (r.literalSql ? ' tsq-badge-warn' : '') + '" title="' + esc(literalSqlTip(r, state.data && state.data.literalSqlMin)) + '">'
+								+ (r.literalSql ? 'Literal SQL: ' : '') + fmtCount(r.variantCount) + ' variants</span>'
+							: '')
 					+     (r.inFlight ? '<span class="tsq-badge tsq-badge-err" title="Statement is actively executing right now (captured from CmActiveStatements)">IN-FLIGHT</span>' : '')
 					+     (r.newlyCompiled && !r.inFlight ? '<span class="tsq-badge" title="First-seen statement compiled inside this time window">new</span>' : '')
 					+     (Array.isArray(r.planChanges) && r.planChanges.length ? (function () {
@@ -3418,6 +4712,7 @@ var DbxTopSql = (function () {
 					+ '<td><span class="tsq-jq-spark" data-rk="' + esc(r.key) + '">' + (hasJqSpark ? '' : sparkFallbackSvg(sparkVals)) + '</span></td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('tbody'), rows);
 
 			initJquerySparklines(rows);
 			applyTableWrapMaxHeight(el('tbody'));
@@ -3737,8 +5032,8 @@ var DbxTopSql = (function () {
 					+ '<td>'
 					+   '<div class="tsq-wait-name-cell">'
 					+     '<input type="checkbox" class="tsq-wait-chk" data-wkey="' + esc(w.waitKey) + '" ' + (isInc ? 'checked ' : '') + 'title="' + esc(chkTip) + '">'
-					+     '<div class="tsq-wait-name-body">'
-					+       '<strong>' + esc(w.category) + '</strong>'
+					+     '<div class="tsq-wait-name-body"' + (w.description ? ' data-tooltip-html="' + esc(w.description) + '"' : '') + '>'
+					+       '<strong' + (w.description ? ' class="tsq-wait-has-tip"' : '') + '>' + esc(w.category) + '</strong>'
 					+       (showParBadge ? ' <span class="tsq-badge" title="SQL Server Query Store wait_category = 16 (CXPACKET / CXCONSUMER / exchange waits)">Parallelism</span>' : '')
 					+       (w.waitClass ? '<span class="tsq-wait-class">' + esc(w.waitClass) + '</span>' : '')
 					+     '</div>'
@@ -3876,7 +5171,8 @@ var DbxTopSql = (function () {
 			}
 			if (hasAngle('pio')) {
 				cardsHtml += kvCardHtml(getAngleLabel('pio'), withMb(fmtCount(sel.pio), sel.pio, 'pio', pg),
-					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)',
+					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)'
+					+ (pg && pg.minAngles.indexOf('pio') >= 0 ? '. Physical I/Os, not pages: a large I/O reads up to 8 pages, so the size (I/Os * page size) is the least.' : ''),
 					'pio', 'count', seriesMap.pio);
 			}
 			cardsHtml += writeCardHtml(sel, seriesMap);
@@ -3958,10 +5254,10 @@ var DbxTopSql = (function () {
 				if (v === 0 || v === '' || v === null || typeof v === 'undefined') return;
 				var isNum = typeof v === 'number';
 				var sKey  = isNum ? ('extra:' + k) : '';
-				var valDisp = fmtExtraVal(k, v);
+				var valDisp = isNum ? withMb(fmtExtraVal(k, v), v, sKey, pg) : fmtExtraVal(k, v); // blocks (Postgres) show MB too
 				var tip = meta.tip || ('Vendor metric: ' + meta.label);
 				if (isNum && !meta.noPerExec && Number(sel.execs) > 0) {
-					tip += ' (' + fmtExtraVal(k, v / Number(sel.execs)) + ' / exec)';
+					tip += ' (' + withMb(fmtExtraVal(k, v / Number(sel.execs)), v / Number(sel.execs), sKey, pg) + ' / exec)';
 				}
 				extrasHtml += kvCardHtml(meta.label, valDisp, tip, sKey, meta.fmt, seriesMap[sKey], meta.mult);
 			});
@@ -3970,12 +5266,73 @@ var DbxTopSql = (function () {
 			var obsPlans     = Array.isArray(sel.plans) ? sel.plans : [];
 			var canShowplanPage = ['sqlserver', 'postgres', 'ase', 'oracle', 'mysql', 'db2'].indexOf(vendorKey) >= 0;
 
+			// Postgres on GCP Cloud SQL: the Query Insights plan samples of this statement in the window (fetched after the detail),
+			// merged with the stored plans (MonDdlStorage 'queryid' / 'queryid_<shape>') by plan shape: one plan per shape,
+			// one dot per sample in the Plan Samples chart
+			var pgCloudKey = detailKey + '|' + (state.customStart ? state.customStart + '~' + (state.customEnd || 'now') : 'h' + (state.hours || 4));
+			var pgCloud    = vendorKey === 'postgres' ? state.cloudPlansCache[pgCloudKey] : null;
+			var pgCloudLoading = false;
+			if (vendorKey === 'postgres' && state.data && state.data.cloudPlansSupported && detail && !detail.error && /^-?\d+$/.test(String(sel.statementId || '')) && !pgCloud) {
+				pgCloudLoading = true;
+				if (!state.cloudPlansAttempted[pgCloudKey]) {
+					state.cloudPlansAttempted[pgCloudKey] = true;
+					fetchCloudPlans(sel, pgCloudKey);
+				}
+			}
+			var pgCloudMode = false;
+			if (pgCloud && pgCloud.available && Array.isArray(pgCloud.plans) && pgCloud.plans.length > 0) {
+				var pgShapes = {}, pgOrder = [];
+				storedPlans = storedPlans.map(function (sp) {
+					if (!sp || !sp.shapeHash) return sp;
+					var h = String(sp.shapeHash);
+					if (!pgShapes[h]) { pgShapes[h] = { stored: true, src: sp.source, firstMs: Date.parse(String(sp.sampleTime || '').replace(' ', 'T')) || 0 }; pgOrder.push(h); }
+					return Object.assign({}, sp, { planId: 'pgshape:' + h, pgSource: 'DDL Storage (from ' + planSourceName(sp.source) + ')' });
+				});
+				pgCloud.plans.forEach(function (cp) {
+					var h = String(cp.shapeHash);
+					if (!pgShapes[h]) {
+						pgShapes[h] = { stored: false };
+						pgOrder.push(h);
+						storedPlans.push({ planKey: 'GCP sample ' + h, planId: 'pgshape:' + h, source: pgCloud.source || 'GcpQueryInsights', pgSource: planSourceName(pgCloud.source) + ' (fetched now)', pgLive: true,
+							sampleTime: fmtLocalTs(new Date(Number(cp.lastSeen))), planText: cp.planText, shapeHash: h });
+					}
+					pgShapes[h].cloud = cp;
+				});
+				obsPlans = pgOrder.map(function (h) {
+					var cp = pgShapes[h].cloud;
+					var t0 = cp ? Number(cp.firstSeen) : pgShapes[h].firstMs, t1 = cp ? Number(cp.lastSeen) : pgShapes[h].firstMs;
+					return { planId: 'pgshape:' + h, execs: cp ? Number(cp.samples) : 0, avgElapsedMs: cp ? Number(cp.avgMs) : 0, lio: 0,
+						firstSeen: t0 ? fmtLocalTs(new Date(t0)) : '', lastSeen: t1 ? fmtLocalTs(new Date(t1)) : '', series: [],
+						pgSamples: true, pgSource: pgShapes[h].stored
+							? 'DDL Storage (from ' + planSourceName(pgShapes[h].src) + ')' + (cp ? ' + ' + planSourceName(pgCloud.source) + ' (fetched now)' : '')
+							: planSourceName(pgCloud.source) + ' (fetched now)' };
+				});
+				pgCloudMode = true;
+			}
+
+			// SQL Server: the QueryPlanHash values inside each stored plan XML. A recompile inside a procedure
+			// keeps the plan_handle but gets a new query_plan_hash, and MonDdlStorage holds only one XML per
+			// plan_handle - so an observed plan whose hash is not in that XML has no stored plan text.
+			var storedPlanHashes = storedPlans.map(function (sp) {
+				var set = {};
+				if (vendorKey === 'sqlserver' && sp && typeof sp.planText === 'string') {
+					var re = /QueryPlanHash="(0x[0-9a-f]+)"/gi, m;
+					while ((m = re.exec(sp.planText)) !== null) set[m[1].toLowerCase()] = true;
+				}
+				return set;
+			});
+
 			function matchStoredPlanIdx(obsP) {
 				if (!obsP || !storedPlans.length) return -1;
 				var pid = obsP.planId     ? String(obsP.planId).trim().toLowerCase()     : '';
 				var ph  = obsP.planHandle ? String(obsP.planHandle).trim().toLowerCase() : '';
 				var pidPad10 = /^\d+$/.test(pid) ? ('0000000000' + pid).slice(-10) : '';
+				var pidIsHash = /^0x[0-9a-f]+$/.test(pid);
 				for (var i = 0; i < storedPlans.length; i++) {
+					if (pidIsHash && Object.keys(storedPlanHashes[i]).length > 0) {
+						if (storedPlanHashes[i][pid]) return i;
+						continue; // same plan_handle is not enough: this XML is another plan (hash)
+					}
 					var sp = storedPlans[i] || {};
 					var spId   = sp.planId         ? String(sp.planId).trim().toLowerCase()         : '';
 					var spKey  = sp.planKey        ? String(sp.planKey).trim().toLowerCase()        : '';
@@ -4042,7 +5399,10 @@ var DbxTopSql = (function () {
 				// Enrich with observed avg latency & execs if matched to an observed plan row
 				var matchedObs = findMatchedObsForStoredIdx(idx);
 				var extraParts = [];
-				if (matchedObs) {
+				if (matchedObs && matchedObs.pgSamples) {
+					if (matchedObs.execs > 0) extraParts.push(fmtCount(matchedObs.execs) + ' GCP samples, avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
+					extraParts.push(matchedObs.pgSource);
+				} else if (matchedObs) {
 					extraParts.push('avg ' + fmtDurationMs(matchedObs.avgElapsedMs));
 					extraParts.push(fmtCount(matchedObs.execs) + 'x');
 				} else if (sp && (typeof sp.avgTimeMs === 'number' || typeof sp.execCount === 'number')) {
@@ -4050,6 +5410,7 @@ var DbxTopSql = (function () {
 					if (typeof sp.execCount === 'number' && sp.execCount >= 0) extraParts.push(fmtCount(sp.execCount) + 'x');
 				} else if (sp && sp.sampleTime) {
 					extraParts.push(String(sp.sampleTime).slice(5, 16));
+					if (vendorKey === 'postgres' && sp.source) extraParts.push('DDL Storage, from ' + planSourceName(sp.source));
 				}
 				return 'Plan ' + (idx + 1) + '/' + total + ' ' + shapeTag + key + (extraParts.length ? ' (' + extraParts.join(', ') + ')' : '');
 			}
@@ -4092,6 +5453,142 @@ var DbxTopSql = (function () {
 
 			var waitStatsHtml = waitStatsSectionHtml(sel, detail, vendorKey, selectedSrc);
 
+			// Plan Samples chart (2+ plans): when each plan ran and how fast it was.
+			// One dot per time bucket and plan; ASE SQL Capture: one dot per captured execution (detail.executions).
+			// Not gated on planChangeSupported: ASE's statement cache has no plan hash, but its cached copies (SSQLID) can still run at different speeds.
+			// One plan with captured executions (ASE SQL Capture): shown too, as the run time of each execution (no bucket series for 1 plan).
+			var psExecs = (detail && Array.isArray(detail.executions)) ? detail.executions : [];
+			if (pgCloudMode) psExecs = pgCloud.executions.map(function (e) { return [Number(e.startMs), Number(e.elapsedMs), 0, 0, e.planId, e.traceId || '', e.cloudQueryId || '']; }); // Postgres on GCP: one dot per Query Insights sample
+			var psSingle = obsPlans.length === 1 && !pgCloudMode && psExecs.length > 0;
+			// Postgres on GCP: drawn for one plan shape too (folded by default), so the samples can be checked against GCP Query Insights
+			var psGcp1  = pgCloudMode && obsPlans.length === 1 && psExecs.length > 0;
+			var psOpen  = psGcp1 ? state.psOpenGcp1 : state.psOpen;
+			var psShow  = psSingle || psGcp1 || (obsPlans.length > 1
+				&& (psExecs.length > 0 || obsPlans.some(function (p) { return Array.isArray(p.series) && p.series.length > 0; })));
+			var psSel   = state.planSampleSel[detailKey] || null; // the clicked dot: { planId, t }
+			var psSelPlanId = psSel ? psSel.planId : null;
+			if (!psSelPlanId && storedPlans.length > 1) {
+				var psActObs = findMatchedObsForStoredIdx(activePlanIdx);
+				if (psActObs) psSelPlanId = String(psActObs.planId);
+			}
+			// Per plan: the Plan Compare shape letter ([A], [B]...) and its colour; the same shape under another plan id gets
+			// its own tag (A2, A3...) and marker (square, diamond, triangle), so the plans can still be told apart.
+			// Without a plan analysis (fewer than 2 stored plans) the letters are just the order the plans first ran in.
+			var PS_COLORS = ['#3b7ddd', '#e8590c', '#2f9e44', '#ae3ec9', '#0c8599', '#e03131', '#b08900', '#5c7cfa', '#d6336c', '#20c997'];
+			var psPlans = [];
+			if (psShow) {
+				var psUsed = {}, psSeq = 0;
+				obsPlans.slice().sort(function (a, b) { return String(a.firstSeen || '').localeCompare(String(b.firstSeen || '')); })
+					.forEach(function (p) {
+						var sIdx   = matchStoredPlanIdx(p);
+						var letter = planAnalysis && planAnalysis.plans
+							? ((sIdx >= 0 && planAnalysis.plans[sIdx] && planAnalysis.plans[sIdx].shapeLetter) || '?')
+							: String.fromCharCode(65 + (psSeq++ % 26));
+						var known  = letter !== '?';
+						var dup    = psUsed[letter] || 0;
+						psPlans.push({
+							obs:    p,
+							id:     String(p.planId),
+							sIdx:   sIdx,
+							letter: letter,
+							tag:    letter + (known && dup > 0 ? String(dup + 1) : ''),
+							color:  known ? PS_COLORS[(letter.charCodeAt(0) - 65) % PS_COLORS.length] : 'var(--tsq-muted)',
+							marker: ['circle', 'square', 'diamond', 'triangle'][dup % 4]
+						});
+						psUsed[letter] = dup + 1;
+					});
+			}
+			var psExecMode = psShow && psExecs.length > 0 && (pgCloudMode || psSingle || state.psMode !== 'bucket');
+			var planSamplesHtml = '';
+			if (psShow) {
+				var psMetrics = pgCloudMode
+					? [['avg', 'Elapsed', 'Elapsed time of the sampled execution (GCP gives no CPU or reads per sample)']]
+					: [['avg', 'Avg Elapsed', 'Elapsed time per execution'], ['cpu', 'Avg CPU', 'CPU time per execution'], ['lio', 'Avg LIO', 'Logical reads per execution']]
+						.concat(psExecMode ? [] : [['execs', 'Execs', 'Executions per time bucket']]);
+				var psMetric = psMetrics.some(function (m) { return m[0] === state.psMetric; }) ? state.psMetric : 'avg';
+				var psBucketMin = Math.round(((state.data && Number(state.data.bucketSec)) || 300) / 60);
+				planSamplesHtml = ''
+					+ '<div class="tsq-ps">'
+					+   '<div class="tsq-ps-head">'
+					+     '<div><button type="button" class="tsq-ps-toggle" data-ps-toggle="1" aria-expanded="' + (psOpen ? 'true' : 'false') + '" title="Show/hide the Plan Samples chart (remembered in this browser' + (psGcp1 ? ', for one plan shape on its own' : '') + ')">'
+					+       '<i class="fa fa-caret-' + (psOpen ? 'down' : 'right') + '"></i> Plan Samples</button> '
+					+       '<span style="color:var(--tsq-muted);font-size:11.5px;">(' + (pgCloudMode ? fmtCount(psExecs.length) + ' sample' + (psExecs.length === 1 ? '' : 's') + ' &middot; ' + psPlans.length + ' plan shape' + (psPlans.length === 1 ? '' : 's') : psSingle ? '1 plan' : psPlans.length + ' ' + esc(planLabel())) + ' &middot; one dot per '
+					+         (pgCloudMode ? 'GCP Query Insights plan sample' + (pgCloud.truncated ? ', the first ' + psExecs.length + ' only' : '') : psExecMode ? 'captured execution' : psBucketMin + ' min bucket and plan') + ')</span></div>'
+					+     (!psOpen ? '' : '<div class="tsq-ctrl-group">'
+					+       (psExecs.length > 0 && !pgCloudMode && !psSingle
+							? '<div class="tsq-seg">'
+								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? ' active' : '') + '" data-ps-mode="exec" title="One dot per captured execution (SQL Capture)">Executions</button>'
+								+ '<button type="button" class="tsq-seg-btn' + (psExecMode ? '' : ' active') + '" data-ps-mode="bucket" title="One dot per time bucket and plan: the average of the executions in it">Buckets</button>'
+								+ '</div>'
+							: '')
+					+       '<div class="tsq-seg">' + psMetrics.map(function (m) {
+								return '<button type="button" class="tsq-seg-btn' + (m[0] === psMetric ? ' active' : '') + '" data-ps-metric="' + m[0] + '" title="' + esc(m[2]) + '">' + m[1] + '</button>';
+							}).join('') + '</div>'
+					+       '<label class="tsq-ps-cb" title="Logarithmic y axis: for when one plan is many times slower than the other"><input type="checkbox" data-ps-opt="psLog"' + (state.psLog ? ' checked' : '') + '> Log</label>'
+					+       (psExecMode ? '' : '<label class="tsq-ps-cb" title="Dot size by the number of executions in the bucket"><input type="checkbox" data-ps-opt="psSize"' + (state.psSize ? ' checked' : '') + '> Size by execs</label>')
+					+     '</div>')
+					+   '</div>'
+					+   (!psOpen ? '' : '<div class="tsq-ps-legend">' + psPlans.map(function (pp) {
+							var avgMs = Number(pp.obs.avgElapsedMs) || 0;
+							return '<span class="tsq-ps-chip' + (state.psHidden[pp.id] ? ' off' : '') + (pp.id === psSelPlanId ? ' sel' : '') + '" data-ps-plan="' + esc(pp.id) + '" title="Click to hide/show this plan in the chart'
+									+ (pp.letter === '?' ? ' (no execution plan text was captured, so it has no shape letter)' : (pp.tag !== pp.letter ? ' (the same plan shape as [' + esc(pp.letter) + '], another plan id)' : '')) + '">'
+								+ '<span class="tsq-ps-mark ' + pp.marker + '" style="background:' + pp.color + ';"></span>'
+								+ '<b>[' + esc(pp.tag) + ']</b> <span class="tsq-mono">' + esc(pp.id) + '</span> '
+								+ '<span style="color:var(--tsq-muted);">' + fmtCount(pp.obs.execs) + (pp.obs.pgSamples ? ' samples' + (pp.obs.execs > 0 ? ', avg ' + fmtDurationMs(avgMs) : '') + ' &middot; ' + esc(pp.obs.pgSource) : ' execs, avg ' + fmtDurationMs(avgMs)) + '</span>'
+								+ '</span>';
+						}).join('')
+						+ (pgCloudMode && Array.isArray(seriesMap.avgElapsed) && seriesMap.avgElapsed.length
+							? '<span class="tsq-ps-chip' + (state.psHidden.__pgavg ? ' off' : '') + '" data-ps-plan="__pgavg" title="The average elapsed time per execution of all executions (pg_stat_statements) per time bucket: the samples are only a few of them. Click to hide/show.">'
+								+ '<span class="tsq-ps-mark" style="background:var(--tsq-muted);border-radius:0;height:3px;"></span> pg_stat_statements avg</span>'
+							: '')
+						+ '</div>'
+					+   '<div class="tsq-ps-chart" id="' + uid + '_psChart"></div>'
+					+   '<div id="' + uid + '_psTip" class="tsq-tl-tooltip"></div>'
+					+   '<div class="tsq-ps-sel" id="' + uid + '_psSel"></div>')
+					+ '</div>';
+			} else if (pgCloudLoading) {
+				planSamplesHtml = '<div class="tsq-ps" style="color:var(--tsq-muted);font-size:11.5px;"><i class="fa fa-spinner fa-spin"></i> Loading GCP Query Insights plan samples...</div>';
+			} else if (detail || pgCloud) { // while the detail loads, its executions are not known yet: no reason line
+				// No chart: a folded, greyed Plan Samples line that says why (the same place for every vendor and source)
+				var psNoReason = '', psNoTitle = 'There is nothing to draw in the Plan Samples chart for this statement';
+				if (pgCloud && pgCloud.available) {
+					// GCP answered, but no chart: not found, no sample in the period, or all samples are one plan shape
+					var pgFound = Array.isArray(pgCloud.cloudQueryIds) && pgCloud.cloudQueryIds.length > 0;
+					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights (it samples a few plans per minute for the whole instance, kept 30 days)';
+					psNoReason = !pgFound
+						? 'GCP Query Insights: this statement was not found in the period.'
+						: 'GCP Query Insights: no plan samples of this statement in the period.';
+				} else if (pgCloud && !pgCloud.available && pgCloud.reason && pgCloud.shown !== false && !/^No cloud plan source/.test(pgCloud.reason)) {
+					psNoTitle  = 'Plan samples from GCP Cloud SQL Query Insights';
+					psNoReason = 'GCP plan samples: ' + pgCloud.reason;
+				} else if (obsPlans.length === 0) {
+					var psSrcHasPlans = !!(state.data && Array.isArray(state.data.statements)
+						&& state.data.statements.some(function (s) { return Array.isArray(s.plans) && s.plans.length > 0; }));
+					psNoReason = psSrcHasPlans
+						? 'No execution plan id was recorded for this statement.'
+						: 'This source records no plan id per statement, so its plans can\'t be told apart.';
+				} else if (obsPlans.length === 1) {
+					psNoReason = 'Only 1 ' + (planLabel() === 'cached copies' ? 'cached copy' : 'plan') + ' in this window: the Avg Elapsed / CPU / LIO cards above show its trend.';
+				} else {
+					psNoReason = 'No time data was recorded for the ' + planLabel() + ' of this statement in this window.';
+				}
+				planSamplesHtml = '<div class="tsq-ps tsq-ps-empty" title="' + esc(psNoTitle) + '">'
+					+ '<span class="tsq-ps-toggle"><i class="fa fa-caret-right"></i> Plan Samples</span> '
+					+ '<span style="font-size:11.5px;">' + esc(psNoReason) + '</span>'
+					+ '</div>';
+			}
+
+			// GCP has its own statement id ("Query ID" in the GCP Console), not the pg queryid: say which one was used
+			if (pgCloud && pgCloud.available) {
+				var pgIds = Array.isArray(pgCloud.cloudQueryIds) ? pgCloud.cloudQueryIds : [];
+				planSamplesHtml += '<div class="tsq-ps-ids" style="color:var(--tsq-muted);font-size:11px;margin-top:2px;"'
+					+ ' title="GCP Query Insights has its own Query ID (query_hash), not the queryid of pg_stat_statements. DbxTune finds it by the statement\'s SQL text.">'
+					+ (pgIds.length
+						? 'GCP Query ID' + (pgIds.length > 1 ? 's' : '') + ': <b>' + pgIds.map(esc).join('</b>, <b>') + '</b> (found by SQL text; pg queryid ' + esc(sel.statementId) + ')'
+						: 'Looked up by SQL text: GCP has its own Query ID, not the pg queryid ' + esc(sel.statementId) + '.')
+					+ '</div>';
+			}
+
 			var plansTableHtml = '';
 			if (obsPlans.length > 1) {
 				var anyObsMatched = canShowplanPage && obsPlans.some(function (p) { return matchStoredPlanIdx(p) >= 0; });
@@ -4102,13 +5599,13 @@ var DbxTopSql = (function () {
 					+     (sel.planRegressed ? ' <span class="tsq-badge tsq-badge-warn" title="Slowest plan average latency is at least 2x slower than fastest plan">Plan Regression Detected</span>' : '')
 					+   '</div>'
 					+   '<table class="tsq-table">'
-					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;">Execs</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th>'
+					+     '<thead><tr><th>Plan ID</th><th style="text-align:right;"' + (pgCloudMode ? ' title="GCP Query Insights plan samples in the window"' : '') + '>' + (pgCloudMode ? 'Samples' : 'Execs') + '</th><th style="text-align:right;">Avg Elapsed</th><th style="text-align:right;">Avg LIO</th><th>First Seen</th><th>Last Seen</th>'
 					+       (anyObsMatched ? '<th style="text-align:right;">Showplan</th>' : '') + '</tr></thead>'
 					+     '<tbody>'
 					+       obsPlans.map(function (p) {
-								var avgL = p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
+								var avgL = p.pgSamples ? '-' : p.execs > 0 ? fmtCount(p.lio / p.execs) : fmtCount(p.lio);
 								var mIdx = anyObsMatched ? matchStoredPlanIdx(p) : -1;
-								var isSelPlan = (storedPlans.length > 1 && mIdx === activePlanIdx);
+								var isSelPlan = psSel ? (String(p.planId) === psSelPlanId) : (storedPlans.length > 1 && mIdx === activePlanIdx);
 								return '<tr class="tsq-tabular' + (isSelPlan ? ' tsq-row-selected' : '') + '">'
 									+ '<td class="tsq-mono">' + esc(p.planId) + '</td>'
 									+ '<td style="text-align:right;">' + fmtCount(p.execs) + '</td>'
@@ -4119,8 +5616,8 @@ var DbxTopSql = (function () {
 									+ (anyObsMatched
 										? '<td style="text-align:right;">'
 											+ (mIdx >= 0
-												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab so you can compare plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
-												: '<span style="color:var(--tsq-muted);font-size:10.5px;">-</span>')
+												? '<button type="button" class="tsq-btn tsq-btn-xs" data-open-plan-idx="' + mIdx + '" title="Open this specific execution plan in DbxCentral\'s graphical Showplan viewer (use Compare to see two plans side-by-side)"><i class="fa fa-sitemap"></i> View</button>'
+												: '<span style="color:var(--tsq-muted);font-size:10.5px;" title="No execution plan text was captured for this plan">-</span>')
 											+ '</td>'
 										: '')
 									+ '</tr>';
@@ -4144,6 +5641,14 @@ var DbxTopSql = (function () {
 			} else if (storedPlans.length === 1 && canShowplanPage) {
 				var sp0Src = (storedPlans[0] && storedPlans[0].source) ? (' from ' + storedPlans[0].source) : '';
 				planActionsHtml = '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the captured execution plan' + esc(sp0Src) + ' in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Execution Plan</button>';
+				if (vendorKey === 'postgres' && storedPlans[0]) {
+					var sp0 = storedPlans[0];
+					planActionsHtml += ' <span style="color:var(--tsq-muted);font-size:11.5px;">'
+						+ (sp0.pgLive
+							? 'from ' + esc(planSourceName(sp0.source)) + ' (fetched now)'
+							: 'from DDL Storage' + (sp0.sampleTime ? ' (stored ' + esc(String(sp0.sampleTime).slice(0, 16)) + ')' : '') + ', captured by ' + esc(planSourceName(sp0.source)))
+						+ '</span>';
+				}
 			} else if (storedPlans.length > 1 && canShowplanPage) {
 				var compareControlsHtml = '';
 				if (planAnalysis && planAnalysis.validCount >= 2) {
@@ -4159,13 +5664,31 @@ var DbxTopSql = (function () {
 							+ esc(formatStoredPlanLabel(sp, idx, storedPlans.length)) + '</option>';
 					}).join('')
 					+ '</select>'
-					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer (opens in a new tab)"><i class="fa fa-sitemap"></i> View Plan</button>'
+					+ '<button type="button" id="' + uid + '_openPlan" class="tsq-btn" title="Open the selected execution plan in DbxCentral\'s graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>'
 					+ compareControlsHtml;
 			} else if (detail && storedPlans.length === 0) {
 				var noPlanTip = isQueryStoreSrc
 					? 'No execution plan XML was stored in Query Store (or MonDdlStorage) for this statement in the selected window'
-					: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
+					: (vendorKey === 'ase' && selectedSrc === 'sqlcap')
+						? 'No execution plan was found for this statement: no cached XML plan in MonDdlStorage, no SQL Capture plan text (monSysPlanText), and no sp_showplan/XML plan in Active Statements while it ran'
+						: 'No execution plan was captured in MonDdlStorage for this statement during the recording';
 				planActionsHtml = '<span class="tsq-badge" title="' + esc(noPlanTip) + '">No Stored Plan</span>';
+			}
+
+			// SQL Server: more plans observed than captured (e.g. a recompile inside a procedure keeps the plan_handle,
+			// and only one plan XML per plan_handle is stored) -> say so, otherwise a missing Compare looks like a bug
+			if (vendorKey === 'sqlserver' && canShowplanPage && storedPlans.length > 0 && obsPlans.length > 1) {
+				var capturedObsCnt = obsPlans.filter(function (p) { return matchStoredPlanIdx(p) >= 0; }).length;
+				if (capturedObsCnt < obsPlans.length) {
+					var hasQsSrc = !isQueryStoreSrc && state.data && Array.isArray(state.data.availableSources)
+						&& state.data.availableSources.some(function (s) { return s && s.id === 'querystore'; });
+					var notCapTip = 'Only ' + capturedObsCnt + ' of the ' + obsPlans.length + ' plans seen in this window have a captured execution plan (XML), so not all of them can be viewed or compared.'
+						+ ' The plan list comes from the counters (query_plan_hash); the plan XML is captured separately, only for the top statements at sample time,'
+						+ ' and only one per plan_handle (a recompile inside a procedure keeps the plan_handle).'
+						+ (hasQsSrc ? ' Query Store keeps every plan: switch Source to Query Store to view and compare them.' : '');
+					planActionsHtml += '<span class="tsq-badge tsq-badge-warn" title="' + esc(notCapTip) + '">'
+						+ capturedObsCnt + ' of ' + obsPlans.length + ' plans captured' + (hasQsSrc ? ' &middot; see Query Store' : '') + '</span>';
+				}
 			}
 
 			var llmBtnsHtml = ''
@@ -4200,17 +5723,34 @@ var DbxTopSql = (function () {
 						+ '</div>'
 					: (state.data && state.data.compare && !sel.inFlight ? '<div class="tsq-then-line">Did not run in the Compare period.</div>' : ''))
 				+ ((sel.planChanges || []).length
-					? '<div class="tsq-then-line">' + sel.planChanges.map(function (c) {
+					? '<details class="tsq-then-line tsq-pc-list" id="' + uid + '_pcList"' + (planChangesOpen(sel.planChanges.length) ? ' open' : '') + '>'
+						+ '<summary title="Click to show/hide the plan changes (remembered in this browser)"><i class="fa fa-random"></i> <strong>' + sel.planChanges.length + ' plan change' + (sel.planChanges.length === 1 ? '' : 's') + '</strong>'
+						+ (function () {
+							var slower = sel.planChanges.filter(function (c) { return c.slower; }).length;
+							return slower ? ' (<span class="tsq-then-worse">' + slower + ' slower</span>)' : '';
+						})()
+						+ '</summary>'
+						+ sel.planChanges.map(function (c) {
 						return '<div><i class="fa fa-random"></i> ' + esc(fmtLocalTs(new Date(c.epochMs)).slice(5, 16)) + ': plan <code>' + esc(c.fromPlan) + '</code> \u2192 <code>' + esc(c.toPlan) + '</code>, avg '
 							+ fmtDurationMs(c.avgBeforeMs) + ' \u2192 <strong class="' + (c.slower ? 'tsq-then-worse' : '') + '">' + fmtDurationMs(c.avgAfterMs) + '</strong> (' + fmtCount(c.execsAfter) + ' execs after)</div>';
-					}).join('') + '</div>'
+					}).join('') + '</details>'
 					: '')
 				+ '<div class="tsq-kv-grid tsq-tabular" style="margin-top:8px;">'
 				+   cardsHtml
 				+   extrasHtml
 				+ '</div>'
 				+ waitStatsHtml
+				+ planSamplesHtml
 				+ plansTableHtml
+				+ (Number(sel.variantCount) > 1
+					? '<div class="tsq-variants-note" title="' + esc(literalSqlTip(sel, state.data && state.data.literalSqlMin)) + '"><i class="fa fa-clone"></i> '
+						+ 'One of ' + (state.data && state.data.selectedSource === 'querystore' ? '' : 'at least ') + fmtCount(sel.variantCount)
+						+ ' text variants of this query_hash' + (sel.literalSql ? ' (literal SQL)' : '') + ': the numbers are for all of them.'
+						+ (Array.isArray(sel.queryIds) && sel.queryIds.length
+							? ' <span class="tsq-mono">query_id ' + esc(sel.queryIds.slice(0, 10).join(', ')) + (Number(sel.variantCount) > 10 ? ' and ' + fmtCount(Number(sel.variantCount) - 10) + ' more' : '') + '</span>'
+							: '')
+						+ '</div>'
+					: '')
 				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true, paramsInfo)
 				+ (sampleSqlFmt ? sqlBoxHtml('sampleSql', 'Sample SQL with Literal Values (QuerySampleText)', sampleSqlFmt, false) : '')
 				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
@@ -4219,6 +5759,268 @@ var DbxTopSql = (function () {
 			if (sampleSqlFmt) wireSqlBox('sampleSql', sampleSqlFmt, renderInspector);
 			wireTableInfo(detail);
 			initInspectorSparklines(sel, detail);
+			var pcList = el('pcList');
+			// remember the user's click only: 'toggle' also fires when a list is rendered open (few changes), that is not a choice
+			if (pcList) pcList.querySelector('summary').addEventListener('click', function () { state.planChangesOpen = pcList.open ? '0' : '1'; savePref('tsq.planChangesOpen', state.planChangesOpen); });
+			if (psShow) wirePlanSamples();
+			else if (state.psResizeObs) { state.psResizeObs.disconnect(); state.psResizeObs = null; }
+
+			/** The Plan Samples chart: inline SVG sized to the Inspector width (redrawn when it changes), hover tooltip, click = select that plan */
+			function wirePlanSamples() {
+				box.querySelectorAll('[data-ps-toggle]').forEach(function (b) {
+					b.addEventListener('click', function () {
+						if (psGcp1) { state.psOpenGcp1 = !state.psOpenGcp1; savePref('tsq.ps.openGcp1', state.psOpenGcp1 ? '1' : '0'); }
+						else        { state.psOpen     = !state.psOpen;     savePref('tsq.ps.open',     state.psOpen     ? '1' : '0'); }
+						renderInspector();
+					});
+				});
+				var host = el('psChart'), tip = el('psTip'), selBox = el('psSel');
+				if (!host) return; // collapsed
+				var tl       = (state.data && Array.isArray(state.data.timeline)) ? state.data.timeline : [];
+				var bucketMs = ((state.data && Number(state.data.bucketSec)) || 300) * 1000;
+				var noPlan   = { id: '', letter: '?', tag: '?', color: 'var(--tsq-muted)', marker: 'circle', sIdx: -1, obs: null };
+				var byId = {};
+				psPlans.forEach(function (pp) { byId[pp.id] = pp; });
+
+				var pts = [];
+				if (psExecMode) {
+					psExecs.forEach(function (e) {
+						pts.push({ t: Number(e[0]), pp: byId[String(e[4])] || noPlan, execs: 1, avg: Number(e[1]) || 0, cpu: Number(e[2]) || 0, lio: Number(e[3]) || 0, trace: e[5] || '', cloudQid: e[6] || '' });
+					});
+				} else {
+					psPlans.forEach(function (pp) {
+						(pp.obs.series || []).forEach(function (s) {
+							var b = tl[s[0]], ex = Number(s[1]) || 0;
+							if (!b || ex <= 0) return;
+							pts.push({ t: Number(b.epochMs) + bucketMs / 2, bStart: Number(b.epochMs), pp: pp, execs: ex,
+								avg: (Number(s[2]) || 0) / ex, cpu: (Number(s[3]) || 0) / ex, lio: (Number(s[4]) || 0) / ex });
+						});
+					});
+				}
+				function val(p)    { return psMetric === 'cpu' ? p.cpu : psMetric === 'lio' ? p.lio : psMetric === 'execs' ? p.execs : p.avg; }
+				function fmtVal(v) { return (psMetric === 'avg' || psMetric === 'cpu') ? fmtDurationMs(v) : fmtCount(v); }
+				function isHidden(p) { return !!state.psHidden[p.pp.id]; }
+				function hhmm(ms)  { var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+
+				var selIdx = -1;
+				if (psSel) pts.forEach(function (p, i) { if (p.pp.id === psSel.planId && (psSel.trace ? p.trace === psSel.trace : Math.abs(p.t - psSel.t) < 1000)) selIdx = i; });
+
+				// x axis: the time the statement ran (+ a bucket or 5% on each side), not the whole window: a statement that
+				// ran for 10 minutes of a day would be one pile of dots
+				var winT0 = tl.length ? Number(tl[0].epochMs) : -Infinity, winT1 = tl.length ? Number(tl[tl.length - 1].epochMs) + bucketMs : Infinity;
+				var t0 = Infinity, t1 = -Infinity;
+				pts.forEach(function (p) { if (p.t < t0) t0 = p.t; if (p.t > t1) t1 = p.t; });
+				(Array.isArray(sel.planChanges) ? sel.planChanges : []).forEach(function (c) { var ct = Number(c.epochMs); if (ct < t0) t0 = ct; if (ct > t1) t1 = ct; });
+				if (!isFinite(t0)) { t0 = winT0; t1 = winT1; }
+				var xPad = Math.max(psExecMode ? 60000 : bucketMs, (t1 - t0) * 0.05);
+				t0 = Math.max(winT0, t0 - xPad);
+				t1 = Math.min(winT1, t1 + xPad);
+				if (!(t1 > t0)) { t0 -= 60000; t1 += 60000; }
+
+				var lastW = -1;
+				function draw() {
+					var W = Math.max(320, Math.floor(host.clientWidth || 600));
+					if (W === lastW) return;
+					lastW = W;
+					var H = 165, L = 60, R = 12, T = 18, B = 22, plotH = H - T - B;
+					var vis = pts.filter(function (p) { return !isHidden(p); });
+					var vals = vis.map(val).filter(function (v) { return v > 0; });
+					// Postgres on GCP: the pg_stat_statements average per bucket (all executions) as a grey line behind the samples
+					var avgLine = [];
+					if (pgCloudMode && !state.psHidden.__pgavg && Array.isArray(seriesMap.avgElapsed)) {
+						seriesMap.avgElapsed.forEach(function (v, bi) {
+							var b = tl[bi], t = b ? Number(b.epochMs) + bucketMs / 2 : NaN, n = Number(v) || 0;
+							if (b && n > 0 && t >= t0 && t <= t1) avgLine.push([t, n]);
+						});
+						avgLine.forEach(function (q) { vals.push(q[1]); });
+					}
+					var maxV = vals.length ? Math.max.apply(null, vals) : 1;
+					var minV = vals.length ? Math.min.apply(null, vals) : 1;
+					var lo, hi;
+					if (state.psLog) { lo = Math.pow(10, Math.floor(Math.log10(minV))); hi = Math.pow(10, Math.ceil(Math.log10(maxV * 1.05))); if (hi <= lo) hi = lo * 10; }
+					else             { lo = 0; hi = maxV * 1.12; }
+					function x(t) { return L + (t - t0) / (t1 - t0) * (W - L - R); }
+					function y(v) {
+						if (state.psLog) return T + (1 - (Math.log10(Math.max(v, lo)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * plotH;
+						return T + (1 - v / hi) * plotH;
+					}
+					var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Plan samples: ' + esc(psMetrics.filter(function (m) { return m[0] === psMetric; })[0][2]) + ' over time, per plan">';
+					// y grid + labels
+					var ticks = [];
+					if (state.psLog) { for (var v = lo; v <= hi * 1.0001; v *= 10) ticks.push(v); }
+					else             { for (var k = 0; k <= 4; k++) ticks.push(hi / 1.12 * k / 4); }
+					ticks.forEach(function (v) {
+						s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="var(--tsq-border)" stroke-opacity=".6"/>'
+							+ '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="var(--tsq-muted)">' + esc(fmtVal(v)) + '</text>';
+					});
+					// x ticks: a "round" step giving roughly one label per 90px
+					var stepMin = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].filter(function (m) { return (t1 - t0) / (m * 60000) <= (W - L - R) / 90; })[0] || 1440;
+					var stepMs = stepMin * 60000, tzOff = new Date(t0).getTimezoneOffset() * 60000;
+					for (var tt = Math.ceil((t0 - tzOff) / stepMs) * stepMs + tzOff; tt <= t1; tt += stepMs) {
+						var d = new Date(tt);
+						var lbl = (stepMin >= 1440 || (d.getHours() === 0 && d.getMinutes() === 0 && (t1 - t0) > 86400000)) ? (pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())) : hhmm(tt);
+						s += '<line x1="' + x(tt).toFixed(1) + '" x2="' + x(tt).toFixed(1) + '" y1="' + (H - B) + '" y2="' + (H - B + 4) + '" stroke="var(--tsq-border)"/>'
+							+ '<text x="' + x(tt).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10.5" fill="var(--tsq-muted)">' + lbl + '</text>';
+					}
+					s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' + (H - B) + '" stroke="var(--tsq-border)"/>';
+					if (avgLine.length) {
+						s += '<polyline fill="none" stroke="var(--tsq-muted)" stroke-opacity=".7" stroke-width="1.6" points="'
+							+ avgLine.map(function (q) { return x(q[0]).toFixed(1) + ',' + y(q[1]).toFixed(1); }).join(' ') + '"><title>pg_stat_statements avg elapsed per execution (all executions, per bucket)</title></polyline>';
+					}
+					// plan changes (as on the timeline): red = the new plan is slower
+					(Array.isArray(sel.planChanges) ? sel.planChanges : []).forEach(function (c, ci) {
+						var cx = x(Number(c.epochMs));
+						if (!(cx >= L && cx <= W - R)) return;
+						var col = c.slower ? 'var(--tsq-err-fg)' : 'var(--tsq-muted)';
+						var fromL = (byId[String(c.fromPlan)] || noPlan).tag, toL = (byId[String(c.toPlan)] || noPlan).tag;
+						var right = cx < W - 170;
+						var cText = fromL + '→' + toL + ' ' + fmtDurationMs(c.avgBeforeMs) + ' → ' + fmtDurationMs(c.avgAfterMs);
+						// the label only for the changes of the selected plan (with many changes all labels overlap); hover shows it for all
+						var labelIt = !!psSelPlanId && (String(c.fromPlan) === psSelPlanId || String(c.toPlan) === psSelPlanId);
+						s += '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="' + col + '" stroke-dasharray="4 3" stroke-width="1.4"/>'
+							+ '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="transparent" stroke-width="7"><title>'
+							+ esc('Plan change ' + fmtLocalTs(new Date(Number(c.epochMs))).slice(11, 16) + ': ' + cText) + '</title></line>'
+							+ (labelIt ? '<text x="' + (cx + (right ? 4 : -4)).toFixed(1) + '" y="' + (T - 5 + (ci % 2) * 11) + '" text-anchor="' + (right ? 'start' : 'end') + '" font-size="10.5" fill="' + col + '">' + esc(cText) + '</text>' : '');
+					});
+					// the clicked dot's time
+					if (selIdx >= 0 && !isHidden(pts[selIdx]))
+						s += '<line x1="' + x(pts[selIdx].t).toFixed(1) + '" x2="' + x(pts[selIdx].t).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--tsq-sel)" stroke-dasharray="2 3"/>';
+					// dots: the selected plan last (on top) and stronger
+					var maxEx = Math.max.apply(null, pts.map(function (p) { return p.execs; }).concat([1]));
+					var order = pts.map(function (p, i) { return i; }).filter(function (i) { return !isHidden(pts[i]); });
+					order.sort(function (a, b) { return (pts[a].pp.id === psSelPlanId ? 1 : 0) - (pts[b].pp.id === psSelPlanId ? 1 : 0); });
+					order.forEach(function (i) {
+						var p = pts[i], pp = p.pp, cx = x(p.t), cy = y(val(p));
+						var r = psExecMode ? 3.5 : (state.psSize ? 3 + 6 * Math.sqrt(p.execs / maxEx) : 4.5);
+						var strong = !psSelPlanId || pp.id === psSelPlanId;
+						var attrs = ' class="tsq-ps-pt" data-i="' + i + '" fill="' + pp.color + '" fill-opacity="' + (strong ? '.6' : '.25') + '" stroke="' + pp.color + '" stroke-opacity="' + (strong ? '1' : '.45') + '" stroke-width="1.2"';
+						if (pp.marker === 'square')
+							s += '<rect' + attrs + ' x="' + (cx - r * 0.9).toFixed(1) + '" y="' + (cy - r * 0.9).toFixed(1) + '" width="' + (1.8 * r).toFixed(1) + '" height="' + (1.8 * r).toFixed(1) + '"/>';
+						else if (pp.marker === 'diamond')
+							s += '<polygon' + attrs + ' points="' + [[cx, cy - r * 1.25], [cx + r * 1.25, cy], [cx, cy + r * 1.25], [cx - r * 1.25, cy]].map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '"/>';
+						else if (pp.marker === 'triangle')
+							s += '<polygon' + attrs + ' points="' + [[cx, cy - r * 1.3], [cx + r * 1.2, cy + r * 0.9], [cx - r * 1.2, cy + r * 0.9]].map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '"/>';
+						else
+							s += '<circle' + attrs + ' cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '"/>';
+						if (i === selIdx)
+							s += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (r + 4.5).toFixed(1) + '" fill="none" stroke="var(--tsq-sel)" stroke-width="2.2" pointer-events="none"/>';
+					});
+					if (!vis.length)
+						s += '<text x="' + ((L + W - R) / 2) + '" y="' + (T + plotH / 2) + '" text-anchor="middle" font-size="12" fill="var(--tsq-muted)">All plans are hidden: click a plan above to show it</text>';
+					host.innerHTML = s + '</svg>';
+				}
+
+				function pointText(p) {
+					var pp = p.pp;
+					return '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">[' + esc(pp.tag) + '] ' + esc(pp.id || 'no plan id recorded') + '</div>'
+						+ (pgCloudMode
+							? 'GCP sample at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg)
+						: psExecMode
+							? 'Execution at ' + esc(fmtLocalTs(new Date(p.t)).slice(11, 19)) + '<br>Elapsed ' + fmtDurationMs(p.avg) + ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio)
+							: esc(hhmm(p.bStart)) + ' - ' + esc(hhmm(p.bStart + bucketMs)) + '<br>' + fmtCount(p.execs) + ' execs &middot; avg ' + fmtDurationMs(p.avg)
+								+ ' &middot; CPU ' + fmtDurationMs(p.cpu) + ' &middot; LIO ' + fmtCount(p.lio))
+						+ (pp.id ? '<br><i style="opacity:.8;">' + (pgCloudMode && p.trace ? 'click to see the plan of this sample' : 'click to select this plan') + '</i>' : '');
+				}
+				host.addEventListener('mousemove', function (ev) {
+					var t = ev.target.closest ? ev.target.closest('.tsq-ps-pt') : null;
+					if (!t || !tip) { if (tip) tip.style.display = 'none'; return; }
+					var wrap = host.parentNode.getBoundingClientRect();
+					tip.innerHTML = pointText(pts[Number(t.getAttribute('data-i'))]);
+					tip.style.display = 'block';
+					var left = ev.clientX - wrap.left + 14;
+					if (left + tip.offsetWidth > wrap.width) left = Math.max(0, ev.clientX - wrap.left - tip.offsetWidth - 14);
+					tip.style.left = left + 'px';
+					tip.style.top  = (ev.clientY - wrap.top + 14) + 'px';
+				});
+				host.addEventListener('mouseleave', function () { if (tip) tip.style.display = 'none'; });
+				host.addEventListener('click', function (ev) {
+					var t = ev.target.closest ? ev.target.closest('.tsq-ps-pt') : null;
+					if (!t) return;
+					var p = pts[Number(t.getAttribute('data-i'))];
+					if (!p || !p.pp.id) return;
+					state.planSampleSel[detailKey] = { planId: p.pp.id, t: p.t, trace: p.trace || '' };
+					if (p.pp.sIdx >= 0) state.selectedPlanIdx[detailKey] = p.pp.sIdx;
+					renderInspector();
+				});
+
+				// the selected dot: its values + View Plan / Compare (the pair preselected) / Graphs at that time
+				if (selBox) {
+					if (!psSel) {
+						selBox.innerHTML = '<span style="color:var(--tsq-muted);">' + (pgCloudMode
+							? 'Click a dot to see the plan of that GCP sample (its own actual times and rows, as GCP Query Insights shows it).'
+							: 'Click a dot to select that plan (plan list, Observed Plans, Param Values and LLM Advice follow). Dashed line = plan change.') + '</span>';
+					} else {
+						var sp = selIdx >= 0 ? pts[selIdx] : null;
+						var spp = byId[psSel.planId] || noPlan;
+						var other = psPlans.filter(function (q) { return q.sIdx >= 0 && q.id !== spp.id && q.letter !== spp.letter; })[0]
+							|| psPlans.filter(function (q) { return q.sIdx >= 0 && q.id !== spp.id; })[0];
+						var canCmp = planAnalysis && planAnalysis.validCount >= 2 && spp.sIdx >= 0 && other && typeof window.DbxPlanCompare !== 'undefined';
+						var gStart = sp ? (psExecMode ? sp.t - 60000 : sp.bStart) : 0, gEnd = sp ? (psExecMode ? sp.t + 60000 : sp.bStart + bucketMs) : 0;
+						// Postgres on GCP: the clicked sample's own plan (actual times and rows of that execution), as GCP Query Insights shows it
+						var gcpTrace = pgCloudMode && sp && sp.trace ? sp.trace : '';
+						var gcpSample = gcpTrace ? state.cloudSampleCache[gcpTrace] : null;
+						if (gcpTrace && !gcpSample) {
+							state.cloudSampleCache[gcpTrace] = gcpSample = { loading: true };
+							fetchCloudSample(sel, gcpTrace);
+						}
+						selBox.innerHTML = ''
+							+ '<div class="tsq-ps-sel-head">'
+							+   '<div><b style="color:' + spp.color + ';">[' + esc(spp.tag) + ']</b> <span class="tsq-mono">' + esc(spp.id) + '</span>'
+							+     (sp ? ' &middot; ' + (psExecMode ? (pgCloudMode ? 'GCP sample at <b>' : 'execution at <b>') + esc(fmtLocalTs(new Date(sp.t)).slice(11, 19)) + '</b>' : 'bucket <b>' + esc(hhmm(sp.bStart)) + ' - ' + esc(hhmm(sp.bStart + bucketMs)) + '</b>') : '')
+							+     (sp ? ': ' + (psExecMode ? 'elapsed ' : fmtCount(sp.execs) + ' execs, avg ') + fmtDurationMs(sp.avg) + (pgCloudMode ? '' : ', CPU ' + fmtDurationMs(sp.cpu) + ', LIO ' + fmtCount(sp.lio)) : '')
+							+   '</div>'
+							+   '<div class="tsq-ctrl-group">'
+							+     (gcpTrace
+									? (gcpSample.loading ? '<span style="color:var(--tsq-muted);"><i class="fa fa-spinner fa-spin"></i> Loading the sample plan...</span>'
+										: gcpSample.available ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="sample" title="Open the plan of this GCP sample (its own actual times and rows) in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Sample Plan</button>'
+										: '<span class="tsq-badge" title="' + esc(gcpSample.reason || '') + '">No Sample Plan</span>')
+									: '')
+							+     (gcpTrace ? '' : spp.sIdx >= 0 && canShowplanPage ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="view" title="Open this plan in the graphical Showplan viewer"><i class="fa fa-sitemap"></i> View Plan</button>' : '<span class="tsq-badge" title="No execution plan text was captured for this plan">No Stored Plan</span>')
+							+     (canCmp ? '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="cmp" title="Compare this plan with another captured plan side-by-side"><i class="fa fa-columns"></i> Compare [' + esc(spp.tag) + '] with [' + esc(other.tag) + ']</button>' : '')
+							+     (sp ? '<a class="tsq-btn tsq-btn-xs" target="_blank" rel="noopener" href="' + esc(graphsUrl(fmtLocalTs(new Date(gStart)), fmtLocalTs(new Date(gEnd)))) + '" title="Open the graphs (graph.html) around this time (+/- 15 minutes, the period marked)"><i class="fa fa-line-chart"></i> Graphs at ' + esc(hhmm(sp.t)) + '</a>' : '')
+							+     '<button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="clear" title="Clear the selected dot">&times; Clear</button>'
+							+   '</div>'
+							+ '</div>'
+							+ (gcpTrace
+								? '<div style="color:var(--tsq-muted);font-size:11.5px;margin-top:3px;">GCP Query ID <span class="tsq-mono">' + esc(sp.cloudQid || gcpSample.cloudQueryId || '') + '</span>'
+									+ ' &middot; trace <span class="tsq-mono">' + esc(gcpTrace) + '</span>'
+									+ ' <button type="button" class="tsq-btn tsq-btn-xs" data-ps-act="copytrace" title="Copy the trace id (to find this sample in the GCP Console: Query Insights or Trace Explorer)"><i class="fa fa-copy"></i></button></div>'
+								: '');
+						selBox.querySelectorAll('[data-ps-act]').forEach(function (b) {
+							b.addEventListener('click', function () {
+								var act = b.getAttribute('data-ps-act');
+								if (act === 'view')  openStoredPlanAt(spp.sIdx);
+								if (act === 'sample' && gcpSample && gcpSample.planText)
+									openStoredPlanAt(-1, { planId: spp.id, planText: gcpSample.planText });
+								if (act === 'copytrace' && navigator.clipboard) navigator.clipboard.writeText(gcpTrace);
+								if (act === 'cmp')   openPlanCompare([spp.sIdx, other.sIdx]);
+								if (act === 'clear') { delete state.planSampleSel[detailKey]; renderInspector(); }
+							});
+						});
+					}
+				}
+
+				// the controls above the chart (remembered in this browser)
+				box.querySelectorAll('[data-ps-mode]').forEach(function (b) {
+					b.addEventListener('click', function () { state.psMode = b.getAttribute('data-ps-mode'); savePref('tsq.ps.mode', state.psMode); delete state.planSampleSel[detailKey]; renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-metric]').forEach(function (b) {
+					b.addEventListener('click', function () { state.psMetric = b.getAttribute('data-ps-metric'); savePref('tsq.ps.metric', state.psMetric); renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-opt]').forEach(function (cb) {
+					cb.addEventListener('change', function () { var k = cb.getAttribute('data-ps-opt'); state[k] = cb.checked; savePref('tsq.ps.' + k, cb.checked ? '1' : '0'); renderInspector(); });
+				});
+				box.querySelectorAll('[data-ps-plan]').forEach(function (c) {
+					c.addEventListener('click', function () { var id = c.getAttribute('data-ps-plan'); state.psHidden[id] = !state.psHidden[id]; renderInspector(); });
+				});
+
+				draw();
+				if (state.psResizeObs) state.psResizeObs.disconnect();
+				if (typeof ResizeObserver !== 'undefined') {
+					state.psResizeObs = new ResizeObserver(function () { if (host.isConnected) draw(); });
+					state.psResizeObs.observe(host);
+				}
+			}
 
 			function currentViewContext() {
 				var idx = rows.indexOf(sel);
@@ -4228,7 +6030,7 @@ var DbxTopSql = (function () {
 					totalRows:         rows.length,
 					rankAngleLabel:    getAngleLabel(state.rankBy),
 					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
-					dbFilter:       state.dbname || '',
+					filterDesc:     filterChips().map(function (c) { return c.label; }).join('; '),
 					waitOverrides:  state.waitOverrides
 				};
 			}
@@ -4238,15 +6040,43 @@ var DbxTopSql = (function () {
 				return state.data.coverageEndTime || state.data.endTime || '';
 			}
 
-			function openStoredPlanAt(pIdx) {
-				if (!storedPlans.length) return;
+			/** @param plan optional: open this plan ({ planId, planText }) instead of storedPlans[pIdx] (a GCP sample's own plan) */
+			function openStoredPlanAt(pIdx, plan) {
+				if (!plan && !storedPlans.length) return;
 				var idx = (typeof pIdx === 'number' && pIdx >= 0 && pIdx < storedPlans.length) ? pIdx : 0;
-				var sp  = storedPlans[idx];
+				var sp  = plan || storedPlans[idx];
 				var detForPlan = (detail && sp && Array.isArray(sp.planParams) && sp.planParams.length > 0)
 					? Object.assign({}, detail, { planParams: sp.planParams })
 					: detail;
 				var wlObj = buildWorkloadDataObject(state.data || {}, sel, currentViewContext(), detForPlan);
 				var dbmsVer = (detail && detail.dbmsVersion) || (state.data && state.data.dbmsVersion) || '';
+
+				// graph.html has the Showplan dialogs (dbxShowplan.js): open it there, like Active Statements does.
+				// MySQL / Db2 (no dialog) and the stand-alone top-sql.html: the viewer in a new tab.
+				var dlgFn = {
+					sqlserver: window.showSqlServerShowplanDialog,
+					ase:       window.showAseShowplanDialog,
+					oracle:    window.showOracleShowplanDialog,
+					postgres:  window.showPostgresShowplanDialog
+				}[vendorKey];
+				if (typeof dlgFn === 'function') {
+					var dlgLabel = 'Top SQL Explorer — ' + (sel.statementId || '');
+					var dlgMeta  = {
+						srv:            state.srv,
+						dbname:         sel.dbname || '',
+						ts:             resolveSampleTime(),
+						dbVendor:       state.data ? state.data.dbVendor : '',
+						dbmsVersion:    dbmsVer,
+						workloadData:   wlObj ? JSON.stringify(wlObj) : '',
+						selectedPlanId: (sp && sp.planId) ? String(sp.planId) : ''
+					};
+					if (vendorKey === 'ase')
+						dlgFn(sp.planText, sel.sqlText || '', null, dlgLabel, dlgMeta); // isXml null: detected from the text
+					else
+						dlgFn(sp.planText, sel.sqlText || '', dlgLabel, dlgMeta);
+					return;
+				}
+
 				postToShowplan(
 					vendorKey,
 					sp.planText,
@@ -4268,6 +6098,7 @@ var DbxTopSql = (function () {
 				? sel.waitStats
 				: ((detail && Array.isArray(detail.waitStats) && detail.waitStats.length > 0) ? detail.waitStats : []);
 			if (wireRawWaits.length > 0) {
+				ensureTableInfoHoverTip(); // the wait name tooltips
 				var wireWaitView = computeWaitStatsView(wireRawWaits, vendorKey, state.waitOverrides);
 				var waitRowByKey = {};
 				wireWaitView.rows.forEach(function (wr) { waitRowByKey[wr.waitKey] = wr; });
@@ -4324,6 +6155,7 @@ var DbxTopSql = (function () {
 			if (planSel) {
 				planSel.addEventListener('change', function () {
 					state.selectedPlanIdx[detailKey] = Number(planSel.value) || 0;
+					delete state.planSampleSel[detailKey]; // the Plan Samples chart follows the list
 					renderInspector();
 				});
 			}
@@ -4335,10 +6167,10 @@ var DbxTopSql = (function () {
 				});
 			}
 
-			var comparePlansBtn = el('comparePlans');
-			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
-				comparePlansBtn.addEventListener('click', function () {
+			/** Plan Compare dialog; initialPair = the two stored plan indexes to show first (else its own default) */
+			function openPlanCompare(initialPair) {
 					window.DbxPlanCompare.openModal({
+						initialPair:     initialPair,
 						vendor:          vendorKey,
 						analysis:        planAnalysis,
 						title:           'Compare Execution Plans \u2014 ' + (sel.statementId || ''),
@@ -4355,7 +6187,10 @@ var DbxTopSql = (function () {
 						origin:          'Top SQL Explorer',
 						llmEnabled:      state.llmEnabled
 					});
-				});
+			}
+			var comparePlansBtn = el('comparePlans');
+			if (comparePlansBtn && planAnalysis && planAnalysis.validCount >= 2 && typeof window.DbxPlanCompare !== 'undefined') {
+				comparePlansBtn.addEventListener('click', function () { openPlanCompare(undefined); });
 			}
 
 			box.querySelectorAll('button[data-open-plan-idx]').forEach(function (btn) {
@@ -4363,6 +6198,7 @@ var DbxTopSql = (function () {
 					var idx = Number(btn.getAttribute('data-open-plan-idx'));
 					if (!isNaN(idx) && idx >= 0 && idx < storedPlans.length) {
 						state.selectedPlanIdx[detailKey] = idx;
+						delete state.planSampleSel[detailKey];
 						openStoredPlanAt(idx);
 					}
 				});
@@ -4454,6 +6290,74 @@ var DbxTopSql = (function () {
 			else renderInspector();
 		}
 
+		/** Where a stored plan came from (MonDdlStorage 'source'), in words: "GcpQueryInsights" -> "GCP Query Insights" */
+		function planSourceName(src) {
+			var s = String(src || '');
+			if (s === 'GcpQueryInsights') return 'GCP Query Insights';
+			if (s === 'CmErrorLog')       return 'auto_explain (server log)';
+			if (s === 'ExecPlanCache')    return 'DbxTune plan cache';
+			return s || 'unknown source';
+		}
+
+		/** Postgres on GCP Cloud SQL: the Query Insights plan samples of one statement in the window (action=cloudPlans), then re-render */
+		function fetchCloudPlans(sel, cacheKey) {
+			var qs = new URLSearchParams();
+			qs.set('srv', state.srv || '');
+			qs.set('action', 'cloudPlans');
+			qs.set('statementId', sel.statementId || '');
+			// GCP has its own statement id (not the pg queryid): the collector finds it by the SQL text
+			// (GCP keeps 1024 chars of it; a longer text matches by prefix)
+			qs.set('sqlText', String(sel.sqlText || '').slice(0, 1500));
+			if (sel.dbname) qs.set('dbname', sel.dbname);
+			if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json().catch(function () { return { available: false, reason: 'HTTP ' + r.status }; }); })
+				.then(function (json) {
+					if (!json || typeof json !== 'object') json = { available: false, reason: 'No answer' };
+					if (json.error) json = { available: false, reason: json.message || json.error, shown: false }; // an older collector without the action: say nothing
+					state.cloudPlansCache[cacheKey] = json;
+					renderActiveInspector();
+				})
+				.catch(function (err) {
+					state.cloudPlansCache[cacheKey] = { available: false, reason: (err && err.message) ? err.message : 'Network error' };
+					renderActiveInspector();
+				});
+		}
+
+		/** Postgres on GCP: one Query Insights sample with its own plan text (action=cloudPlanSample), then re-render */
+		function fetchCloudSample(sel, traceId) {
+			var qs = new URLSearchParams();
+			qs.set('srv', state.srv || '');
+			qs.set('action', 'cloudPlanSample');
+			qs.set('traceId', traceId);
+			qs.set('statementId', sel.statementId || '');
+			qs.set('sqlText', String(sel.sqlText || '').slice(0, 1500)); // to fetch the samples again when the collector no longer has them
+			if (sel.dbname) qs.set('dbname', sel.dbname);
+			if (state.customStart) {
+				qs.set('startTime', state.customStart);
+				qs.set('endTime',   state.customEnd || 'now');
+			} else {
+				qs.set('hours', String(state.hours || 4));
+			}
+			fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+				.then(function (r) { return r.json().catch(function () { return { available: false, reason: 'HTTP ' + r.status }; }); })
+				.then(function (json) {
+					if (!json || typeof json !== 'object') json = { available: false, reason: 'No answer' };
+					if (json.error) json = { available: false, reason: json.message || json.error };
+					state.cloudSampleCache[traceId] = json;
+					renderActiveInspector();
+				})
+				.catch(function (err) {
+					state.cloudSampleCache[traceId] = { available: false, reason: (err && err.message) ? err.message : 'Network error' };
+					renderActiveInspector();
+				});
+		}
+
 		function fetchDetail(sel, cacheKey) {
 			if (state.detailPromises[cacheKey]) return state.detailPromises[cacheKey];
 			state.detailLoading = true;
@@ -4473,6 +6377,8 @@ var DbxTopSql = (function () {
 				});
 			}
 			if (handles.length > 0) bodyParams.set('planHandle', handles.join(','));
+			// SQL Server Query Store, one row per query_hash: its query_ids, for the plan and text lookups
+			if (Array.isArray(sel.queryIds) && sel.queryIds.length > 0) bodyParams.set('queryIds', sel.queryIds.join(','));
 			if (sel.objectName) bodyParams.set('objectName', sel.objectName);
 			var combinedSql = sel.sqlText || '';
 			if (sel.nPlusOne && sel.nPlusOne.parentSqlText) {
@@ -4630,6 +6536,7 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
 					+ '</tr>';
 			}).join('');
+			wireSqlPreviews(el('matBody'), rows);
 			applyTableWrapMaxHeight(el('matBody'));
 
 			el('matBody').querySelectorAll('tr[data-mkey]').forEach(function (tr) {
@@ -4657,6 +6564,7 @@ var DbxTopSql = (function () {
 		}
 
 		function drawTimeline(hoverIdx) {
+			drawServerLoad(hoverIdx); // same buckets: hover, brush and selected SQL are shown there too
 			var canvas = el('canvas');
 			if (!canvas || !canvas.offsetParent) return;
 			var rect = canvas.getBoundingClientRect();
@@ -4954,8 +6862,13 @@ var DbxTopSql = (function () {
 			}
 		}
 
-		function showTimelineTooltip(ev, idx) {
-			var tip = el('tlTip');
+		/**
+		 * The bucket tooltip: in the timeline (tip = its own, at the top of the timeline) or on the Server Load card
+		 * (tip = the card's, next to the mouse). Both list the Server Load values of that bucket too.
+		 */
+		function showTimelineTooltip(ev, idx, tip) {
+			tip = tip || el('tlTip');
+			var onTimeline = (tip === el('tlTip'));
 			var buckets = (state.data && state.data.timeline) || [];
 			if (!tip || idx < 0 || idx >= buckets.length) {
 				if (tip) tip.style.display = 'none';
@@ -4970,10 +6883,10 @@ var DbxTopSql = (function () {
 			var cpuPct = (cpuMs + waitMs) > 0 ? Math.round((cpuMs / denom) * 100) : 0;
 			var wtPct  = (cpuMs + waitMs) > 0 ? (100 - cpuPct) : 0;
 
-			var wrapRect = el('canvas').getBoundingClientRect();
+			var wrapRect = (onTimeline ? el('canvas') : el('slCard')).getBoundingClientRect();
 			var relY = ev.clientY - wrapRect.top;
 			var selRow = getSelectedRow();
-			var hoveringExecStrip = !!selRow && state.highlightSelected && (relY >= wrapRect.height - 18 - 25);
+			var hoveringExecStrip = onTimeline && !!selRow && state.highlightSelected && (relY >= wrapRect.height - 18 - 25);
 
 			var headerHtml = '<div style="font-weight:700;color:#ffd700;margin-bottom:3px;">'
 				+   esc((b.ts || '').slice(0, 16)) + ' -> ' + esc(fmtEpochEnd(b.epochMs, sec))
@@ -5013,61 +6926,145 @@ var DbxTopSql = (function () {
 					+ '</div>';
 			}
 
-			tip.innerHTML = headerHtml + (hoveringExecStrip ? (selHtml + bucketTotalsHtml) : (bucketTotalsHtml + selHtml));
+			tip.innerHTML = headerHtml + (hoveringExecStrip ? (selHtml + bucketTotalsHtml) : (bucketTotalsHtml + selHtml))
+				+ serverLoadTooltipHtml(idx);
 
 			tip.style.display = 'block';
 			var tipW = tip.offsetWidth || 245;
 			var relX = ev.clientX - wrapRect.left;
 			var leftPx = (relX + tipW + 24 < wrapRect.width) ? (relX + 14) : Math.max(4, relX - tipW - 14);
 			tip.style.left = leftPx + 'px';
+			if (!onTimeline) { // below the mouse, or above it when it would leave the card
+				var tipH = tip.offsetHeight || 120;
+				tip.style.top = Math.round((relY + 16 + tipH < wrapRect.height) ? relY + 16 : Math.max(0, relY - tipH - 10)) + 'px';
+			}
 		}
 
-		function bindTimelineBrush() {
-			var canvas = el('canvas');
-			var tip    = el('tlTip');
-			var dragging = false, startIdx = 0;
+		/** The Server Load values of one bucket for the bucket tooltip ('' when the card is not shown or has no values) */
+		function serverLoadTooltipHtml(idx) {
+			var card = el('slCard');
+			if (!card || card.style.display === 'none' || !state.data || !state.srvLoad.data) return '';
+			var items = serverLoadItems(state.data.vendor, state.srvLoad.graphs);
+			var sel   = serverLoadSelection(state.data.vendor, items);
+			var html  = '';
+			var res   = serverLoadRes();
+			var hoverT = state.srvLoad.hoverT;
+			var fmtV  = function (v, it) { return v === null || v === undefined ? '-' : esc(fmtLoadValue(v)) + (it.unit ? ' ' + esc(it.unit) : ''); };
+			sel.ids.forEach(function (id) {
+				var it = items.filter(function (x) { return x.id === id; })[0];
+				var d  = state.srvLoad.data[id];
+				if (!it || !d || !d.lines) return;
+				var peak = serverLoadPeak(id);
+				var full = res === 'full' ? state.srvLoad.full[id] : null;
+				var vals = d.lines.map(function (ln, li) {
+					var txt = (d.lines.length > 1 ? esc(ln.label) + ' ' : '') + '<b>' + fmtV(ln.values[idx], it) + '</b>';
+					if (peak && peak[li]) txt += ' avg, <b>' + fmtV(peak[li].values[idx], it) + '</b> peak';
+					// Full: the sample nearest to the mouse
+					var s = full && full.series && full.series[li];
+					if (s && hoverT !== null && s.pts.length) {
+						var lo = 0, hi = s.pts.length - 1;
+						while (lo < hi) { var mid = (lo + hi) >> 1; if (s.pts[mid][0] < hoverT) lo = mid + 1; else hi = mid; }
+						var p = (lo > 0 && Math.abs(s.pts[lo - 1][0] - hoverT) < Math.abs(s.pts[lo][0] - hoverT)) ? s.pts[lo - 1] : s.pts[lo];
+						if (Math.abs(p[0] - hoverT) <= Math.max(full.stepMs, 60000))
+							txt += ' <span style="opacity:0.75;">(' + esc(new Date(p[0]).toTimeString().slice(0, 8)) + ': ' + fmtV(p[1], it) + ')</span>';
+					}
+					return txt;
+				});
+				html += '<div><span class="tsq-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + ': ' + vals.join(', ') + '</div>';
+				// the mouse in a hatched period: no samples there (a stopped collector, no contact with DbxCentral, ...)
+				if (hoverT !== null) {
+					var gap = serverLoadGaps(id, state.data.timeline, (Number(state.data.bucketSec) || 300) * 1000)
+						.filter(function (g) { return g[0] <= hoverT && hoverT <= g[1]; })[0];
+					if (gap) html += '<div style="opacity:0.85;padding-left:14px;">no samples ' + esc(fmtServerLoadGap(gap)) + '</div>';
+				}
+			});
+			var cores = serverLoadCores(), b = state.data.timeline && state.data.timeline[idx];
+			if (html && !cores && b && el('slSqlCpu').checked) {
+				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue((Number(b.cpuMs) || 0) / 1000)) + ' s</b> in the bucket (CPU count not known: no %)</div>';
+				var selCpu0 = serverLoadSelectedCpu();
+				if (selCpu0) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu0[idx] / 1000)) + ' s</b></div>';
+			}
+			if (html && cores && b) {
+				var pct = (Number(b.cpuMs) || 0) / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100;
+				html += '<div>All SQL CPU: <b>' + esc(fmtLoadValue(pct)) + ' %</b> of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + '</div>';
+				var selCpu = serverLoadSelectedCpu();
+				if (selCpu) html += '<div>Selected SQL CPU: <b>' + esc(fmtLoadValue(selCpu[idx] / ((Number(state.data.bucketSec) || 300) * 1000 * cores) * 100)) + ' %</b> of ' + cores + (cores === 1 ? ' CPU' : ' CPUs') + '</div>';
+			}
+			return html
+				? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);">'
+				+   '<div style="color:#5eead4;font-weight:700;">Server Load</div>' + html + '</div>'
+				: '';
+		}
 
-			function bucketAt(ev) {
+		/**
+		 * The mouse on the SQL Activity Timeline and on the Server Load charts (the same bucket axis): hover = that
+		 * bucket marked in all of them + a tooltip next to the mouse, drag = brush, release = zoom to the brushed buckets.
+		 * The Server Load canvases are made again on every render: their events are taken on the card body.
+		 */
+		function bindTimelineBrush() {
+			var tlCanvas = el('canvas');
+			var tlTip    = el('tlTip');
+			var slBody   = el('slBody'); // null in panel mode
+			var slTip    = el('slTip');
+			var dragCanvas = null, startIdx = 0;
+
+			function bucketAt(ev, canvas) {
 				var buckets = (state.data && state.data.timeline) || [];
-				if (!buckets.length) return -1;
 				var r = canvas.getBoundingClientRect();
+				if (!buckets.length || r.width <= 0) return -1; // (a chart made again during the drag)
 				var x = Math.max(0, Math.min(r.width - 1, ev.clientX - r.left));
 				return Math.floor((x / r.width) * buckets.length);
 			}
-
-			canvas.addEventListener('mousemove', function (ev) {
-				if (dragging) return;
-				var idx = bucketAt(ev);
+			function hideTips() {
+				if (tlTip) tlTip.style.display = 'none';
+				if (slTip) slTip.style.display = 'none';
+			}
+			function hover(ev, canvas, tip) {
+				if (dragCanvas) return;
+				var idx = bucketAt(ev, canvas);
+				// the exact time under the mouse (Server Load, Full resolution: cursor line + nearest sample in the tooltip)
+				var buckets = (state.data && state.data.timeline) || [], r = canvas.getBoundingClientRect();
+				state.srvLoad.hoverT = (idx >= 0 && r.width > 0)
+					? buckets[0].epochMs + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * buckets.length * (Number(state.data.bucketSec) || 300) * 1000
+					: null;
 				drawTimeline(idx);
-				showTimelineTooltip(ev, idx);
-			});
-
-			canvas.addEventListener('mouseleave', function () {
-				if (tip) tip.style.display = 'none';
-				if (!dragging) drawTimeline(-1);
-			});
-
-			canvas.addEventListener('mousedown', function (ev) {
-				var idx = bucketAt(ev);
+				showTimelineTooltip(ev, idx, tip);
+			}
+			function leave() {
+				state.srvLoad.hoverT = null;
+				hideTips();
+				if (!dragCanvas) drawTimeline(-1);
+			}
+			function down(ev, canvas) {
+				var idx = bucketAt(ev, canvas);
 				if (idx < 0) return;
-				dragging = true;
+				dragCanvas = canvas;
 				startIdx = idx;
 				state.brushDrag = [idx, idx];
-				if (tip) tip.style.display = 'none';
+				hideTips();
 				drawTimeline();
-			});
+			}
+
+			tlCanvas.addEventListener('mousemove',  function (ev) { hover(ev, tlCanvas, tlTip); });
+			tlCanvas.addEventListener('mouseleave', leave);
+			tlCanvas.addEventListener('mousedown',  function (ev) { down(ev, tlCanvas); });
+			if (slBody) {
+				slBody.addEventListener('mousemove',  function (ev) { if (ev.target.tagName === 'CANVAS') hover(ev, ev.target, slTip); });
+				slBody.addEventListener('mouseleave', leave);
+				slBody.addEventListener('mousedown',  function (ev) { if (ev.target.tagName === 'CANVAS') down(ev, ev.target); });
+			}
 
 			window.addEventListener('mousemove', function (ev) {
-				if (!dragging) return;
-				var cur = bucketAt(ev);
+				if (!dragCanvas) return;
+				var cur = bucketAt(ev, dragCanvas);
 				if (cur < 0) return;
 				state.brushDrag = [Math.min(startIdx, cur), Math.max(startIdx, cur)];
 				drawTimeline();
 			});
 
 			window.addEventListener('mouseup', function () {
-				if (!dragging) return;
-				dragging = false;
+				if (!dragCanvas) return;
+				dragCanvas = null;
 				var buckets = (state.data && state.data.timeline) || [];
 				if (state.brushDrag && buckets.length > 0) {
 					var b0 = buckets[state.brushDrag[0]];
@@ -5107,7 +7104,9 @@ var DbxTopSql = (function () {
 				+ '</style></head><body>'
 				+ '<div class="card"><h2>' + esc(title) + '</h2>'
 				+ '<div><b>Vendor:</b> ' + esc(d.dbVendor || d.appName || '') + ' &middot; <b>Source:</b> ' + esc(d.sourceTable || '')
-				+ ' &middot; <b>Ranked by:</b> ' + esc(getAngleLabel(state.rankBy)) + ' (' + esc(state.aggMode) + ')</div></div>'
+				+ ' &middot; <b>Ranked by:</b> ' + esc(getAngleLabel(state.rankBy)) + ' (' + esc(state.aggMode) + ')</div>'
+				+ (filterChips().length ? '<div><b>Filter:</b> ' + esc(filterChips().map(function (c) { return c.label; }).join('; ')) + '</div>' : '')
+				+ '</div>'
 				+ '<div class="card"><table><thead><tr><th>#</th><th>Statement ID</th><th>DB</th><th>' + esc(getAngleLabel(state.rankBy)) + '</th><th>Execs</th><th>Avg Elapsed</th><th>Max Share</th></tr></thead><tbody>'
 				+ rows.map(function (r, idx) {
 					return '<tr><td>' + (idx + 1) + '</td><td><code>' + esc(r.statementId) + '</code></td><td>' + esc(r.dbname) + '</td>'
@@ -5176,7 +7175,8 @@ var DbxTopSql = (function () {
 		el('srv').addEventListener('change', function () {
 			closeSourceMenu();
 			state.srv             = el('srv').value;
-			state.dbname          = '';
+			state.filt            = loadFilterPref(state.srv);
+			renderFilterUi();
 			state.source          = 'auto';
 			state.selectedKey     = null;
 			state.userClearedSelection = false;
@@ -5188,11 +7188,6 @@ var DbxTopSql = (function () {
 				state.customEnd   = '';
 				state.allRefined  = false;
 			}
-			fetchTopSql();
-		});
-
-		el('db').addEventListener('change', function () {
-			state.dbname = el('db').value;
 			fetchTopSql();
 		});
 
@@ -5252,6 +7247,52 @@ var DbxTopSql = (function () {
 				if (isSourceMenuOpen() && ev.target && menu.contains(ev.target)) return;
 				if (isSourceMenuOpen()) closeSourceMenu();
 				else hideSourceTip();
+			}, true);
+		})();
+
+		// Server Load card
+		if (el('slCard')) (function () {
+			el('slHide').addEventListener('click', function () { setServerLoadVisible(false); });
+			el('slUnhide').addEventListener('click', function () { setServerLoadVisible(true); });
+
+			el('slFold').addEventListener('click', function () {
+				savePref('tsq.srvLoad.folded', String(!el('slCard').classList.contains('tsq-sl-folded')));
+				closeServerLoadMenu();
+				renderServerLoad();
+			});
+			el('slLyStack').addEventListener('click', function () { savePref('tsq.srvLoad.layout', 'stack');   renderServerLoad(); });
+			el('slLyOver').addEventListener('click',  function () { savePref('tsq.srvLoad.layout', 'overlay'); renderServerLoad(); });
+			el('slResAvg').addEventListener('click',  function () { savePref('tsq.srvLoad.res', 'avg');   renderServerLoad(); });
+			el('slResPeak').addEventListener('click', function () { savePref('tsq.srvLoad.res', 'peaks'); renderServerLoad(); });
+			el('slResFull').addEventListener('click', function () { savePref('tsq.srvLoad.res', 'full');  renderServerLoad(); });
+			el('slSqlCpu').addEventListener('change', function () { savePref('tsq.srvLoad.sqlCpu', String(el('slSqlCpu').checked)); renderServerLoad(); });
+			el('slSqlCpuLbl').addEventListener('mouseenter', function () { showStatementCpuTip(el('slSqlCpuLbl')); });
+			el('slSqlCpuLbl').addEventListener('mouseleave', function () { if (!isSourceMenuOpen()) hideSourceTip(); });
+
+			var btn = el('slMetrics'), menu = el('slMenu');
+			btn.addEventListener('click', function () {
+				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); return; }
+				state.srvLoad.picker = false;
+				renderServerLoadMenu();
+				menu.style.display = 'block';
+				btn.setAttribute('aria-expanded', 'true');
+				var pad = 8, r = btn.getBoundingClientRect();
+				menu.style.left = Math.round(Math.max(pad, Math.min(r.left, window.innerWidth - menu.offsetWidth - pad))) + 'px';
+				menu.style.top  = Math.round(r.bottom + 2) + 'px';
+			});
+			menu.addEventListener('click', onServerLoadMenuClick);
+			el('slBody').addEventListener('click', function (ev) {
+				var rm = ev.target.closest('.tsq-sl-remove');
+				if (rm) toggleServerLoadMetric(rm.getAttribute('data-id'));
+			});
+			document.addEventListener('mousedown', function (ev) {
+				if (isServerLoadMenuOpen() && !btn.contains(ev.target) && !menu.contains(ev.target)) closeServerLoadMenu();
+			});
+			document.addEventListener('keydown', function (ev) {
+				if (ev.key === 'Escape' && isServerLoadMenuOpen()) { closeServerLoadMenu(); btn.focus(); }
+			});
+			window.addEventListener('scroll', function (ev) {
+				if (isServerLoadMenuOpen() && !(ev.target && menu.contains(ev.target))) closeServerLoadMenu();
 			}, true);
 		})();
 
@@ -5351,14 +7392,9 @@ var DbxTopSql = (function () {
 			});
 		});
 
-		el('active').addEventListener('change', function () {
-			state.includeActive = el('active').checked;
-			fetchTopSql();
-		});
-
-		el('ownSql').addEventListener('change', function () {
-			state.excludeOwnSql = el('ownSql').checked;
-			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
+		el('grpVar').addEventListener('change', function () {
+			state.groupVariants = el('grpVar').checked;
+			savePref('tsq.groupVariants', String(state.groupVariants));
 			fetchTopSql();
 		});
 
@@ -5371,6 +7407,377 @@ var DbxTopSql = (function () {
 			state.topN = Number(el('topn').value) || 25;
 			fetchTopSql();
 		});
+
+		// ---- Filter bar + popover (just above the angle tabs) -----------------------------------
+		function filterUserLabel() {
+			var d = state.data;
+			return d && d.vendor === 'sqlserver' ? 'Schema' : 'User';
+		}
+		function objFilterReason() {
+			var d = state.data;
+			if (!d || d.objectFilterSupported !== false) return '';
+			return 'not recorded by ' + (d.dbVendor || d.vendor || 'this source') + (d.selectedSource ? ' (' + d.selectedSource + ')' : '');
+		}
+		/** The active filters as chips: { key, label, exclude, off (kept, but this source does not use it), sec (the popover section) } */
+		function filterChips() {
+			var f = state.filt, out = [], d = state.data;
+			var usersOff = !!d && d.userFilterSupported === false;
+			if (f.dbs.length)        out.push({ key: 'dbs',    sec: 'db',   label: 'Database: ' + f.dbs.join(', ') });
+			if (f.xdbs.length)       out.push({ key: 'xdbs',   sec: 'db',   label: 'Database NOT: ' + f.xdbs.join(', '), exclude: true });
+			if (f.users.length)      out.push({ key: 'users',  sec: 'user', label: filterUserLabel() + ': ' + f.users.join(', '), off: usersOff });
+			if (f.xusers.length)     out.push({ key: 'xusers', sec: 'user', label: filterUserLabel() + ' NOT: ' + f.xusers.join(', '), exclude: true, off: usersOff });
+			if (state.excludeOwnSql) out.push({ key: 'own',    sec: 'own',  label: 'Hide DbxTune SQL', exclude: true });
+			if (f.obj)               out.push({ key: 'obj',    sec: 'obj',  label: 'Procedure / package ' + (f.objNot ? 'NOT ' : '') + 'contains: ' + f.obj, exclude: f.objNot, off: !!objFilterReason() });
+			var onlyLbl = { planchg: 'Plan changed', literal: 'Literal SQL' };
+			f.only.forEach(function (o) { out.push({ key: 'only:' + o, sec: 'only', label: 'Only: ' + onlyLbl[o] }); });
+			if (f.inflight === 'only') out.push({ key: 'inflight', sec: 'only', label: 'Only: In-flight' });
+			if (f.inflight === 'hide') out.push({ key: 'inflight', sec: 'only', label: 'In-flight: hidden', exclude: true });
+			var unused = (d && Array.isArray(d.condUnused)) ? d.condUnused : [];
+			f.conds.forEach(function (c, i) {
+				if (c.v == null) return;
+				out.push({ key: 'cond:' + i, sec: 'fig', cond: i, num: true, label: condLabel(c), off: unused.indexOf(condStr(c)) >= 0 });
+			});
+			return out;
+		}
+		function condMetricLabel(m) {
+			var d = state.data;
+			return m === 'rows' ? ((d && ROWS_LABELS[d.vendor]) || 'Rows') : getAngleLabel(m);
+		}
+		function condIsTime(m) { var a = ANGLES.find(function (x) { return x.id === m; }); return !!(a && a.isTime); }
+		function condIsPages(m) { var pg = pageInfo(); return !!(pg && pg.angles.indexOf(m) >= 0); }
+		/** The metric is recorded by the current source (unknown before the first answer: all are) */
+		function condRecorded(m) {
+			var d = state.data;
+			if (!d || m === 'execs') return true;
+			if (m === 'rows') return d.rowsRecorded !== false;
+			return !Array.isArray(d.supportedAngles) || d.supportedAngles.indexOf(m) >= 0;
+		}
+		function condValText(c) {
+			if (condIsTime(c.m)) return c.v < 1000 ? (Math.round(c.v * 100) / 100) + ' ms' : fmtDurationMs(c.v);
+			return withMb(fmtCount(c.v), c.v, c.m, pageInfo());
+		}
+		function condLabel(c) {
+			return (COND_TOTAL_ONLY.indexOf(c.m) >= 0 ? '' : (c.agg === 'avg' ? 'Avg ' : 'Total ')) + condMetricLabel(c.m) + ' ' + c.op + ' ' + condValText(c);
+		}
+		/** The value as it is shown in the input (short, and typed back the same) */
+		function condInputText(c) {
+			if (c.v == null) return '';
+			var v = c.v;
+			if (condIsTime(c.m)) return (v >= 1000 && v % 1000 === 0) ? (v / 1000) + 's' : String(v);
+			if (v >= 1e9 && v % 1e9 === 0) return (v / 1e9) + 'G';
+			if (v >= 1e6 && v % 1e6 === 0) return (v / 1e6) + 'M';
+			if (v >= 1e3 && v % 1e3 === 0) return (v / 1e3) + 'K';
+			return String(v);
+		}
+		/** What the user typed -> the stored unit (ms, pages, count); null = not a value. Times: ms s min h; counts: K M G; pages also KB MB GB */
+		function condParseInput(text, m) {
+			var x = /^([0-9]*[.,]?[0-9]+)\s*([a-z]*)$/.exec(String(text || '').trim().toLowerCase());
+			if (!x) return null;
+			var n = parseFloat(x[1].replace(',', '.')), u = x[2];
+			if (condIsTime(m)) {
+				var tm = { '': 1, ms: 1, s: 1000, sec: 1000, m: 60000, min: 60000, h: 3600000 };
+				return tm[u] == null ? null : n * tm[u];
+			}
+			var cm = { '': 1, k: 1e3, m: 1e6, g: 1e9 };
+			if (cm[u] != null) return n * cm[u];
+			var pg = pageInfo(), bm = { kb: 1024, mb: 1048576, gb: 1073741824 };
+			if (bm[u] != null && condIsPages(m) && pg && pg.bytes) return Math.round(n * bm[u] / pg.bytes);
+			return null;
+		}
+		function renderFilterUi() {
+			var chips = filterChips();
+			var cnt = el('fltCnt'), box = el('fltChips');
+			var used = chips.filter(function (c) { return !c.off; }).length;
+			if (cnt) cnt.textContent = used ? ' (' + used + ')' : '';
+			if (el('fltBtn')) el('fltBtn').classList.toggle('active', used > 0);
+			if (!box) return;
+			box.innerHTML = !chips.length
+				? '<span class="tsq-flt-none">No filter: all statements of the period</span>'
+				: chips.map(function (c) {
+					return '<span class="tsq-flt-chip' + (c.exclude ? ' exc' : '') + (c.num ? ' num' : '') + (c.off ? ' off' : '') + '" data-sec="' + c.sec + '"' + (c.cond != null ? ' data-cond="' + c.cond + '"' : '') + ' title="' + (c.off ? 'Not used by this source (kept for the sources that have it). ' : '') + 'Click to change it in the Filter popover">'
+						+ esc(c.label)
+						+ '<button type="button" data-chip="' + esc(c.key) + '" title="Remove this filter">&times;</button></span>';
+				}).join('')
+				+ (chips.length > 1 ? '<button type="button" class="tsq-flt-clear" data-chip="__all" title="Remove all filters">Clear all</button>' : '');
+		}
+		/** A filter changed: remember it, URL; reload = a collector filter (database, users, DbxTune SQL, min executions) */
+		function filterChanged(reload) {
+			saveFilterPref(state.srv, state.filt);
+			savePref('tsq.excludeOwnSql', String(state.excludeOwnSql));
+			renderFilterUi();
+			if (reload) {
+				if (isFilterPopOpen()) { state.filtReload = true; return; } // when the popover closes
+				fetchTopSql();
+			} else {
+				syncUrlIfPage();
+				renderBody();
+			}
+		}
+		function isFilterPopOpen() { var p = el('fltPop'); return !!p && p.style.display === 'block'; }
+		function renderFilterPop() {
+			var pop = el('fltPop'), f = state.filt, d = state.data || {};
+			// Database: the same clicks as the users (only / not / off), by executions
+			var dbx = d.databaseExecs || {};
+			var dbs = (Array.isArray(d.databases) ? d.databases.slice() : []);
+			// a chosen database that is not in the period any more is still listed (so it can be removed)
+			f.dbs.concat(f.xdbs).forEach(function (x) { if (dbs.indexOf(x) < 0) dbs.push(x); });
+			dbs.sort(function (a, b) { return (dbx[b] || 0) - (dbx[a] || 0) || a.localeCompare(b); });
+			var dq = (pop.getAttribute('data-dq') || '').toLowerCase();
+			var dbHtml = '<div class="tsq-flt-hint">Click: only this one, again: not this one, again: off (the shares are of the databases left)</div>'
+				+ (dbs.length > 10 ? '<input type="text" class="tsq-input tsq-flt-uq" data-f="dq" placeholder="Find database..." value="' + esc(dq) + '">' : '')
+				+ '<div class="tsq-flt-users">'
+				+ (dbs.length === 0 ? '<span class="tsq-flt-hint">' + (state.data ? 'No database recorded in the period.' : 'Loading...') + '</span>' : '')
+				+ dbs.filter(function (x) { return !dq || x.toLowerCase().indexOf(dq) >= 0; }).map(function (x) {
+					var st = f.dbs.indexOf(x) >= 0 ? 'inc' : f.xdbs.indexOf(x) >= 0 ? 'exc' : '';
+					return '<button type="button" class="tsq-flt-u ' + st + '" data-db="' + esc(x) + '" title="' + (st === 'inc' ? 'Only this one (click: not this one)' : st === 'exc' ? 'Not this one (click: off)' : 'Click: only this one') + '">'
+						+ '<span class="tsq-flt-mark">' + (st === 'inc' ? '&#10003;' : st === 'exc' ? '&#10007;' : '') + '</span>'
+						+ '<span class="tsq-flt-name">' + esc(x) + '</span>'
+						+ '<span class="tsq-flt-hint">' + (dbx[x] ? fmtCount(dbx[x]) + ' execs' : '') + '</span></button>';
+				}).join('')
+				+ '</div>';
+			// Users
+			var users = Array.isArray(d.users) ? d.users.slice() : [];
+			// a chosen user that is not in the period any more is still listed (so it can be removed)
+			f.users.concat(f.xusers).forEach(function (u) { if (!users.some(function (x) { return x.name === u; })) users.push({ name: u, execs: 0 }); });
+			var uq = (pop.getAttribute('data-uq') || '').toLowerCase();
+			var userHtml = (d.userFilterSupported === false
+					? '<span class="tsq-flt-hint">Not recorded by ' + esc(d.dbVendor || d.vendor || 'this source') + (d.selectedSource ? ' (' + esc(d.selectedSource) + ')' : '') + '</span>'
+					: '<div class="tsq-flt-hint">Click: only this one, again: not this one, again: off</div>'
+						+ (users.length > 10 ? '<input type="text" class="tsq-input tsq-flt-uq" data-f="uq" placeholder="Find ' + esc(filterUserLabel().toLowerCase()) + '..." value="' + esc(uq) + '">' : '')
+						+ '<div class="tsq-flt-users">'
+						+ (users.length === 0 ? '<span class="tsq-flt-hint">' + (state.data ? 'No ' + esc(filterUserLabel().toLowerCase()) + ' recorded in the period.' : 'Loading...') + '</span>' : '')
+						+ users.filter(function (u) { return !uq || u.name.toLowerCase().indexOf(uq) >= 0; }).map(function (u) {
+							var st = f.users.indexOf(u.name) >= 0 ? 'inc' : f.xusers.indexOf(u.name) >= 0 ? 'exc' : '';
+							return '<button type="button" class="tsq-flt-u ' + st + '" data-u="' + esc(u.name) + '" title="' + (st === 'inc' ? 'Only this one (click: not this one)' : st === 'exc' ? 'Not this one (click: off)' : 'Click: only this one') + '">'
+								+ '<span class="tsq-flt-mark">' + (st === 'inc' ? '&#10003;' : st === 'exc' ? '&#10007;' : '') + '</span>'
+								+ '<span class="tsq-flt-name">' + esc(u.name) + '</span>'
+								+ '<span class="tsq-flt-hint">' + (u.execs ? fmtCount(u.execs) + ' execs' : '') + '</span></button>';
+						}).join('')
+						+ '</div>');
+			// Procedure / package (only where the source records one)
+			var objWhy = objFilterReason();
+			var objHtml = '<div class="tsq-flt-row"><select class="tsq-select" data-f="objNot"' + (objWhy ? ' disabled' : '') + '><option value="0"' + (f.objNot ? '' : ' selected') + '>contains</option><option value="1"' + (f.objNot ? ' selected' : '') + '>does not contain</option></select>'
+				+ '<input type="text" class="tsq-input" data-f="obj" value="' + esc(f.obj) + '" placeholder="procedure / package"' + (objWhy ? ' disabled' : '') + '></div>';
+			// Figures: one row per condition
+			var figHtml = f.conds.map(function (c, i) {
+				var totOnly = COND_TOTAL_ONLY.indexOf(c.m) >= 0;
+				return '<div class="tsq-flt-cond" data-i="' + i + '">'
+					+ '<select class="tsq-select" data-c="m" title="The figure">' + COND_METRICS.map(function (m) {
+						var rec = condRecorded(m);
+						return '<option value="' + m + '"' + (m === c.m ? ' selected' : '') + (rec || m === c.m ? '' : ' disabled') + '>' + esc(condMetricLabel(m)) + (rec ? '' : ' (not recorded)') + '</option>';
+					}).join('') + '</select>'
+					+ '<span class="tsq-flt-seg"><button type="button" data-c="agg" data-v="total" class="' + (c.agg === 'total' || totOnly ? 'on' : '') + '" title="The sum over the period">Total</button>'
+					+   '<button type="button" data-c="agg" data-v="avg" class="' + (c.agg === 'avg' && !totOnly ? 'on' : '') + '"' + (totOnly ? ' disabled title="Only a total"' : ' title="Per execution"') + '>Avg</button></span>'
+					+ '<select class="tsq-select" data-c="op"><option value=">"' + (c.op === '>' ? ' selected' : '') + '>&gt;</option><option value="<"' + (c.op === '<' ? ' selected' : '') + '>&lt;</option></select>'
+					+ '<input type="text" class="tsq-input" data-c="v" value="' + esc(condInputText(c)) + '" placeholder="value" title="' + (condIsTime(c.m) ? 'ms, or with a unit: 2s, 1.5min, 1h' : 'A count, or with K / M / G' + (condIsPages(c.m) ? ', or a size: 500MB, 2GB' : '')) + '">'
+					+ '<span class="tsq-flt-unit">' + (condIsTime(c.m) ? 'ms' : condIsPages(c.m) ? 'pages' : '') + '</span>'
+					+ '<button type="button" class="tsq-flt-rm" data-c="rm" title="Remove this condition">&times;</button>'
+					+ '</div>';
+			}).join('')
+				+ '<div class="tsq-flt-row"><button type="button" class="tsq-flt-add" data-act="addc">+ Add condition</button><span class="tsq-flt-hint">all must be true; the shares stay of all statements</span></div>';
+			var onlyLbl = { planchg: 'plan changes', literal: 'Literal SQL' };
+			var onlySum = f.only.map(function (o) { return onlyLbl[o]; }).concat(f.inflight === 'only' ? ['in-flight'] : f.inflight === 'hide' ? ['in-flight hidden'] : []);
+			var inflTip = { show: 'Statements still running (CmActiveStatements) are added, with an IN-FLIGHT badge', hide: 'Statements still running are not read', only: 'Only the statements still running' };
+			var nUsed = activeConds(f).length;
+			var secs = [
+				{ id: 'db',   title: 'Database', sum: (f.dbs.length || f.xdbs.length) ? [f.dbs.length ? 'only ' + f.dbs.join(', ') : '', f.xdbs.length ? 'not ' + f.xdbs.join(', ') : ''].filter(Boolean).join('; ') : 'all', body: dbHtml },
+				{ id: 'user', title: filterUserLabel(), dis: d.userFilterSupported === false, sum: d.userFilterSupported === false ? 'not recorded' : (f.users.length || f.xusers.length) ? [f.users.length ? 'only ' + f.users.join(', ') : '', f.xusers.length ? 'not ' + f.xusers.join(', ') : ''].filter(Boolean).join('; ') : 'all', body: userHtml },
+				{ id: 'own',  title: 'DbxTune SQL', sum: state.excludeOwnSql ? 'hidden' : 'shown', body:
+					'<label class="tsq-flt-cb"><input type="checkbox" data-f="own"' + (state.excludeOwnSql ? ' checked' : '') + '> Hide the SQL DbxTune itself runs to monitor the server <span class="tsq-flt-hint">(statements with a comment like /* ' + esc(d.appName || 'SqlServerTune') + ':CmXxx */)</span></label>' },
+				{ id: 'obj',  title: 'Procedure / package', dis: !!objWhy, sum: objWhy || (f.obj ? (f.objNot ? 'does not contain ' : 'contains ') + f.obj : '—'), body: objHtml },
+				{ id: 'only', title: 'Only statements', sum: onlySum.length ? onlySum.join(', ') : '—', body:
+					[['planchg', 'with plan changes (2+ plans)'], ['literal', 'with Literal SQL', d.vendor === 'sqlserver']]
+						.filter(function (o) { return o[2] !== false; })
+						.map(function (o) { return '<label class="tsq-flt-cb"><input type="checkbox" data-only="' + o[0] + '"' + (f.only.indexOf(o[0]) >= 0 ? ' checked' : '') + '> ' + o[1] + '</label>'; }).join('')
+					+ '<div class="tsq-flt-row" style="align-items:center;margin-top:4px;">Running now (in-flight): <span class="tsq-flt-seg">'
+					+ ['show', 'hide', 'only'].map(function (v) {
+						return '<button type="button" data-infl="' + v + '" class="' + (f.inflight === v ? 'on' : '') + '" title="' + inflTip[v] + '">' + v.charAt(0).toUpperCase() + v.slice(1) + '</button>';
+					}).join('') + '</span></div>'
+					+ '<div class="tsq-flt-hint">' + inflTip[f.inflight] + (f.inflight === 'hide' ? '' : ' (plan-cache figures only change when an execution ends)') + '</div>' },
+				{ id: 'fig',  title: 'Figures', sum: nUsed ? nUsed + ' condition' + (nUsed > 1 ? 's' : '') : '—', body: figHtml }
+			];
+			pop.innerHTML = secs.map(function (x) {
+				var open = !!state.fltOpen[x.id];
+				return '<div class="tsq-flt-sec' + (open ? ' open' : '') + '" data-sec="' + x.id + '">'
+					+ '<div class="tsq-flt-h tsq-flt-fold' + (x.dis ? ' tsq-flt-dis' : '') + '" data-fold="' + x.id + '" title="' + (open ? 'Fold' : 'Open') + '">'
+					+   '<span class="tsq-flt-caret">' + (open ? '&#9662;' : '&#9656;') + '</span> ' + esc(x.title)
+					+   ' <span class="tsq-flt-sum">' + esc(x.sum) + '</span></div>'
+					+ (open ? '<div class="tsq-flt-body">' + x.body + '</div>' : '')
+					+ '</div>';
+			}).join('')
+				+ '<div class="tsq-flt-foot"><span class="tsq-flt-hint">Database, ' + esc(filterUserLabel()) + ', DbxTune SQL, Figures and hiding running statements: the collector re-reads the period when this closes. The others filter the rows shown (the top ' + state.topN + ').</span>'
+				+   '<span><button type="button" class="tsq-btn tsq-btn-xs" data-act="clear">Clear all</button> <button type="button" class="tsq-btn tsq-btn-xs tsq-btn-primary" data-act="close">Close</button></span></div>';
+			}
+		/** @param sec optional: open, scroll to and mark that section (a chip was clicked); condIdx: that condition row of Figures */
+		function openFilterPop(sec, condIdx) {
+			var btn = el('fltBtn'), pop = el('fltPop'), f = state.filt;
+			pop.setAttribute('data-uq', '');
+			pop.setAttribute('data-dq', '');
+			// the sections with a filter are open, the others folded (one line with their value)
+			state.fltOpen = { db: !!(f.dbs.length || f.xdbs.length), user: !!(f.users.length || f.xusers.length), own: state.excludeOwnSql, obj: !!f.obj, only: f.only.length > 0 || f.inflight !== 'show', fig: f.conds.length > 0 };
+			if (sec) state.fltOpen[sec] = true;
+			renderFilterPop();
+			pop.style.display = 'block';
+			btn.setAttribute('aria-expanded', 'true');
+			var pad = 8, r = btn.getBoundingClientRect();
+			pop.style.left = Math.round(Math.max(pad, Math.min(r.left, window.innerWidth - pop.offsetWidth - pad))) + 'px';
+			var top = r.bottom + 2;
+			if (top + pop.offsetHeight > window.innerHeight - pad && r.top - pop.offsetHeight - 2 >= pad) top = r.top - pop.offsetHeight - 2; // no room below: above the button
+			pop.style.top = Math.round(top) + 'px';
+			var s = sec ? pop.querySelector(condIdx != null ? '.tsq-flt-cond[data-i="' + condIdx + '"]' : '[data-sec="' + sec + '"]') : null;
+			if (s) {
+				s.scrollIntoView({ block: 'nearest' });
+				s.classList.add('tsq-flt-hl');
+				setTimeout(function () { s.classList.remove('tsq-flt-hl'); }, 1200);
+			}
+		}
+		function closeFilterPop() {
+			var pop = el('fltPop');
+			if (!isFilterPopOpen()) return;
+			pop.style.display = 'none';
+			el('fltBtn').setAttribute('aria-expanded', 'false');
+			if (state.filtReload) { state.filtReload = false; fetchTopSql(); }
+		}
+		(function () {
+			var btn = el('fltBtn'), pop = el('fltPop');
+			btn.addEventListener('click', function () { if (isFilterPopOpen()) closeFilterPop(); else openFilterPop(); });
+			pop.addEventListener('click', function (ev) {
+				var f = state.filt;
+				var dbb = ev.target.closest('[data-db]');
+				if (dbb) { // off -> only -> not -> off
+					var dn = dbb.getAttribute('data-db');
+					if (f.dbs.indexOf(dn) >= 0)       { f.dbs.splice(f.dbs.indexOf(dn), 1); f.xdbs.push(dn); }
+					else if (f.xdbs.indexOf(dn) >= 0) { f.xdbs.splice(f.xdbs.indexOf(dn), 1); }
+					else                              { f.dbs.push(dn); }
+					renderFilterPop();
+					filterChanged(true);
+					return;
+				}
+				var ub = ev.target.closest('[data-u]');
+				if (ub) { // off -> only -> not -> off
+					var u = ub.getAttribute('data-u');
+					if (f.users.indexOf(u) >= 0)       { f.users.splice(f.users.indexOf(u), 1); f.xusers.push(u); }
+					else if (f.xusers.indexOf(u) >= 0) { f.xusers.splice(f.xusers.indexOf(u), 1); }
+					else                               { f.users.push(u); }
+					renderFilterPop();
+					filterChanged(true);
+					return;
+				}
+				var ib = ev.target.closest('[data-infl]');
+				if (ib) { // Show <-> Only: the rows shown; to or from Hide: the collector reads them or not
+					var nInfl = ib.getAttribute('data-infl'), wasHide = f.inflight === 'hide';
+					f.inflight = nInfl;
+					renderFilterPop();
+					filterChanged(wasHide !== (nInfl === 'hide'));
+					return;
+				}
+				var fb = ev.target.closest('[data-fold]');
+				if (fb) {
+					var fid = fb.getAttribute('data-fold');
+					state.fltOpen[fid] = !state.fltOpen[fid];
+					renderFilterPop();
+					return;
+				}
+				var cb = ev.target.closest('.tsq-flt-cond [data-c]');
+				if (cb && (cb.getAttribute('data-c') === 'agg' || cb.getAttribute('data-c') === 'rm')) {
+					var ci = parseInt(cb.closest('.tsq-flt-cond').getAttribute('data-i'), 10), cc = f.conds[ci];
+					if (cb.getAttribute('data-c') === 'rm') f.conds.splice(ci, 1);
+					else cc.agg = cb.getAttribute('data-v');
+					renderFilterPop();
+					filterChanged(cc.v != null);
+					return;
+				}
+				var ab = ev.target.closest('[data-act]');
+				if (ab && ab.getAttribute('data-act') === 'addc') {
+					f.conds.push({ agg: 'avg', m: 'elapsed', op: '>', v: null });
+					renderFilterPop();
+					var rowsEl = pop.querySelectorAll('.tsq-flt-cond [data-c="v"]');
+					if (rowsEl.length) rowsEl[rowsEl.length - 1].focus();
+					return;
+				}
+				if (ab && ab.getAttribute('data-act') === 'close') closeFilterPop();
+				if (ab && ab.getAttribute('data-act') === 'clear') {
+					var srvSide = f.dbs.length || f.xdbs.length || f.users.length || f.xusers.length || activeConds(f).length || state.excludeOwnSql || f.inflight === 'hide';
+					state.filt = emptyFilter();
+					state.excludeOwnSql = false;
+					renderFilterPop();
+					filterChanged(srvSide);
+				}
+			});
+			pop.addEventListener('change', function (ev) {
+				var t = ev.target, f = state.filt, k = t.getAttribute('data-f');
+				var crow = t.closest('.tsq-flt-cond');
+				if (crow) {
+					var c = f.conds[parseInt(crow.getAttribute('data-i'), 10)], was = c.v != null, kc = t.getAttribute('data-c');
+					if (kc === 'm') {
+						var wasTime = condIsTime(c.m);
+						c.m = t.value;
+						if (COND_TOTAL_ONLY.indexOf(c.m) >= 0) c.agg = 'total';
+						if (wasTime !== condIsTime(c.m)) c.v = null; // ms <-> a count: the number means something else
+					} else if (kc === 'op') {
+						c.op = t.value;
+					} else if (kc === 'v') {
+						var nv = t.value.trim() === '' ? null : condParseInput(t.value, c.m);
+						if (t.value.trim() !== '' && nv == null) { t.classList.add('tsq-flt-bad'); t.title = 'Not a value: ' + (condIsTime(c.m) ? '500, 2s, 1.5min, 1h' : '1000, 10K, 1M' + (condIsPages(c.m) ? ', 500MB' : '')); return; }
+						c.v = nv;
+					}
+					renderFilterPop();
+					filterChanged(was || c.v != null);
+					return;
+				}
+				if (t.hasAttribute('data-only')) {
+					var o = t.getAttribute('data-only');
+					f.only = f.only.filter(function (x) { return x !== o; });
+					if (t.checked) f.only.push(o);
+					filterChanged(false);
+				} else if (k === 'objNot') {
+					f.objNot = t.value === '1';
+					filterChanged(false);
+				} else if (k === 'own') {
+					state.excludeOwnSql = t.checked;
+					filterChanged(true);
+				}
+			});
+			pop.addEventListener('input', function (ev) {
+				var t = ev.target;
+				if (t.getAttribute('data-f') === 'obj') { state.filt.obj = t.value; filterChanged(false); }
+				if (t.getAttribute('data-f') === 'uq' || t.getAttribute('data-f') === 'dq') {
+					pop.setAttribute('data-' + t.getAttribute('data-f'), t.value);
+					var pos = t.selectionStart;
+					renderFilterPop();
+					var nq = pop.querySelector('[data-f="' + t.getAttribute('data-f') + '"]');
+					if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); }
+				}
+			});
+			el('fltChips').addEventListener('click', function (ev) {
+				var b = ev.target.closest('[data-chip]');
+				if (!b) { // the chip itself: open the popover at its section
+					var c = ev.target.closest('.tsq-flt-chip');
+					if (c) openFilterPop(c.getAttribute('data-sec'), c.hasAttribute('data-cond') ? c.getAttribute('data-cond') : null);
+					return;
+				}
+				var k = b.getAttribute('data-chip'), f = state.filt, reload = false;
+				if (k === '__all')          { reload = f.dbs.length || f.xdbs.length || f.users.length || f.xusers.length || activeConds(f).length || state.excludeOwnSql || f.inflight === 'hide'; state.filt = emptyFilter(); state.excludeOwnSql = false; }
+				else if (k === 'dbs')       { f.dbs  = []; reload = true; }
+				else if (k === 'xdbs')      { f.xdbs = []; reload = true; }
+				else if (k === 'own')       { state.excludeOwnSql = false; reload = true; }
+				else if (k === 'users')     { f.users  = []; reload = true; }
+				else if (k === 'xusers')    { f.xusers = []; reload = true; }
+				else if (k.indexOf('cond:') === 0) { f.conds.splice(parseInt(k.slice(5), 10), 1); reload = true; }
+				else if (k === 'obj')       { f.obj = ''; f.objNot = false; }
+				else if (k === 'inflight')  { reload = f.inflight === 'hide'; f.inflight = 'show'; }
+				else if (k.indexOf('only:') === 0) { var o = k.slice(5); f.only = f.only.filter(function (x) { return x !== o; }); }
+				if (isFilterPopOpen()) renderFilterPop();
+				filterChanged(!!reload);
+			});
+			document.addEventListener('mousedown', function (ev) {
+				if (isFilterPopOpen() && !btn.contains(ev.target) && !pop.contains(ev.target) && !el('fltChips').contains(ev.target)) closeFilterPop();
+			});
+			document.addEventListener('keydown', function (ev) {
+				if (ev.key === 'Escape' && isFilterPopOpen()) { closeFilterPop(); btn.focus(); }
+			});
+			renderFilterUi();
+		})();
 
 		el('search').addEventListener('input', function () {
 			state.search = el('search').value;
@@ -5421,6 +7828,7 @@ var DbxTopSql = (function () {
 
 		window.addEventListener('resize', function () {
 			closeSourceMenu();
+			closeServerLoadMenu();
 			drawTimeline();
 			applyTableWrapMaxHeight(state.viewMode === 'matrix' ? el('matBody') : el('tbody'));
 			var rows = getVisibleRows();
@@ -5446,6 +7854,12 @@ var DbxTopSql = (function () {
 		return {
 			refresh: fetchTopSql,
 			redraw:  function () { drawTimeline(); },
+			/** Closes an open dropdown (Server Load metrics, Source); true when one was open (ESC: one layer per keypress) */
+			closePopup: function () {
+				if (isServerLoadMenuOpen()) { closeServerLoadMenu(); return true; }
+				if (isSourceMenuOpen())     { closeSourceMenu();     return true; }
+				return false;
+			},
 			applyGraphContext: function (gCtx) {
 				if (!gCtx) return;
 				if (gCtx.srv && gCtx.srv !== state.srv) {
@@ -5496,8 +7910,9 @@ var DbxTopSql = (function () {
 			rankBy:       sp.get('rankBy')    || 'share',
 			aggMode:      sp.get('aggMode')   || 'total',
 			viewMode:     sp.get('view')      || 'workbench',
-			dbname:       sp.get('dbname')    || '',
 			source:       sp.get('source')       || 'auto',
+			groupVariants: sp.get('groupVariants') || '',
+			filter:       ['dbs', 'xdbs', 'dbname', 'users', 'xusers', 'obj', 'only', 'inflight', 'cond', 'minExecs'].some(function (k) { return sp.has(k); }) ? filterFromParams(function (k) { return sp.get(k); }) : null,
 			compare:      sp.get('compare')      || 'none',
 			cmpStart:     sp.get('cmpStartTime') || ''
 		});
@@ -5528,14 +7943,82 @@ var DbxTopSql = (function () {
 			});
 		}
 
-		if (window.jQuery && jQuery.fn && jQuery.fn.draggable) {
-			jQuery(panel).draggable({ handle: '#top-sql-header', containment: 'window' })
+		// Size and position in % of the browser window, so resizing the browser resizes and moves the panel with it.
+		// Remembered per screen resolution (normal size + full screen on/off).
+		var geomKey = 'tsq.panel.geom.' + screen.width + 'x' + screen.height;
+		var geom = null;
+		try { geom = JSON.parse(localStorage.getItem(geomKey) || 'null'); } catch (e) { geom = null; }
+		function toPct(px, total) { return Math.round(px / total * 10000) / 100; }
+		function pctGeom(left, top, width, height) {
+			var vw = document.documentElement.clientWidth;  // what % of a position:fixed element is of (no scrollbar)
+			var vh = document.documentElement.clientHeight;
+			var w = Math.min(toPct(width,  vw), 100);
+			var h = Math.min(toPct(height, vh), 100);
+			return { left: Math.max(0, Math.min(toPct(left, vw), Math.round((100 - w) * 100) / 100)), width:  w,
+			         top:  Math.max(0, Math.min(toPct(top,  vh), Math.round((100 - h) * 100) / 100)), height: h };
+		}
+		function applyGeom() {
+			panel.style.left   = geom.left   + '%';
+			panel.style.top    = geom.top    + '%';
+			panel.style.width  = geom.width  + '%';
+			panel.style.height = geom.height + '%';
+		}
+		if (geom && geom.width > 0 && geom.height > 0) {
+			if (geom.unit !== '%') { // saved in pixels (before 2026-12-08)
+				var full0 = geom.full;
+				geom = pctGeom(geom.left, geom.top, geom.width, geom.height);
+				geom.full = full0;
+				geom.unit = '%';
+			}
+			applyGeom();
+		}
+		function saveGeom() {
+			var full = panel.classList.contains('tsq-panel-full');
+			var g = full && geom ? geom : pctGeom(panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight);
+			geom = { left: g.left, top: g.top, width: g.width, height: g.height, full: full, unit: '%' };
+			try { localStorage.setItem(geomKey, JSON.stringify(geom)); } catch (e) { /* private mode */ }
+			if (!full) applyGeom(); // jQuery UI drag/resize leaves pixels: back to %
+		}
+
+		var hasJqUi = !!(window.jQuery && jQuery.fn && jQuery.fn.draggable && jQuery.fn.resizable);
+		if (hasJqUi) {
+			jQuery(panel).draggable({ handle: '#top-sql-header', containment: 'window', cancel: 'button, a, input, select, #top-sql-theme', stop: saveGeom })
 				.resizable({
-					minWidth: 680,
+					handles:   'n, e, s, w, ne, se, sw, nw',
+					minWidth:  680,
 					minHeight: 380,
-					stop: function () { if (_panelInst) _panelInst.redraw(); }
+					stop: function () { saveGeom(); if (_panelInst) _panelInst.redraw(); }
 				});
 		}
+
+		// Full screen: the header button, or a double-click on the header
+		setPanelFull = function (on) {
+			if (!geom || !geom.full) saveGeom(); // keep the normal size to come back to
+			panel.classList.toggle('tsq-panel-full', on);
+			if (hasJqUi) {
+				jQuery(panel).draggable(on ? 'disable' : 'enable');
+				jQuery(panel).resizable(on ? 'disable' : 'enable');
+			}
+			var btn = document.getElementById('top-sql-max');
+			if (btn) {
+				btn.querySelector('i').className = on ? 'fa fa-compress' : 'fa fa-expand';
+				btn.title = on ? 'Normal size (or double-click the header)' : 'Full screen (or double-click the header)';
+			}
+			saveGeom();
+			if (_panelInst) _panelInst.redraw();
+		};
+		document.getElementById('top-sql-header').addEventListener('dblclick', function (ev) {
+			if (ev.target.closest('button, a, input, select, #top-sql-theme')) return;
+			setPanelFull(!panel.classList.contains('tsq-panel-full'));
+		});
+		if (geom && geom.full) setPanelFull(true);
+	}
+
+	var setPanelFull = function () {};
+
+	function toggleGraphPanelFull() {
+		var panel = document.getElementById('top-sql-panel');
+		if (panel) setPanelFull(!panel.classList.contains('tsq-panel-full'));
 	}
 
 	function toggleGraphPanel() {
@@ -5549,6 +8032,7 @@ var DbxTopSql = (function () {
 			return;
 		}
 		panel.style.display = 'flex';
+		if (window.dbxNextTopZ) panel.style.zIndex = dbxNextTopZ(); // on top of the other graph.html panels
 		var gCtx = resolveGraphPageContext();
 		if (!_panelInst) {
 			_panelInst = createInstance({
@@ -5569,6 +8053,14 @@ var DbxTopSql = (function () {
 		if (panel) panel.style.display = 'none';
 	}
 
+	/** ESC on graph.html (dbxShowplan.js _initGlobalEscClose): the Help dialog, then an open dropdown, then the panel */
+	function escCloseGraphPanel() {
+		var help = document.getElementById('tsq-help-modal');
+		if (help) { help.remove(); return; }
+		if (_panelInst && _panelInst.closePopup()) return;
+		closeGraphPanel();
+	}
+
 	function buildGraphPageTopSqlUrl() {
 		var gCtx = resolveGraphPageContext();
 		var qs = new URLSearchParams();
@@ -5587,12 +8079,15 @@ var DbxTopSql = (function () {
 		initPage:                initPage,
 		toggleGraphPanel:        toggleGraphPanel,
 		closeGraphPanel:         closeGraphPanel,
+		escCloseGraphPanel:      escCloseGraphPanel,
+		toggleGraphPanelFull:    toggleGraphPanelFull,
 		buildGraphPageTopSqlUrl: buildGraphPageTopSqlUrl
 	};
 })();
 
 window.topSqlToggle = function () { DbxTopSql.toggleGraphPanel(); };
 window.topSqlClose  = function () { DbxTopSql.closeGraphPanel();  };
+window.topSqlFullScreen = function () { DbxTopSql.toggleGraphPanelFull(); };
 window.openTopSqlFromGraphPage = function (ev) {
 	var url = DbxTopSql.buildGraphPageTopSqlUrl();
 	if (ev && ev.currentTarget && ev.currentTarget.tagName === 'A') {

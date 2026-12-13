@@ -35,7 +35,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSybMessageHandler;
 import com.dbxtune.cm.CounterSample;
@@ -108,6 +108,18 @@ extends CountersModel
 	@Override public int     getDefaultQueryTimeout()                 { return DEFAULT_QUERY_TIMEOUT; }
 	@Override public boolean getDefaultIsNegativeDiffCountersToZero() { return NEGATIVE_DIFF_COUNTERS_TO_ZERO; }
 	@Override public Type    getTemplateLevel()                       { return Type.LARGE; }
+
+	/**
+	 * ASE now and then lowers LockWaits, SortCount and SortSpilledCount of a statement that stays cached (UseCount goes on,
+	 * seen 2026-11: SortSpilledCount 648 -> 128): a negative difference of those is not a count, so it is 0.
+	 * The other diff columns keep the normal handling (negativeDiffCountersToZero).
+	 */
+	@Override
+	protected Number diffColumnValue(Number prevColVal, Number newColVal, boolean negativeDiffCountersToZero, String counterSetName, String colName, boolean isCountersCleared)
+	{
+		boolean lowersNowAndThen = "LockWaitsDiff".equals(colName) || "SortCountDiff".equals(colName) || "SortSpilledCount".equals(colName);
+		return super.diffColumnValue(prevColVal, newColVal, negativeDiffCountersToZero || lowersNowAndThen, counterSetName, colName, isCountersCleared);
+	}
 
 	/**
 	 * FACTORY  method to create the object
@@ -337,7 +349,7 @@ extends CountersModel
 			{
 				sql_hasXmlPlan = " HasXmlPlan    = convert(bit,1), \n";
 //				sql_doXmlPlan  = " xmlPlan       = show_cached_plan_in_xml(SSQLID, 0, "+xmlPlan_levelOfDetail+"), \n";
-				sql_doXmlPlan  = " xmlPlan       = convert(text, 'use:XmlPlanCache'), \n";
+				sql_doXmlPlan  = " xmlPlan       = convert(text, 'use:ExecPlanCache'), \n";
 			}
 		}
 		else
@@ -558,8 +570,8 @@ extends CountersModel
 			return;
 		}
 
-		// Get the XmlPlanCache
-		XmlPlanCache xmlPlanCache = XmlPlanCache.getInstance();
+		// Get the ExecPlanCache
+		ExecPlanCache xmlPlanCache = ExecPlanCache.getInstance();
 		
 		// Count how many records we need to do Physical Reads for
 		int cacheMissCount = 0;

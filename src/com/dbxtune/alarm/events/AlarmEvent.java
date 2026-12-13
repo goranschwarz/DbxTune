@@ -39,6 +39,7 @@ import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class AlarmEvent
@@ -80,6 +81,27 @@ extends Throwable
 		ERROR
 	};
 
+	@PropDoc(desc = "What to do with the alarms of one alarm class (the class name, for example `AlarmEventLiteralSql`, `AlarmEventChattySession`, `AlarmEventLongRunningTransaction`). "
+			+ "`ALARM` = send it to all alarm writers (mail, Teams, ...); `REPORT` = only record it (alarm history, DbxCentral, Daily Summary Report: flagged as FYI, whatever the severity); "
+			+ "`ACCEPTED` = as REPORT, but the Daily Summary Report lists it without flagging it, so it no longer turns the report from NTR into FYI (a known finding you live with); "
+			+ "`LOG` = only a WARNING in the errorlog. "
+			+ "Default: `ALARM`, but `REPORT` for the design findings `AlarmEventLiteralSql` and `AlarmEventChattySession`. "
+			+ "Read when the alarm is raised and stored with it: alarms already recorded keep their action.")
+	public static final String PROPKEY_action = "<AlarmEventClass>.action";
+
+	@PropDoc(desc = "Change the severity of the alarms of one alarm class (the class name, for example `AlarmEventLongRunningTransaction`): `INFO`, `WARNING` or `ERROR`. "
+			+ "An alarm writer can skip INFO alarms (`<AlarmWriterName>.filter.skip.severity`), and the Daily Summary Report flags a sent alarm (action ALARM) by its severity: INFO = FYI, WARNING = WARNING, ERROR = ERROR "
+			+ "(an alarm that is only recorded, action REPORT, is always FYI; to keep an alarm without flagging the report, use `<AlarmEventClass>.action=ACCEPTED`). Default: the severity the alarm class sets.")
+	public static final String PROPKEY_severity = "<AlarmEventClass>.severity";
+
+	@PropDoc(desc = "Change the category of the alarms of one alarm class (the class name): `OTHER`, `INTERNAL`, `CPU`, `DOWN`, `SPACE`, `SRV_CONFIG`, `LOCK`, `HADR` or `RPO`. "
+			+ "Alarm writers can keep or skip alarms per category (`<AlarmWriterName>.filter.keep.category`, `<AlarmWriterName>.filter.skip.category`). Default: the category the alarm class sets.")
+	public static final String PROPKEY_category = "<AlarmEventClass>.category";
+
+	@PropDoc(unit = "seconds", desc = "Wait this many seconds before an alarm of this class (the class name) is raised: if it is cancelled within that time it is never raised "
+			+ "(filters out short peaks, for example CPU). 0 = raise at once. Default: what the alarm class sets (most: 0).")
+	public static final String PROPKEY_raiseDelay = "<AlarmEventClass>.raise.delay";
+
 	/**
 	 * What to do with an alarm of this class, property '&lt;AlarmEventClass&gt;.action' (eg 'AlarmEventChattySession.action=alarm')
 	 */
@@ -113,7 +135,7 @@ extends Throwable
 	 */
 	public Action getAction()
 	{
-		String prop = getClass().getSimpleName() + ".action";
+		String prop = PROPKEY_action.replace("<AlarmEventClass>", getClass().getSimpleName());
 		String val  = Configuration.getCombinedConfiguration().getProperty(prop, null);
 		if (StringUtil.hasValue(val))
 		{
@@ -688,7 +710,7 @@ extends Throwable
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		String udSeverityProp = this.getClass().getSimpleName() + ".severity";
+		String udSeverityProp = PROPKEY_severity.replace("<AlarmEventClass>", getClass().getSimpleName());
 		String udSeverity     = conf.getProperty(udSeverityProp, null);
 		if (StringUtil.hasValue(udSeverity))
 		{
@@ -709,7 +731,7 @@ extends Throwable
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		String udCategoryProp = this.getClass().getSimpleName() + ".category";
+		String udCategoryProp = PROPKEY_category.replace("<AlarmEventClass>", getClass().getSimpleName());
 		String udCategory     = conf.getProperty(udCategoryProp, null);
 		if (StringUtil.hasValue(udCategory))
 		{
@@ -730,7 +752,7 @@ extends Throwable
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
 
-		String udRaiseDelayInSecProp = this.getClass().getSimpleName() + ".raise.delay";
+		String udRaiseDelayInSecProp = PROPKEY_raiseDelay.replace("<AlarmEventClass>", getClass().getSimpleName());
 		int    udRaiseDelayInSec     = conf.getIntProperty(udRaiseDelayInSecProp, -1);
 		if (udRaiseDelayInSec != -1)
 		{
@@ -909,8 +931,8 @@ extends Throwable
 //		String propKeyCmEnabled       = cm.replaceCmName      (CountersModel.PROPKEY_ALARM_isSystemAlarmsEnabled                             );
 		String propKeyAlarmEnabled    = cm.replaceCmAndColName(CountersModel.PROPKEY_ALARM_isSystemAlarmsForColumnEnabled    , firedAlarmName);
 		String propKeyAlarmTimeRange  = cm.replaceCmAndColName(CountersModel.PROPKEY_ALARM_isSystemAlarmsForColumnInTimeRange, firedAlarmName);
-		String propKeySeverity        = this.getClass().getSimpleName() + ".severity";
-		String propKeyRaiseDelayInSec = this.getClass().getSimpleName() + ".raise.delay";
+		String propKeySeverity        = PROPKEY_severity  .replace("<AlarmEventClass>", getClass().getSimpleName());
+		String propKeyRaiseDelayInSec = PROPKEY_raiseDelay.replace("<AlarmEventClass>", getClass().getSimpleName());
 
 //		String propDefCmEnabled       = "" + CountersModel.DEFAULT_ALARM_isAlarmsEnabled;
 		String propDefAlarmEnabled    = "" + CountersModel.DEFAULT_ALARM_isSystemAlarmsEnabled;
@@ -943,7 +965,7 @@ extends Throwable
 		addAlarmOptionTableRow(sb, "timeRangeCron"     , propValAlarmTimeRange, propDefAlarmTimeRange      , propKeyAlarmTimeRange , "At what time the alarm can fire.");
 		addAlarmOptionTableRow(sb, "Severity"          , _severity        + "", _originSeverity        + "", propKeySeverity       , "Change the Severity {INFO|WARNING|ERROR} of this alarm.  INFO msg can be filtetered out by the writer");
 		addAlarmOptionTableRow(sb, "RaiseDelay"        , _raiseDelayInSec + "", _originRaiseDelayInSec + "", propKeyRaiseDelayInSec, "Change the Raise Delay of this alarm. Can be used to delay the Raise for a while");
-		addAlarmOptionTableRow(sb, "Action"            , getAction()      + "", getDefaultAction() + "", getClass().getSimpleName() + ".action", "What to do with this alarm {ALARM|REPORT|ACCEPTED|LOG}. ALARM=send to all alarm writers (mail, Teams...), REPORT=only record it (alarm history, DbxCentral, Daily Summary Report), ACCEPTED=as REPORT, but the Daily Summary Report does not flag it (a known finding you live with), LOG=only a WARNING in the errorlog");
+		addAlarmOptionTableRow(sb, "Action"            , getAction()      + "", getDefaultAction() + "", PROPKEY_action.replace("<AlarmEventClass>", getClass().getSimpleName()), "What to do with this alarm {ALARM|REPORT|ACCEPTED|LOG}. ALARM=send to all alarm writers (mail, Teams...), REPORT=only record it (alarm history, DbxCentral, Daily Summary Report), ACCEPTED=as REPORT, but the Daily Summary Report does not flag it (a known finding you live with), LOG=only a WARNING in the errorlog");
 
 		// Add a "separator"
 		sb.append("<tr> <td nowrap colspan='5'>").append("<b>&emsp;&emsp;&emsp;&lt;&lt;&lt; Below: Alarm Specific Settings &gt;&gt;&gt;</b>").append("</td> </tr> \n");

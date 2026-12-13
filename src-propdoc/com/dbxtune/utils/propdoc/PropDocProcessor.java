@@ -145,7 +145,7 @@ extends AbstractProcessor
 		String type   = typeAndDefault[0];
 		Object defVal = typeAndDefault[1];
 
-		String[] tools = pd.tools().length > 0 ? pd.tools() : toolsFromPackage(packageName(owner));
+		String[] tools = pd.tools().length > 0 ? pd.tools() : toolsFor(owner);
 
 		StringBuilder sb = new StringBuilder();
 		sb.append('{');
@@ -157,16 +157,13 @@ extends AbstractProcessor
 		if (type != null)                       sb.append(",\"type\":").append(q(type));
 		if (defVal != null)                     sb.append(",\"default\":").append(q(String.valueOf(defVal)));
 
-		// An INTERNAL key is listed (the coverage report knows it is handled), but its description is not published
-		if (pd.level() != PropDoc.Level.INTERNAL)
-		{
-			sb.append(",\"desc\":").append(q(pd.desc()));
-			if (pd.sensitive())                sb.append(",\"sensitive\":true");
-			if ( ! pd.unit().isEmpty() )       sb.append(",\"unit\":").append(q(pd.unit()));
-			if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));
-			if (pd.restartRequired())          sb.append(",\"restartRequired\":true");
-			if (pd.related().length > 0)       sb.append(",\"related\":").append(arr(pd.related()));
-		}
+		// Also for an INTERNAL key: the catalog hides it (lookup, docs, the dictionary page), only the .conf editor asks for it (with a disclaimer)
+		sb.append(",\"desc\":").append(q(pd.desc()));
+		if (pd.sensitive())                sb.append(",\"sensitive\":true");
+		if ( ! pd.unit().isEmpty() )       sb.append(",\"unit\":").append(q(pd.unit()));
+		if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));
+		if (pd.restartRequired())          sb.append(",\"restartRequired\":true");
+		if (pd.related().length > 0)       sb.append(",\"related\":").append(arr(pd.related()));
 		sb.append(",\"src\":").append(q(topLevelClassName(field)));
 		sb.append('}');
 		return sb.toString();
@@ -315,7 +312,7 @@ extends AbstractProcessor
 
 		if (classDoc != null)
 		{
-			String[] tools = classDoc.tools().length > 0 ? classDoc.tools() : toolsFromPackage(packageName(type));
+			String[] tools = classDoc.tools().length > 0 ? classDoc.tools() : toolsFor(type);
 			StringBuilder sb = new StringBuilder();
 			sb.append("{\"key\":").append(q("#class#" + typeName));
 			sb.append(",\"level\":").append(q(classDoc.level().name()));
@@ -346,7 +343,7 @@ extends AbstractProcessor
 				continue;
 
 			String[] typeAndDefault = typeAndDefault(field);
-			String[] tools = (classDoc != null && classDoc.tools().length > 0) ? classDoc.tools() : toolsFromPackage(packageName(type));
+			String[] tools = (classDoc != null && classDoc.tools().length > 0) ? classDoc.tools() : toolsFor(type);
 
 			StringBuilder sb = new StringBuilder();
 			sb.append("{\"key\":").append(q(val));
@@ -421,20 +418,91 @@ extends AbstractProcessor
 	// helpers
 	//--------------------------------------------------------------------------
 
-	/** com.dbxtune.cm.sqlserver.xxx -> [sqlserver], com.dbxtune.central.xxx -> [central], other -> [] (all tools) */
-	static String[] toolsFromPackage(String pkg)
+	/** The tools of a class: {@link #toolsFor(String, String)} with its package and top level class name */
+	private static String[] toolsFor(Element e)
 	{
-		List<String> vendors = Arrays.asList("ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax");
-		String cmPrefix = "com.dbxtune.cm.";
-		if (pkg.startsWith(cmPrefix))
-		{
-			String vendor = pkg.substring(cmPrefix.length()).split("\\.")[0];
-			if (vendors.contains(vendor))
-				return new String[] { vendor };
-		}
+		String top = topLevelClassName(e);
+		return toolsFor(packageName(e), top.substring(top.lastIndexOf('.') + 1));
+	}
+
+	/** Every collector tool, but not DbxCentral (PropertyCatalog.COLLECTORS) */
+	static final String COLLECTORS = "collectors";
+
+	/** Classes whose keys only a collector reads (a key read by DbxCentral too: @PropDoc(tools = {"collectors", "central"})) */
+	private static final List<String> COLLECTOR_ONLY_CLASSES = Arrays.asList(
+		"com.dbxtune.CounterCollectorThreadNoGui",
+		"com.dbxtune.CounterController",
+		"com.dbxtune.RefreshStatusNoGui",
+		"com.dbxtune.mgt.NoGuiManagementServer",
+		"com.dbxtune.mgt.CollectorRegistrationPusher",
+		"com.dbxtune.pcs.PersistWriterToHttpJson",
+		"com.dbxtune.pcs.PersistWriterToInfluxDb",
+		"com.dbxtune.pcs.PersistWriterToDbxCentral",
+		"com.dbxtune.pcs.InMemoryCounterHandler",
+		"com.dbxtune.cm.CounterSetTemplates",
+		"com.dbxtune.cm.CmSummaryAbstract",
+		"com.dbxtune.ssh.SshConnection");
+
+	private static final List<String> VENDORS =Arrays.asList("ase", "sqlserver", "postgres", "oracle", "mysql", "db2", "hana", "iq", "rs", "rax");
+
+	/** A class name prefix (CounterControllerSqlServer: suffix) -> tool; only these long names are used as a suffix */
+	private static final String[][] CLASS_VENDORS = {
+		{ "SqlServer", "sqlserver" }, { "Postgres", "postgres" }, { "Oracle", "oracle" }, { "MySql", "mysql" }, { "MariaDb", "mysql" },
+		{ "Db2", "db2" }, { "Hana", "hana" }, { "Ase", "ase" },
+	};
+	/** Only as a prefix (short, so a suffix would match ordinary words) */
+	private static final String[][] CLASS_VENDORS_PREFIX_ONLY = { { "Rax", "rax" }, { "Rs", "rs" }, { "Iq", "iq" } };
+
+	/**
+	 * The tools a key belongs to, when the @PropDoc doesn't say:
+	 * <ul>
+	 *   <li>a vendor part in the package: <code>com.dbxtune.cm.sqlserver</code>, <code>com.dbxtune.pcs.report.content.ase</code> -> that vendor</li>
+	 *   <li><code>com.dbxtune.central...</code> -> central</li>
+	 *   <li>a vendor in the class name: <code>CounterControllerSqlServer</code>, <code>Db2Config</code>, <code>ExecPlanCachePostgres</code> -> that vendor.
+	 *       Not in <code>com.dbxtune.utils</code>, <code>com.dbxtune.sql</code> and <code>com.dbxtune.tools</code>: those classes are shared
+	 *       (AseConnectionFactory is also used by RsTune, IqTune, ...)</li>
+	 *   <li>a collector-only class (COLLECTOR_ONLY_CLASSES, <code>com.dbxtune.cloud</code>, <code>com.dbxtune.cache</code>) -> collectors</li>
+	 *   <li>otherwise none: all tools (DbxCentral too)</li>
+	 * </ul>
+	 */
+	static String[] toolsFor(String pkg, String simpleClassName)
+	{
 		if (pkg.equals("com.dbxtune.central") || pkg.startsWith("com.dbxtune.central."))
 			return new String[] { "central" };
+		if (pkg.startsWith("com.dbxtune."))
+		{
+			for (String part : pkg.split("\\."))
+			{
+				if (VENDORS.contains(part))
+					return new String[] { part };
+			}
+		}
+		boolean shared = pkg.equals("com.dbxtune.utils") || pkg.startsWith("com.dbxtune.utils.")
+		              || pkg.equals("com.dbxtune.sql")   || pkg.startsWith("com.dbxtune.sql.")
+		              || pkg.equals("com.dbxtune.tools") || pkg.startsWith("com.dbxtune.tools.");
+		if ( ! shared && simpleClassName != null )
+		{
+			for (String[] v : CLASS_VENDORS)
+			{
+				if (startsWithWord(simpleClassName, v[0]) || (simpleClassName.endsWith(v[0]) && simpleClassName.length() > v[0].length()))
+					return new String[] { v[1] };
+			}
+			for (String[] v : CLASS_VENDORS_PREFIX_ONLY)
+			{
+				if (startsWithWord(simpleClassName, v[0]))
+					return new String[] { v[1] };
+			}
+		}
+		// Read by the collectors only (not by DbxCentral, whose local metrics use PersistWriterJdbc, PersistentCounterHandler, CounterControllerAbstract, ...)
+		if (pkg.equals("com.dbxtune.cloud") || pkg.equals("com.dbxtune.cache") || COLLECTOR_ONLY_CLASSES.contains(pkg + "." + simpleClassName))
+			return new String[] { COLLECTORS };
 		return new String[0];
+	}
+
+	/** "SqlServerConfig" starts with the word "SqlServer" (the next char is upper case); "Assert" does not start with "Ase" */
+	private static boolean startsWithWord(String name, String word)
+	{
+		return name.startsWith(word) && name.length() > word.length() && Character.isUpperCase(name.charAt(word.length()));
 	}
 
 	private static String packageName(Element e)

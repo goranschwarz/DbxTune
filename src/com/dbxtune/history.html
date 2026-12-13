@@ -81,17 +81,20 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
         <LI>DbxCentral config file pages (<code>/conf</code>): passwords, API keys, tokens and other secrets are masked (admins see them, see <code>DbxTuneCentral.conf.showSecretsToAdmin</code>)</LI>
         <LI>LLM Optimization Advice: choose the model before asking (several models per provider, each with its own settings like <code>effort</code>), and new ways to reach an LLM: Google Cloud (Vertex AI / Anthropic managed), Amazon Bedrock, Microsoft Foundry, OpenAI-compatible gateways and extra providers (see <code>DBX_CENTRAL.conf</code>)</LI>
         <LI>DbxCentral: new page Tools -&gt; LLM/AI Advice: how to get LLM advice (all the places), and your own saved advice</LI>
+        <LI>DbxCentral Admin, DBMS Servers: "Saved passwords" - the entries of <code>~/.passwd.enc</code> (never the passwords), which server uses which entry (DBMS or SSH, also <code>-u user:user-os</code>, flags a fallback to the "any server" entry), what is missing, "which entry is used?" for a user + server, GCP IAM and Cloud Host Monitoring logins (credentials file check + test); Test / Set / Change / Remove</LI>
+        <LI>DbxCentral Admin, config file editor: passwords, API keys and tokens in plain text are marked and can be encrypted (<code>encrypted:...</code>): per value, all at once, when a secret key is inserted (a password field), or on save</LI>
 		<LI><b>N+1 / Chatty Sessions</b> -- New alarm <code>AlarmEventChattySession</code>, new CM <code>CmChattyStatements</code> and Daily Summary Report section "Possible N+1 / Chatty Statements" (SQL Server, ASE, Oracle, Db2, MySQL, Postgres)</LI>
 		<LI><b>Index Analysis</b> -- Table Information shows duplicate and unused indexes, with DDL and rollback scripts (SQL Server, ASE, Postgres, MySQL, Db2, Oracle)</LI>
 		<LI><b>DbxLoadGen</b> -- New load generator for test servers (OLTP/OLAP/problem scenarios), and a compare mode that checks the alarms and graphs DbxCentral got</LI>
 		<LI><b>Host Monitoring</b> -- New ConfigText "OS Info": exact OS (distribution/version/build), hardware, CPU and memory; also shown in the Daily Summary Report header</LI>
 		<LI><b>DDL Lookup</b> -- Statistics count lookups that worked, timed out or failed (all vendors); string literals are no longer parsed as table names</LI>
 		<LI><b>Counter Models</b> -- Query timeouts are detected on all vendors (also Postgres and Db2): no alarm checks for a sample that timed out</LI>
-		<LI><b>Cloud (GCP Cloud SQL)</b> -- Host Monitoring with <code>-u gcp</code>: OS counters (CPU, memory/swap, disk I/O and space, network, uptime) from Cloud Monitoring, and the Postgres error log from Cloud Logging (also via central log buckets / Log Views). Test with <code>dbxtune.sh gcpconntest &lt;file&gt;</code></LI>
+		<LI><b>Cloud (GCP Cloud SQL)</b> -- Host Monitoring with <code>-u gcp</code>: OS counters (CPU, memory/swap, disk I/O and space, network, uptime) from Cloud Monitoring, the Postgres error log from Cloud Logging (also via central log buckets / Log Views), and the Query Insights sampled execution plans (one stored per plan shape, shown in the Top SQL Explorer Plan Samples chart). Test with <code>dbxtune.sh gcpconntest &lt;file&gt;</code></LI>
 		<LI><b>dbxConfUpdate</b> -- New tool (<code>dbxConfUpdate.sh/.bat</code>): upgrade your conf files to the latest release templates (your changes are kept), or create a new conf file from a template level</LI>
 		<LI><b>SQL Query Tool</b> -- DbxCentral Admin: run SQL on a monitored DBMS (also in the cloud) via its Collector, and the H2 Console behind the admin login (<code>/admin/h2console/</code>)</LI>
 		<LI><b>DBMS Servers</b> -- DbxCentral Admin: add/edit servers in SERVER_LIST from the web (start script, switches, password, test connection), start/stop/restart the collectors, and edit SERVER_LIST and the start scripts (diff, backups)</LI>
-		<LI><b>Top SQL Explorer</b> -- DbxCentral Tools: top SQL statements (all vendors) over any period from the recordings, by elapsed/CPU/wait/IO/sorts/compiles/executions; compare with yesterday or last week (regressed, new, gone), plan changes on the timeline, chatty statements / N+1</LI>
+		<LI><b>Top SQL Explorer</b> -- DbxCentral Tools: top SQL statements (all vendors) over any period from the recordings, by elapsed/CPU/wait/IO/sorts/compiles/executions; compare with yesterday or last week (regressed, new, gone), plan changes on the timeline, Plan Samples chart (when each plan ran and how fast), chatty statements / N+1, Server Load charts (OS or DBMS graphs on the timeline's time axis)</LI>
+		<LI><b>Showplan</b> -- Overview map of a big plan (all plan viewers): drag its frame or click in it to move around; on/off with the "Map" button</LI>
         <LI></LI>
 
 		<LI><b>Alarms Handling:</b>
@@ -317,6 +320,8 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
         <li>Counter Details -- "Unpivot" a Counter that holds one row (one line per column, with Absolute, Delta and Rate)</li>
         <li>Counter Details -- Sticky PK columns, row marking, right-click menu (copy as TSV/CSV/ASCII/Markdown, filter, hide columns, showplan, SQL text, ...), and a card that tells why a CM has no data</li>
         <li>Security: the mandatory login could be bypassed with paths like <code>/css/../log</code>, fixed</li>
+        <li>MCP Usage -- every MCP call is logged (who, client, tool, server, duration, errors) and shown on the Admin page (new card "MCP Usage")</li>
+        <li>MCP get_errors -- problems with the monitoring itself: in-memory WARN/ERROR messages (grouped), health (failing/slow CMs, memory) and CM problems (duplicate PK, PCS insert, SQL errors) for a Collector, DbxCentral or all Collectors</li>
 	</UL>
 	<!-- ~~~end-of-this-tool~~~ -->
 
@@ -446,6 +451,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 		</LI>
 		<LI>Removed the "lock timeout" at the connection level, Still keeping it at "places" where we want lock timeout... instead of Statement Timeout)</LI>
 		<LI>Query Store Dialog, in Web UI: A bunch of improvements</LI>
+		<LI>DDL Storage: every execution plan of a statement is saved, also when a statement recompiles inside a procedure (same plan_handle, new query_plan_hash)</LI>
 		<LI>Added default values for new sp_configure defaults for SQL Server 2025</LI>
 		<LI>Windows HostMonitoring via 'typeperf': added -sc ####. Which makes it to die after 36 hours. (this to save guard that we dont have to many 'typeperf' processes running after a collector restart)</LI>
 		<LI>New collector: CmJobScheduler -- What SQL Agent Job Scheduler are running now and what has been running. Alarms: RUNNING_LONG, MISSED, FAILED_LAST_RUN</LI>
@@ -466,10 +472,13 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 
 		<LI><b>CmActiveStPlanStats </b> -- A far too low row estimate made 'completed_pct' too large, and the whole sample was lost, fixed</LI>
 
+		<LI><b>CmColumnstore       </b> -- new CM - Columnstore Health (deleted rows, small rowgroups, tuple mover), a Daily Report section, and an alarm for a stuck tuple mover (off by default)</li>
+
 		<LI><b>CmDatabases         </b> -- Cleaned up SQL Statements for 'most_recent_sql_text' that starts with ')' and simply removed that.</LI>
 		<LI><b>CmDatabases         </b> -- Added new graphs: DbLogSizeMbGraph & DbDataSizeMbGraph -- mainly used for: DbxCentral Space Prediction Report</LI>
 		<LI><b>CmDatabases         </b> -- Only get "Database Scoped Configuration (Only Non Defaults)" for databases with higher compatibility_level than 130 (or higher) </LI>
 		<LI><b>CmDatabases         </b> -- changed default for 'alarm.system.if.LastDbBackupAgeInHours.skip.dbs=(model|tempdb)' and 'alarm.system.if.LastIncDbBackupAgeInHours.skip.dbs=(model|tempdb)' and 'alarm.system.if.LastLogBackupAgeInHours.skip.dbs=(master|msdb|model|tempdb)' </LI>
+		<LI><b>CmDatabases         </b> -- ADR Persistent Version Store (PVS) size, cleanup lag and what holds back cleanup, a PVS size graph, and alarms when PVS cleanup is held back too long or the PVS gets big</LI>
 
 		<LI><b>CmDeadlocks         </b> -- New CM <code>CmDeadlocks</code> saves each deadlock (objects, victim, statements, XML) from 'system_health'; the deadlock alarm and the Daily Summary Report show them with a timeline picture (sp_BlitzLock is no longer needed)</LI>
 

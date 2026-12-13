@@ -14,8 +14,10 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -198,6 +200,7 @@ public class TopSqlServletTest
 		assertEquals(2, q1.get("planCount"), "0xAAA1 saw 2 distinct plans across midnight");
 		assertEquals(Boolean.TRUE, q1.get("hasMultiplePlans"), "hasMultiplePlans true");
 		assertEquals(Boolean.TRUE, q1.get("planRegressed"), "planRegressed true (30ms vs 2ms)");
+		assertPlanSeries(q1, "0xAAA1");
 		assertTrue(((String) q1.get("sqlText")).contains("FROM dbo.orders"), "$dcc$ SQL text decompressed");
 
 		// Verify Inspector per-metric sparkSeries (core angles + extras)
@@ -339,6 +342,30 @@ public class TopSqlServletTest
 		assertEquals(1, aseCapStmts.size(), "ASE SqlCap row returned");
 		assertEquals("778899", aseCapStmts.get(0).get("statementId"), "ASE SqlCap falls back from NormJavaSqlHashCode=-1 to JavaSqlHashCode");
 		assertEquals("exec sp_trade @id = 42", aseCapStmts.get(0).get("sqlText"), "ASE MonSqlCapStatements$dcc$SQLText MD5 resolved");
+		assertTrue(aseCapStmts.get(0).get("plans") == null || ((List<Map<String, Object>>) aseCapStmts.get(0).get("plans")).get(0).get("series") == null,
+				"ASE SqlCap with 1 plan: no Plan Samples series");
+
+		// Plan Samples: the detail of an ASE SQL Capture statement has its executions [startMs, elapsedMs, cpuMs, lio, planId]
+		// (no MonSqlCapWaitInfo table here: the executions are still read)
+		TopSqlRequest aseDetReq = new TopSqlRequest();
+		aseDetReq.action      = "detail";
+		aseDetReq.source      = "sqlcap";
+		aseDetReq.startTs     = req.startTs;
+		aseDetReq.endTs       = req.endTs;
+		aseDetReq.dbname      = "trading";
+		aseDetReq.statementId = "778899";
+		Map<String, Object> aseDet = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", aseDetReq);
+		List<Object[]> aseExecs = (List<Object[]>) aseDet.get("executions");
+		assertTrue(aseExecs != null && aseExecs.size() == 1, "ASE SqlCap detail returns 1 execution, got " + (aseExecs == null ? "null" : aseExecs.size()));
+		if (aseExecs != null && aseExecs.size() == 1)
+		{
+			Object[] e = aseExecs.get(0);
+			assertEquals(java.sql.Timestamp.valueOf("2026-11-30 10:00:00").getTime(), e[0], "ASE execution startMs");
+			assertNear(800.0, ((Number) e[1]).doubleValue(), 0.01, "ASE execution elapsedMs");
+			assertNear(300.0, ((Number) e[2]).doubleValue(), 0.01, "ASE execution cpuMs");
+			assertEquals(9000L, e[3], "ASE execution lio");
+			assertEquals("101", e[4], "ASE execution planId = SSQLID when there is no PlanID column");
+		}
 
 		req.source = "cache";
 		Map<String, Object> aseCacheRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("today", ase, true)), "AseTune", req);
@@ -607,7 +634,9 @@ public class TopSqlServletTest
 		List<Map<String, Object>> qsStmts = (List<Map<String, Object>>) qsRes.get("statements");
 		assertEquals(1, qsStmts.size(), "Query Store query 101 aggregated cleanly across days");
 		Map<String, Object> q101 = qsStmts.get(0);
-		assertEquals("101", q101.get("statementId"), "Query Store statementId is query_id 101");
+		assertEquals("0x1122334455667788", q101.get("statementId"), "Query Store statementId is the query_hash (literal SQL variants grouped by default)");
+		assertEquals(Arrays.asList("101"), q101.get("queryIds"), "Query Store query_hash group lists its one query_id (101)");
+		assertTrue(q101.get("variantCount") == null, "One query_id: no variantCount");
 		assertEquals(30L, q101.get("execs"), "Interval 10 deduplicated across days (20 + 10 = 30 execs, NOT 50)");
 		assertNear(900.0, ((Number) q101.get("elapsedMs")).doubleValue(), 0.5, "Query Store elapsed us->ms (100ms + 800ms)");
 		assertNear(630.0, ((Number) q101.get("waitMs")).doubleValue(),    0.5, "Query Store wait_stats ms (30ms + 600ms)");
@@ -616,6 +645,7 @@ public class TopSqlServletTest
 		List<Map<String, Object>> qsPlanChanges = (List<Map<String, Object>>) q101.get("planChanges");
 		assertEquals(1, qsPlanChanges.size(), "Query Store detected mid-window plan change 201 -> 202");
 		assertTrue(((Number) qsPlanChanges.get(0).get("bucketIdx")).intValue() >= 0, "Query Store plan change has valid timeline bucketIdx >= 0");
+		assertPlanSeries(q101, "Query Store 101");
 		assertTrue(((String) q101.get("sqlText")).contains("FROM dbo.sales_orders"), "Query Store SQL text joined");
 
 		// Verify per-bucket sparkExecs populated for Timeline Execution Markers
@@ -628,7 +658,8 @@ public class TopSqlServletTest
 		qsDetReq.action      = "detail";
 		qsDetReq.source      = "querystore";
 		qsDetReq.dbname      = "SalesDB";
-		qsDetReq.statementId = "101";
+		qsDetReq.statementId = "0x1122334455667788";
+		qsDetReq.queryIds    = "101";
 		qsDetReq.sqlTextHint = (String) q101.get("sqlText");
 		Map<String, Object> qsDet = TopSqlServlet.executeStatementDetail(dr.dayConns, "SqlServerTune", qsDetReq);
 		List<Map<String, Object>> qsPlans = (List<Map<String, Object>>) qsDet.get("plans");
@@ -651,6 +682,113 @@ public class TopSqlServletTest
 		qsDay1.closeNoThrow();
 		qsDay2.closeNoThrow();
 		qsLive.closeNoThrow();
+	}
+
+	/** Literal SQL (SQL Server): the texts (variants) of one query_hash; Plan Cache counts them, Query Store groups them (or not) */
+	@SuppressWarnings("unchecked")
+	private static void testSqlServerLiteralSqlVariants() throws Exception
+	{
+		// --- Plan Cache: 12 texts (sql_handle) of 0xLIT1 = literal SQL, 2 texts of 0xTWO2, 1 text of 0xONE3
+		DbxConnection pc = openMemH2("tsq_ss_literal_pc");
+		try (Statement st = pc.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmExecQueryStats_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"dbname\" VARCHAR(128), \"object_name\" VARCHAR(128),"
+					+ "\"query_hash\" VARCHAR(64), \"query_plan_hash\" VARCHAR(64), \"sql_handle\" VARCHAR(64), \"plan_handle\" VARCHAR(64),"
+					+ "\"creation_time\" TIMESTAMP, \"SqlText\" CLOB, \"execution_count\" BIGINT,"
+					+ "\"total_elapsed_time\" BIGINT, \"total_worker_time\" BIGINT, \"total_logical_reads\" BIGINT,"
+					+ "\"total_physical_reads\" BIGINT, \"total_logical_writes\" BIGINT, \"total_spills\" BIGINT,"
+					+ "\"plan_generation_num\" BIGINT, \"total_rows\" BIGINT)");
+			for (int i = 1; i <= 12; i++)
+				st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:" + (10 + i) + ":00', 0, 'ShopDB', NULL, '0xLIT1', '0xPL1', '0xSH_LIT_" + i + "', '0xPH_LIT_" + i + "',"
+						+ " '2026-11-30 09:00:00', 'SELECT * FROM dbo.t1 j JOIN dbo.t2 k ON k.id = j.id WHERE j.id = " + i + "', 1, 1000, 800, 10, 0, 0, 0, 1, 1)");
+			for (int i = 1; i <= 2; i++)
+				st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:30:00', 0, 'ShopDB', NULL, '0xTWO2', '0xPL2', '0xSH_TWO_" + i + "', '0xPH_TWO_" + i + "',"
+						+ " '2026-11-30 09:00:00', 'SELECT name FROM dbo.t3 WHERE code = " + (1000 + i) + "', 5, 5000, 4000, 50, 0, 0, 0, 1, 5)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-11-30 10:40:00', 0, 'ShopDB', NULL, '0xONE3', '0xPL3', '0xSH_ONE', '0xPH_ONE',"
+					+ " '2026-11-30 09:00:00', 'SELECT COUNT(*) FROM dbo.t4 WHERE x = @p1', 50, 50000, 40000, 500, 0, 0, 0, 1, 50)");
+		}
+		TopSqlRequest pcReq = new TopSqlRequest();
+		pcReq.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		pcReq.endTs   = Timestamp.valueOf("2026-11-30 11:00:00");
+		pcReq.includeActive = false;
+		Map<String, Object> pcRes = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("2026-11-30", pc, false)), "SqlServerTune", pcReq);
+		assertEquals(10, ((Number) pcRes.get("literalSqlMin")).intValue(), "Literal SQL threshold = the DSR's minPlanCount (10)");
+		Map<String, Map<String, Object>> pcBy = new java.util.HashMap<>();
+		for (Map<String, Object> m : (List<Map<String, Object>>) pcRes.get("statements"))
+			pcBy.put((String) m.get("statementId"), m);
+		assertEquals(3, pcBy.size(), "Plan Cache: one row per query_hash (12 + 2 + 1 texts -> 3 rows)");
+		assertEquals(12L, ((Number) pcBy.get("0xLIT1").get("variantCount")).longValue(), "Plan Cache 0xLIT1: 12 variants (distinct sql_handle)");
+		assertEquals(12L, ((Number) pcBy.get("0xLIT1").get("execs")).longValue(), "Plan Cache 0xLIT1: the executions of all 12 variants");
+		assertEquals(Boolean.TRUE, pcBy.get("0xLIT1").get("literalSql"), "Plan Cache 0xLIT1: literal SQL (12 >= 10)");
+		assertEquals(2L, ((Number) pcBy.get("0xTWO2").get("variantCount")).longValue(), "Plan Cache 0xTWO2: 2 variants");
+		assertEquals(Boolean.FALSE, pcBy.get("0xTWO2").get("literalSql"), "Plan Cache 0xTWO2: below the threshold, not literal SQL");
+		assertTrue(pcBy.get("0xONE3").get("variantCount") == null, "Plan Cache 0xONE3: one text, no variantCount");
+		pc.closeNoThrow();
+
+		// --- Query Store: query_ids 111, 112, 113 share query_hash 0xaa.. (literal variants), 120 has its own
+		DbxConnection qs = openMemH2("tsq_ss_literal_qs");
+		try (Statement st = qs.createStatement())
+		{
+			st.execute("CREATE SCHEMA \"qs:ShopDB\"");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_query_text\" (\"query_text_id\" BIGINT, \"query_sql_text\" CLOB)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_query\" (\"query_id\" BIGINT, \"query_text_id\" BIGINT, \"schema_name\" VARCHAR(64), \"object_name\" VARCHAR(128),"
+					+ " \"query_hash\" VARBINARY(8), \"count_compiles\" BIGINT, \"avg_compile_duration\" DOUBLE)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_plan\" (\"plan_id\" BIGINT, \"query_id\" BIGINT, \"is_forced_plan\" BOOLEAN, \"last_compile_start_time\" TIMESTAMP, \"query_plan\" CLOB)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_runtime_stats_interval\" (\"runtime_stats_interval_id\" BIGINT, \"start_time\" TIMESTAMP, \"end_time\" TIMESTAMP)");
+			st.execute("CREATE TABLE \"qs:ShopDB\".\"query_store_runtime_stats\" (\"runtime_stats_id\" BIGINT, \"plan_id\" BIGINT, \"runtime_stats_interval_id\" BIGINT, \"execution_type\" INT,"
+					+ " \"count_executions\" BIGINT, \"avg_duration\" DOUBLE, \"avg_cpu_time\" DOUBLE, \"avg_logical_io_reads\" DOUBLE, \"avg_physical_io_reads\" DOUBLE,"
+					+ " \"avg_logical_io_writes\" DOUBLE, \"avg_rowcount\" DOUBLE, \"avg_tempdb_space_used\" DOUBLE, \"avg_query_max_used_memory\" DOUBLE)");
+			st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_runtime_stats_interval\" VALUES (1, '2026-11-30 10:00:00', '2026-11-30 11:00:00')");
+			int n = 0;
+			for (int qid : new int[] { 111, 112, 113, 120 })
+			{
+				n++;
+				String hash = qid == 120 ? "X'BBBBBBBBBBBBBBBB'" : "X'AAAAAAAAAAAAAAAA'";
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_query_text\" VALUES (" + (500 + qid) + ", 'SELECT * FROM dbo.t1 j JOIN dbo.t2 k ON k.id = j.id WHERE j.id = " + qid + "')");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_query\" VALUES (" + qid + ", " + (500 + qid) + ", 'dbo', NULL, " + hash + ", 1, 1000.0)");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_plan\" VALUES (" + (200 + qid) + ", " + qid + ", FALSE, '2026-11-30 10:00:00', '<ShowPlanXML><Plan" + (200 + qid) + "/></ShowPlanXML>')");
+				st.execute("INSERT INTO \"qs:ShopDB\".\"query_store_runtime_stats\" VALUES (" + n + ", " + (200 + qid) + ", 1, 0, 10, 2000.0, 1000.0, 10.0, 0.0, 0.0, 1.0, 0.0, 0.0)");
+			}
+		}
+		List<DayConnection> qsDays = Collections.singletonList(new DayConnection("2026-11-30", qs, false));
+		TopSqlRequest qsReq = new TopSqlRequest();
+		qsReq.startTs = Timestamp.valueOf("2026-11-30 10:00:00");
+		qsReq.endTs   = Timestamp.valueOf("2026-11-30 11:00:00");
+		qsReq.source  = "querystore";
+		Map<String, Object> grouped = TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", qsReq);
+		List<Map<String, Object>> gStmts = (List<Map<String, Object>>) grouped.get("statements");
+		assertEquals("query_hash", grouped.get("idLabel"), "Query Store grouped: the id is the query_hash");
+		assertEquals(Boolean.TRUE, grouped.get("groupVariants"), "Query Store: groupVariants on by default");
+		assertEquals(2, gStmts.size(), "Query Store grouped: 4 query_ids -> 2 query_hash rows");
+		Map<String, Object> lit = gStmts.stream().filter(m -> "0xaaaaaaaaaaaaaaaa".equals(m.get("statementId"))).findFirst().orElse(null);
+		assertTrue(lit != null, "Query Store grouped: the query_hash 0xaa.. row");
+		assertEquals(3L, ((Number) lit.get("variantCount")).longValue(), "Query Store grouped: 3 variants (query_ids)");
+		assertEquals(Arrays.asList("111", "112", "113"), lit.get("queryIds"), "Query Store grouped: its query_ids");
+		assertEquals(30L, ((Number) lit.get("execs")).longValue(), "Query Store grouped: the executions of all 3 query_ids");
+		assertEquals(3, lit.get("planCount"), "Query Store grouped: one plan per query_id (3)");
+
+		TopSqlRequest searchReq = new TopSqlRequest();
+		searchReq.startTs = qsReq.startTs; searchReq.endTs = qsReq.endTs; searchReq.source = "querystore"; searchReq.search = "112";
+		List<Map<String, Object>> found = (List<Map<String, Object>>) TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", searchReq).get("statements");
+		assertTrue(found.stream().anyMatch(m -> "0xaaaaaaaaaaaaaaaa".equals(m.get("statementId"))), "Search by a query_id (112) finds its query_hash group");
+
+		TopSqlRequest detReq = new TopSqlRequest();
+		detReq.action = "detail"; detReq.source = "querystore"; detReq.dbname = "ShopDB";
+		detReq.statementId = "0xaaaaaaaaaaaaaaaa";
+		detReq.queryIds    = "111,112,113";
+		List<Map<String, Object>> detPlans = (List<Map<String, Object>>) TopSqlServlet.executeStatementDetail(qsDays, "SqlServerTune", detReq).get("plans");
+		assertEquals(3, detPlans.size(), "Query Store detail of a query_hash group: the plans of its 3 query_ids");
+
+		TopSqlRequest ungReq = new TopSqlRequest();
+		ungReq.startTs = qsReq.startTs; ungReq.endTs = qsReq.endTs; ungReq.source = "querystore"; ungReq.groupVariants = false;
+		Map<String, Object> ungrouped = TopSqlServlet.executeTopSql(qsDays, "SqlServerTune", ungReq);
+		List<Map<String, Object>> uStmts = (List<Map<String, Object>>) ungrouped.get("statements");
+		assertEquals("query_id", ungrouped.get("idLabel"), "Query Store ungrouped: the id is the query_id");
+		assertEquals(4, uStmts.size(), "Query Store ungrouped: one row per query_id (4)");
+		assertTrue(uStmts.stream().allMatch(m -> m.get("variantCount") == null), "Query Store ungrouped: no variantCount");
+		assertTrue(uStmts.stream().anyMatch(m -> "112".equals(m.get("statementId"))), "Query Store ungrouped: query_id 112 is its own row");
+		qs.closeNoThrow();
 	}
 
 	@SuppressWarnings("unchecked")
@@ -801,6 +939,30 @@ public class TopSqlServletTest
 		assertTrue(!srvCtx.contains("Program Files"), "Filesystem path warning excluded from LLM server context");
 	}
 
+	/** Plan Samples: each plan of a 2+ plan statement has a per-bucket series whose execs/elapsed add up to the plan's totals */
+	@SuppressWarnings("unchecked")
+	private static void assertPlanSeries(Map<String, Object> stmt, String what)
+	{
+		List<Map<String, Object>> plans = (List<Map<String, Object>>) stmt.get("plans");
+		assertTrue(plans != null && plans.size() > 1, what + ": 2+ plans");
+		for (Map<String, Object> p : plans)
+		{
+			List<Object[]> series = (List<Object[]>) p.get("series");
+			assertTrue(series != null && !series.isEmpty(), what + " plan " + p.get("planId") + ": has a Plan Samples series");
+			if (series == null)
+				continue;
+			long execs = 0; double elap = 0;
+			for (Object[] s : series)
+			{
+				assertEquals(5, s.length, what + ": series entry is [bucketIdx, execs, elapsedMs, cpuMs, lio]");
+				execs += ((Number) s[1]).longValue();
+				elap  += ((Number) s[2]).doubleValue();
+			}
+			assertEquals(((Number) p.get("execs")).longValue(), execs, what + " plan " + p.get("planId") + ": series execs = plan execs");
+			assertNear(((Number) p.get("elapsedMs")).doubleValue(), elap, 0.5, what + " plan " + p.get("planId") + ": series elapsed = plan elapsed");
+		}
+	}
+
 	/**
 	 * Compare period (regressed / new / gone), plan changes, DbxTune's own SQL left out, and 429 when busy.
 	 * Two in-memory "day files": the compare period (yesterday 10:00-11:00) and this period (today 10:00-11:00).
@@ -885,7 +1047,8 @@ public class TopSqlServletTest
 		aseSpec.vendorKey      = "ase";
 		aseSpec.selectedSource = "cache";
 		TopSqlServlet.resolvePageSize(aseSpec, now, new int[1]);
-		assertEquals(Arrays.asList("lio"), aseSpec.pageAngles, "ASE: only logical IO gets a size (physical IO counts I/Os, not pages)");
+		assertEquals(Arrays.asList("lio", "pio"), aseSpec.pageAngles, "ASE: logical and physical IO get a size");
+		assertEquals(Arrays.asList("pio"), aseSpec.pageAnglesMin, "ASE: physical IO counts I/Os (a large I/O reads up to 8 pages): its size is the least, shown as '>='");
 
 		// regressed: 0xREG (9 ms * 100 = 900 ms extra), then 0xPLAN (avg 5.5 ms now vs 1 ms then: 4.5 ms * 100 = 450 ms extra)
 		req.rankBy = "regressed";
@@ -1303,6 +1466,8 @@ public class TopSqlServletTest
 		assertNear(100.0, ((Number) qsWsByName.get("Lock").get("waitMs")).doubleValue(),        0.1, "QS waitStats: Lock = 100ms");
 		assertTrue(((List<?>) qsWsByName.get("Buffer IO").get("sparkMs")).size() > 0, "QS waitStats: sparkMs populated");
 		assertEquals("Query Store (query_store_wait_stats)", qsRow.get("waitStatsSource"), "QS waitStatsSource set");
+		assertTrue(String.valueOf(qsWsByName.get("Lock").get("description")).contains("LCK_M_%"), "QS waitStats: Lock description lists the LCK_M_% wait types");
+		assertTrue(String.valueOf(qsWsByName.get("Buffer IO").get("description")).contains("PAGEIOLATCH_%"), "QS waitStats: Buffer IO description lists PAGEIOLATCH_%");
 		Map<String, Object> qsEx = (Map<String, Object>) qsRow.get("extras");
 		assertNear(600.0, ((Number) qsEx.get("waitOtherMs")).doubleValue(),    0.1, "QS extras: waitOtherMs = 600ms");
 		assertNear(500.0, ((Number) qsEx.get("waitParallelMs")).doubleValue(), 0.1, "QS extras: waitParallelMs = 500ms");
@@ -1365,6 +1530,7 @@ public class TopSqlServletTest
 		assertEquals("User I/O", oraWs.get(0).get("category"), "Oracle top wait class is User I/O");
 		assertNear(500.0, ((Number) oraWs.get(0).get("waitMs")).doubleValue(), 0.1, "Oracle User I/O = 500ms");
 		assertEquals("Application (Locks)", oraWs.get(1).get("category"), "Oracle 2nd wait class is Application (Locks)");
+		assertTrue(String.valueOf(oraWs.get(0).get("description")).contains("USER_IO_WAIT_TIME"), "Oracle User I/O has a description");
 		Map<String, Object> oraEx = (Map<String, Object>) oraRow.get("extras");
 		assertNear(3276800.0, ((Number) oraEx.get("physReadBytes")).doubleValue(), 1.0, "Oracle extras.physReadBytes populated");
 		oraConn.closeNoThrow();
@@ -1388,6 +1554,8 @@ public class TopSqlServletTest
 		assertEquals(5, db2Ws.size(), "Db2 waitStats: 4 native categories + Other Wait remainder (100ms)");
 		assertEquals("Lock Wait", db2Ws.get(0).get("category"), "Db2 top wait is Lock Wait");
 		assertEquals(8L, db2Ws.get(0).get("waitCount"), "Db2 Lock Wait carries lockWaits count=8");
+		for (Map<String, Object> w : db2Ws)
+			assertTrue(w.get("description") != null, "Db2 wait row has a description: " + w.get("category"));
 		db2Conn.closeNoThrow();
 
 		// 4c. PostgreSQL block I/O waitStats + waitStatsNote
@@ -1407,6 +1575,7 @@ public class TopSqlServletTest
 		List<Map<String, Object>> pgWs = (List<Map<String, Object>>) pgRow.get("waitStats");
 		assertEquals(3, pgWs.size(), "Postgres waitStats: Shared Block Read, Shared Block Write, Temp Block I/O");
 		assertEquals("Shared Block Read I/O", pgWs.get(0).get("category"), "Postgres top I/O wait");
+		assertTrue(String.valueOf(pgWs.get(0).get("description")).contains("track_io_timing"), "Postgres Shared Block Read I/O has a description");
 		assertTrue(((String) pgRow.get("waitStatsNote")).contains("track_io_timing"), "Postgres waitStatsNote clarifies I/O only");
 		pgConn.closeNoThrow();
 
@@ -1436,6 +1605,7 @@ public class TopSqlServletTest
 		Map<String, Object> aseCapRes = TopSqlServlet.executeTopSql(aseDays, "AseTune", aseCapReq);
 		Map<String, Object> aseCapEx  = (Map<String, Object>) ((List<Map<String, Object>>) aseCapRes.get("statements")).get(0).get("extras");
 		assertNear(1024.0, ((Number) aseCapEx.get("memUsageKb")).doubleValue(), 0.1, "ASE sqlcap extras.memUsageKb = 1024");
+		assertEquals(Boolean.TRUE, aseCapRes.get("objectFilterSupported"), "Procedure / package filter: ASE SQL Capture has ProcName");
 
 		TopSqlRequest aseDetReq = new TopSqlRequest();
 		aseDetReq.action = "detail"; aseDetReq.source = "sqlcap"; aseDetReq.dbname = "prod"; aseDetReq.statementId = "777111";
@@ -1446,6 +1616,12 @@ public class TopSqlServletTest
 		assertTrue(((String) aseWs.get(0).get("category")).contains("[29]"), "ASE top wait event is [29] buffer read");
 		assertTrue(((String) aseWs.get(0).get("waitClass")).contains("disk read"), "ASE waitClass resolved from AseAbstract");
 		assertEquals(12L, aseWs.get(0).get("waitCount"), "ASE waitCount = 12");
+		String ase29Desc = String.valueOf(aseWs.get(0).get("description"));
+		assertTrue(ase29Desc.contains("Event 29:") && ase29Desc.contains("<h4>Action</h4>"), "ASE [29] description from MonWaitEventIdDictionary (with Action)");
+		assertTrue(String.valueOf(aseWs.get(1).get("description")).contains("Event 150:"), "ASE [150] description from MonWaitEventIdDictionary");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(780) != null, "ASE dictionary: event 780 (SAP ASE 16.1 SP01) present");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(801) != null, "ASE dictionary: event 801 (SAP ASE 16.1 SP01) present");
+		assertTrue(com.dbxtune.config.dict.MonWaitEventIdDictionary.getInstance().getWebToolTip(9999) == null, "ASE dictionary: unknown event -> null (servlet falls back to the slogan)");
 
 		TopSqlRequest aseCacheReq = new TopSqlRequest();
 		aseCacheReq.source = "cache"; aseCacheReq.includeActive = false;
@@ -1456,6 +1632,8 @@ public class TopSqlServletTest
 		assertEquals(2, aseCacheWs.size(), "ASE cache waitStats: Lock Wait + Other Est. Wait");
 		assertEquals("Lock Wait", aseCacheWs.get(0).get("category"), "ASE cache top wait is Lock Wait");
 		assertEquals(3L, aseCacheWs.get(0).get("waitCount"), "ASE cache Lock Wait count = 3");
+		assertTrue(String.valueOf(aseCacheWs.get(0).get("description")).contains("LockWaitTime"), "ASE cache Lock Wait has a description");
+		assertTrue(String.valueOf(aseCacheWs.get(1).get("description")).contains("Estimated"), "ASE cache Other Est. Wait has a description");
 		aseConn.closeNoThrow();
 
 		// 5. Execution-plan parameter extraction (SQL Server, ASE, Oracle, Postgres)
@@ -1724,6 +1902,27 @@ public class TopSqlServletTest
 		assertEquals("12049999", capPlanChanges.get(0).get("toPlan"),   "ASE planChange toPlan=12049999");
 		assertEquals(true,       capPlanChanges.get(0).get("slower"),   "ASE planChange slower=true");
 
+		// Plan Samples: per-plan series, and the detail's executions carry the same plan ids as the list (so the chart can colour them)
+		assertPlanSeries(capRow, "ASE sqlcap");
+		TopSqlRequest capDetReq = new TopSqlRequest();
+		capDetReq.action      = "detail";
+		capDetReq.source      = "sqlcap";
+		capDetReq.startTs     = capReq.startTs;
+		capDetReq.endTs       = capReq.endTs;
+		capDetReq.dbname      = (String) capRow.get("dbname");
+		capDetReq.statementId = (String) capRow.get("statementId");
+		Map<String, Object> capDet = TopSqlServlet.executeStatementDetail(days, "AseTune", capDetReq);
+		List<Object[]> capExecs = (List<Object[]>) capDet.get("executions");
+		Set<String> obsPlanIds = new HashSet<>();
+		for (Map<String, Object> p : (List<Map<String, Object>>) capRow.get("plans"))
+			obsPlanIds.add(String.valueOf(p.get("planId")));
+		Set<String> execPlanIds = new HashSet<>();
+		long capExecCount = 0;
+		if (capExecs != null)
+			for (Object[] e : capExecs) { execPlanIds.add((String) e[4]); capExecCount++; }
+		assertEquals(((Number) capRow.get("execs")).longValue(), capExecCount, "ASE sqlcap detail: one execution per captured row");
+		assertEquals(obsPlanIds, execPlanIds, "ASE sqlcap detail: execution plan ids = the list's plan ids");
+
 		// B. ASE cache: storedPlanCount enrichment even when only 1 SSQLID exists
 		TopSqlRequest cacheReq = new TopSqlRequest();
 		cacheReq.source = "cache"; cacheReq.includeActive = false;
@@ -1777,7 +1976,7 @@ public class TopSqlServletTest
 		String html = ShowplanAseServlet.createShowplanOutput(multiPlanXmlWithPreamble, null, "Adaptive Server Enterprise", null, "PROD_A2_ASE", "PML", null, null, null, "12049999");
 		assertTrue(html.contains("/(?:<\\?xml\\b|<query(?:\\s|>))/i.test(plan)"), "ShowplanAseServlet uses preamble-tolerant XML regex");
 		assertTrue(html.contains("SELECT m.\\\"staff_id\\\""), "ShowplanAseServlet extracted SQL text from XML CDATA when sql param was null");
-		assertTrue(html.contains("aseShowplanSelectedPlanId = '12049999'"), "ShowplanAseServlet forwards selectedPlanId to showAseShowplanDialog");
+		assertTrue(html.contains("selectedPlanId: '12049999'"), "ShowplanAseServlet forwards selectedPlanId to showAseShowplanDialog");
 
 		conn.closeNoThrow();
 	}
@@ -1965,6 +2164,364 @@ public class TopSqlServletTest
 		c6.closeNoThrow();
 	}
 
+	/** cloudPlans: GCP samples of one statement grouped by plan shape, not available / too old, cached per window */
+	@SuppressWarnings("unchecked")
+	private static void testCloudPlansByShape() throws Exception
+	{
+		String seqPlan = "{ \"Plan\": { \"Node Type\": \"Seq Scan\", \"Relation Name\": \"orders\", \"Alias\": \"orders\", \"Total Cost\": %s } }";
+		String idxPlan = "{ \"Plan\": { \"Node Type\": \"Index Scan\", \"Index Name\": \"orders_pk\", \"Relation Name\": \"orders\", \"Alias\": \"orders\", \"Total Cost\": 8 } }";
+		java.time.Instant t0 = java.time.Instant.now().minusSeconds(1800);
+		final java.util.List<com.dbxtune.cloud.CloudQueryPlan> samples = new java.util.ArrayList<>();
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", String.format(seqPlan, "100"), "GcpQueryInsights", "t1", t0,                    40.0));
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", idxPlan,                         "GcpQueryInsights", "t2", t0.plusSeconds(600),    2.0));
+		samples.add(new com.dbxtune.cloud.CloudQueryPlan("", "17133562519100947475", "select", String.format(seqPlan, "900"), "GcpQueryInsights", "t3", t0.plusSeconds(1200), 60.0));
+		final int[] calls = { 0 };
+		final String[] gotQid = { null };
+		final String[] gotSql = { null, null };
+
+		com.dbxtune.cloud.CloudQueryPlanProvider stub = new com.dbxtune.cloud.CloudQueryPlanProvider()
+		{
+			@Override public String  getSourceName() { return "GcpQueryInsights"; }
+			@Override public boolean isAvailable()   { return true; }
+			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchRecentPlans(java.time.Instant since, java.time.Instant until) { return new java.util.ArrayList<>(); }
+			@Override public java.time.Duration getRetention() { return java.time.Duration.ofDays(30); }
+			@Override public java.util.List<String> findQueryIdsBySql(String sqlText, String dbname, java.time.Instant since, java.time.Instant until)
+			{
+				gotSql[0] = sqlText;
+				gotSql[1] = dbname;
+				return sqlText.contains("orders") ? java.util.Arrays.asList("17133562519100947475") : new java.util.ArrayList<>();
+			}
+			@Override public java.util.List<com.dbxtune.cloud.CloudQueryPlan> fetchPlansForQueryId(String qid, java.time.Instant since, java.time.Instant until, int max)
+			{
+				calls[0]++;
+				gotQid[0] = qid;
+				return samples;
+			}
+		};
+
+		Timestamp start = new Timestamp(System.currentTimeMillis() - 3600_000L);
+		Timestamp end   = new Timestamp(System.currentTimeMillis());
+		String sql = "select * from orders where id = $1";
+		Map<String, Object> res = TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", sql, "postgres", start, end);
+		assertEquals(true, res.get("available"), "cloudPlans available");
+		assertEquals(sql,        gotSql[0], "cloudPlans: the cloud id is looked up by the SQL text");
+		assertEquals("postgres", gotSql[1], "cloudPlans: ... and the database");
+		assertEquals("17133562519100947475", gotQid[0], "cloudPlans: samples fetched by the cloud's own id, not the pg queryid");
+		assertEquals(java.util.Arrays.asList("17133562519100947475"), res.get("cloudQueryIds"), "cloudPlans: the cloud id is returned");
+		java.util.List<Map<String, Object>> plans = (java.util.List<Map<String, Object>>) res.get("plans");
+		java.util.List<Map<String, Object>> execs = (java.util.List<Map<String, Object>>) res.get("executions");
+		assertEquals(2, plans.size(), "cloudPlans: 2 shapes (2 seq scans with other costs = 1 shape)");
+		assertEquals(3, execs.size(), "cloudPlans: 3 executions");
+		Map<String, Object> seq = plans.get(0);
+		assertEquals(2, seq.get("samples"), "cloudPlans: seq scan shape has 2 samples");
+		assertNear(50.0, (Double) seq.get("avgMs"), 0.001, "cloudPlans: seq scan avg ms");
+		assertTrue(((String) seq.get("planText")).contains("900"), "cloudPlans: plan text of the latest sample");
+		assertEquals("pgshape:" + seq.get("shapeHash"), execs.get(2).get("planId"), "cloudPlans: execution planId = pgshape:<hash>");
+
+		TopSqlServlet.executeCloudPlans(stub, "-1313181554608604141", sql, "postgres", start, end);
+		assertEquals(1, calls[0], "cloudPlans: same window served from the cache");
+
+
+		Map<String, Object> notFound = TopSqlServlet.executeCloudPlans(stub, "77", "select 1", "postgres", start, end);
+		assertEquals(true, notFound.get("available"), "cloudPlans: not found is still an answer");
+		assertEquals(0, ((java.util.List<?>) notFound.get("cloudQueryIds")).size(), "cloudPlans: not found -> no cloud id");
+		assertEquals(1, calls[0], "cloudPlans: not found -> no trace call");
+
+		Map<String, Object> noSql = TopSqlServlet.executeCloudPlans(stub, "78", "", "postgres", start, end);
+		assertEquals(false, noSql.get("available"), "cloudPlans: no SQL text -> not available");
+
+		Map<String, Object> old = TopSqlServlet.executeCloudPlans(stub, "42", sql, "", new Timestamp(System.currentTimeMillis() - 60L * 86400_000L), new Timestamp(System.currentTimeMillis() - 40L * 86400_000L));
+		assertEquals(false, old.get("available"), "cloudPlans: older than the retention -> not available");
+		assertEquals(1, calls[0], "cloudPlans: no call for a window older than the retention");
+
+		Map<String, Object> none = TopSqlServlet.executeCloudPlans(null, "42", sql, "", start, end);
+		assertEquals(false, none.get("available"), "cloudPlans: no provider -> not available");
+		Map<String, Object> bad = TopSqlServlet.executeCloudPlans(stub, "0x1234", sql, "", start, end);
+		assertEquals(false, bad.get("available"), "cloudPlans: non-numeric id -> not available");
+
+		// cloudPlanSample: one sample by its trace id, with its own plan text
+		Map<String, Object> s1 = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "t1");
+		assertEquals(true, s1.get("available"), "cloudPlanSample t1 available");
+		assertTrue(((String) s1.get("planText")).contains("100"), "cloudPlanSample: the sample's own plan text (not the latest of its shape)");
+		assertNear(40.0, (Double) s1.get("elapsedMs"), 0.001, "cloudPlanSample: elapsed ms");
+		assertEquals("17133562519100947475", s1.get("cloudQueryId"), "cloudPlanSample: the GCP Query ID");
+		assertEquals(seq.get("shapeHash"), s1.get("shapeHash"), "cloudPlanSample: shape hash of the sample");
+		assertEquals(t0.toEpochMilli(), s1.get("capturedAt"), "cloudPlanSample: captured at");
+		assertEquals(1, calls[0], "cloudPlanSample: served from the samples cache (no cloud call)");
+
+		TopSqlServlet.CLOUD_SAMPLES_CACHE.clear(); // pushed out of the samples cache, while the cloudPlans answer is still cached
+		Map<String, Object> s2 = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "t2");
+		assertEquals(true, s2.get("available"), "cloudPlanSample: not cached -> fetched again");
+		assertTrue(((String) s2.get("planText")).contains("orders_pk"), "cloudPlanSample t2: index scan plan");
+		assertEquals(2, calls[0], "cloudPlanSample: not cached -> one cloud call (the cached cloudPlans answer is bypassed)");
+
+		Map<String, Object> sX = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "tX");
+		assertEquals(false, sX.get("available"), "cloudPlanSample: unknown trace id -> not available");
+		assertTrue(String.valueOf(sX.get("reason")).contains("tX"), "cloudPlanSample: unknown trace id -> says which");
+		Map<String, Object> sE = TopSqlServlet.executeCloudPlanSample(stub, "-1313181554608604141", sql, "postgres", start, end, "");
+		assertEquals(false, sE.get("available"), "cloudPlanSample: no trace id -> not available");
+		int callsBefore = calls[0];
+		Map<String, Object> sN = TopSqlServlet.executeCloudPlanSample(null, "-1313181554608604141", sql, "postgres", start, end, "t9");
+		assertEquals(false, sN.get("available"), "cloudPlanSample: no provider -> not available");
+		assertEquals(callsBefore, calls[0], "cloudPlanSample: no provider -> no call");
+	}
+
+	/** The 'cond' figure conditions: parsing, total / avg, an unrecorded metric, the shares stay of all statements */
+	@SuppressWarnings("unchecked")
+	private static void testFigureConds() throws Exception
+	{
+		// parsing
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.elapsed>50") != null, "cond: avg.elapsed>50 parses");
+		assertEquals("total.lio>1000000", String.valueOf(TopSqlServlet.FigureCond.parse(" TOTAL.lio > 1000000 ")), "cond: toString round trip (case, blanks)");
+		assertEquals("avg.elapsed<0.5", String.valueOf(TopSqlServlet.FigureCond.parse("avg.elapsed<0.5")), "cond: decimals kept");
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.execs>1")    == null, "cond: avg of execs is refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("avg.rows>1")     == null, "cond: avg of rows is refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("max.elapsed>1")  == null, "cond: unknown aggregate refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.bogus>1")  == null, "cond: unknown metric refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.lio>abc")  == null, "cond: not a number refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("total.lio=5")    == null, "cond: '=' refused");
+		assertTrue(TopSqlServlet.FigureCond.parse("")               == null, "cond: empty refused");
+
+		DbxConnection c = openMemH2("tsq_pg_conds");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// 111: 15 execs, 600 ms (avg 40), lio 200, rows 15;  222: 3 execs, 300 ms (avg 100), lio 100, rows 3;  333: 2 execs, 20 ms (avg 10), lio 100, rows 2
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'app',   111, 10, 100, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 111,  5, 500, 0, 0,  5, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 222,  3, 300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', NULL,    333,  2,  20, 0, 0,  2, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.Function<String, TopSqlRequest> req = conds -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			for (String x : conds.split(","))
+				if (! x.isEmpty())
+					r.conds.add(TopSqlServlet.FigureCond.parse(x));
+			return r;
+		};
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.TreeMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+
+		Map<String, Map<String, Object>> m0 = byId.apply(req.apply(""));
+		assertEquals("[111, 222, 333]", m0.keySet().toString(), "cond: none -> all 3");
+
+		Map<String, Map<String, Object>> m1 = byId.apply(req.apply("avg.elapsed>50"));
+		assertEquals("[222]", m1.keySet().toString(), "cond: avg.elapsed>50 -> 222 (avg 100 ms)");
+		assertNear(((Number) m0.get("222").get("maxSharePct")).doubleValue(), ((Number) m1.get("222").get("maxSharePct")).doubleValue(), 0.001, "cond: the share stays of all statements");
+
+		assertEquals("[111, 222]", byId.apply(req.apply("total.execs>2")).keySet().toString(),              "cond: total.execs>2 -> 111, 222");
+		assertEquals("[222, 333]", byId.apply(req.apply("total.lio<150")).keySet().toString(),              "cond: total.lio<150 -> 222, 333");
+		assertEquals("[222, 333]", byId.apply(req.apply("avg.elapsed>5,total.execs<10")).keySet().toString(), "cond: two conditions (AND) -> 222, 333");
+		assertEquals("[111]",      byId.apply(req.apply("total.rows>4")).keySet().toString(),               "cond: total.rows>4 -> 111");
+		assertEquals("[111, 222]", byId.apply(req.apply("total.elapsed>100")).keySet().toString(),          "cond: total.elapsed>100 -> 111 (600), 222 (300)");
+		assertEquals("[]",         byId.apply(req.apply("avg.elapsed>1000")).keySet().toString(),           "cond: nothing passes -> empty");
+
+		// a metric this source does not record (pg_stat_statements: no CPU) is not used, and listed
+		TopSqlRequest ru = req.apply("avg.cpu>1,total.execs>2");
+		Map<String, Object> resU = TopSqlServlet.executeTopSql(days, "PostgresTune", ru);
+		assertEquals("[avg.cpu>1]", String.valueOf(resU.get("condUnused")), "cond: avg.cpu on Postgres -> condUnused");
+		assertEquals("[avg.cpu>1, total.execs>2]", String.valueOf(resU.get("conds")), "cond: the conditions are echoed");
+		assertEquals(2, ((List<?>) resU.get("statements")).size(), "cond: the unused one is not applied (total.execs>2 still is)");
+		assertEquals(Boolean.TRUE, resU.get("rowsRecorded"), "cond: Postgres records rows");
+
+		// the compare period has its own figures; minExecs still works
+		assertTrue(req.apply("avg.elapsed>50").copyForWindow(null, null).conds.isEmpty(), "cond: copyForWindow does not copy the conditions");
+		TopSqlRequest rm = req.apply(""); rm.minExecs = 3;
+		assertEquals("[111, 222]", byId.apply(rm).keySet().toString(), "cond: minExecs=3 still works");
+		c.close();
+	}
+
+	/** users / excludeUsers: Postgres pg_stat_statements has one row per user; the figures are those users' only, the users list is all of them */
+	@SuppressWarnings("unchecked")
+	private static void testPostgresUserFilter() throws Exception
+	{
+		DbxConnection c = openMemH2("tsq_pg_users");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// queryid 111: app 10 calls (100 ms), batch 5 calls (500 ms); queryid 222: batch only; queryid 333: no user (NULL)
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'app',   111, 10, 100, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 111,  5, 500, 0, 0,  5, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', 'batch', 222,  3, 300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'mydb', NULL,    333,  2,  20, 0, 0,  2, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.HashMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+		java.util.function.Supplier<TopSqlRequest> newReq = () -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			return r;
+		};
+
+		// no filter: merged figures, the users list (by executions)
+		TopSqlRequest r0 = newReq.get();
+		Map<String, Object> res0 = TopSqlServlet.executeTopSql(days, "PostgresTune", r0);
+		assertEquals(Boolean.TRUE, res0.get("userFilterSupported"), "users: Postgres has a user column");
+		assertEquals(Boolean.FALSE, res0.get("objectFilterSupported"), "Procedure / package filter: Postgres records none");
+		List<Map<String, Object>> users = (List<Map<String, Object>>) res0.get("users");
+		assertEquals(2, users.size(), "users: 2 users (NULL left out)");
+		assertEquals("app",   users.get(0).get("name"),  "users: app first (10 execs)");
+		assertEquals(10L,     users.get(0).get("execs"), "users: app 10 execs");
+		assertEquals("batch", users.get(1).get("name"),  "users: batch (8 execs)");
+		Map<String, Map<String, Object>> m0 = byId.apply(newReq.get());
+		assertEquals(15L, ((Number) m0.get("111").get("execs")).longValue(), "users: no filter -> 111 merged (15 execs)");
+		assertEquals(3, m0.size(), "users: no filter -> 3 statements");
+
+		// only app
+		TopSqlRequest r1 = newReq.get(); r1.users = java.util.Arrays.asList("app");
+		Map<String, Object> res1 = TopSqlServlet.executeTopSql(days, "PostgresTune", r1);
+		Map<String, Map<String, Object>> m1 = byId.apply(r1);
+		assertEquals(10L, ((Number) m1.get("111").get("execs")).longValue(), "users=app -> 111 has app's 10 execs only");
+		assertNear(100.0, ((Number) m1.get("111").get("elapsedMs")).doubleValue(), 0.001, "users=app -> 111 app's elapsed only");
+		assertEquals(1, m1.size(), "users=app -> 222 (batch) and 333 (no user) left out");
+		assertEquals(2, ((List<?>) res1.get("users")).size(), "users=app -> the users list still has both (to choose from)");
+
+		// not app: batch + the row without a user
+		TopSqlRequest r2 = newReq.get(); r2.excludeUsers = java.util.Arrays.asList("app");
+		Map<String, Map<String, Object>> m2 = byId.apply(r2);
+		assertEquals(5L, ((Number) m2.get("111").get("execs")).longValue(), "excludeUsers=app -> 111 has batch's 5 execs");
+		assertTrue(m2.containsKey("222"), "excludeUsers=app -> 222 (batch) kept");
+		assertTrue(m2.containsKey("333"), "excludeUsers=app -> 333 (no user) kept");
+
+		// both: only batch, but not batch -> nothing
+		TopSqlRequest r3 = newReq.get(); r3.users = java.util.Arrays.asList("batch"); r3.excludeUsers = java.util.Arrays.asList("batch");
+		assertEquals(0, byId.apply(r3).size(), "users=batch + excludeUsers=batch -> nothing");
+
+		// the compare period gets the same filter
+		TopSqlRequest cw = r1.copyForWindow(r1.startTs, r1.endTs);
+		assertEquals(r1.users, cw.users, "copyForWindow keeps users");
+		assertEquals(r1.excludeUsers, cw.excludeUsers, "copyForWindow keeps excludeUsers");
+
+		// chatty (CmPgStatements_diff): the same filter
+		TopSqlRequest rc = newReq.get(); rc.action = "chatty"; rc.users = java.util.Arrays.asList("app");
+		List<Map<String, Object>> ch = (List<Map<String, Object>>) TopSqlServlet.executeChatty(days, "PostgresTune", rc).get("statements");
+		assertEquals(1, ch.size(), "chatty users=app -> 1 statement");
+		assertEquals("111", ch.get(0).get("statementId"), "chatty users=app -> 111");
+		TopSqlRequest rc0 = newReq.get(); rc0.action = "chatty";
+		assertEquals(3, ((List<?>) TopSqlServlet.executeChatty(days, "PostgresTune", rc0).get("statements")).size(), "chatty no filter -> 3 statements");
+		c.closeNoThrow();
+	}
+
+	/** databases / excludeDatabases (the Filter's Database: only / not, several); 'dbname' = only that one on the list actions */
+	@SuppressWarnings("unchecked")
+	private static void testDatabaseFilter() throws Exception
+	{
+		// parsing: a fake request with only getParameter
+		java.util.function.Function<Map<String, String>, TopSqlRequest> parse = p -> TopSqlServlet.parseRequest((javax.servlet.http.HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
+				TopSqlServletTest.class.getClassLoader(), new Class<?>[] { javax.servlet.http.HttpServletRequest.class },
+				(proxy, m, a) -> "getParameter".equals(m.getName()) ? p.get((String) a[0]) : null));
+		TopSqlRequest p1 = parse.apply(Map.of("databases", "a, b", "excludeDatabases", "c"));
+		assertEquals("[a, b]", p1.databases.toString(),        "db parse: databases");
+		assertEquals("[c]",    p1.excludeDatabases.toString(), "db parse: excludeDatabases");
+		assertEquals("[x]",    parse.apply(Map.of("dbname", "x")).databases.toString(),                     "db parse: dbname -> only x (topSql)");
+		assertEquals("[x]",    parse.apply(Map.of("dbname", "x", "action", "chatty")).databases.toString(), "db parse: dbname -> only x (chatty)");
+		assertEquals("[X]",    parse.apply(Map.of("dbname", "x", "databases", "X")).databases.toString(),   "db parse: dbname already listed (case) -> not twice");
+		TopSqlRequest pd = parse.apply(Map.of("dbname", "x", "action", "detail"));
+		assertTrue(pd.databases.isEmpty() && "x".equals(pd.dbname), "db parse: detail -> dbname is the statement's own database, no filter");
+		assertTrue(parse.apply(Map.of("dbname", "ALL")).databases.isEmpty(), "db parse: dbname=ALL -> no filter");
+
+		// dbPasses
+		TopSqlRequest f = new TopSqlRequest();
+		assertTrue(f.dbPasses("a") && f.dbPasses("") && f.dbPasses(null), "dbPasses: no filter -> all");
+		f.databases = Arrays.asList("A", "b");
+		assertTrue(f.dbPasses("a") && f.dbPasses("B"), "dbPasses: only a, b (case)");
+		assertTrue(!f.dbPasses("c") && !f.dbPasses(null) && !f.dbPasses(""), "dbPasses: only -> c and no database left out");
+		f.databases = Collections.emptyList(); f.excludeDatabases = Arrays.asList("c");
+		assertTrue(!f.dbPasses("C") && f.dbPasses("a") && f.dbPasses(null) && f.dbPasses(""), "dbPasses: not c -> c out, the rest and no database kept");
+
+		DbxConnection c = openMemH2("tsq_pg_dbs");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			// sales: 111 (10 execs, 600 ms), 222 (3 execs, 300 ms);  hr: 333 (2 execs, 100 ms);  tmp: 444 (5 execs, 1000 ms)
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'sales', 'app', 111, 10,  600, 0, 0, 10, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'sales', 'app', 222,  3,  300, 0, 0,  3, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'hr',    'app', 333,  2,  100, 0, 0,  2, 100, 0, 30000)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:10:00', 0, 'tmp',   'app', 444,  5, 1000, 0, 0,  5, 100, 0, 30000)");
+		}
+		List<DayConnection> days = Collections.singletonList(new DayConnection("2026-12-01", c, true));
+		java.util.function.BiFunction<String, String, TopSqlRequest> req = (only, not) -> {
+			TopSqlRequest r = new TopSqlRequest();
+			r.includeActive = false; r.newRowsMode = "all";
+			r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+			if (!only.isEmpty()) r.databases        = Arrays.asList(only.split(","));
+			if (!not .isEmpty()) r.excludeDatabases = Arrays.asList(not .split(","));
+			return r;
+		};
+		java.util.function.Function<TopSqlRequest, Map<String, Map<String, Object>>> byId = r -> {
+			try
+			{
+				Map<String, Map<String, Object>> m = new java.util.TreeMap<>();
+				for (Map<String, Object> st : (List<Map<String, Object>>) TopSqlServlet.executeTopSql(days, "PostgresTune", r).get("statements"))
+					m.put((String) st.get("statementId"), st);
+				return m;
+			}
+			catch (Exception ex) { throw new RuntimeException(ex); }
+		};
+
+		Map<String, Object> res0 = TopSqlServlet.executeTopSql(days, "PostgresTune", req.apply("", ""));
+		assertEquals("[hr, sales, tmp]", String.valueOf(res0.get("databases")), "db: the databases of the period");
+		Map<String, Object> dx = (Map<String, Object>) res0.get("databaseExecs");
+		assertEquals(13L, ((Number) dx.get("sales")).longValue(), "db: execs per database, sales 13");
+		assertEquals(2L,  ((Number) dx.get("hr")).longValue(),    "db: execs per database, hr 2");
+
+		assertEquals("[111, 222]",      byId.apply(req.apply("sales", "")).keySet().toString(),    "db: only sales");
+		assertEquals("[111, 222, 333]", byId.apply(req.apply("sales,HR", "")).keySet().toString(), "db: only sales + hr (case)");
+		assertEquals("[111, 222, 333]", byId.apply(req.apply("", "tmp")).keySet().toString(),      "db: not tmp");
+		assertEquals("[]",              byId.apply(req.apply("tmp", "tmp")).keySet().toString(),   "db: only tmp + not tmp -> nothing");
+
+		// the shares are of the remaining statements: 222 = 300 of 900 ms (only sales), 300 of 2000 ms (all)
+		double sAll   = ((Number) byId.apply(req.apply("", "")).get("222").get("pctElapsed")).doubleValue();
+		double sSales = ((Number) byId.apply(req.apply("sales", "")).get("222").get("pctElapsed")).doubleValue();
+		assertNear(15.0,  sAll,   0.01, "db: 222 elapsed share of all = 15 %");
+		assertNear(33.3,  sSales, 0.05, "db: 222 elapsed share of sales = 33.3 %");
+		Map<String, Object> resS = TopSqlServlet.executeTopSql(days, "PostgresTune", req.apply("sales", ""));
+		assertEquals(2L, ((Number) ((Map<String, Object>) resS.get("databaseExecs")).get("hr")).longValue(), "db: execs per database are of all databases (also with a filter)");
+		assertEquals("[sales]", String.valueOf(resS.get("databasesFilter")), "db: databasesFilter echoed");
+
+		// the compare period gets the same filter
+		TopSqlRequest r1 = req.apply("sales", "tmp");
+		TopSqlRequest cw = r1.copyForWindow(r1.startTs, r1.endTs);
+		assertEquals(r1.databases,        cw.databases,        "copyForWindow keeps databases");
+		assertEquals(r1.excludeDatabases, cw.excludeDatabases, "copyForWindow keeps excludeDatabases");
+
+		// chatty: the same filter
+		TopSqlRequest rc = req.apply("", "sales"); rc.action = "chatty";
+		List<Map<String, Object>> ch = (List<Map<String, Object>>) TopSqlServlet.executeChatty(days, "PostgresTune", rc).get("statements");
+		assertEquals(2, ch.size(), "chatty not sales -> 333, 444");
+		c.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -1972,6 +2529,7 @@ public class TopSqlServletTest
 			testSqlServerMultiDayStitchingAndDetail();
 			testAllOtherVendorsAndLegacySchemas();
 			testSqlServerQueryStoreAndCoverage();
+			testSqlServerLiteralSqlVariants();
 			testEmbeddedJettyHttpAndTimestampParsing();
 			testLlmDetailTableInfoAndServerContext();
 			testCompareRegressedPlanChangesOwnSql();
@@ -1980,6 +2538,10 @@ public class TopSqlServletTest
 			testCustomCompareWaitStatsProcsAndPlanParams();
 			testAseMultiPlanBadgesSplittingAndShowplan();
 			testAseTableInformationAndDdlTransform();
+			testCloudPlansByShape();
+			testPostgresUserFilter();
+			testDatabaseFilter();
+			testFigureConds();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

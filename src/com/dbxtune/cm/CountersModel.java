@@ -5010,7 +5010,11 @@ implements Cloneable, ITableTooltip
 			else if (e instanceof NoValidRowsInSample)          _logger.debug("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
 			else if (e instanceof DependsOnCmPostponeException) _logger.info ("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
 			else if (e instanceof SQLException)                 _logger.info ("setSampleException() for cm '" + getName() + "'. " + e.toString()); // do not pass the "stacktrace" in the errorlog
-			else                                                _logger.warn ("setSampleException() for cm '" + getName() + "'. " + e.toString(), e);
+			else
+			{
+				_logger.warn ("setSampleException() for cm '" + getName() + "'. " + e.toString(), e);
+				addCmIssue("exception", StringUtil.exceptionToString(e));
+			}
 		}
 	}
 
@@ -5709,6 +5713,10 @@ implements Cloneable, ITableTooltip
 			// so lets reinitialize CM, to check again for next sample
 			int    errorCode = e.getErrorCode();
 			String errorMsg  = e.getMessage();
+
+			// Still connected: the CM's SQL itself failed or timed out (MCP get_errors: cmIssues)
+			addCmIssue(DbUtils.isQueryTimeout(e) ? "timeout" : "sql-error", "ErrorCode=" + errorCode + ", SQLState=" + e.getSQLState() + ", Msg: " + errorMsg);
+
 			if (errorCode == 10353 || errorCode == 12052 || errorCode == 12036)
 			{
 				// check if 'enable monitoring' is still ON
@@ -6725,6 +6733,9 @@ implements Cloneable, ITableTooltip
 
 		int DBName_pos     = absData.findColumn(colInfo[0]);
 		int ObjectName_pos = absData.findColumn(colInfo[1]);
+		// Optional 3rd column: a version of the object, the lookup name is then 'objectName_version'
+		// (SQL Server: plan_handle_query_plan_hash, a statement recompiled inside a procedure keeps its plan_handle but gets a new plan)
+		int Version_pos    = colInfo.length >= 3 ? absData.findColumn(colInfo[2]) : -1;
 
 //System.out.println("sendDdlDetailsRequest(): cm="+getName()+", DBName_pos["+colInfo[0]+"]="+DBName_pos+", ObjectName_pos["+colInfo[1]+"]="+ObjectName_pos+".");
 		if (DBName_pos == -1 || ObjectName_pos == -1)
@@ -6738,6 +6749,9 @@ implements Cloneable, ITableTooltip
 		{
 			Object DBName_obj     = absData.getValueAt(r, DBName_pos);
 			Object ObjectName_obj = absData.getValueAt(r, ObjectName_pos);
+			Object Version_obj    = Version_pos == -1 ? null : absData.getValueAt(r, Version_pos);
+			if (ObjectName_obj instanceof String && Version_obj instanceof String && StringUtil.hasValue((String)Version_obj))
+				ObjectName_obj = ObjectName_obj + "_" + Version_obj;
 
 			if (DBName_obj instanceof String && ObjectName_obj instanceof String)
 			{
@@ -6805,6 +6819,9 @@ implements Cloneable, ITableTooltip
 			{
 				Object DBName_obj     = sorted.get(r).get(DBName_pos);
 				Object ObjectName_obj = sorted.get(r).get(ObjectName_pos);
+				Object Version_obj    = Version_pos == -1 ? null : sorted.get(r).get(Version_pos);
+				if (ObjectName_obj instanceof String && Version_obj instanceof String && StringUtil.hasValue((String)Version_obj))
+					ObjectName_obj = ObjectName_obj + "_" + Version_obj;
 
 				// discard diff values that are zero (this will/may happen when load is NOT HIGH)
 				Object counter_obj = sorted.get(r).get(colPos);
@@ -6907,8 +6924,10 @@ implements Cloneable, ITableTooltip
 		return 0;
 	}
 
-	/** 
-	 * Get Column names to where DBName and ObjectName is called, this must always return at least a array with 2 strings. 
+	/**
+	 * Get Column names to where DBName and ObjectName is called, this must always return at least a array with 2 strings.
+	 * <p>
+	 * An optional 3rd column is a version of the object (SQL Server: query_plan_hash), the lookup name is then {@code objectName_version}
 	 */
 	public String[] getDdlDetailsColNames()
 	{
@@ -6929,7 +6948,23 @@ implements Cloneable, ITableTooltip
 
 
 	/**
-	 * Get Options for how to store specific columns in the Persistence Counter Store 
+	 * Extra indexes on this CM's tables in the Persistent Counter Store, created together with the table
+	 * (at the start of each recording day), and on an existing table when the collector starts.
+	 * <p>
+	 * Each entry is the column list of one index. Default: none (the tables only get the [SessionSampleTime] index).<br>
+	 * For readers that filter on the object during the day, like Top SQL "Table Information".
+	 * (The DSR creates the same indexes at the end of the day, which is too late for the live day.)
+	 *
+	 * @param type PersistWriterBase.ABS, DIFF or RATE
+	 * @return a List of column lists, never null
+	 */
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		return Collections.emptyList();
+	}
+
+	/**
+	 * Get Options for how to store specific columns in the Persistence Counter Store
 	 * <p>
 	 * In the returned Map we specify for example: If the column needs to be (dictionary) compressed... (if the back end DBMS support that)
 	 * 
@@ -9485,6 +9520,52 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	public boolean actionForSampleDuplicateKey(CounterSample counterSample, String keyStr, List<Object> curRow, List<Object> newRow)
 	{
 		return true;
+	}
+
+	/**
+	 * Problems where this CM itself may need a change (not the monitored DBMS): read by the Collector's
+	 * /api/mgt/errors (DbxCentral MCP tool 'get_errors', section 'cmIssues').
+	 * <ul>
+	 *   <li>{@code duplicate-pk} - the PK does not identify a row (CounterSample)</li>
+	 *   <li>{@code pcs-insert}   - the insert into the CM's PCS table failed (PersistWriterJdbc)</li>
+	 *   <li>{@code sql-error}    - the CM's SQL failed, but we are still connected (eg: a column/object that this version does not have)</li>
+	 *   <li>{@code timeout}      - the CM's SQL timed out</li>
+	 *   <li>{@code exception}    - the CM's Java code threw (a bug)</li>
+	 * </ul>
+	 * Key = kind, value = { kind, count, firstTime, lastTime, lastDetail } (kept since the Collector started)
+	 */
+	private final Map<String, Map<String, Object>> _cmIssues = new LinkedHashMap<>();
+
+	public void addCmIssue(String kind, String detail)
+	{
+		long now = System.currentTimeMillis();
+		if (detail != null && detail.length() > 2000)
+			detail = detail.substring(0, 2000) + "...";
+		synchronized (_cmIssues)
+		{
+			Map<String, Object> issue = _cmIssues.computeIfAbsent(kind, k -> {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("kind",      k);
+				m.put("count",     0L);
+				m.put("firstTime", now);
+				return m;
+			});
+			issue.put("count",      (Long) issue.get("count") + 1);
+			issue.put("lastTime",   now);
+			issue.put("lastDetail", detail);
+		}
+	}
+
+	/** A copy of the issues: see {@link #addCmIssue(String, String)} */
+	public List<Map<String, Object>> getCmIssues()
+	{
+		synchronized (_cmIssues)
+		{
+			List<Map<String, Object>> list = new ArrayList<>();
+			for (Map<String, Object> issue : _cmIssues.values())
+				list.add(new LinkedHashMap<>(issue));
+			return list;
+		}
 	}
 
 	public void setDataInitialized(boolean b)

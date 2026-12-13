@@ -42,6 +42,7 @@ import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.Ver;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -206,6 +207,11 @@ extends CountersModel
 		pkCols.add("index_id");
 		pkCols.add("partition_number");
 		pkCols.add("alloc_unit_type_desc");
+		pkCols.add("index_level"); // mode 'DETAILED' returns one row per B-tree level (always 0 in LIMITED/SAMPLED)
+
+		// Columnstore indexes have internal rowsets (delta store, delete bitmap, ...) with the same object/index/partition, only hobt_id differs
+		if (versionInfo.getLongVersion() >= Ver.ver(2016))
+			pkCols.add("hobt_id");
 
 		return pkCols;
 	}
@@ -275,6 +281,16 @@ extends CountersModel
 //			IndexName  = "    , [IndexName]  = convert(varchar(128), '') /* using DbmsObjectIdCache to do DbxTune cached lookups */ \n";
 		}
 
+		// Columnstore indexes have internal rowsets (delta store, delete bitmap, ...) with their own hobt_id, they only exist in sys.internal_partitions
+		// hobt_id is filled in for ALL rows (not only for the internal rowsets), so use a join and not a sub-select for every row
+		String RowsetType        = "";
+		String joinInternalParts = "";
+		if (versionInfo.getLongVersion() >= Ver.ver(2016))
+		{
+			RowsetType        = "    , [RowsetType] = CASE WHEN ip.hobt_id IS NULL THEN convert(varchar(80), '') ELSE convert(varchar(80), ip.internal_object_type_desc + isnull(' rg=' + cast(ip.row_group_id as varchar(10)), '')) END \n";
+			joinInternalParts = "left outer join sys.internal_partitions ip WITH (READUNCOMMITTED) ON ip.hobt_id = BASE.hobt_id \n";
+		}
+
 		String sql = ""
 			    + "-- Note: Below SQL Statement is executed in every database that is 'online', more or less like: sp_msforeachdb \n"
 			    + "-- Note: object_schema_name() and object_name() can NOT be used for 'dirty-reads', they may block... hence the 'ugly' fullname sub-selects in the select column list \n"
@@ -286,14 +302,16 @@ extends CountersModel
 				+        DbName
 				+        SchemaName
 				+        TableName
-				+ "    , [SizeInMb]       = convert(decimal(12,1), page_count / 128.0) \n"
-				+ "    , [pageCountDiff]  = page_count \n"
-				+ "    , [rowCount]       = record_count \n"
-				+ "    , [rowCountDiff]   = record_count \n"
-				+ "    , [avgRowsPerPage] = CASE WHEN page_count = 0 THEN 0 ELSE convert(decimal(10,1), (record_count*1.0 / page_count)) END \n"
-				+ "    ,* \n"
+				+        RowsetType
+				+ "    , [SizeInMb]       = convert(decimal(12,1), BASE.page_count / 128.0) \n"
+				+ "    , [pageCountDiff]  = BASE.page_count \n"
+				+ "    , [rowCount]       = BASE.record_count \n"
+				+ "    , [rowCountDiff]   = BASE.record_count \n"
+				+ "    , [avgRowsPerPage] = CASE WHEN BASE.page_count = 0 THEN 0 ELSE convert(decimal(10,1), (BASE.record_count*1.0 / BASE.page_count)) END \n"
+				+ "    , BASE.* \n"
 				+ "from sys." + dm_db_index_physical_stats + "(db_id(), DEFAULT, DEFAULT, DEFAULT, " + mode + ") BASE \n"
-				+ "where page_count >= " + minPageCount + " \n"
+				+        joinInternalParts
+				+ "where BASE.page_count >= " + minPageCount + " \n"
 				+ "";
 
 		// NOTE: object_name() function is not the best in SQL-Server it may block...

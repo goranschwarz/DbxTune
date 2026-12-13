@@ -39,11 +39,14 @@ public interface LlmClient
 	/** True if this provider is fully configured (API key / URL present) and can be used. */
 	boolean isEnabled();
 
-	/** The model id of the default (first) entry in {@link #getModels()}, e.g. {@code "claude-opus-5-5"}. */
+	/** The model id of {@link #getDefaultModelEntry()}, e.g. {@code "claude-opus-5-5"}. */
 	String getModel();
 
-	/** The models this provider offers in the dropdown, in configured order; the first one is the default. */
+	/** The models this provider offers in the dropdown, in configured order. */
 	List<LlmModelEntry> getModels();
+
+	/** The provider's default entry: the one named by {@code DbxCentral.llm.model.default} if this provider has it, else the first. */
+	LlmModelEntry getDefaultModelEntry();
 
 	/** The entry with this name, the default entry when the name is blank, or null when no such entry is configured. */
 	LlmModelEntry getModelEntry(String name);

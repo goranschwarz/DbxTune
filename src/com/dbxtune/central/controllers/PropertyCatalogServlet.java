@@ -39,7 +39,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * The property dictionary (what each configuration key means), only PUBLIC and ADVANCED entries.
  * <ul>
  *   <li><code>/property-catalog</code>: a page with a searchable table (optional <code>?tool=sqlserver&amp;q=postpone</code>)</li>
- *   <li><code>/api/property-catalog</code>: the same as JSON (optional <code>?tool=sqlserver</code>)</li>
+ *   <li><code>/api/property-catalog</code>: the same as JSON (optional <code>?tool=sqlserver</code>;
+ *       <code>&amp;internal=true</code> also gives the INTERNAL keys, for the config file editor: it shows them with a disclaimer,
+ *       and the tool's Counter Models as rows of kind CM)</li>
  * </ul>
  */
 public class PropertyCatalogServlet
@@ -63,12 +65,12 @@ extends HttpServlet
 		if (API_PATH.equals(req.getServletPath()))
 		{
 			resp.setContentType("application/json");
-			om.writeValue(resp.getWriter(), rowsFor(tool));
+			om.writeValue(resp.getWriter(), rowsFor(tool, "true".equalsIgnoreCase(req.getParameter("internal"))));
 			return;
 		}
 
 		// The page has all rows (the tool dropdown filters in the browser); the rows as JSON inside a <script>: '</' must not end the script element
-		String json = om.writeValueAsString(rowsFor(null)).replace("</", "<\\/");
+		String json = om.writeValueAsString(rowsFor(null, false)).replace("</", "<\\/");
 
 		resp.setContentType("text/html");
 		PrintWriter out = resp.getWriter();
@@ -105,7 +107,7 @@ extends HttpServlet
 		out.println("  var q = document.getElementById('q').value.toLowerCase(), tool = document.getElementById('tool').value, adv = document.getElementById('adv').checked;");
 		out.println("  var html = [], n = 0;");
 		out.println("  ROWS.forEach(function(r) {");
-		out.println("    if (tool && r.tools && r.tools.indexOf(tool) < 0) return;");
+		out.println("    if (tool && r.tools && r.tools.indexOf(tool) < 0 && (tool === 'central' || r.tools.indexOf('collectors') < 0)) return; // 'collectors' = every tool but DbxCentral");
 		out.println("    if (!adv && r.level === 'ADVANCED') return;");
 		out.println("    if (q && r.key.toLowerCase().indexOf(q) < 0 && (r.desc || '').toLowerCase().indexOf(q) < 0) return;");
 		out.println("    n++;");
@@ -130,15 +132,21 @@ extends HttpServlet
 		out.println("</script></body></html>");
 	}
 
-	/** The visible (PUBLIC, ADVANCED) entries for a tool (null = all), sorted by key */
-	private static List<Map<String, Object>> rowsFor(String tool)
+	/** The visible (PUBLIC, ADVANCED) entries for a tool (null = all), sorted by key; with internal also the INTERNAL ones (never UI_STATE) */
+	private static List<Map<String, Object>> rowsFor(String tool, boolean internal)
 	{
 		List<PropertyCatalog.Entry> entries = new ArrayList<>(PropertyCatalog.getInstance().getAll());
 		entries.sort(Comparator.comparing((PropertyCatalog.Entry e) -> e.key.toLowerCase()));
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (PropertyCatalog.Entry e : entries)
 		{
-			if (e.isVisible() && e.isForTool(tool))
+			if ((e.isVisible() || (internal && "INTERNAL".equals(e.level))) && e.isForTool(tool))
+				rows.add(e.toMap());
+		}
+		// The config file editor (internal) also gets the tool's Counter Models (kind CM): for <CM_NAME> and to check a CM name in a key
+		if (internal)
+		{
+			for (PropertyCatalog.Entry e : PropertyCatalog.getInstance().getCounterModels(tool))
 				rows.add(e.toMap());
 		}
 		return rows;

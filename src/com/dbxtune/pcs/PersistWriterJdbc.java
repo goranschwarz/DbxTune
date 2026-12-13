@@ -4282,6 +4282,8 @@ public class PersistWriterJdbc
 					catch (RuntimeException ex)
 					{
 						_logger.error("Unexpected RuntimeException in saveCounterData() for CM '" + (cm == null ? "null" : cm.getName()) + "'. Skipping this CM so remaining CMs and MonSessionSamples can still be committed.", ex);
+						if (cm != null)
+							cm.addCmIssue("pcs-insert", "RuntimeException in saveCounterData(): " + StringUtil.exceptionToString(ex));
 					}
 				}
 			}
@@ -4377,8 +4379,11 @@ public class PersistWriterJdbc
 					{
     					if (dcc.populateCacheForTable(conn, schemaName, cm.getName(), colName) == -1)
     					{
-    						// The table did NOT exist... should we create it...
-    						// Well... it should be created earlier...
+    						// The table did NOT exist: the column is NEW in an existing recording (it is added by the 'alter table' below), or it was added by an older
+    						// version that did not create the table. Create it now, as getTableDdlString() does for a new table. Otherwise every insert of a value fails (table not found)
+    						int baseJdbcType   = rsmd.getColumnType(c);
+    						int baseJdbcLength = Math.max(rsmd.getColumnDisplaySize(c), rsmd.getPrecision(c));
+    						dcc.createTable(conn, null, cm.getName(), colName, baseJdbcType, baseJdbcLength, true);
     					}
 					}
 
@@ -4429,7 +4434,40 @@ public class PersistWriterJdbc
 
 			getStatistics().incCreateTables();
 		}
-		
+
+		// The CM's extra indexes (see CountersModel.getPcsExtraIndexes): on a new table, and on an existing one (collector started during the day)
+		List<String[]> extraIndexes = cm.getPcsExtraIndexes(type);
+		if ( ! extraIndexes.isEmpty() )
+		{
+			// Column lists of the indexes the table already has (any name: the DSR creates the same columns as 'ix_DSR_...')
+			Map<String, List<String>> existingIx = new LinkedHashMap<>();
+			if (tabExists)
+			{
+				try (ResultSet ixRs = dbmd.getIndexInfo(null, schemaName, plainTabName, false, true))
+				{
+					while (ixRs.next())
+					{
+						String ixName  = ixRs.getString("INDEX_NAME");
+						String colName = ixRs.getString("COLUMN_NAME");
+						if (ixName != null && colName != null)
+							existingIx.computeIfAbsent(ixName, k -> new ArrayList<>()).add(colName); // ordered by ORDINAL_POSITION
+					}
+				}
+			}
+
+			for (String[] ixCols : extraIndexes)
+			{
+				if (existingIx.containsValue(Arrays.asList(ixCols)))
+					continue;
+
+				String ixName = plainTabName + "_ix_" + String.join("_", ixCols);
+				String sql = conn.quotifySqlString("create index [" + ixName + "] on " + schemaPrefix + "[" + plainTabName + "] ([" + String.join("], [", ixCols) + "])");
+
+				long startTime = System.currentTimeMillis();
+				dbDdlExec(conn, sql);
+				_logger.info("Persistent Counter DB: Created index " + StringUtil.left("'" + ixName + "'", 60, true) + " for CounterModel " + StringUtil.left("'" + cm.getName() + "'", 26, true) + " in " + (System.currentTimeMillis() - startTime) + " ms.");
+			}
+		}
 	}
 	
 	@Override
@@ -5063,7 +5101,9 @@ public class PersistWriterJdbc
 			if (StringUtil.hasValue(onErrorDebugInfo))
 				System.out.println(onErrorDebugInfo);
 
-			isSevereProblem(conn, e);
+			// A PCS connection/disk problem is not the CM's fault; anything else is (MCP get_errors: cmIssues)
+			if ( ! isSevereProblem(conn, e) )
+				cm.addCmIssue("pcs-insert", "table '" + tabName + "', ErrorCode=" + e.getErrorCode() + ", Msg: " + e.getMessage());
 			return -1;
 		}
 	}
@@ -5645,7 +5685,7 @@ public class PersistWriterJdbc
 
 	/**
 	 * Read back {@code extraInfoText} from {@code MonDdlStorage} (for example an execution plan stored under
-	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code XmlPlanCache}
+	 * {@link PersistentCounterHandler#STATEMENT_CACHE_NAME}) so in-memory caches like {@code ExecPlanCache}
 	 * can recover entries after memory purges or mid-day collector restarts without re-querying the DBMS or Cloud API.
 	 * <p>
 	 * Gated by the O(1) in-memory {@link #isDdlDetailsStored(String, String)} set so cache misses execute 0 SQL.

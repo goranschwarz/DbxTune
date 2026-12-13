@@ -22,6 +22,7 @@ package com.dbxtune.central.mcp;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -67,8 +68,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * Enable via {@code DBX_CENTRAL.conf}:
  * <pre>
  *   DbxTuneCentral.mcp.enabled      = true
- *   DbxTuneCentral.mcp.apiToken     = your-secret-token
+ *   DbxTuneCentral.mcp.apiToken     = your-secret-token     (or none: clients log in with a DbxCentral user, OAuth)
  *   DbxTuneCentral.mcp.allowedHosts = 127.0.0.1
+ *   DbxTuneCentral.mcp.allow.anonymous = false             (true: no token/login needed, only allowedHosts)
  * </pre>
  */
 public class McpController
@@ -78,6 +80,9 @@ extends HttpServlet
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	/** MCP v2 JSON-RPC error code: HTTP header missing or disagrees with JSON-RPC body. */
+	/** Request attribute set by checkAuth(): String[] { authType, user, client } (see McpUsageLog.AUTH_*) */
+	private static final String ATTR_CALLER = "dbxtune.mcp.caller";
+
 	public static final int JSONRPC_ERR_HEADER_MISMATCH               = -32020;
 
 	/** MCP v2 JSON-RPC error code: requested protocol version is not supported. */
@@ -90,11 +95,15 @@ extends HttpServlet
 	public static final String  PROPKEY_enabled            = "DbxTuneCentral.mcp.enabled";
 	public static final boolean DEFAULT_enabled            = false;
 
-	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: the token a client must send (`Authorization: Bearer <token>`). Empty = a DbxCentral login (session cookie) is needed instead.")
+	@PropDoc(tools = "central", sensitive = true, restartRequired = true, desc = "MCP: a shared token clients can send (`Authorization: Bearer <token>`), for scripts and clients without OAuth. Clients with OAuth can instead log in with a DbxCentral user (they get a token of their own). Empty = only logged-in users (see `DbxTuneCentral.mcp.allow.anonymous`).")
 	public static final String  PROPKEY_apiToken           = "DbxTuneCentral.mcp.apiToken";
 	public static final String  DEFAULT_apiToken           = "";
 
-	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: IP addresses that may call /mcp (comma separated). `*` or empty = any.")
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow calls WITHOUT a token or login (anyone who can reach /mcp and passes `allowedHosts`). Only when no `apiToken` is set and `DbxTuneCentral.login.mandatory=false`. false = a client without a token is asked to log in with a DbxCentral user (OAuth); a client that can't do that is not let in.")
+	public static final String  PROPKEY_allowAnonymous     = "DbxTuneCentral.mcp.allow.anonymous";
+	public static final boolean DEFAULT_allowAnonymous     = false;
+
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: IP addresses that may call /mcp (comma separated), also ranges like `10.105.0.0/16` or `fd00::/8`. `*` or empty = any.")
 	public static final String  PROPKEY_allowedHosts       = "DbxTuneCentral.mcp.allowedHosts";
 //	public static final String  DEFAULT_allowedHosts       = "127.0.0.1";
 	public static final String  DEFAULT_allowedHosts       = "*";
@@ -107,6 +116,16 @@ extends HttpServlet
 	public static final String  PROPKEY_exposeDbmsConfig   = "DbxTuneCentral.mcp.exposeDbmsConfig";
 	public static final boolean DEFAULT_exposeDbmsConfig   = true;
 
+	@PropDoc(tools = "central", unit = "days", desc = "MCP: how long the token an MCP client gets from the OAuth login (with a DbxCentral user) is valid. Then the client asks the user to log in again.")
+	public static final String  PROPKEY_oauthTokenDays     = "DbxTuneCentral.mcp.oauth.tokenDays";
+	public static final int     DEFAULT_oauthTokenDays     = 90;
+
+	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: OAuth callback addresses (`redirect_uri`) that are allowed besides the user's own computer (`localhost`, `127.0.0.1`, `[::1]`), comma separated, exact match. "
+	                                                       + "For MCP clients whose login returns to a web page, for example Antigravity: `https://antigravity.google/oauth-callback`. "
+	                                                       + "Only add addresses of clients you trust: the login code is sent there.")
+	public static final String  PROPKEY_oauthAllowedRedirectUris = "DbxTuneCentral.mcp.oauth.allowedRedirectUris";
+	public static final String  DEFAULT_oauthAllowedRedirectUris = "";
+
 	@PropDoc(tools = "central", restartRequired = true, desc = "MCP: allow clients to subscribe to alarm events (server sent events at GET /mcp).")
 	public static final String  PROPKEY_sseNotifications   = "DbxTuneCentral.mcp.sseNotificationsEnabled";
 	public static final boolean DEFAULT_sseNotifications   = false;
@@ -116,6 +135,7 @@ extends HttpServlet
 	// -------------------------------------------------------------------------
 	private boolean      _enabled;
 	private String       _apiToken;
+	private boolean      _allowAnonymous;
 	private Set<String>  _allowedHosts;
 	private int          _maxTimeRangeHours;
 	private boolean      _exposeDbmsConfig;
@@ -134,6 +154,7 @@ extends HttpServlet
 
 		_enabled           = conf.getBooleanProperty(PROPKEY_enabled,            DEFAULT_enabled);
 		_apiToken          = conf.getProperty       (PROPKEY_apiToken,           DEFAULT_apiToken);
+		_allowAnonymous    = conf.getBooleanProperty(PROPKEY_allowAnonymous,     DEFAULT_allowAnonymous);
 		_maxTimeRangeHours = conf.getIntProperty    (PROPKEY_maxTimeRangeHours,  DEFAULT_maxTimeRangeHours);
 		_exposeDbmsConfig  = conf.getBooleanProperty(PROPKEY_exposeDbmsConfig,   DEFAULT_exposeDbmsConfig);
 		_sseNotifications  = conf.getBooleanProperty(PROPKEY_sseNotifications,   DEFAULT_sseNotifications);
@@ -143,8 +164,11 @@ extends HttpServlet
 
 		_handler = new McpHandler(_maxTimeRangeHours, _exposeDbmsConfig);
 
-		_logger.info("McpController initialized: protocolVersions={}, enabled={}, apiTokenConfigured={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
-				McpHandler.SUPPORTED_VERSIONS, _enabled, StringUtil.hasValue(_apiToken), _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
+		_logger.info("McpController initialized: protocolVersions={}, enabled={}, apiTokenConfigured={}, anonymousAllowed={}, allowedHosts={}, maxTimeRangeHours={}, exposeDbmsConfig={}, sseNotifications={}",
+				McpHandler.SUPPORTED_VERSIONS, _enabled, StringUtil.hasValue(_apiToken), !isAuthProtected(), _allowedHosts, _maxTimeRangeHours, _exposeDbmsConfig, _sseNotifications);
+		if (_enabled && !isAuthProtected())
+			_logger.warn("MCP: '" + PROPKEY_allowAnonymous + "=true': /mcp can be used WITHOUT a token or login by anyone who can reach it"
+					+ (_allowedHosts.isEmpty() || _allowedHosts.contains("*") ? " (allowedHosts=* : from any address)." : " from " + _allowedHosts + "."));
 	}
 
 	// -------------------------------------------------------------------------
@@ -337,9 +361,28 @@ extends HttpServlet
 			return;
 		}
 
-		boolean isAuthProtected = StringUtil.hasValue(_apiToken)
-				|| Configuration.getCombinedConfiguration().getBooleanProperty(
-						DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
+		boolean isAuthProtected = isAuthProtected();
+
+		// The MCP usage log (Admin -> MCP Usage): only the calls that do something (not initialize, lists, ping)
+		McpUsageLog.Row usage = null;
+		if ("tools/call".equals(method) || "resources/read".equals(method) || "prompts/get".equals(method))
+		{
+			String[] caller = (String[]) req.getAttribute(ATTR_CALLER); // set by checkAuth(): authType, user, client
+			usage = new McpUsageLog.Row();
+			usage.callTime = System.currentTimeMillis();
+			usage.authType = caller != null ? caller[0] : McpUsageLog.AUTH_ANONYMOUS;
+			usage.user     = caller != null ? caller[1] : null;
+			usage.client   = caller != null && caller[2] != null ? caller[2] : req.getHeader("User-Agent");
+			usage.ip       = getEffectiveClientIp(req);
+			usage.method   = method;
+			usage.name     = trimOrNull(params.path("resources/read".equals(method) ? "uri" : "name").asText(null));
+			JsonNode args  = params.get("arguments");
+			if (args != null && args.isObject() && args.size() > 0)
+			{
+				usage.argsJson = args.toString();
+				usage.srvName  = trimOrNull(args.path("serverName").asText(null));
+			}
+		}
 
 		try
 		{
@@ -349,21 +392,46 @@ extends HttpServlet
 				respVersion = result.get("protocolVersion").asText(effectiveVersion);
 
 			resp.setHeader("MCP-Protocol-Version", respVersion);
-			writeSuccess(resp, idNode, result);
+			int responseChars = writeSuccess(resp, idNode, result);
+
+			if (usage != null)
+			{
+				usage.responseChars = responseChars;
+				usage.status        = McpUsageLog.STATUS_OK;
+				if (result != null && result.path("isError").asBoolean(false))
+				{
+					// A tool that failed answers with isError=true and the message as text content
+					usage.status   = McpUsageLog.STATUS_TOOL_ERROR;
+					usage.errorMsg = result.path("content").path(0).path("text").asText(null);
+				}
+			}
 		}
 		catch (McpHandler.McpInvalidParamsException e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Invalid params: " + e.getMessage(); }
 			sendError(resp, HttpServletResponse.SC_OK, idNode, -32602, e.getMessage(), null);
 		}
 		catch (McpHandler.McpMethodNotFoundException e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Not found: " + e.getMessage(); }
 			int httpStatus = isV2 ? HttpServletResponse.SC_NOT_FOUND : HttpServletResponse.SC_OK;
 			sendError(resp, httpStatus, idNode, -32601, "Method not found: " + method, null);
 		}
 		catch (Exception e)
 		{
+			if (usage != null) { usage.status = McpUsageLog.STATUS_ERROR; usage.errorMsg = "Internal error: " + e; }
 			_logger.warn("MCP internal error handling method '{}': {}", method, e.getMessage(), e);
 			sendError(resp, HttpServletResponse.SC_OK, idNode, -32603, "Internal error: " + e.getMessage(), null);
+		}
+		finally
+		{
+			if (usage != null)
+			{
+				if (usage.status == null) // the response could not be written (client gone)
+					usage.status = McpUsageLog.STATUS_ERROR;
+				usage.execTimeMs = (int) (System.currentTimeMillis() - usage.callTime);
+				McpUsageLog.getInstance().add(usage);
+			}
 		}
 	}
 
@@ -491,28 +559,58 @@ extends HttpServlet
 	private boolean checkAuth(HttpServletRequest req, HttpServletResponse resp) 
 	throws IOException
 	{
-		if (StringUtil.isNullOrBlank(_apiToken))
-			return true; // no token configured: rely on IP allowlist and/or MandatoryLoginFilter
-
-		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
-		String challenge           = "Bearer realm=\"DbxCentral MCP\", resource_metadata=\"" + resourceMetadataUrl + "\"";
-
+		// Accepted: the shared apiToken, a user's token (from the OAuth login), or a DbxCentral login session (browser)
 		String authHeader = req.getHeader("Authorization");
-		if (authHeader == null || !authHeader.startsWith("Bearer "))
+		String token      = (authHeader != null && authHeader.startsWith("Bearer ")) ? authHeader.substring("Bearer ".length()).trim() : null;
+
+		// Who is calling is kept in ATTR_CALLER (authType, user, client) for the MCP usage log
+		if (token != null && StringUtil.hasValue(_apiToken) && constantTimeEquals(_apiToken, token))
 		{
-			resp.setHeader("WWW-Authenticate", challenge);
-			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid Authorization header. Expected: Bearer <token>");
-			return false;
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_API_TOKEN, null, null });
+			return true;
 		}
 
-		String token = authHeader.substring("Bearer ".length()).trim();
-		if (!constantTimeEquals(_apiToken, token))
+		McpTokenStore.Entry tokenEntry = token == null ? null : McpTokenStore.getInstance().validate(token, getEffectiveClientIp(req));
+		if (tokenEntry != null)
 		{
-			resp.setHeader("WWW-Authenticate", challenge);
-			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid API token.");
-			return false;
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_OAUTH, tokenEntry.user, tokenEntry.client });
+			return true;
 		}
-		return true;
+
+		String remoteUser = req.getRemoteUser();
+
+		// Not protected: 'allow.anonymous=true', no apiToken and no mandatory login (open, the IP allowlist only)
+		if (!isAuthProtected())
+		{
+			req.setAttribute(ATTR_CALLER, remoteUser != null
+					? new String[] { McpUsageLog.AUTH_SESSION,   remoteUser, null }
+					: new String[] { McpUsageLog.AUTH_ANONYMOUS, null,       null });
+			return true;
+		}
+
+		if (remoteUser != null)
+		{
+			req.setAttribute(ATTR_CALLER, new String[] { McpUsageLog.AUTH_SESSION, remoteUser, null });
+			return true;
+		}
+
+		// 401 + where to log in: this is what starts the OAuth login in an MCP client
+		String resourceMetadataUrl = buildBaseUrl(req) + "/.well-known/oauth-protected-resource/mcp";
+		String challenge           = "Bearer realm=\"DbxCentral MCP\", resource_metadata=\"" + resourceMetadataUrl + "\""
+		                           + (token != null ? ", error=\"invalid_token\"" : "");
+		resp.setHeader("WWW-Authenticate", challenge);
+		resp.sendError(HttpServletResponse.SC_UNAUTHORIZED, token == null
+				? "Missing Authorization header. Expected: Bearer <token> (or log in with OAuth)"
+				: "Invalid or expired token.");
+		return false;
+	}
+
+	/** True when /mcp needs a token or a login: anonymous calls are not allowed (the default), an apiToken is configured, or 'login.mandatory=true' */
+	private boolean isAuthProtected()
+	{
+		return !_allowAnonymous
+				|| StringUtil.hasValue(_apiToken)
+				|| Configuration.getCombinedConfiguration().getBooleanProperty(DbxTuneCentral.PROPKEY_login_mandatory, DbxTuneCentral.DEFAULT_login_mandatory);
 	}
 
 	private boolean checkIp(HttpServletRequest req, HttpServletResponse resp) 
@@ -533,7 +631,8 @@ extends HttpServlet
 	// JSON-RPC response helpers
 	// -------------------------------------------------------------------------
 
-	private void writeSuccess(HttpServletResponse resp, JsonNode idNode, JsonNode result) 
+	/** @return the size (chars) of the result JSON, for the MCP usage log */
+	private int writeSuccess(HttpServletResponse resp, JsonNode idNode, JsonNode result)
 	throws IOException
 	{
 		ObjectNode response = _om.createObjectNode();
@@ -545,7 +644,9 @@ extends HttpServlet
 		response.set("result", result);
 
 		resp.setStatus(HttpServletResponse.SC_OK);
-		resp.getWriter().write(_om.writeValueAsString(response));
+		String json = _om.writeValueAsString(response);
+		resp.getWriter().write(json);
+		return json.length();
 	}
 
 	private void sendError(HttpServletResponse resp, int httpStatus, JsonNode idNode, int code, String message, JsonNode data)
@@ -577,35 +678,155 @@ extends HttpServlet
 	{
 		if (csv == null || csv.trim().isEmpty())
 			return new HashSet<>();
-		return Arrays.stream(csv.split(","))
+		Set<String> set = Arrays.stream(csv.split(","))
 				.map(String::trim)
 				.filter(s -> !s.isEmpty())
 				.collect(Collectors.toSet());
+		for (String h : set)
+			if (h.contains("/") && parseCidr(h) == null)
+				_logger.warn("MCP: '" + PROPKEY_allowedHosts + "': '" + h + "' is not a valid range (like 10.1.0.0/16 or fd00::/8), it matches nothing.");
+		return set;
+	}
+
+	/**
+	 * A range "address/prefixBits" (IPv4 or IPv6), as {address bytes, prefixBits}, or null when it isn't valid.
+	 * Only IP literals are parsed (never a DNS lookup).
+	 */
+	private static Object[] parseCidr(String cidr)
+	{
+		int slash = cidr.indexOf('/');
+		if (slash <= 0)
+			return null;
+		InetAddress addr = parseIpLiteral(cidr.substring(0, slash));
+		if (addr == null)
+			return null;
+		int bits;
+		try { bits = Integer.parseInt(cidr.substring(slash + 1).trim()); }
+		catch (NumberFormatException ex) { return null; }
+		if (bits < 0 || bits > addr.getAddress().length * 8)
+			return null;
+		return new Object[] { addr.getAddress(), bits };
+	}
+
+	/** An IPv4 or IPv6 literal (an IPv4-mapped IPv6 address becomes IPv4), or null: no DNS lookup for host names */
+	private static InetAddress parseIpLiteral(String ip)
+	{
+		if (ip == null)
+			return null;
+		String s = ip.trim();
+		if (s.startsWith("[") && s.endsWith("]"))
+			s = s.substring(1, s.length() - 1);
+		if (s.isEmpty() || !s.matches("[0-9a-fA-F:.]+") || !(s.contains(":") || s.matches("\\d{1,3}(\\.\\d{1,3}){3}")))
+			return null;
+		try { return InetAddress.getByName(s); }
+		catch (Exception ex) { return null; }
+	}
+
+	/** The IP is in the range "address/prefixBits" */
+	public static boolean isIpInCidr(String ip, String cidr)
+	{
+		Object[] range = parseCidr(cidr);
+		InetAddress addr = parseIpLiteral(ip);
+		if (range == null || addr == null)
+			return false;
+		byte[] net  = (byte[]) range[0];
+		int    bits = (Integer) range[1];
+		byte[] a    = addr.getAddress();
+		if (a.length != net.length) // IPv4 vs IPv6
+			return false;
+		for (int i = 0; i < bits; i++)
+		{
+			int mask = 0x80 >> (i % 8);
+			if ((a[i / 8] & mask) != (net[i / 8] & mask))
+				return false;
+		}
+		return true;
 	}
 
 	public static boolean isLoopbackAddress(String ip)
 	{
-		return "127.0.0.1".equals(ip)
-				|| "::1".equals(ip)
-				|| "0:0:0:0:0:0:0:1".equals(ip)
-				|| "[::1]".equals(ip);
+		if ("127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip) || "[::1]".equals(ip))
+			return true;
+		// Other spellings, like "[0:0:0:0:0:0:0:1]" (Jetty's getRemoteAddr() for IPv6) or 127.0.0.2
+		InetAddress addr = parseIpLiteral(ip);
+		return addr != null && addr.isLoopbackAddress();
 	}
 
 	/**
-	 * Determine effective client IP without allowing remote callers to spoof X-Forwarded-For.
-	 * X-Forwarded-For is only honored when the immediate peer ({@code remoteAddr}) is loopback
-	 * (i.e. a local reverse proxy like nginx/Apache).
+	 * Determine the effective client IP without allowing remote callers to spoof X-Forwarded-For.
+	 * <p>
+	 * X-Forwarded-For is only honored when the immediate peer ({@code remoteAddr}) is a trusted proxy:
+	 * loopback (a local nginx/Apache), or an address/range in {@link DbxTuneCentral#PROPKEY_web_trustedProxies}
+	 * (a load balancer on another machine). The header is read from the right (each proxy appends the address it
+	 * got the request from): the first address that is not a trusted proxy is the client. Addresses to the left of
+	 * it were sent by the client itself and can't be trusted.
 	 */
 	public static String getEffectiveClientIp(HttpServletRequest req)
 	{
 		String remoteAddr = req.getRemoteAddr();
-		if (isLoopbackAddress(remoteAddr))
+		String forwarded  = req.getHeader("X-Forwarded-For");
+		if (forwarded == null || forwarded.trim().isEmpty())
+			return remoteAddr;
+
+		Set<String> trustedProxies = getTrustedProxies();
+		if (!isTrustedProxy(remoteAddr, trustedProxies))
+			return remoteAddr;
+
+		String[] hops = forwarded.split(",");
+		String   ip   = remoteAddr;
+		for (int i = hops.length - 1; i >= 0; i--)
 		{
-			String forwarded = req.getHeader("X-Forwarded-For");
-			if (forwarded != null && !forwarded.trim().isEmpty())
-				return forwarded.split(",")[0].trim();
+			String hop = hops[i].trim();
+			if (hop.isEmpty())
+				continue;
+			ip = hop;
+			if (!isTrustedProxy(hop, trustedProxies))
+				break;
 		}
-		return remoteAddr;
+		return ip;
+	}
+
+	private static volatile String      _trustedProxiesRaw;
+	private static volatile Set<String> _trustedProxies = new HashSet<>();
+
+	/** 'DbxTuneCentral.web.trustedProxies', parsed again only when the property changes (bad entries are logged once) */
+	private static Set<String> getTrustedProxies()
+	{
+		String raw = Configuration.getCombinedConfiguration().getProperty(DbxTuneCentral.PROPKEY_web_trustedProxies, DbxTuneCentral.DEFAULT_web_trustedProxies);
+		raw = raw == null ? "" : raw;
+		if (!raw.equals(_trustedProxiesRaw))
+		{
+			Set<String> set = new HashSet<>();
+			for (String p : raw.split(","))
+			{
+				p = p.trim();
+				if (p.isEmpty())
+					continue;
+				if (p.contains("/") ? parseCidr(p) == null : parseIpLiteral(p) == null)
+					_logger.warn("'" + DbxTuneCentral.PROPKEY_web_trustedProxies + "': '" + p + "' is not an IP address or a range (like 10.104.0.20 or 10.104.0.0/24), it is ignored.");
+				else
+					set.add(p);
+			}
+			_trustedProxies    = set;
+			_trustedProxiesRaw = raw;
+		}
+		return _trustedProxies;
+	}
+
+	/** Loopback, or listed in 'DbxTuneCentral.web.trustedProxies' (an address or a range) */
+	private static boolean isTrustedProxy(String ip, Set<String> trustedProxies)
+	{
+		if (isLoopbackAddress(ip))
+			return true;
+		InetAddress addr = parseIpLiteral(ip);
+		if (addr == null)
+			return false;
+		for (String p : trustedProxies)
+		{
+			if (p.contains("/") ? isIpInCidr(ip, p) : addr.equals(parseIpLiteral(p)))
+				return true;
+		}
+		return false;
 	}
 
 	public static boolean isIpAllowed(HttpServletRequest req, Set<String> allowedHosts)
@@ -616,6 +837,11 @@ extends HttpServlet
 		String effectiveIp = getEffectiveClientIp(req);
 		if (allowedHosts.contains(effectiveIp))
 			return true;
+
+		// Ranges: "10.1.0.0/16", "fd00::/8"
+		for (String h : allowedHosts)
+			if (h.contains("/") && isIpInCidr(effectiveIp, h))
+				return true;
 
 		// Treat IPv4 and IPv6 loopback equivalently if any loopback address is allowlisted
 		if (isLoopbackAddress(effectiveIp))
@@ -635,7 +861,7 @@ extends HttpServlet
 			return true;
 
 		String selfBase = buildBaseUrl(req);
-		if (origin.equalsIgnoreCase(selfBase))
+		if (origin.equalsIgnoreCase(selfBase) || origin.equalsIgnoreCase(buildRequestBaseUrl(req))) // the public URL, or the one this request came in on
 			return true;
 
 		// Allow loopback origins only when this request itself targets loopback
@@ -675,7 +901,27 @@ extends HttpServlet
 	/**
 	 * Build the public base URL (scheme://host[:port]), honoring reverse-proxy headers.
 	 */
+	/**
+	 * DbxCentral's address as the clients see it (MCP resource, OAuth issuer and endpoints).
+	 * <p>
+	 * 'DbxCentral.public.base.url' (or 'DbxCentral.baseUrl', like the web login) when set: behind a load balancer
+	 * that ends TLS and sends no X-Forwarded-Proto, the request itself says "http" while the clients use "https",
+	 * and MCP clients refuse an OAuth resource that doesn't match the URL they connected to.
+	 * Else from the request (X-Forwarded-Proto/Host when a proxy sends them).
+	 */
 	public static String buildBaseUrl(HttpServletRequest req)
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		String baseUrl = conf.getProperty("DbxCentral.public.base.url", "");
+		baseUrl        = conf.getProperty("DbxCentral.baseUrl",         baseUrl);
+		if (StringUtil.hasValue(baseUrl))
+			return baseUrl.trim().replaceAll("/+$", "");
+
+		return buildRequestBaseUrl(req);
+	}
+
+	/** DbxCentral's address from the request (X-Forwarded-Proto/Host when a proxy sends them) */
+	private static String buildRequestBaseUrl(HttpServletRequest req)
 	{
 		String scheme = req.getHeader("X-Forwarded-Proto");
 		if (scheme == null || scheme.isEmpty())

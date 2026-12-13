@@ -145,7 +145,7 @@ public class PropDocSince
 				+ (missing.size() - fromGit) + " set to today (" + today + "). Written to '" + sinceFile + "'.");
 	}
 
-	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>");
+	private static final Pattern PLACEHOLDER = Pattern.compile("<[A-Za-z_]+>|\\{[A-Za-z_]+\\}"); // same as PropertyCatalog
 
 	/** "CmActiveStatements.sample.showplan" -> [CmActiveStatements.sample.showplan, sample.showplan]; "a.b.c.d" -> [a.b.c.d, b.c.d, c.d]; "&lt;CM_NAME&gt;.postponeTime" -> [postponeTime] */
 	static String[] tokens(String key)

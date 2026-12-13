@@ -254,7 +254,7 @@ public class DbxCentralServerGroup
 		try
 		{
 			String token = Configuration.getCombinedConfiguration()
-					.getPropertyRaw(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
+					.getProperty(NoGuiManagementServer.PROPKEY_collectorRegToken, NoGuiManagementServer.DEFAULT_collectorRegToken);
 
 			HttpRequest.Builder builder = HttpRequest.newBuilder()
 					.uri(URI.create(url))

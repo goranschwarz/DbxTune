@@ -55,7 +55,7 @@ import com.dbxtune.alarm.events.ase.AlarmEventAseLicensExpiration;
 import com.dbxtune.alarm.writers.AlarmWriterToPcsJdbc;
 import com.dbxtune.alarm.writers.AlarmWriterToPcsJdbc.AlarmEventWrapper;
 import com.dbxtune.cache.DbmsObjectIdCache;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.central.controllers.CollectorRefreshController;
 import com.dbxtune.central.pcs.objects.DbxCentralServerDescription;
 import com.dbxtune.check.CheckForUpdates;
@@ -74,6 +74,7 @@ import com.dbxtune.config.dbms.IDbmsConfig;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.graph.ChartDataHistoryManager;
+import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.hostmon.HostMonitor;
 import com.dbxtune.hostmon.HostMonitorConnection;
@@ -164,14 +165,17 @@ implements Memory.MemoryListener
 	@PropDoc(desc = "Host Monitoring (SSH): the port (default 22).")
 	public static final String    PROPKEY_conn_sshPort         = "conn.sshPort";
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI collector: run a Java garbage collection (System.gc) after each sample. The GUI setting MainFrame doJavaGcAfterRefresh also turns it on.")
 	public static final String    PROPKEY_noGuiDoJavaGcAfterRefresh         = "no.gui.do.java.gc.after.refresh";	
 	public static final boolean   DEFAULT_noGuiDoJavaGcAfterRefresh         = true;
 
+	@PropDoc(level = Level.ADVANCED, desc = "No-GUI collector, host monitoring of a Windows server over SSH: an OS command run on that server at each SSH connect, to kill old `typeperf` processes the SSH server left behind. Empty = run nothing.")
 	public static final String    PROPKEY_noGui_hostmon_windows_onConnect_executeCommand = "no.gui.hostmon.windows.onConnect.executeCommand";	
 //	public static final String    DEFAULT_noGui_hostmon_windows_onConnect_executeCommand = "taskkill /f /t /im typeperf.exe";
 	public static final String    DEFAULT_noGui_hostmon_windows_onConnect_executeCommand = "taskkill /f /fi \"USERNAME eq %USERNAME%\" /im typeperf.exe";
 
 	/** Send alarm 'AlarmEventHostMonitorConnectionDown' when the SSH Host Monitoring connection has failed for more than ## seconds. (a negative value disables the alarm) */
+	@PropDoc(unit = "seconds", desc = "No-GUI collector: raise the alarm AlarmEventHostMonitorConnectionDown when the host monitoring (SSH) connection has been down for more than this many seconds. A negative value disables the alarm.")
 	public static final String    PROPKEY_noGui_hostmon_connect_alarm_thresholdInSec = "no.gui.hostmon.connect.alarm.thresholdInSec";
 	public static final int       DEFAULT_noGui_hostmon_connect_alarm_thresholdInSec = 300;
 
@@ -790,14 +794,14 @@ implements Memory.MemoryListener
 				String memoryInfo = "";
 
 				// XML Plan Cache
-				if (XmlPlanCache.hasInstance())
+				if (ExecPlanCache.hasInstance())
 				{
-					memoryInfo += XmlPlanCache.getInstance().getMemoryConsumption() + "; ";
+					memoryInfo += ExecPlanCache.getInstance().getMemoryConsumption() + "; ";
 
-					if (Configuration.getCombinedConfiguration().getBooleanProperty("CounterCollectorThreadNoGui.on.memoryUsageLow.XmlPlanCache.clean", true))
+					if (Configuration.getCombinedConfiguration().getBooleanProperty(ExecPlanCache.propKey("CounterCollectorThreadNoGui.on.memoryUsageLow.ExecPlanCache.clean"), true))
 					{
-						XmlPlanCache.getInstance().lowOnMemoryHandler();
-						memoryInfo += "AFTER-MEM-CLEAN:" + XmlPlanCache.getInstance().getMemoryConsumption() + "; ";
+						ExecPlanCache.getInstance().lowOnMemoryHandler();
+						memoryInfo += "AFTER-MEM-CLEAN:" + ExecPlanCache.getInstance().getMemoryConsumption() + "; ";
 					}
 				}
 
@@ -964,18 +968,34 @@ implements Memory.MemoryListener
 	** BEGIN: implementing Memory.MemoryListener
 	**---------------------------------------------------
 	*/
+	// How often the memory handlers were called (shown by /api/mgt/errors: MCP get_errors, health)
+	private static int  _lowOnMemoryCount     = 0;
+	private static long _lowOnMemoryLastTime  = 0;
+	private static int  _outOfMemoryCount     = 0;
+	private static long _outOfMemoryLastTime  = 0;
+	public  static int  getLowOnMemoryCount()    { return _lowOnMemoryCount; }
+	public  static long getLowOnMemoryLastTime() { return _lowOnMemoryLastTime; }
+	public  static int  getOutOfMemoryCount()    { return _outOfMemoryCount; }
+	public  static long getOutOfMemoryLastTime() { return _outOfMemoryLastTime; }
+
 	@Override
 	public void outOfMemoryHandler()
 	{
 		_logger.info("called: outOfMemoryHandler() - OUT_OF_MEMORY");
+		_outOfMemoryCount++;
+		_outOfMemoryLastTime = System.currentTimeMillis();
+
+		// The in-memory WARN/ERROR messages (DSR section, MCP get_errors): all of them are in the log file as well
+		if (GuiLogAppender.getTableModel() != null)
+			GuiLogAppender.getTableModel().clear();
 //		ActionEvent doGcEvent = new ActionEvent(this, 0, MainFrame.ACTION_OUT_OF_MEMORY);
 //		actionPerformed(doGcEvent);
 		
 		
 		// XML Plan Cache
-		if (XmlPlanCache.hasInstance())
+		if (ExecPlanCache.hasInstance())
 		{
-			XmlPlanCache.getInstance().outOfMemoryHandler();
+			ExecPlanCache.getInstance().outOfMemoryHandler();
 		}
 
 		// ObjectID -> ObjectName Cache
@@ -1006,11 +1026,17 @@ implements Memory.MemoryListener
 		if (memoryLeftInMB <= MEMORY_LOW_ON_MEMORY_THRESHOLD_IN_MB)
 		{
 			_logger.info("called: memoryConsumption(memoryLeftInMB=" + memoryLeftInMB + ") - LOW_ON_MEMORY");
+			_lowOnMemoryCount++;
+			_lowOnMemoryLastTime = System.currentTimeMillis();
+
+			// The in-memory WARN/ERROR messages (DSR section, MCP get_errors): keep the newest 100 (all are in the log file)
+			if (GuiLogAppender.getTableModel() != null)
+				GuiLogAppender.getTableModel().keepNewest(100);
 			
 			// XML Plan Cache
-			if (XmlPlanCache.hasInstance())
+			if (ExecPlanCache.hasInstance())
 			{
-				XmlPlanCache.getInstance().lowOnMemoryHandler();
+				ExecPlanCache.getInstance().lowOnMemoryHandler();
 			}
 
 			// ObjectID -> ObjectName Cache

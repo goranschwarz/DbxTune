@@ -26,6 +26,7 @@ namespace DbxInstaller.Wizard
                 FontFamily = new System.Windows.Media.FontFamily("Consolas"),
                 Document = _doc,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility   = ScrollBarVisibility.Auto,   // TextBoxBase default is Hidden: no bar at all
             };
         }
 
@@ -33,16 +34,30 @@ namespace DbxInstaller.Wizard
 
         // Normalizes CRLF/CR to LF — raw process output (e.g. from batch scripts) uses CRLF,
         // and a lone trailing '\r' renders as an extra blank paragraph if left in.
-        public void AppendLine(string text, string brushKey = "FgBrush")
+        // Returns the first paragraph added — e.g. to scroll to it later (ScrollTo).
+        public Paragraph AppendLine(string text, string brushKey = "FgBrush", bool scrollToEnd = true)
         {
             string normalized = text.Replace("\r\n", "\n").Replace("\r", "\n");
+            Paragraph? first = null;
             foreach (var line in normalized.Split('\n'))
             {
                 var run = new Run(line);
                 run.SetResourceReference(TextElement.ForegroundProperty, brushKey);
-                _doc.Blocks.Add(new Paragraph(run) { Margin = new Thickness(0) });
+                var para = new Paragraph(run) { Margin = new Thickness(0) };
+                first ??= para;
+                _doc.Blocks.Add(para);
             }
-            Control.ScrollToEnd();
+            if (scrollToEnd) Control.ScrollToEnd();
+            return first!;
         }
+
+        // Scrolls so that the paragraph is the top line.
+        public void ScrollTo(Paragraph para)
+        {
+            var rect = para.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+            Control.ScrollToVerticalOffset(Control.VerticalOffset + rect.Top);
+        }
+
+        public string Text => new TextRange(_doc.ContentStart, _doc.ContentEnd).Text;
     }
 }

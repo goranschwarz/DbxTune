@@ -421,19 +421,31 @@ extends ReportEntryAbstract
 
 		Set<SqlServerTableInfo> tableInfoSet = inst.getTableInformationFromMonDdlStorage(conn, tableList);
 
-		// Index found entries by both the plain table name and the fully qualified one, so a
-		// caller-supplied name matches regardless of whether it included a db/schema prefix.
+		// Index found entries under every form a caller can name them by: 'tab', 'schema.tab' (a plan
+		// Object without a Database attribute), 'db.schema.tab' and 'db..tab' - case-insensitive. When the
+		// same name is in several databases, the entries of 'dbname' are put last, so they win.
 		Map<String, SqlServerTableInfo> byName = new HashMap<>();
-		for (SqlServerTableInfo ti : tableInfoSet)
+		for (boolean inPreferredDb : new boolean[] { false, true })
 		{
-			byName.put(ti.getTableName(), ti);
-			byName.put(ti.getFullTableName(), ti);
+			for (SqlServerTableInfo ti : tableInfoSet)
+			{
+				if (inPreferredDb != (StringUtil.hasValue(dbname) && dbname.equalsIgnoreCase(ti.getDbName())))
+					continue;
+				String db  = StringUtil.hasValue(ti.getDbName())     ? ti.getDbName()     : "";
+				String sch = StringUtil.hasValue(ti.getSchemaName()) ? ti.getSchemaName() : "";
+				String tab = ti.getTableName();
+				byName.put(tab.toLowerCase(), ti);
+				byName.put(ti.getFullTableName().toLowerCase(), ti);
+				if (!sch.isEmpty())             byName.put((sch + "." + tab).toLowerCase(), ti);
+				if (!db.isEmpty())              byName.put((db + ".." + tab).toLowerCase(), ti);
+				if (!db.isEmpty() && !sch.isEmpty()) byName.put((db + "." + sch + "." + tab).toLowerCase(), ti);
+			}
 		}
 
 		for (String requestedName : tableList)
 		{
 			Map<String, Object> fields = new LinkedHashMap<>();
-			SqlServerTableInfo ti = byName.get(requestedName);
+			SqlServerTableInfo ti = byName.get(requestedName.toLowerCase());
 			if (ti == null)
 			{
 				fields.put("found", false);
@@ -2286,11 +2298,15 @@ extends ReportEntryAbstract
 
 			// dm_db_index_usage_stats has NO row for an index that has not been touched since SQL Server was started.
 			// So: if the newest sample has rows for this database, an index without a row has 0 reads and 0 writes.
-			String sqlDb = conn.quotifySqlString("select count(*) from [CmIndexUsage_abs] where [SessionSampleTime] = (select max([SessionSampleTime]) from [CmIndexUsage_abs]) and [DbName] = " + DbUtils.safeStr(dbname));
+			// No [DbName] in the WHERE: with it H2 picks the DSR index (DbName, ..., SessionSampleTime) and reads every row of the database (400K+ rows, ~1 s per table)
+			String sqlDb = conn.quotifySqlString("select distinct [DbName] from [CmIndexUsage_abs] where [SessionSampleTime] = (select max([SessionSampleTime]) from [CmIndexUsage_abs])");
 			try ( ResultSet rs = stmnt.executeQuery(sqlDb) )
 			{
-				if (rs.next())
-					ti._indexUsageRecordedForDb = rs.getInt(1) > 0;
+				while (rs.next())
+				{
+					if (dbname != null && dbname.equals(rs.getString(1)))
+						ti._indexUsageRecordedForDb = true;
+				}
 			}
 		}
 		catch(SQLException ex)

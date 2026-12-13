@@ -585,19 +585,31 @@ extends ReportEntryAbstract
 
 		Set<AseTableInfo> tableInfoSet = inst.getTableInformationFromMonDdlStorage(conn, tableList);
 
-		// Index found entries by both the plain table name and the fully qualified one, so a
-		// caller-supplied name matches regardless of whether it included a db/owner prefix.
+		// Index found entries under every form a caller can name them by: 'tab', 'owner.tab' (what
+		// an ASE showplan writes), 'db.owner.tab' and 'db..tab' - case-insensitive. When the same name
+		// is in several databases, the entries of 'dbname' are put last, so they win.
 		Map<String, AseTableInfo> byName = new HashMap<>();
-		for (AseTableInfo ti : tableInfoSet)
+		for (boolean inPreferredDb : new boolean[] { false, true })
 		{
-			byName.put(ti.getTableName(), ti);
-			byName.put(ti.getFullTableName(), ti);
+			for (AseTableInfo ti : tableInfoSet)
+			{
+				if (inPreferredDb != (StringUtil.hasValue(dbname) && dbname.equalsIgnoreCase(ti.getDbName())))
+					continue;
+				String db  = StringUtil.hasValue(ti.getDbName())     ? ti.getDbName()     : "";
+				String own = StringUtil.hasValue(ti.getSchemaName()) ? ti.getSchemaName() : "";
+				String tab = ti.getTableName();
+				byName.put(tab.toLowerCase(), ti);
+				byName.put(ti.getFullTableName().toLowerCase(), ti);
+				if (!own.isEmpty())             byName.put((own + "." + tab).toLowerCase(), ti);
+				if (!db.isEmpty())              byName.put((db + ".." + tab).toLowerCase(), ti);
+				if (!db.isEmpty() && !own.isEmpty()) byName.put((db + "." + own + "." + tab).toLowerCase(), ti);
+			}
 		}
 
 		for (String requestedName : tableList)
 		{
 			Map<String, Object> fields = new LinkedHashMap<>();
-			AseTableInfo ti = byName.get(requestedName);
+			AseTableInfo ti = byName.get(requestedName.toLowerCase());
 			if (ti == null)
 			{
 				fields.put("found", false);

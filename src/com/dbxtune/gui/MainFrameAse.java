@@ -54,8 +54,8 @@ import com.dbxtune.Version;
 import com.dbxtune.alarm.AlarmHandler;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.ase.AlarmEventAseLicensExpiration;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCacheAse;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCacheAse;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.ase.CmObjectActivity;
 import com.dbxtune.cm.ase.CmPCacheModuleUsage;
@@ -315,7 +315,7 @@ extends MainFrame
 		} // end: setMinimalGraphConfig
 		
 		// XML Plan Cache... maybe it's not the perfect place to initialize this...
-		XmlPlanCache.setInstance( new XmlPlanCacheAse(this) );
+		ExecPlanCache.setInstance( new ExecPlanCacheAse(this) );
 	}
 
 	@Override

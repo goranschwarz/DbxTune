@@ -224,6 +224,9 @@ extends DailySummaryReportAbstract
 
 		content.setIssueLevel( getIssueLevel() );
 
+		// The "AI Analysis" digest (set by createHtml()), written next to the report when it is saved
+		content.setLlmDigestJson(_llmDigestJson);
+
 		// set the content
 		setReportContent(content);
 	}
@@ -2098,6 +2101,18 @@ extends DailySummaryReportAbstract
 	/** The version of the digest's layout, for DbxCentral */
 	public static final int     LLM_DIGEST_VERSION               = 1;
 
+	/** The digest is also written next to a saved report, so DbxCentral (AI Analysis, MCP) does not read the whole report: {@code <report>.html.digest.json} */
+	public static final String  LLM_DIGEST_FILE_SUFFIX           = ".digest.json";
+
+	/** The digest file of a report file: {@code <report>.html.digest.json} */
+	public static File getLlmDigestFile(File reportFile)
+	{
+		return new File(reportFile.getPath() + LLM_DIGEST_FILE_SUFFIX);
+	}
+
+	/** The digest JSON of this report (set when the HTML is written), null when disabled or it could not be created */
+	private String _llmDigestJson = null;
+
 	private static boolean isLlmDigestEnabled()
 	{
 		return Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_llmDigestEnabled, DEFAULT_llmDigestEnabled);
@@ -2244,8 +2259,11 @@ extends DailySummaryReportAbstract
 			if ( ! disabled.isEmpty() ) root.set("disabled", disabled);
 			if ( ! dropped .isEmpty() ) root.set("dropped",  dropped);
 
+			// Kept for the digest file, written when the report is saved (DailySummaryReportAbstract.save)
+			_llmDigestJson = om.writeValueAsString(root);
+
 			// '</' would end the script element: '<\/' is the same in JSON
-			String json = om.writeValueAsString(root).replace("</", "<\\/");
+			String json = _llmDigestJson.replace("</", "<\\/");
 			return "<script type='application/json' id='" + LLM_DIGEST_ELEMENT_ID + "'>" + json + "</script>\n";
 		}
 		catch (Exception ex)

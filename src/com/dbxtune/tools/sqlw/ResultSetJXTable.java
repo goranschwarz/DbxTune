@@ -191,7 +191,10 @@ implements ToolTipHyperlinkResolver
 	public ResultSetJXTable(TableModel tm)
 	{
 		super(tm);
-		
+
+		// Ctrl+C: a NUL (0x00) in a value cuts the pasted text, see SwingUtils.toClipboardSafe()
+		SwingUtils.installClipboardSafeCopy(this);
+
 		// if it's java9 there seems to be some problems with repainting... (if the table is not added to a ScrollPane, which takes upp the whole scroll)
 		// This is better in java 17, but still not 100% good, so lets keep this for a while longer
 		if (JavaVersion.isJava9orLater())

@@ -7,6 +7,25 @@
  * Loaded by graph.html only, after all dependency scripts.
  */
 
+		/**
+		 * Next z-index for the floating panel the user just opened or clicked (last touched = on top).
+		 * window._dbxTopZ is global so the modals opened from a panel can go above it (_dbxTopZ + 200).
+		 * It only grows, so when it passes 1000 the panels are renumbered from 911 in their current order:
+		 * they stay below the navbar (1020) and the Bootstrap modals (1050+, Showplan 1100, Plan Compare 1075).
+		 */
+		window.dbxNextTopZ = function ()
+		{
+			if (!window._dbxTopZ) window._dbxTopZ = 910;
+			if (window._dbxTopZ >= 1000)
+			{
+				var panels = $('#active-statements, #cm-detail-panel, #dbms-config-panel, #alarm-panel, #query-store-panel, #top-sql-panel').get();
+				panels.sort(function (a, b) { return (parseInt(a.style.zIndex, 10) || 0) - (parseInt(b.style.zIndex, 10) || 0); });
+				window._dbxTopZ = 910;
+				panels.forEach(function (p) { if (p.style.zIndex) p.style.zIndex = ++window._dbxTopZ; });
+			}
+			return ++window._dbxTopZ;
+		};
+
 		// used to hold Graph Filter "objects" for the Filter Dialog (initialized firt time the "filter" button is pressed)
 		var _filterDialogContentArr = [];
 
@@ -305,12 +324,18 @@
 				// pixel-valued entries are silently ignored rather than mis-applied.
 				function _saveDialogGeom(id) {
 					var el = document.getElementById(id);
-					localStorage.setItem('dbx.geom.pct.' + id, JSON.stringify({
+					var g  = {
 						top:    (el.offsetTop    / window.innerHeight * 100).toFixed(2) + '%',
 						left:   (el.offsetLeft   / window.innerWidth  * 100).toFixed(2) + '%',
 						width:  (el.offsetWidth  / window.innerWidth  * 100).toFixed(2) + '%',
 						height: (el.offsetHeight / window.innerHeight * 100).toFixed(2) + '%'
-					}));
+					};
+					localStorage.setItem('dbx.geom.pct.' + id, JSON.stringify(g));
+					// jQuery UI leaves the new size/position in PIXELS: use the percent values right away, so the
+					// dialog keeps following the browser window size (and not only after the next page load)
+					el.style.top = g.top; el.style.left = g.left;
+					if (el.style.width)  el.style.width  = g.width;  // only when it has one (a move does not set a size)
+					if (el.style.height) el.style.height = g.height;
 				}
 				function _restoreDialogGeom(id) {
 					try {
@@ -359,11 +384,9 @@
 				$('.query-store-class').draggable({ handle: ".query-store-ctl-class", stop: function() { _saveDialogGeom('query-store-panel'); } });
 				_restoreDialogGeom('query-store-panel');
 
-				// Bring-to-front on click — last clicked panel always wins z-order
-				// window._dbxTopZ is global so alarmDetailShowModal() can bump modal above panels
-				window._dbxTopZ = 910;
-				$('#active-statements, #cm-detail-panel, #dbms-config-panel, #alarm-panel, #query-store-panel').on('mousedown', function() {
-					$(this).css('z-index', ++window._dbxTopZ);
+				// Bring-to-front on click — last clicked panel always wins z-order (see dbxNextTopZ)
+				$('#active-statements, #cm-detail-panel, #dbms-config-panel, #alarm-panel, #query-store-panel, #top-sql-panel').on('mousedown', function() {
+					$(this).css('z-index', dbxNextTopZ());
 				});
 			}
 

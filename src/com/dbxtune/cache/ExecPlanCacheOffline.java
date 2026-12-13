@@ -33,12 +33,12 @@ import com.dbxtune.pcs.PersistWriterBase;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.ConnectionProvider;
 
-public class XmlPlanCacheOffline
-extends XmlPlanCache
+public class ExecPlanCacheOffline
+extends ExecPlanCache
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	public XmlPlanCacheOffline(ConnectionProvider connProvider)
+	public ExecPlanCacheOffline(ConnectionProvider connProvider)
 	{
 		super(connProvider);
 	}

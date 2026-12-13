@@ -102,8 +102,8 @@ public class CollectorRegistrationPusher
 			return;
 		}
 
-		String token = cfg.getPropertyRaw(NoGuiManagementServer.PROPKEY_collectorRegToken,
-		                                  NoGuiManagementServer.DEFAULT_collectorRegToken);
+		String token = cfg.getProperty(NoGuiManagementServer.PROPKEY_collectorRegToken,
+		                               NoGuiManagementServer.DEFAULT_collectorRegToken);
 
 		_logger.info("CollectorRegistrationPusher: Pushing collector info to DbxCentral at '" + centralUrl + "' for server '" + srvName + "'.");
 

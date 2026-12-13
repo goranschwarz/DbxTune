@@ -27,22 +27,41 @@ namespace DbxInstaller.Pages
                 "Your configuration and recordings are kept.");
             upgradeHint.Margin = new Thickness(22, 0, 0, 4);
 
+            // Check installation… — the health check of the existing install, in a dialog; changes nothing.
+            _btnCheck.Click += (_, _) =>
+            {
+                if (_ctx == null) return;
+                HealthCheckPage.CreateDiagnoseWindow(_ctx, Window.GetWindow(this)).ShowDialog();
+            };
+            var checkHint = PageHelpers.Dim("Checks the service account, the service, the software and what runs, and says what " +
+                                            "to do about each problem found — changes nothing.");
+            checkHint.Margin = new Thickness(0, 4, 0, 0);
+
             var stack = PageHelpers.Stack(
                 PageHelpers.Title("DbxTune Setup Wizard"),
                 PageHelpers.Subtitle("This wizard installs, upgrades / repairs, or removes DbxTune and the DbxStarter service " +
                                      "on this machine. Choose what you'd like to do, then click Next."),
-                _rbInstall, _rbUpgrade, upgradeHint, _rbRemove);
+                _rbInstall, _rbUpgrade, upgradeHint, _rbRemove,
+                PageHelpers.SectionHeader("Existing installation"),
+                _btnCheck, checkHint);
             Content = stack;
         }
 
+        private readonly Button _btnCheck = new() { Content = "Check installation…", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Left };
+        private WizardContext? _ctx;
+
         public override void OnEnter(WizardContext ctx)
         {
+            _ctx = ctx;
             if (_detected) return;
             _detected = true;
             DetectExistingInstall(ctx);
 
             _rbUpgrade.IsEnabled = ctx.ExistingInstallDetected;
             _rbRemove.IsEnabled  = ctx.ExistingInstallDetected;
+            _btnCheck.IsEnabled  = ctx.ExistingInstallDetected;
+            _btnCheck.ToolTip    = ctx.ExistingInstallDetected ? null : "No existing DbxTune installation found on this machine.";
+            ToolTipService.SetShowOnDisabled(_btnCheck, true);
             if (!ctx.ExistingInstallDetected) _rbInstall.IsChecked = true;
         }
 

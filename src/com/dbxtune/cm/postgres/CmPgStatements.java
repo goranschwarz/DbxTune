@@ -42,8 +42,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.ICounterController;
 import com.dbxtune.IGuiController;
-import com.dbxtune.cache.XmlPlanCache;
-import com.dbxtune.cache.XmlPlanCachePostgres;
+import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.CounterSampleCatalogIteratorPostgres;
@@ -650,9 +650,9 @@ extends CountersModel
 			String queryid    = (queryidObj == null) ? "" : queryidObj.toString();
 
 			// Register (queryid, sqlText) and trigger non-blocking L1->L2->Cloud plan lookup for top active statements
-			if (StringUtil.hasValue(queryid) && XmlPlanCache.hasInstance() && XmlPlanCache.getInstance() instanceof XmlPlanCachePostgres)
+			if (StringUtil.hasValue(queryid) && ExecPlanCache.hasInstance() && ExecPlanCache.getInstance() instanceof ExecPlanCachePostgres)
 			{
-				((XmlPlanCachePostgres) XmlPlanCache.getInstance()).ensurePlanAsync(queryid, sqlText);
+				((ExecPlanCachePostgres) ExecPlanCache.getInstance()).ensurePlanAsync(queryid, sqlText);
 			}
 
 			// If we already has parsed this QueryID, we don't need to do it again!

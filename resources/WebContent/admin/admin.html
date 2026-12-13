@@ -33,6 +33,7 @@
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxcentral.utils.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxSideToc.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxLlmAdviceLog.js"></script>
+  <script type="text/javascript" src="/scripts/dbxtune/js/dbxMcpUsage.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxConfUpdateAdmin.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxServerAdmin.js"></script>
   <script type="text/javascript" src="/scripts/dbxtune/js/dbxRemoveServer.js"></script>
@@ -192,6 +193,13 @@
             <a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
             <div class="dropdown-divider"></div>
             <a class="dropdown-item" href="/desktop_app.html">Desktop App</a>
+            <div class="dropdown-divider"></div>
+            <div class="dbx-dropdown-submenu">
+                <a class="dropdown-item" href="#">&#9881; Settings</a>
+                <div class="dropdown-menu">
+                    <a class="dropdown-item" href="#" onclick="dbxResetBrowserSettings(); return false;" title="Clear all DbxCentral UI preferences kept in this browser (localStorage) and start from a clean state">&#8634; Reset Browser Settings&hellip;</a>
+                </div>
+            </div>
           </div>
         </li>
       </ul>
@@ -272,6 +280,18 @@
       </div>  <!-- end: card -->
 
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- Config Files - Check / Visual Diff / Upgrade / Create -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-conf-files' class='card border-dark mb-3' data-toc='Config Files'>
+        <h5 class='card-header'>Config Files - Check, Visual Diff, Upgrade &amp; Create (<code>~/.dbxtune/dbxc/conf</code>)</h5>
+        <div class='card-body'>
+
+          <div id="dbx-conf-update-root"></div>  <!-- dbxConfUpdateAdmin.js -->
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <!-- Graph Profiles -->
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <div id='graph-profiles' class='card border-dark mb-3' data-toc='Graph Profiles'>
@@ -313,136 +333,6 @@
       </div>  <!-- end: card -->
 
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- Counter Collector - REFRESH -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-cc-refresh' class='card border-dark mb-3' data-toc='Collector Refresh'>
-        <h5 class='card-header'>Counter Collector - Refresh (send a message the collector to go to work and refresh counters)</h5>
-        <div class='card-body'>
-
-          <b>Refresh</b> any of the below Counter Collectors
-          <div id="dbx-cc-refresh-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- Counter Collector - RESTART -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-cc-restart' class='card border-dark mb-3' data-toc='Collector Restart'>
-        <h5 class='card-header'>Counter Collector - Restart (send a message the collector to restart)</h5>
-        <div class='card-body'>
-
-          <b>Restart</b> any of the below Counter Collectors
-          <div id="dbx-cc-restart-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- Log Levels (Log4j) - DbxCentral and Collectors -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-loglevel' class='card border-dark mb-3' data-toc='Log Levels'>
-        <h5 class='card-header'>Log Levels (Log4j) - DbxCentral and Counter Collectors (write DEBUG or TRACE messages to the log files)</h5>
-        <div class='card-body'>
-
-          <b>Show/Set</b> loggers and log levels for any of the below servers
-          <div id="dbx-loglevel-server-list">
-              <button type="button" class="btn btn-sm btn-primary mb-2 me-2" onclick='dbxLogLevelShow("DbxCentral")'>DbxCentral</button>
-          </div>
-
-          <div id="dbx-loglevel-view" style="display:none;">
-            <hr>
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-              <b id="dbx-loglevel-srvname"></b>
-              <button type="button" class="btn btn-sm btn-primary" onclick="dbxLogLevelLoad()">
-                <i class="fa fa-refresh"></i> Refresh
-              </button>
-              <input type="text" id="dbx-loglevel-filter" class="form-control form-control-sm" style="width:320px;"
-                     placeholder="Filter: regex, or 'where level = DEBUG'" oninput="dbxLogLevelRender()">
-              <div class="form-check mb-0">
-                <!-- NOT checked by default = show all loggers. autocomplete="off": so the browser do not restore a checked box when the page is reloaded -->
-                <input class="form-check-input" type="checkbox" id="dbx-loglevel-only-nondefault" autocomplete="off" onchange="dbxLogLevelRender()">
-                <label class="form-check-label" for="dbx-loglevel-only-nondefault" title="Only show ROOT and the loggers/packages that have their own level, or a saved level">Only Non-Default</label>
-              </div>
-              <div class="form-check mb-0">
-                <!-- checked by default = hide the loggers of other libraries (Jetty, H2, ...) -->
-                <input class="form-check-input" type="checkbox" id="dbx-loglevel-only-dbxtune" checked autocomplete="off" onchange="dbxLogLevelRender()">
-                <label class="form-check-label" for="dbx-loglevel-only-dbxtune" title="Only show ROOT and the DbxTune classes/packages (the names that starts with: com.dbxtune). Uncheck to also see the loggers of other libraries, like Jetty and H2">Only DbxTune Classes</label>
-              </div>
-              <span id="dbx-loglevel-count" class="small text-muted"></span>
-              <span id="dbx-loglevel-filter-err" class="text-danger small"></span>
-            </div>
-            <div id="dbx-loglevel-info" class="small text-muted mb-1"></div>
-            <div class="small text-muted mb-1">
-              <b>Non-Default</b> = has its own level (set here, saved, or set by the program itself). Everything else has the default level, which is inherited from its package, and in the end from <code>ROOT</code>.
-              <br>
-              <b>Saved</b> = the level that is used after a restart. <span id="dbx-loglevel-savefile"></span>
-            </div>
-            <div id="dbx-loglevel-msg" class="mb-2"></div>
-            <div style="width:100%; max-height:60vh; overflow:auto;">
-            <table class="table table-sm table-bordered table-hover" id="dbx-loglevel-table" style="display:none; width:100%; white-space:nowrap;">
-              <thead class="table-light">
-                <tr>
-                  <th>Logger (click a row to change it)</th>
-                  <th>Level</th>
-                  <th title="Yes = has its own level. Otherwise it has the default level, which is inherited from the parent package, and in the end from ROOT">Non-Default</th>
-                  <th title="The level that is saved, which will be used after a restart">Saved</th>
-                </tr>
-              </thead>
-              <tbody id="dbx-loglevel-tbody"></tbody>
-            </table>
-            </div>
-          </div>
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- DBMS Alarm Admin -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='alarm-admin' class='card border-dark mb-3' data-toc='Alarms'>
-        <h5 class='card-header'>Alarm Administration (at DbxCentral)</h5>
-        <div class='card-body'>
-
-          <b>Clear</b> Active alarm(s) in DbxCentral for any off the below servers...
-          <div id="dbx-alarm-clear-server-list">
-              <button type="button" class="btn btn-sm btn-primary">Loading server list <i class='fa fa-spinner fa-spin '></i></button>
-          </div>
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- DBX Central Admin -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbxc-admin' class='card border-dark mb-3' data-toc='DbxCentral'>
-        <h5 class='card-header'>DbxCentral Administration</h5>
-        <div class='card-body'>
-          <b>Restart</b> DbxCentral
-          <div id="dbx-restart-server-div">
-            <!-- <a class="btn btn-sm btn-primary mb-2" onclick="restartServer()" role="button">Restart</a> -->
-            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Restart the DbxCentral server instance. no collectors will be restarted." onclick="restartServer('normal')">Restart</button>
-            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Restart the DbxCentral server instance, and do database 'compact'. no collectors will be restarted." onclick="restartServer('compact')">Restart (with compact)</button>
-            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Restart the DbxCentral server instance, and do database 'defrag'. no collectors will be restarted." onclick="restartServer('defrag')">Restart (with defrag)</button>
-            <!-- <span id="dbx-server-restart-spinner"><img src="/images/busy_spinner.gif" height="32" width="32"></span> -->
-            <span id="dbx-server-restart-feedback"></span>
-            <span id="dbx-server-restart-spinner"><img src="/images/ajax-loader.gif"></span>
-          </div>
-
-          <br>
-          <b>Logout</b> as 'admin'
-          <div id="dbx-logout-div">
-<!--            <button class="btn btn-sm mb-2" data-bs-toggle="tooltip" data-bs-placement="right" title="Logout" onclick="logout()">Logout</button>-->
-            <a class="btn btn-sm mb-2 btn-primary" data-bs-toggle="tooltip" data-bs-placement="right" title="Logout" href="/logout" role="button">Logout</a>
-          </div>
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <!-- DBX User(s) Admin -->
       <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
       <div id='dbxc-user' class='card border-dark mb-3' data-toc='Users'>
@@ -472,11 +362,36 @@
                 <th>Last Login</th>
                 <th>Login Count</th>
                 <th>Login Fail Count</th>
+                <th title="AI assistants (Claude Code, Cursor, VS Code, ...) that logged in to the MCP server as this user, and the MCP calls made as this user the last 7 days (click: MCP Usage)">MCP Clients</th>
               </tr>
             </thead>
             <tbody id="dbx-user-tbody"></tbody>
           </table>
           </div>
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- MCP Usage: who called which MCP tool (McpUsageServlet.java) -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-mcp-usage' class='card border-dark mb-3' data-toc='MCP Usage'>
+        <h5 class='card-header'>MCP Usage - Who called which MCP tool (AI assistants)</h5>
+        <div class='card-body'>
+
+          <div id="dbx-mcp-usage-root"></div>  <!-- dbxMcpUsage.js -->
+
+        </div>  <!-- end: card-body -->
+      </div>  <!-- end: card -->
+
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <!-- LLM Optimization Advice - Saved Requests -->
+      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
+      <div id='dbx-llm-log' class='card border-dark mb-3' data-toc='LLM Advice Log'>
+        <h5 class='card-header'>LLM Optimization Advice - Saved Requests</h5>
+        <div class='card-body'>
+
+          <div id="dbx-llm-log-list"></div>  <!-- dbxLlmAdviceLog.js -->
 
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
@@ -496,30 +411,6 @@
             <br>
             <div id='dsr-skip-table'>
             </div>
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- Config Files - Check / Visual Diff / Upgrade / Create -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-conf-files' class='card border-dark mb-3' data-toc='Config Files'>
-        <h5 class='card-header'>Config Files - Check, Visual Diff, Upgrade &amp; Create (<code>~/.dbxtune/dbxc/conf</code>)</h5>
-        <div class='card-body'>
-
-          <div id="dbx-conf-update-root"></div>  <!-- dbxConfUpdateAdmin.js -->
-
-        </div>  <!-- end: card-body -->
-      </div>  <!-- end: card -->
-
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <!-- LLM Optimization Advice - Saved Requests -->
-      <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - -->
-      <div id='dbx-llm-log' class='card border-dark mb-3' data-toc='LLM Advice Log'>
-        <h5 class='card-header'>LLM Optimization Advice - Saved Requests</h5>
-        <div class='card-body'>
-
-          <div id="dbx-llm-log-list"></div>  <!-- dbxLlmAdviceLog.js -->
 
         </div>  <!-- end: card-body -->
       </div>  <!-- end: card -->
@@ -774,6 +665,61 @@
 	<!-- END: DSR Daily Summary Report - SKIP Set dialog -->
 
 
+	<!-- Modal: Log Levels - the loggers of one server (opened from the "..." menu of a row in DBMS Servers: dbxLogLevelShow(srv)) -->
+	<!-- Movable, resizable and full screen (dbxConfUpdateAdmin.modalFrame), the size is remembered per screen resolution -->
+	<div class='modal fade' id='dbx-loglevel-viewer' tabindex='-1' aria-hidden='true'>
+		<div class='modal-dialog modal-dialog-centered modal-xl'>
+		<div class='modal-content'>
+			<div class='modal-header py-2'>
+				<h6 class='modal-title'>Log Levels (Log4j): <b id='dbx-loglevel-srvname'></b> <small class='text-muted fw-normal'>(write DEBUG or TRACE messages to the log file)</small></h6>
+				<button type='button' class='btn btn-sm btn-outline-secondary ms-auto me-2 dbx-modal-max'><i class='fa fa-expand'></i></button>
+				<button type='button' class='btn-close m-0' data-bs-dismiss='modal' aria-label='Close'></button>
+			</div>
+			<div class='modal-body d-flex flex-column' style='min-height:0;'>
+				<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+					<button type="button" class="btn btn-sm btn-primary" onclick="dbxLogLevelLoad()"><i class="fa fa-refresh"></i> Refresh</button>
+					<input type="text" id="dbx-loglevel-filter" class="form-control form-control-sm" style="width:320px;"
+					       placeholder="Filter: regex, or 'where level = DEBUG'" oninput="dbxLogLevelRender()">
+					<div class="form-check mb-0">
+						<!-- NOT checked by default = show all loggers. autocomplete="off": so the browser do not restore a checked box when the page is reloaded -->
+						<input class="form-check-input" type="checkbox" id="dbx-loglevel-only-nondefault" autocomplete="off" onchange="dbxLogLevelRender()">
+						<label class="form-check-label" for="dbx-loglevel-only-nondefault" title="Only show ROOT and the loggers/packages that have their own level, or a saved level">Only Non-Default</label>
+					</div>
+					<div class="form-check mb-0">
+						<!-- checked by default = hide the loggers of other libraries (Jetty, H2, ...) -->
+						<input class="form-check-input" type="checkbox" id="dbx-loglevel-only-dbxtune" checked autocomplete="off" onchange="dbxLogLevelRender()">
+						<label class="form-check-label" for="dbx-loglevel-only-dbxtune" title="Only show ROOT and the DbxTune classes/packages (the names that starts with: com.dbxtune). Uncheck to also see the loggers of other libraries, like Jetty and H2">Only DbxTune Classes</label>
+					</div>
+					<button type="button" class="btn btn-sm btn-outline-success" onclick="dbxLogLevelOpenDialog('')" title="Set a level for a logger that is not in the list, or send it to several servers at once">Set Log Level...</button>
+					<span id="dbx-loglevel-count" class="small text-muted"></span>
+					<span id="dbx-loglevel-filter-err" class="text-danger small"></span>
+				</div>
+				<div id="dbx-loglevel-info" class="small text-muted mb-1"></div>
+				<div class="small text-muted mb-1">
+					<b>Non-Default</b> = has its own level (set here, saved, or set by the program itself). Everything else has the default level, which is inherited from its package, and in the end from <code>ROOT</code>.
+					<br>
+					<b>Saved</b> = the level that is used after a restart. <span id="dbx-loglevel-savefile"></span>
+				</div>
+				<div id="dbx-loglevel-msg" class="mb-2"></div>
+				<div id="dbx-loglevel-table-wrap" style="width:100%; flex:1 1 auto; min-height:0; max-height:60vh; overflow:auto;">
+				<table class="table table-sm table-bordered table-hover" id="dbx-loglevel-table" style="display:none; width:100%; white-space:nowrap;">
+					<thead class="table-light" style="position:sticky; top:0;">
+						<tr>
+							<th title="Click a row to change the level of that logger">Logger (click a row to change it)</th>
+							<th title="The level the logger uses now">Level</th>
+							<th title="Yes = has its own level. Otherwise it has the default level, which is inherited from the parent package, and in the end from ROOT">Non-Default</th>
+							<th title="The level that is saved, which will be used after a restart">Saved</th>
+						</tr>
+					</thead>
+					<tbody id="dbx-loglevel-tbody"></tbody>
+				</table>
+				</div>
+			</div>
+		</div>
+		</div>
+	</div>
+	<!-- END: Log Levels -->
+
 	<!-- Modal: Log Level - Set dialog -->
 	<div class='modal fade' id='dbx-loglevel-dialog' tabindex='-1' role='dialog' aria-labelledby='dbx-loglevel-dialog-title' aria-hidden='true'>
 		<div class='modal-dialog modal-dialog-centered modal-lg' role='document'>
@@ -846,9 +792,6 @@
 <script>
   // Global variables
   var _graphDesc = [];
-
-  // Hide spinner at start
-  $('#dbx-server-restart-spinner').hide();
 
   // Tooltips: Bootstrap 5 removes all HTML tags that are not in it's "allow list" from a tooltip, and table tags are not in that list.
   // The tooltip for the server buttons is a table (see: get SERVERS), so without the below it's just an empty black dot.
@@ -1366,75 +1309,6 @@
 
 
   /**
-   * Restart server
-   */
-  function waitforRestartServer()
-  {
-    $.ajax(
-    {
-      //url: "/dummyfile.html",
-      url: "/dummy", // a servlet is called dummy
-      type: 'get',
-      //async: false,   // to call it one by one (async: true = spawn away a bunch of them in the background)
-
-      success: function(data, status)
-      {
-        $('#dbx-server-restart-spinner').hide();
-        $('#dbx-server-restart-feedback').text('Server restarted!').fadeOut(3000);
-        console.log("Content.status: " + status);
-        console.log("Content: " + data);
-      },
-      error: function(xhr, desc, err)
-      {
-        console.log(xhr);
-        console.log("Details: " + desc + "\nError: " + err);
-
-        let feedbackDiv = document.getElementById('dbx-server-restart-feedback');
-        feedbackDiv.innerHTML += '.';
-
-        setTimeout(waitforRestartServer, 1000);
-      }
-    }); // end: ajax call
-  }
-
-  /**
-   * Restart server
-   */
-  function restartServer(restartType)
-  {
-    var urlParams="&h2ShutdownType=DEFAULT";
-    if (restartType === "compact")
-    {
-      urlParams="&h2ShutdownType=COMPACT";
-    }
-    else if (restartType === "defrag")
-    {
-      urlParams="&h2ShutdownType=DEFRAG";
-    }
-
-    $.ajax(
-    {
-      url: "/admin/shutdown?password=secret&restart"+urlParams,
-      type: 'get',
-      //async: false,   // to call it one by one (async: true = spawn away a bunch of them in the background)
-
-      success: function(data, status)
-      {
-        $('#dbx-server-restart-spinner').show();
-        $('#dbx-server-restart-feedback').text("Waiting for restart...").show();
-        setTimeout(waitforRestartServer, 4000);
-      },
-      error: function(xhr, desc, err)
-      {
-        console.log(xhr);
-        console.log("Details: " + desc + "\nError: " + err);
-        $('#dbx-server-restart-feedback').text("Connect to server failed: "+err).show();
-      }
-    }); // end: ajax call
-  }
-
-
-  /**
    * clearActiveAlarms
    */
   function clearActiveAlarms(serverName)
@@ -1464,83 +1338,6 @@
         console.log("Details: " + desc + "\nError: " + err);
       }
     }); // end: ajax call
-  }
-
-
-  /**
-   * refreshCc — sends a refresh request to the named collector
-   */
-  function refreshCc(serverName)
-  {
-    var feedbackId = 'dbx-cc-refresh-result-' + serverName.replace(/[^a-zA-Z0-9]/g, '_');
-    var $btn = $('button[onclick*="refreshCc(\'' + serverName + '\')"]');
-    $btn.prop('disabled', true).text('Refreshing…');
-
-    $.ajax({
-      url: '/api/collector-refresh?srv=' + encodeURIComponent(serverName),
-      type: 'GET',
-      dataType: 'json',
-      success: function(data)
-      {
-        var result = data[serverName] || 'OK';
-        var ok = result.indexOf('ERROR') === -1;
-        console.log('refreshCc(' + serverName + '): ' + result);
-        $btn.prop('disabled', false).text(serverName);
-        showCcFeedback('#dbx-cc-refresh-server-list', serverName, result, ok);
-      },
-      error: function(xhr)
-      {
-        var msg = 'Request failed (' + xhr.status + ')';
-        console.log('refreshCc(' + serverName + '): ' + msg);
-        $btn.prop('disabled', false).text(serverName);
-        showCcFeedback('#dbx-cc-refresh-server-list', serverName, msg, false);
-      }
-    });
-  }
-
-  /**
-   * restartCc — sends a restart request to the named collector
-   */
-  function restartCc(serverName)
-  {
-    if (!confirm('Restart collector "' + serverName + '"?'))
-      return;
-
-    var $btn = $('button[onclick*="restartCc(\'' + serverName + '\')"]');
-    $btn.prop('disabled', true).text('Restarting…');
-
-    $.ajax({
-      url: '/api/collector-restart?srv=' + encodeURIComponent(serverName),
-      type: 'GET',
-      dataType: 'json',
-      success: function(data)
-      {
-        var result = data[serverName] || 'OK';
-        var ok = result.indexOf('ERROR') === -1;
-        console.log('restartCc(' + serverName + '): ' + result);
-        $btn.prop('disabled', false).text(serverName);
-        showCcFeedback('#dbx-cc-restart-server-list', serverName, result, ok);
-      },
-      error: function(xhr)
-      {
-        var msg = 'Request failed (' + xhr.status + ')';
-        console.log('restartCc(' + serverName + '): ' + msg);
-        $btn.prop('disabled', false).text(serverName);
-        showCcFeedback('#dbx-cc-restart-server-list', serverName, msg, false);
-      }
-    });
-  }
-
-  function showCcFeedback(containerSelector, serverName, message, success)
-  {
-    var id = 'dbx-cc-fb-' + serverName.replace(/[^a-zA-Z0-9]/g, '_');
-    $(containerSelector).find('#' + id).remove();
-    var cls = success ? 'text-success' : 'text-danger';
-    $(containerSelector).append(
-      '<div id="' + id + '" class="small ' + cls + ' mt-1">' +
-      '<b>' + serverName + ':</b> ' + message + '</div>'
-    );
-    setTimeout(function() { $('#' + id).fadeOut(500, function() { $(this).remove(); }); }, 6000);
   }
 
 
@@ -1649,7 +1446,7 @@
 	}
 
 	//-----------------------------------------------------------
-	// get SERVERS: the per-server buttons in the sections below (Counter Collector, Alarms, Log Levels, System Profiles)
+	// get SERVERS: the servers in the "Set Log Level" dialog, and the DbxProduct buttons in Graph Profiles
 	// A function, run again after a server was removed (the dbxServerRemoved event)
 	//-----------------------------------------------------------
 	dbxLoadServerLists();
@@ -1669,71 +1466,20 @@
 			const dbxProducts = [...new Set(jsonResp.map(item => item.productString))];
 			//console.log("DbxProducts:", dbxProducts);
 
-			var htmlRefreshCc = "";
-			var htmlRestartCc = "";
-			var htmlClearAlarm = "";
-			var htmlLogLevel    = "";
+			// The servers to tick in the "Set Log Level" dialog (after the fixed "DbxCentral" entry; one line per layout group)
 			var htmlLogLevelChk = "";
-
-			// A rerun starts from scratch. The Log Level lists already has "DbxCentral" (which is not in any layout group), so the first group starts on a new line
 			_srvLayoutLastGroup = {};
-			_srvLayoutLastGroup['logLevel']    = '';
-			_srvLayoutLastGroup['logLevelChk'] = '';
+			_srvLayoutLastGroup['logLevelChk'] = ''; // "DbxCentral" is in no layout group, so the first group starts on a new line
 
 			for (var i=0; i<jsonResp.length; i++)
 			{
 				var entry = jsonResp[i];
-
-				var lastSampleTimeDuration = moment.duration(moment().diff(entry.lastSampleTime));
-				var lastSampleWarnThresh   = 5; // # minutes
-
-				var tt =
-				"<table class='table table-sm'>"+
-				"  <tr> <th nowrap colspan='2'>"+entry.serverDescription+"</th> </tr>"+
-				"  <tr> <td nowrap>DBMS Server Name  </td> <td nowrap>"+ entry.serverName              +"</td> </tr>"+
-				"  <tr> <td nowrap>DBMS On Hostname  </td> <td nowrap>"+ entry.onHostname              +"</td> </tr>"+
-				"  <tr> <td nowrap>Collector         </td> <td nowrap>"+ entry.productString           +"</td> </tr>"+
-				"  <tr> <td nowrap>Collector Hostname</td> <td nowrap>"+ entry.collectorHostname       +"</td> </tr>"+
-				"  <tr> <td nowrap>Collector Interval</td> <td nowrap>"+ entry.collectorSampleInterval +"</td> </tr>"+
-				"  <tr> <td nowrap>Last Sample       </td> <td nowrap>"+ moment(entry.lastSampleTime).format("YYYY-MM-DD HH:mm:ss") + (lastSampleTimeDuration.asMinutes() < lastSampleWarnThresh ? "" : ", <font color='red'>"+lastSampleTimeDuration.format()+"</font> since last sample" ) + "</td> </tr>"+
-				"</table>";
-				// The above tooltip didn't render that well (the table was wider than the "popup", which made it unreadable)
-				// overide: .tooltip-inner { max-width: 1000px; } in the CSS and it worked better
-				// tt = entry.serverDescription;
-
-				// set button class depending on how long ago since we got any sample for this server
-				var btnClass="btn-danger";
-				// if (lastSampleTimeDuration.asMinutes() >= lastSampleWarnThresh)
-				//     btnClass="btn-warning";
-
-				var btnClass="btn-danger";
-				var dbxButtonImage="dbx-button-image dbx-button-"+entry.productString.toLowerCase();
-
-				htmlRefreshCc   += newLineOnNewLayoutGroup('refreshCc', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'refreshCc("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-				htmlRestartCc   += newLineOnNewLayoutGroup('restartCc', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'restartCc("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-
-				htmlClearAlarm  += newLineOnNewLayoutGroup('clearAlarm', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'clearActiveAlarms("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-
-				// Log Levels: one "show" button, and one check box in the "Set Log Level" dialog (DbxCentral is already there)
-				htmlLogLevel    += newLineOnNewLayoutGroup('logLevel', entry.serverName) + '<span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="'+tt+'"><button type="button" class="btn btn-sm btn-primary '+dbxButtonImage+'  mb-2 me-2" onclick=\'dbxLogLevelShow("'+entry.serverName+'")\'>'+entry.serverName+'</button></span>';
-				htmlLogLevelChk += newLineOnNewLayoutGroup('logLevelChk', entry.serverName) + '<div class="form-check form-check-inline"><input class="form-check-input dbx-loglevel-srv-chk" type="checkbox" id="dbx-loglevel-srv-chk-'+i+'" value="'+entry.serverName+'"><label class="form-check-label" for="dbx-loglevel-srv-chk-'+i+'">'+entry.serverName+'</label></div>';
+				htmlLogLevelChk += newLineOnNewLayoutGroup('logLevelChk', entry.serverName) + '<div class="form-check form-check-inline"><input class="form-check-input dbx-loglevel-srv-chk" type="checkbox" id="dbx-loglevel-srv-chk-'+i+'" value="'+escHtml(entry.serverName)+'"><label class="form-check-label" for="dbx-loglevel-srv-chk-'+i+'">'+escHtml(entry.serverName)+'</label></div>';
 			}
 
-
-			// A rerun: drop the tooltips of the old buttons, keep the checked servers in the "Set Log Level" dialog
-			var $lists = $('#dbx-cc-refresh-server-list, #dbx-cc-restart-server-list, #dbx-alarm-clear-server-list, #dbx-loglevel-server-list');
-			$lists.find('[data-bs-toggle="tooltip"]').each(function() { var t = bootstrap.Tooltip.getInstance(this); if (t) t.dispose(); });
+			// A rerun (a server was removed): keep the ticked servers
 			var checkedSrv = $('.dbx-loglevel-srv-chk:checked').map(function() { return this.value; }).get();
-
-			$('#dbx-cc-refresh-server-list').html(htmlRefreshCc);
-			$('#dbx-cc-restart-server-list').html(htmlRestartCc);
-
-			$('#dbx-alarm-clear-server-list').html(htmlClearAlarm);
-
-			// after the fixed "DbxCentral" entry (in a span of their own, so a rerun can replace them)
-			$('#dbx-loglevel-server-list  .dbx-srv-items').remove();
 			$('#dbx-loglevel-dlg-servers .dbx-srv-items').remove();
-			$('#dbx-loglevel-server-list').append('<span class="dbx-srv-items">' + htmlLogLevel + '</span>');
 			$('#dbx-loglevel-dlg-servers').append('<span class="dbx-srv-items">' + htmlLogLevelChk + '</span>');
 			$('.dbx-loglevel-srv-chk').each(function() { if (checkedSrv.indexOf(this.value) >= 0) this.checked = true; });
 
@@ -2231,6 +1977,10 @@
 					if (u.username.toLowerCase() !== 'admin')
 						btns += '<button class="btn btn-xs btn-outline-danger" onclick=\'dbxDeleteUser("' + un + '")\'>Delete</button>';
 
+					// Not in the users table (the built-in 'admin' before its password was changed): listed for its MCP clients only
+					if (u.notInDb)
+						btns = '<span class="text-body-secondary small" title="Not stored in the DbxCentral database (built-in user): listed for its MCP clients">built-in</span>';
+
 					var addDateShort       = u.addDate       ? u.addDate.substring(0, 10)       : '';
 					var lastLoginShort     = u.lastLoginDate ? u.lastLoginDate.substring(0, 16)  : '';
 					var loginFailCount     = u.loginFailCount || 0;
@@ -2250,6 +2000,7 @@
 					      + '<td>' + lastLoginShort + '</td>'
 					      + '<td>' + (u.loginCount || 0) + '</td>'
 					      + '<td>' + loginFailBadge + '</td>'
+					      + '<td>' + dbxMcpClientsCell(u, un) + '</td>'
 					      + '</tr>';
 				}
 				$('#dbx-user-tbody').html(html);
@@ -2455,6 +2206,56 @@
 		});
 	}
 
+	/** The 'MCP Clients' cell: how many AI assistants logged in as the user (OAuth), last used, and Revoke */
+	function dbxMcpClientsCell(u, un)
+	{
+		var n = u.mcpTokenCount || 0;
+
+		// The MCP calls made as this user the last 7 days (any login: OAuth or browser session): click = MCP Usage for this user
+		var calls = u.mcpCalls7d
+			? ' <a href="#dbx-mcp-usage" class="small ms-1" title="MCP calls the last 7 days: show them in MCP Usage" onclick=\'dbxMcpUsage.showCaller("' + un + '"); return false;\'>7d: ' + u.mcpCalls7d + ' call' + (u.mcpCalls7d > 1 ? 's' : '') + '</a>'
+			: '';
+
+		if (n === 0)
+			return '<span class="text-body-secondary">0</span>' + calls;
+
+		// One block per token: client, created, expires (and in how many days), last used (and from which IP)
+		var fmt  = function(ms) { var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+		var now  = Date.now();
+		var tip  = n + ' MCP client login' + (n > 1 ? 's' : '');
+		(u.mcpTokens || []).slice().sort(function(a, b) { return a.expires - b.expires; }).forEach(function(t)
+		{
+			var days = Math.floor((t.expires - now) / 86400000);
+			tip += '\n\nClient:    ' + (t.client || '-')
+			     + '\nCreated:   ' + fmt(t.created)
+			     + '\nExpires:   ' + fmt(t.expires) + '  (' + (days < 1 ? 'within a day' : 'in ' + days + ' day' + (days > 1 ? 's' : '')) + ')'
+			     + '\nLast used: ' + (t.lastUsed > 0 ? fmt(t.lastUsed) + (t.lastUsedIp ? '  from ' + t.lastUsedIp : '') : 'never');
+		});
+		return '<span title="' + $('<span>').text(tip).html().replace(/"/g, '&quot;') + '">' + n
+		     + (u.mcpLastUsed ? ' <small class="text-body-secondary">(' + u.mcpLastUsed.substring(0, 16) + ')</small>' : '')
+		     + '</span>' + calls + ' <button class="btn btn-xs btn-outline-danger ms-1" onclick=\'dbxRevokeMcp("' + un + '")\'>Revoke</button>';
+	}
+
+	function dbxRevokeMcp(username)
+	{
+		if (!confirm('Remove the MCP client logins of \'' + username + '\'? Their AI assistants have to log in again.')) return;
+		$.ajax({
+			url: '/admin/users?op=revokeMcp',
+			method: 'POST',
+			data: { username: username },
+			dataType: 'json',
+			success: function(r)
+			{
+				if (r.success) dbxLoadUsers();
+				else           dbxShowMsg('dbx-user-msg', r.message, true);
+			},
+			error: function(xhr)
+			{
+				dbxShowMsg('dbx-user-msg', (xhr.responseJSON && xhr.responseJSON.message) || 'Error revoking MCP clients.', true);
+			}
+		});
+	}
+
 	function dbxDeleteUser(username)
 	{
 		if (!confirm('Delete user \'' + username + '\'? This cannot be undone.')) return;
@@ -2494,6 +2295,11 @@
 	dbxLlmAdviceLog.init('dbx-llm-log-list', { admin: true });
 
 	//-----------------------------------------------------------
+	// MCP Usage: who called which MCP tool (dbxMcpUsage.js, /admin/mcp-usage, see McpUsageServlet.java)
+	//-----------------------------------------------------------
+	dbxMcpUsage.init('dbx-mcp-usage-root');
+
+	//-----------------------------------------------------------
 	// Config Files - Check / Visual Diff / Upgrade / Create (/admin/conf-update, see ConfUpdateAdminServlet.java)
 	//-----------------------------------------------------------
 	dbxConfUpdateAdmin.init('dbx-conf-update-root');
@@ -2518,12 +2324,24 @@
 	var _dbxLogLevelLoggers = [];  // [{name, level, nonDefault, saved}, ...] for that server
 	var DBX_LOGLEVEL_COLS   = ['logger', 'level', 'nonDefault', 'saved'];
 
-	/** Show the loggers for a server (the buttons in the card) */
+	// The viewer dialog: movable, resizable, full screen; size and full screen remembered per screen resolution.
+	// The table fills the dialog when it has a size of its own (resized or full screen), otherwise it is at most 60% of the window high
+	var _dbxLogLevelViewer = $('#dbx-loglevel-viewer');
+	dbxConfUpdateAdmin.modalFrame(_dbxLogLevelViewer, 'dbxLogLevelViewer.' + screen.width + 'x' + screen.height + '.', function(resized)
+	{
+		var full = _dbxLogLevelViewer.find('.modal-dialog').hasClass('modal-fullscreen');
+		$('#dbx-loglevel-table-wrap').css('max-height', (resized || full) ? 'none' : '60vh');
+	});
+
+	/** Show the loggers for a server: "Log levels..." in the "..." menu of a row in DBMS Servers (dbxServerAdmin.js) */
 	function dbxLogLevelShow(srvName)
 	{
 		_dbxLogLevelSrv = srvName;
+		_dbxLogLevelLoggers = [];
 		$('#dbx-loglevel-srvname').text(srvName);
-		$('#dbx-loglevel-view').show();
+		$('#dbx-loglevel-info, #dbx-loglevel-savefile, #dbx-loglevel-msg').html('');
+		dbxLogLevelRender();
+		_dbxLogLevelViewer.modal('show');
 		dbxLogLevelLoad();
 	}
 

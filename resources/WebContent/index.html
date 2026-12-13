@@ -301,6 +301,13 @@
             <a class="dropdown-item" href="/llm-ai-advice.html">&#129302; LLM/AI Advice</a>
             <div class="dropdown-divider"></div>
             <a class="dropdown-item" href="/desktop_app.html">Desktop App</a>
+            <div class="dropdown-divider"></div>
+            <div class="dbx-dropdown-submenu">
+                <a class="dropdown-item" href="#">&#9881; Settings</a>
+                <div class="dropdown-menu">
+                    <a class="dropdown-item" href="#" onclick="dbxResetBrowserSettings(); return false;" title="Clear all DbxCentral UI preferences kept in this browser (localStorage) and start from a clean state">&#8634; Reset Browser Settings&hellip;</a>
+                </div>
+            </div>
           </div>
         </li>
       </ul>
@@ -1552,6 +1559,7 @@ List of stuff that can be done
 						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&graphList=all"     onclick=\'return openGraphPage("server-all", "'+serverName+'", "")\'><i class="fa-solid fa-chart-area fa-fw dbx-srv-mi-ico dbx-ico-graph"></i>Show <b>ALL</b> Available Graphs</a>'
 						+ '    <a class="dropdown-item" href="#" onclick=\'dbxOpenGraphPickerModal("' + serverName + '", "' + startTime + '"); return false;\'><i class="fa-solid fa-list-check fa-fw dbx-srv-mi-ico dbx-ico-graph"></i>Select <b>Graphs</b> to View...</a>'
 						+ '    <a class="dropdown-item" href="/graph.html?subscribe=true&startTime='+startTime+'&sessionName='+serverName+'&openCounterDetails=1" onclick=\'return openGraphPage("server-ssp", "'+serverName+'", "&openCounterDetails=1")\'><i class="fa-solid fa-table fa-fw dbx-srv-mi-ico dbx-ico-table"></i>Show <b>Counter Details</b></a>'
+						+ '    <a class="dropdown-item" href="/top-sql.html?srv='+serverName+'&hours=4" target="_blank"><i class="fa-solid fa-fire fa-fw dbx-srv-mi-ico dbx-ico-fire"></i><b>Top SQL Explorer</b> (Last X Hours)</a>'
 //						+ '    <div class="dropdown-submenu">'
 //						+ '      <a class="dropdown-item dropdown-toggle" href="#">Browse <b>Graphs</b> by Collector Name</a>'
 //						+ '      <div class="dropdown-menu">'
@@ -1559,7 +1567,6 @@ List of stuff that can be done
 //						+ '      </div>'
 //						+ '    </div>'
 						+ '    <div class="dropdown-divider"></div>'
-						+ '    <a class="dropdown-item" href="/top-sql.html?srv='+serverName+'&hours=4" target="_blank"><i class="fa-solid fa-fire fa-fw dbx-srv-mi-ico dbx-ico-fire"></i><b>Top SQL Explorer</b> (Last X Hours)</a>'
 						+ '    <a class="dropdown-item" href="/report?op=viewLatest&name='+serverName+'" target="_blank"><i class="fa-solid fa-file-lines fa-fw dbx-srv-mi-ico dbx-ico-report"></i>Open <b>Latest</b> Daily Summary Report</a>'
 						+ '    <a class="dropdown-item" href="/overview#dsr-srv-'+serverName+'" target="_blank"><i class="fa-solid fa-folder-open fa-fw dbx-srv-mi-ico dbx-ico-report"></i>View <b>List</b> of <b>all</b> Daily Summary Report for this Server</a>'
 						+ '    <a class="dropdown-item" href="/overview?op=dsr-current-srv&srv='+serverName+'" target="_blank"><i class="fa-solid fa-circle-plus fa-fw dbx-srv-mi-ico dbx-ico-report"></i><b>Create</b> Daily Summary Report on Current Recording</a>'

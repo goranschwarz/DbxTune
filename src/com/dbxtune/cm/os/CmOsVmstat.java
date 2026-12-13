@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -403,6 +404,60 @@ extends CounterModelHostMonitor
 	}
 
 	
+	@Override
+	public boolean isGraphDataHistoryEnabled(String name)
+	{
+		// ENABLED for the following graphs (used in the 'AlarmEventOsLoadAverage' alarm from CmOsUptime: CPU or I/O?)
+		if (GRAPH_NAME_PROCS_USAGE.equals(name)) return true;
+		if (GRAPH_NAME_CPU_USAGE  .equals(name)) return true;
+
+		// default: DISABLED
+		return false;
+	}
+
+	/**
+	 * Used by the 'AlarmEventOsLoadAverage' alarm (CmOsUptime): is the high load average from CPU or from I/O?<br>
+	 * On Linux the load average also counts processes blocked on I/O (disk, NFS), so a storage stall can look like a CPU problem.
+	 *
+	 * @param nproc  Number of CPUs (to show the runnable processes per CPU), 0 or less = not shown
+	 * @return One line from the latest vmstat sample, null if there is no vmstat data
+	 */
+	public String getLoadAverageCpuOrIoHint(int nproc)
+	{
+		if ( ! hasAbsData() )
+			return null;
+
+		// Get column name based on what OS we are connected to
+		String procs_r = null;
+		String procs_b = null;
+		if (     isConnectedToVendor(OsVendor.Linux) || isConnectedToVendor(OsVendor.Cloud)) { procs_r = "procs_r"; procs_b = "procs_b"; }
+		else if (isConnectedToVendor(OsVendor.Solaris)) { procs_r = "kthr_r";  procs_b = "kthr_b";  }
+		else if (isConnectedToVendor(OsVendor.Aix))     { procs_r = "kthr_r";  procs_b = "kthr_b";  }
+		else if (isConnectedToVendor(OsVendor.Hp))      { procs_r = "procs_r"; procs_b = "procs_b"; }
+
+		if (procs_r == null)
+			return null;
+
+		Double runnable = this.getAbsValueAvg(procs_r);
+		Double blocked  = this.getAbsValueAvg(procs_b);
+		Double ioWait   = this.findColumn("cpu_wa") >= 0 ? this.getAbsValueAvg("cpu_wa") : null;
+
+		if (runnable == null || blocked == null)
+			return null;
+
+		String values = String.format(Locale.US, "%.1f runnable processes", runnable)
+				+ (nproc > 0 ? String.format(Locale.US, " (%.2f per CPU)", runnable / nproc) : "")
+				+ String.format(Locale.US, ", %.1f blocked on I/O", blocked)
+				+ (ioWait != null ? String.format(Locale.US, ", iowait %.0f%%", ioWait) : "")
+				+ " (latest vmstat sample)";
+
+		boolean looksLikeIo = blocked > runnable || (ioWait != null && ioWait >= 20.0);
+		if (looksLikeIo)
+			return "Looks like I/O, not CPU: " + values + ". Check disk/NFS/storage latency.";
+		else
+			return "Looks like CPU: " + values + ".";
+	}
+
 	/** How many minutes the Moving Average should be calculated on*/
 	private static final int MOVING_AVG_TIME_IN_MINUTES = 15;
 
@@ -453,7 +508,7 @@ extends CounterModelHostMonitor
 
 			int    threshold        = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_swap, DEFAULT_alarm_swap);
 			double maxCapMultiplier = Configuration.getCombinedConfiguration().getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier, DEFAULT_alarm_swap_maxCap_multiplier);
-			double maxCap = threshold * maxCapMultiplier; // default: 1000 * 1.5
+			double maxCap = threshold * maxCapMultiplier; // default: 5000 * 1.5
 
 			// Get data
 			Double swapIn_tmp  = this.getAbsValueAvg(swap_si);
@@ -540,7 +595,7 @@ extends CounterModelHostMonitor
 
 			int    threshold        = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_swap_thrashing, DEFAULT_alarm_swap_thrashing);
 			double maxCapMultiplier = Configuration.getCombinedConfiguration().getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier, DEFAULT_alarm_swap_thrashing_maxCap_multiplier);
-			double maxCap = threshold * maxCapMultiplier; // default: 150 * 2.0
+			double maxCap = threshold * maxCapMultiplier; // default: 500 * 2.0
 
 			// Get data
 			Double swapIn_tmp  = this.getAbsValueAvg(swap_si);
@@ -617,13 +672,13 @@ extends CounterModelHostMonitor
 	}
 
 	public static final String  PROPKEY_alarm_swap                             = CM_NAME + ".alarm.system.if.swap.gt";  // Pages in OR out
-	public static final int     DEFAULT_alarm_swap                             = 1000;
+	public static final int     DEFAULT_alarm_swap                             = 5000;
                                                                                
 	public static final String  PROPKEY_alarm_swap_maxCap_multiplier           = CM_NAME + ".alarm.system.swap.maxCap.multiplier";
 	public static final double  DEFAULT_alarm_swap_maxCap_multiplier           = 1.5d;
 
 	public static final String  PROPKEY_alarm_swap_thrashing                   = CM_NAME + ".alarm.system.if.swap.thrashing.gt"; // Pages in AND out
-	public static final int     DEFAULT_alarm_swap_thrashing                   = 150;
+	public static final int     DEFAULT_alarm_swap_thrashing                   = 500;
                                                                                
 	public static final String  PROPKEY_alarm_swap_thrashing_maxCap_multiplier = CM_NAME + ".alarm.system.swap.thrashing.maxCap.multiplier";
 	public static final double  DEFAULT_alarm_swap_thrashing_maxCap_multiplier = 2.0d;
@@ -641,10 +696,10 @@ extends CounterModelHostMonitor
 		CmSettingsHelper.Type isAlarmSwitch = CmSettingsHelper.Type.IS_ALARM_SWITCH;
 
 		list.add(new CmSettingsHelper("Swapping"     , isAlarmSwitch  , PROPKEY_alarm_swap                             , Integer.class, conf.getIntProperty   (PROPKEY_alarm_swap                             , DEFAULT_alarm_swap                            ), DEFAULT_alarm_swap                            , "If 'swap-in' or 'swap-out' is greater than ## (" + MOVING_AVG_TIME_IN_MINUTES + " minute average), then send 'AlarmEventOsSwapping'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')" ));
-		list.add(new CmSettingsHelper("Swapping MaxCapMultiplier"     , PROPKEY_alarm_swap_maxCap_multiplier           , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier           , DEFAULT_alarm_swap_maxCap_multiplier          ), DEFAULT_alarm_swap_maxCap_multiplier          , "Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 1000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 1500..." ));
+		list.add(new CmSettingsHelper("Swapping MaxCapMultiplier"     , PROPKEY_alarm_swap_maxCap_multiplier           , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_maxCap_multiplier           , DEFAULT_alarm_swap_maxCap_multiplier          ), DEFAULT_alarm_swap_maxCap_multiplier          , "Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500..." ));
 
 		list.add(new CmSettingsHelper("SwapThrashing", isAlarmSwitch  , PROPKEY_alarm_swap_thrashing                   , Integer.class, conf.getIntProperty   (PROPKEY_alarm_swap_thrashing                   , DEFAULT_alarm_swap_thrashing)                  , DEFAULT_alarm_swap_thrashing                  , "If 'swap-in' AND 'swap-out' is greater than ## (" + MOVING_AVG_TIME_IN_MINUTES + " minute average), then send 'AlarmEventOsSwapThrashing'. NOTE: This Alarm is only on Linux/Unix. (for Windows see 'CmOsMeminfo')" ));
-		list.add(new CmSettingsHelper("SwapThrashing MaxCapMultiplier", PROPKEY_alarm_swap_thrashing_maxCap_multiplier , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier , DEFAULT_alarm_swap_thrashing_maxCap_multiplier), DEFAULT_alarm_swap_thrashing_maxCap_multiplier, "Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 150 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 300..." ));
+		list.add(new CmSettingsHelper("SwapThrashing MaxCapMultiplier", PROPKEY_alarm_swap_thrashing_maxCap_multiplier , Double .class, conf.getDoubleProperty(PROPKEY_alarm_swap_thrashing_maxCap_multiplier , DEFAULT_alarm_swap_thrashing_maxCap_multiplier), DEFAULT_alarm_swap_thrashing_maxCap_multiplier, "Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000..." ));
 
 		return list;
 	}

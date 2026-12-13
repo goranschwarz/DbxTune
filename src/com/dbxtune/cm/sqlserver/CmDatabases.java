@@ -60,6 +60,8 @@ import com.dbxtune.alarm.events.AlarmEventLowOsDiskFreeSpace;
 import com.dbxtune.alarm.events.AlarmEventOldBackup;
 import com.dbxtune.alarm.events.AlarmEventOldIncrementalBackup;
 import com.dbxtune.alarm.events.AlarmEventOldTranLogBackup;
+import com.dbxtune.alarm.events.sqlserver.AlarmEventAdrCleanupStuck;
+import com.dbxtune.alarm.events.sqlserver.AlarmEventAdrPvsSizeHigh;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventDbNotInHadr;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventDbccCheckdbAge;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventHighVirtualLogFileCount;
@@ -249,6 +251,7 @@ extends CountersModel
 	public static final String GRAPH_NAME_DATASIZE_MB        = "DbDataSizeMbGraph";      // Not that important... but for DbxCentral Space Prediction Report
 //	public static final String GRAPH_NAME_OLDEST_TRAN_IN_SEC = "OldestTranInSecGraph";
 	public static final String GRAPH_NAME_TEMPDB_USED_MB     = "TempdbUsedMbGraph";
+	public static final String GRAPH_NAME_PVS_SIZE_MB        = "DbPvsSizeMb";            // ADR - Persistent Version Store size
 
 	public static final String GRAPH_NAME_OS_DISK_FREE_MB    = "OsDiskFreeMb";
 	public static final String GRAPH_NAME_OS_DISK_USED_MB    = "OsDiskUsedMb";
@@ -376,6 +379,17 @@ extends CountersModel
 			0,     // graph is valid from Server Version. 0 = All Versions; >0 = Valid from this version and above 
 			-1);   // minimum height
 
+		addTrendGraph(GRAPH_NAME_PVS_SIZE_MB,
+			"ADR Persistent Version Store (PVS) Size in MB",     // Menu CheckBox text
+			"ADR Persistent Version Store (PVS) Size in MB, only databases with ADR (" + GROUP_NAME + "->" + SHORT_NAME + ")", // Label
+			TrendGraphDataPoint.createGraphProps(TrendGraphDataPoint.Y_AXIS_SCALE_LABELS_MB, CentralPersistReader.SampleType.MAX_OVER_SAMPLES),
+			null,
+			LabelType.Dynamic,
+			TrendGraphDataPoint.Category.SPACE,
+			false, // is Percent Graph
+			false, // visible at start
+			Ver.ver(2019), // graph is valid from Server Version. 0 = All Versions; >0 = Valid from this version and above
+			-1);   // minimum height
 
 
 		addTrendGraph(GRAPH_NAME_OS_DISK_FREE_MB,
@@ -752,6 +766,31 @@ extends CountersModel
 			mtd.addColumn(cmName, "rcsi"                        ,"<html>Is RCSI (Read Comitted Snapshot Isolation) enabled on this database (same as MVCC -- Multi Version Concurrency Control on most other DBMS).<br> <code>ALTER DATABASE dbname SET READ_COMMITTED_SNAPSHOT ON/OFF</code><br> (column name sys.database.is_read_committed_snapshot_on)</html>");
 			mtd.addColumn(cmName, "si_state"                    ,"<html>Is SI (Snapshot Isolation) enabled on this database (so you can '<b>opt-in</b>' on RCSI when you need it).<br> <code>ALTER DATABASE dbname SET ALLOW_SNAPSHOT_ISOLATION ON/OFF</code><br> (column name sys.database.snapshot_isolation_state_desc)</html>");
 			mtd.addColumn(cmName, "adr"                         ,"<html>Is ADR (Accelerated Database Recovery) enabled on this database (you should also have RCSI enabled).<br> <code>ALTER DATABASE dbname SET ACCELERATED_DATABASE_RECOVERY ON/OFF</code><br> (column name sys.database.is_accelerated_database_recovery_on)<br>Note: From SQL Server 2019 and above.</html>");
+			mtd.addColumn(cmName, "PvsSizeInMb"                 ,"<html>ADR: Size of the Persistent Version Store (PVS) in MB.<br>"
+			                                                    + "The PVS is stored in the <b>data files of this database</b> (not in tempdb), so it is part of 'DataSizeUsedInMb'.<br>"
+			                                                    + "If cleanup is held back (see 'PvsCleanupWait'), the PVS grows until the database is full.<br>"
+			                                                    + "NULL if ADR is not enabled (and the PVS is empty).<br>"
+			                                                    + "(column sys.dm_tran_persistent_version_store_stats.persistent_version_store_size_kb / 1024)</html>");
+			mtd.addColumn(cmName, "PvsCleanupLagInMin"          ,"<html>ADR: For how many minutes PVS cleanup has been held back.<br>"
+			                                                    + "The highest of:"
+			                                                    + "<ul>"
+			                                                    + "  <li>Minutes the transaction that holds back cleanup has been running (only if 60 seconds or more), see 'PvsCleanupWait'.</li>"
+			                                                    + "  <li>Minutes since the PVS cleaner last finished (or since it started, if it is running now; or since SQL Server started, if it has not run yet).</li>"
+			                                                    + "</ul>"
+			                                                    + "The cleaner normally runs about once a minute, so 0 or 1 is normal.<br>"
+			                                                    + "NULL if ADR is not enabled.</html>");
+			mtd.addColumn(cmName, "PvsCleanupWait"              ,"<html>ADR: What holds back PVS cleanup (similar to 'log_reuse_wait_desc', but for the PVS).<br>"
+			                                                    + "<ul>"
+			                                                    + "  <li><code>NOTHING</code> - Cleanup works.</li>"
+			                                                    + "  <li><code>ACTIVE_TRANSACTION: spid=#, sessionDb=x</code> - An open transaction (60 seconds or older) holds back cleanup. End it (commit/rollback/kill).</li>"
+			                                                    + "  <li><code>ACTIVE_SNAPSHOT: spid=#, sessionDb=x</code> - A SNAPSHOT isolation transaction (60 seconds or older) holds back cleanup. <b>Note:</b> it can be in <b>any</b> database, also one without ADR.</li>"
+			                                                    + "  <li><code>AG_SECONDARY</code> - A query on a readable secondary replica holds back cleanup on the primary.</li>"
+			                                                    + "  <li><code>ABORTED_TRANSACTIONS: count=#</code> - Aborted (rolled back) transactions are waiting for the aborted version cleaner.</li>"
+			                                                    + "  <li><code>CLEANER_RUNNING</code> - The PVS cleaner runs right now.</li>"
+			                                                    + "  <li><code>CLEANER_NOT_YET_RUN</code> - The PVS cleaner has not run since SQL Server started.</li>"
+			                                                    + "</ul>"
+			                                                    + "Manual cleanup: <code>EXEC sys.sp_persistent_version_cleanup 'dbname'</code><br>"
+			                                                    + "NULL if ADR is not enabled.</html>");
 			mtd.addColumn(cmName, "db_scoped_nondefault_configs","<html>This is NON Default Scoped Database Configurations<br> (From sys.database_scoped_configurations)<br>Note: From SQL Server 2016 and above.</html>");
 			mtd.addColumn(cmName, "ag_name"                     ,"<html>Availability Group Name</html>");
 			mtd.addColumn(cmName, "ag_role"                     ,"<html>Availability Group Role</html>");
@@ -2027,9 +2066,49 @@ extends CountersModel
 		
 		// ----- SQL-Server 2019 and above
 		String adr_column = ""; // ADR - Accelerated Database Recovery
+		String pvsColumns = ""; // ADR - Persistent Version Store (PVS) size and cleanup
+		String pvsJoin    = "";
 		if (srvVersion >= Ver.ver(2019))
 		{
 			adr_column = "    ,adr                      = d.is_accelerated_database_recovery_on \n";
+
+			// The PVS cleaner runs about once a minute (for all ADR databases).
+			// What holds back cleanup is the transaction whose 'transaction_sequence_num' = 'min_transaction_timestamp' (can be in ANY database, for snapshot transactions).
+			// Blockers younger than 60 seconds are normal and are not reported.
+			pvsColumns = ""
+				+ "    ,PvsSizeInMb              = convert(numeric(12,1), pvs.persistent_version_store_size_kb / 1024.0) \n"
+				+ "    ,PvsCleanupLagInMin       = CASE WHEN pvs.database_id IS NULL THEN NULL \n"
+				+ "                                     ELSE (SELECT max(v) FROM (VALUES \n"
+				+ "                                               (CASE WHEN pvsBlk.elapsed_time_seconds >= 60 THEN pvsBlk.elapsed_time_seconds / 60 ELSE 0 END) \n"
+				+ "                                              ,(datediff_big(second, CASE WHEN pvs.offrow_version_cleaner_start_time IS NOT NULL \n"
+				+ "                                                                               AND (pvs.offrow_version_cleaner_end_time IS NULL OR pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time) \n"
+				+ "                                                                          THEN pvs.offrow_version_cleaner_start_time /* running now */ \n"
+				+ "                                                                          ELSE isnull(pvs.offrow_version_cleaner_end_time, (SELECT sqlserver_start_time FROM sys.dm_os_sys_info)) \n"
+				+ "                                                                     END, sysdatetime()) / 60) \n"
+				+ "                                           ) x(v)) \n"
+				+ "                                END \n"
+				+ "    ,PvsCleanupWait           = convert(varchar(160), \n"
+				+ "                                CASE WHEN pvs.database_id IS NULL THEN NULL \n"
+				+ "                                     WHEN pvsBlk.elapsed_time_seconds >= 60 \n"
+				+ "                                          THEN CASE WHEN pvsBlk.is_snapshot = 1 THEN 'ACTIVE_SNAPSHOT' ELSE 'ACTIVE_TRANSACTION' END \n"
+				+ "                                             + ': spid=' + cast(pvsBlk.session_id as varchar(10)) + ', sessionDb=' + isnull(db_name(pvsBlkSes.database_id), '?') \n"
+				+ "                                     WHEN d.replica_id IS NOT NULL AND pvs.secondary_low_water_mark > 0 AND pvs.secondary_low_water_mark < pvs.min_transaction_timestamp \n"
+				+ "                                          THEN 'AG_SECONDARY' \n"
+				+ "                                     WHEN pvs.current_aborted_transaction_count > 0 \n"
+				+ "                                          THEN 'ABORTED_TRANSACTIONS: count=' + cast(pvs.current_aborted_transaction_count as varchar(20)) \n"
+				+ "                                     WHEN pvs.offrow_version_cleaner_start_time IS NOT NULL \n"
+				+ "                                      AND (pvs.offrow_version_cleaner_end_time IS NULL OR pvs.offrow_version_cleaner_start_time > pvs.offrow_version_cleaner_end_time) \n"
+				+ "                                          THEN 'CLEANER_RUNNING' \n"
+				+ "                                     WHEN pvs.offrow_version_cleaner_start_time IS NULL AND pvs.offrow_version_cleaner_end_time IS NULL \n"
+				+ "                                          THEN 'CLEANER_NOT_YET_RUN' \n"
+				+ "                                     ELSE 'NOTHING' \n"
+				+ "                                END) \n";
+
+			// Only databases with ADR on (or with PVS left after ADR was turned off) get values, all others get NULL
+			pvsJoin = ""
+				+ "LEFT OUTER JOIN sys.dm_tran_persistent_version_store_stats        pvs ON d.database_id = pvs.database_id AND (d.is_accelerated_database_recovery_on = 1 OR pvs.persistent_version_store_size_kb > 0) \n"
+				+ "LEFT OUTER JOIN sys.dm_tran_active_snapshot_database_transactions pvsBlk    ON pvs.min_transaction_timestamp > 0 AND pvsBlk.transaction_sequence_num = pvs.min_transaction_timestamp \n"
+				+ "LEFT OUTER JOIN " + dm_exec_sessions + "                                    pvsBlkSes ON pvsBlkSes.session_id = pvsBlk.session_id \n";
 		}
 
 		// ---- BACKUP INFORMATION
@@ -2391,6 +2470,7 @@ extends CountersModel
 			    + "    ,rcsi                     = d.is_read_committed_snapshot_on \n"
 			    + "    ,si_state                 = d.snapshot_isolation_state_desc \n"
 			    + adr_column
+			    + pvsColumns
 			    + dbScopedConfig_Columns
 			    + "    ,d.create_date \n"
 			    + availabilityGroupName
@@ -2482,7 +2562,8 @@ extends CountersModel
 			    + queryStoreJoin
 			    + vlfInfoJoin
 			    + dbScopedConfig_Join
-			    + "WHERE has_dbaccess(d.name) != 0   /** NOTE: if database is in SINGLE_USER mode, this will disqualify a row if 'someone' is in the database, and ALARMS will RAISED/CANCELED inpredictable **/ \n"
+			    + pvsJoin
+			    + "WHERE has_dbaccess(d.name) != 0  /** NOTE: if database is in SINGLE_USER mode, this will disqualify a row if 'someone' is in the database, and ALARMS will RAISED/CANCELED inpredictable **/ \n"
 			    + whereAvailabilityGroup
 			    + "go \n"
 			    + " \n"
@@ -2743,7 +2824,27 @@ extends CountersModel
 			}
 		}
 
-		
+		if (GRAPH_NAME_PVS_SIZE_MB.equals(tgdp.getName()))
+		{
+			// Write 1 "line" for every database that has ADR enabled (PvsSizeInMb is NULL for all others)
+			List<String> lList = new ArrayList<>();
+			List<Double> dList = new ArrayList<>();
+			for (int row : dbMap.values())
+			{
+				Double dvalue = this.getAbsValueAsDouble(row, "PvsSizeInMb");
+				if (dvalue == null)
+					continue;
+
+				lList.add(this.getAbsString(row, "DBName"));
+				dList.add(dvalue);
+			}
+
+			// Set the values (only if any database has ADR enabled)
+			if ( ! lList.isEmpty() )
+				tgdp.setDataPoint(this.getTimestamp(), lList.toArray(new String[0]), dList.toArray(new Double[0]));
+		}
+
+
 		if (GRAPH_NAME_OS_DISK_FREE_MB.equals(tgdp.getName()))
 		{
 			updateOsDiskGraph(tgdp, "LogOsDiskFreeMb", "DataOsDiskFreeMb");
@@ -2969,7 +3070,78 @@ extends CountersModel
 		{
 			return cellValue == null ? null : "<html><pre>" + cellValue + "</pre></html>";
 		}
-		
+
+		// ADR - Persistent Version Store (built from this row only, so it also works for recorded/offline data)
+		if ("PvsSizeInMb".equals(colName) || "PvsCleanupLagInMin".equals(colName) || "PvsCleanupWait".equals(colName))
+		{
+			if (cellValue == null)
+				return "<html>ADR (Accelerated Database Recovery) is not enabled for this database.</html>";
+
+			// Get a cell value (from the same row) as a String
+			java.util.function.Function<String, String> val = (col) -> {
+				int pos = findColumn(col);
+				Object o = pos < 0 ? null : getValueAt(modelRow, pos);
+				return o == null ? null : o.toString();
+			};
+
+			String pvsMb      = val.apply("PvsSizeInMb");
+			String usedDataMb = val.apply("DataSizeUsedInMb");
+			String lagMin     = val.apply("PvsCleanupLagInMin");
+			String waitStr    = val.apply("PvsCleanupWait");
+			String dbname     = val.apply("DBName");
+
+			String pctOfUsed = "";
+			double pvsMbDbl      = StringUtil.parseDouble(pvsMb, -1);
+			double usedDataMbDbl = StringUtil.parseDouble(usedDataMb, -1);
+			if (pvsMbDbl >= 0 && usedDataMbDbl > 0)
+				pctOfUsed = String.format(java.util.Locale.US, " (%.1f%% of the used data space, %.1f MB)", pvsMbDbl / usedDataMbDbl * 100.0, usedDataMbDbl);
+
+			StringBuilder sb = new StringBuilder();
+			sb.append("<html>");
+			sb.append("<b>ADR - Persistent Version Store (PVS)</b> for database <b>").append(dbname).append("</b><br>");
+			sb.append("<table border=0 cellspacing=0 cellpadding=1>");
+			sb.append("<tr><td><b>PVS Size</b></td><td>").append(pvsMb).append(" MB").append(pctOfUsed).append("</td></tr>");
+			sb.append("<tr><td><b>Cleanup Lag</b></td><td>").append(lagMin).append(" minutes (0 or 1 is normal, the cleaner runs about once a minute)</td></tr>");
+			sb.append("<tr><td><b>Cleanup Wait</b></td><td>").append(waitStr).append("</td></tr>");
+
+			// If the blocker is the oldest transaction in THIS database, we know more about it (from the OldestTran* columns)
+			if (waitStr != null && (waitStr.startsWith("ACTIVE_TRANSACTION") || waitStr.startsWith("ACTIVE_SNAPSHOT")))
+			{
+				String oldestTranSpid = val.apply("OldestTranSpid");
+				if (oldestTranSpid != null && waitStr.contains("spid=" + oldestTranSpid + ","))
+				{
+					sb.append("<tr><td colspan=2><br><b>The blocker is the oldest transaction in this database:</b></td></tr>");
+					sb.append("<tr><td><b>Seconds</b></td><td>").append(val.apply("OldestTranInSeconds")).append("</td></tr>");
+					sb.append("<tr><td><b>Name</b></td><td>"   ).append(val.apply("OldestTranName")).append("</td></tr>");
+					sb.append("<tr><td><b>Program</b></td><td>").append(val.apply("OldestTranProg")).append("</td></tr>");
+					sb.append("<tr><td><b>User</b></td><td>"   ).append(val.apply("OldestTranUser")).append("</td></tr>");
+					sb.append("<tr><td><b>Host</b></td><td>"   ).append(val.apply("OldestTranHost")).append("</td></tr>");
+				}
+				else
+				{
+					sb.append("<tr><td colspan=2><br>The blocker is <b>not</b> the oldest transaction in this database (it can be in another database). See 'Active Statements' or 'Sessions' for that spid.</td></tr>");
+				}
+			}
+			sb.append("</table>");
+
+			// What to do
+			String todo = null;
+			if (waitStr == null)                                  todo = null;
+			else if (waitStr.startsWith("ACTIVE_TRANSACTION"))    todo = "End the transaction (commit, rollback or kill the spid).";
+			else if (waitStr.startsWith("ACTIVE_SNAPSHOT"))       todo = "End the SNAPSHOT isolation transaction (commit, rollback or kill the spid). Note: it holds back PVS cleanup in <b>all</b> ADR databases.";
+			else if (waitStr.startsWith("AG_SECONDARY"))          todo = "A query on a readable secondary replica holds back cleanup on the primary. Look for long running queries on the secondary replicas.";
+			else if (waitStr.startsWith("ABORTED_TRANSACTIONS"))  todo = "Aborted transactions are normally cleaned within a minute. If this stays, run the manual cleanup below.";
+			else if (waitStr.startsWith("CLEANER_RUNNING"))       todo = "The PVS cleaner is running right now (SQL Server 2022+: if it takes a long time, consider the server option 'ADR cleaner thread count').";
+			else if (waitStr.startsWith("CLEANER_NOT_YET_RUN"))   todo = "The PVS cleaner has not run since SQL Server started (it normally runs within a minute or two).";
+
+			sb.append("<br>");
+			if (todo != null)
+				sb.append("<b>What to do:</b> ").append(todo).append("<br>");
+			sb.append("<b>Manual cleanup:</b> <code>EXEC sys.sp_persistent_version_cleanup '").append(dbname).append("'</code><br>");
+			sb.append("</html>");
+			return sb.toString();
+		}
+
 		return super.getToolTipTextOnTableCell(e, colName, cellValue, modelRow, modelCol);
 	}
 //	/** add HTML around the string, and translate linebreaks into <br> */
@@ -3194,6 +3366,19 @@ extends CountersModel
 
 					extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_DATASIZE_LEFT_MB , ldbname);
 					extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_DATASIZE_USED_PCT, ldbname);
+
+					// ADR: the Persistent Version Store (PVS) is stored in the data files, and is often the reason why the database is full
+					Double pvsSizeInMb = cm.getAbsValueAsDouble(rowId, "PvsSizeInMb"); // NULL if ADR is not enabled
+					if (pvsSizeInMb != null)
+					{
+						Double usedDataInMb = cm.getAbsValueAsDouble(rowId, "DataSizeUsedInMb");
+						String pctOfUsed    = (usedDataInMb != null && usedDataInMb > 0) ? String.format(java.util.Locale.US, " (%.1f%% of the used data space)", pvsSizeInMb / usedDataInMb * 100.0) : "";
+						String pvsInfo      = "ADR: the Persistent Version Store (PVS) uses " + pvsSizeInMb + " MB" + pctOfUsed + ", PvsCleanupWait='" + cm.getAbsString(rowId, "PvsCleanupWait") + "'.";
+
+						extendedDescText = pvsInfo + "\n\n" + extendedDescText;
+						extendedDescHtml = "<b>" + pvsInfo + "</b><br><br>" + extendedDescHtml;
+						extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_PVS_SIZE_MB, ldbname);
+					}
 					alarmEvent.setExtendedDescription(extendedDescText, extendedDescHtml);
 
 					// Set CANCEL message (values that was found AFTER last raise/re-raise event)
@@ -3454,6 +3639,19 @@ extends CountersModel
 										// Always: (RAISE, RE-RAISE, CANCEL) - Set the extended description
 										String extendedDescText = cm.toTextTableString(DATA_RATE, rowId);
 										String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, rowId, true, false, false);
+
+										// ADR: if this transaction is what holds back cleanup of the Persistent Version Store (PVS), say so
+										String  pvsCleanupWait = cm.getAbsString        (rowId, "PvsCleanupWait");   // empty if ADR is not enabled
+										Integer oldestTranSpid = cm.getAbsValueAsInteger(rowId, "OldestTranSpid");
+										if (pvsCleanupWait != null && oldestTranSpid != null && pvsCleanupWait.startsWith("ACTIVE_") && pvsCleanupWait.contains("spid=" + oldestTranSpid + ","))
+										{
+											String pvsInfo = "ADR: this transaction also holds back cleanup of the Persistent Version Store (PVS)."
+											               + " PVS in this database is " + cm.getAbsValueAsDouble(rowId, "PvsSizeInMb") + " MB, and grows until the transaction ends.";
+
+											extendedDescText = pvsInfo + "\n\n" + extendedDescText;
+											extendedDescHtml = "<b>" + pvsInfo + "</b><br><br>" + extendedDescHtml;
+											extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_PVS_SIZE_MB, ldbname);
+										}
 										alarmEvent.setExtendedDescription(extendedDescText, extendedDescHtml);
 
 										// Set CANCEL message (values that was found AFTER last raise/re-raise event)
@@ -4785,6 +4983,191 @@ extends CountersModel
 					alarmHandler.addAlarm( ae );
 				}
 			} // end: vlf_count
+
+			//-------------------------------------------------------
+			// PvsCleanupLagInMin  -- ADR: Persistent Version Store cleanup held back
+			//-------------------------------------------------------
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("PvsCleanupLagInMin"))
+			{
+				Double lagInMin    = cm.getAbsValueAsDouble(r, "PvsCleanupLagInMin");  // NULL if ADR is not enabled (or SQL Server below 2019)
+				Double pvsSizeInMb = cm.getAbsValueAsDouble(r, "PvsSizeInMb");
+
+				int threshold    = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_PvsCleanupLagInMin,          DEFAULT_alarm_PvsCleanupLagInMin);
+				int minPvsSizeMb = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_PvsCleanupLagInMinMinPvsMb, DEFAULT_alarm_PvsCleanupLagInMinMinPvsMb);
+
+				if (debugPrint || _logger.isDebugEnabled())
+					System.out.println("##### sendAlarmRequest(" + cm.getName() + "): PvsCleanupLagInMin -- dbname='" + dbname + "', threshold=" + threshold + ", minPvsSizeMb=" + minPvsSizeMb + ", lagInMin=" + lagInMin + ", pvsSizeInMb=" + pvsSizeInMb + ".");
+
+				if (lagInMin != null && pvsSizeInMb != null && lagInMin.intValue() > threshold && pvsSizeInMb > minPvsSizeMb)
+				{
+					String keepDbRegExp  = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsCleanupLagInMinForDbs,  DEFAULT_alarm_PvsCleanupLagInMinForDbs);
+					String skipDbRegExp  = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsCleanupLagInMinSkipDbs, DEFAULT_alarm_PvsCleanupLagInMinSkipDbs);
+					String keepSrvRegExp = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsCleanupLagInMinForSrv,  DEFAULT_alarm_PvsCleanupLagInMinForSrv);
+					String skipSrvRegExp = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsCleanupLagInMinSkipSrv, DEFAULT_alarm_PvsCleanupLagInMinSkipSrv);
+
+					// note: this must be set to true at start, otherwise all below rules will be disabled (it "stops" processing at first doAlarm==false)
+					boolean doAlarm = true;
+					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(keepDbRegExp)  ||   dbname     .matches(keepDbRegExp ))); //     matches the KEEP Db  regexp
+					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(keepSrvRegExp) ||   dbmsSrvName.matches(keepSrvRegExp))); //     matches the KEEP Srv regexp
+					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipDbRegExp)  || ! dbname     .matches(skipDbRegExp ))); // NO match in the SKIP Db  regexp
+					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipSrvRegExp) || ! dbmsSrvName.matches(skipSrvRegExp))); // NO match in the SKIP Srv regexp
+
+					if (doAlarm)
+					{
+						String cleanupWait = cm.getAbsString(r, "PvsCleanupWait");
+
+						AlarmEvent ae = new AlarmEventAdrCleanupStuck(cm, dbname, lagInMin.intValue(), pvsSizeInMb, cleanupWait, threshold);
+
+						// The below is called from AlarmHandler on: Raise, RE-RAISE & CANCEL
+						ae.setAlarmDescriptionProvider(this, new AlarmDescriptionProviderBase(cm.getPk(), cm.getAbsPkValue(r), threshold)
+						{
+							// Called on RAISE/RE-RAISE/CANCEL: the row is from when it was (re)raised
+							@Override
+							public void setValues(CountersModel cm, AlarmEvent alarmEvent, AlarmPhase phase)
+							{
+								String rowPk = getRowPk();
+								int    rowId = cm.getAbsRowIdForPkValue(rowPk);
+
+								String ldbname = (rowId == -1) ? dbname : cm.getAbsString(rowId, "DBName");
+								String label   = "Database '" + ldbname + "'";
+
+								if (rowId != -1)
+								{
+									// Always: (RAISE, RE-RAISE, CANCEL) - Set the extended description (the row has the OldestTran* columns, with the blocker if it is in this database)
+									String extendedDescText = cm.toTextTableString(DATA_RATE, rowId);
+									String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, rowId, true, false, false);
+
+									extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_PVS_SIZE_MB     , ldbname);
+									extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_DATASIZE_LEFT_MB, ldbname);
+									alarmEvent.setExtendedDescription(extendedDescText, extendedDescHtml);
+
+									// Set CANCEL message (values that was found AFTER last raise/re-raise event)
+									if (AlarmPhase.CANCEL.equals(phase))
+									{
+										Double lPvsCleanupLagInMin = cm.getAbsValueAsDouble(rowId, "PvsCleanupLagInMin");
+										Double lPvsSizeInMb        = cm.getAbsValueAsDouble(rowId, "PvsSizeInMb");
+										String lPvsCleanupWait     = cm.getAbsString       (rowId, "PvsCleanupWait");
+
+										String cancelMsg = getAlarmCancelText(label + ": PVS cleanup lag", toAlarmCancelValue(lPvsCleanupLagInMin) + " minutes (PvsSizeInMb=" + toAlarmCancelValue(lPvsSizeInMb) + ", PvsCleanupWait='" + lPvsCleanupWait + "')", " minutes");
+										alarmEvent.setCancelDescription(cancelMsg);
+									}
+								}
+								else
+								{
+									if (AlarmPhase.CANCEL.equals(phase))
+									{
+										alarmEvent.setCancelDescription(getAlarmCancelTextGone(label));
+									}
+								}
+							}
+						});
+
+						// Information about how to disable this alarm
+						ae.createAlarmOptionsMessage(this, "PvsCleanupLagInMin");
+
+						alarmHandler.addAlarm( ae );
+					}
+				}
+			} // end: PvsCleanupLagInMin
+
+			//-------------------------------------------------------
+			// PvsSizeInMb  -- ADR: Persistent Version Store is big
+			// threshold = clamp( pct * DataSizeUsedInMb, minMb, maxMb ), so it works for both small and TB databases
+			//-------------------------------------------------------
+			if (isSystemAlarmsForColumnEnabledAndInTimeRange("PvsSizeOfUsedDataPct"))
+			{
+				Double pvsSizeInMb  = cm.getAbsValueAsDouble(r, "PvsSizeInMb");  // NULL if ADR is not enabled (or SQL Server below 2019)
+				Double usedDataInMb = cm.getAbsValueAsDouble(r, "DataSizeUsedInMb");
+
+				double pct   = Configuration.getCombinedConfiguration().getDoubleProperty(PROPKEY_alarm_PvsSizeOfUsedDataPct,      DEFAULT_alarm_PvsSizeOfUsedDataPct);
+				int    minMb = Configuration.getCombinedConfiguration().getIntProperty   (PROPKEY_alarm_PvsSizeOfUsedDataPctMinMb, DEFAULT_alarm_PvsSizeOfUsedDataPctMinMb);
+				int    maxMb = Configuration.getCombinedConfiguration().getIntProperty   (PROPKEY_alarm_PvsSizeOfUsedDataPctMaxMb, DEFAULT_alarm_PvsSizeOfUsedDataPctMaxMb);
+
+				if (pvsSizeInMb != null && usedDataInMb != null)
+				{
+					double pctMb       = usedDataInMb * pct / 100.0;
+					double thresholdMb = Math.round(Math.min(Math.max(pctMb, minMb), maxMb) * 10.0) / 10.0;
+
+					String thresholdDesc;
+					if      (pctMb < minMb) thresholdDesc = "minimum; " + pct + "% of used data would be " + Math.round(pctMb) + " MB";
+					else if (pctMb > maxMb) thresholdDesc = "maximum; " + pct + "% of used data would be " + Math.round(pctMb) + " MB";
+					else                    thresholdDesc = pct + "% of used data";
+
+					if (debugPrint || _logger.isDebugEnabled())
+						System.out.println("##### sendAlarmRequest(" + cm.getName() + "): PvsSizeOfUsedDataPct -- dbname='" + dbname + "', pvsSizeInMb=" + pvsSizeInMb + ", usedDataInMb=" + usedDataInMb + ", thresholdMb=" + thresholdMb + " (" + thresholdDesc + ").");
+
+					if (pvsSizeInMb > thresholdMb)
+					{
+						String keepDbRegExp  = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsSizeOfUsedDataPctForDbs,  DEFAULT_alarm_PvsSizeOfUsedDataPctForDbs);
+						String skipDbRegExp  = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsSizeOfUsedDataPctSkipDbs, DEFAULT_alarm_PvsSizeOfUsedDataPctSkipDbs);
+						String keepSrvRegExp = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsSizeOfUsedDataPctForSrv,  DEFAULT_alarm_PvsSizeOfUsedDataPctForSrv);
+						String skipSrvRegExp = Configuration.getCombinedConfiguration().getProperty(PROPKEY_alarm_PvsSizeOfUsedDataPctSkipSrv, DEFAULT_alarm_PvsSizeOfUsedDataPctSkipSrv);
+
+						// note: this must be set to true at start, otherwise all below rules will be disabled (it "stops" processing at first doAlarm==false)
+						boolean doAlarm = true;
+						doAlarm = (doAlarm && (StringUtil.isNullOrBlank(keepDbRegExp)  ||   dbname     .matches(keepDbRegExp ))); //     matches the KEEP Db  regexp
+						doAlarm = (doAlarm && (StringUtil.isNullOrBlank(keepSrvRegExp) ||   dbmsSrvName.matches(keepSrvRegExp))); //     matches the KEEP Srv regexp
+						doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipDbRegExp)  || ! dbname     .matches(skipDbRegExp ))); // NO match in the SKIP Db  regexp
+						doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipSrvRegExp) || ! dbmsSrvName.matches(skipSrvRegExp))); // NO match in the SKIP Srv regexp
+
+						if (doAlarm)
+						{
+							String cleanupWait = cm.getAbsString(r, "PvsCleanupWait");
+
+							AlarmEvent ae = new AlarmEventAdrPvsSizeHigh(cm, dbname, pvsSizeInMb, usedDataInMb, thresholdMb, thresholdDesc, cleanupWait);
+
+							// The below is called from AlarmHandler on: Raise, RE-RAISE & CANCEL
+							ae.setAlarmDescriptionProvider(this, new AlarmDescriptionProviderBase(cm.getPk(), cm.getAbsPkValue(r), thresholdMb)
+							{
+								// Called on RAISE/RE-RAISE/CANCEL: the row is from when it was (re)raised
+								@Override
+								public void setValues(CountersModel cm, AlarmEvent alarmEvent, AlarmPhase phase)
+								{
+									String rowPk = getRowPk();
+									int    rowId = cm.getAbsRowIdForPkValue(rowPk);
+
+									String ldbname = (rowId == -1) ? dbname : cm.getAbsString(rowId, "DBName");
+									String label   = "Database '" + ldbname + "'";
+
+									if (rowId != -1)
+									{
+										// Always: (RAISE, RE-RAISE, CANCEL) - Set the extended description
+										String extendedDescText = cm.toTextTableString(DATA_RATE, rowId);
+										String extendedDescHtml = cm.toHtmlTableString(DATA_RATE, rowId, true, false, false);
+
+										extendedDescHtml += "<br>Note: on big databases this alarm is an early warning only."
+										                 +  " The real protection is 'PvsCleanupLagInMin' (cleanup held back) and 'LowDbFreeSpace*' (database full).";
+										extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_PVS_SIZE_MB     , ldbname);
+										extendedDescHtml += "<br><br>" + cm.getGraphDataHistoryAsHtmlImage(GRAPH_NAME_DATASIZE_LEFT_MB, ldbname);
+										alarmEvent.setExtendedDescription(extendedDescText, extendedDescHtml);
+
+										// Set CANCEL message (values that was found AFTER last raise/re-raise event)
+										if (AlarmPhase.CANCEL.equals(phase))
+										{
+											Double lPvsSizeInMb = cm.getAbsValueAsDouble(rowId, "PvsSizeInMb");
+
+											String cancelMsg = getAlarmCancelText(label + ": PVS size", toAlarmCancelValue(lPvsSizeInMb), " MB");
+											alarmEvent.setCancelDescription(cancelMsg);
+										}
+									}
+									else
+									{
+										if (AlarmPhase.CANCEL.equals(phase))
+										{
+											alarmEvent.setCancelDescription(getAlarmCancelTextGone(label));
+										}
+									}
+								}
+							});
+
+							// Information about how to disable this alarm
+							ae.createAlarmOptionsMessage(this, "PvsSizeOfUsedDataPct");
+
+							alarmHandler.addAlarm( ae );
+						}
+					}
+				}
+			} // end: PvsSizeOfUsedDataPct
 			
 			//-------------------------------------------------------
 			// Scoped DB Options
@@ -4882,6 +5265,7 @@ extends CountersModel
 //		if (GRAPH_NAME_DATASIZE_USED_MB .equals(name)) return true;
 		if (GRAPH_NAME_DATASIZE_USED_PCT.equals(name)) return true;
 //		if (GRAPH_NAME_TEMPDB_USED_MB   .equals(name)) return true;
+		if (GRAPH_NAME_PVS_SIZE_MB      .equals(name)) return true; // used in the ADR/PVS alarms
 
 		if (GRAPH_NAME_OS_DISK_FREE_MB  .equals(name)) return true;
 //		if (GRAPH_NAME_OS_DISK_USED_MB  .equals(name)) return true;
@@ -5512,6 +5896,34 @@ extends CountersModel
 	public static final String  PROPKEY_alarm_VlfCount                           = CM_NAME + ".alarm.system.if.vlf_count.gt";
 	public static final int     DEFAULT_alarm_VlfCount                           = 5000;
 
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMin                 = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.gt";
+	public static final int     DEFAULT_alarm_PvsCleanupLagInMin                 = 60;
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMinMinPvsMb         = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.minPvsSizeMb";
+	public static final int     DEFAULT_alarm_PvsCleanupLagInMinMinPvsMb         = 1024;
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMinForDbs           = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.for.dbs";
+	public static final String  DEFAULT_alarm_PvsCleanupLagInMinForDbs           = "";
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMinSkipDbs          = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.skip.dbs";
+	public static final String  DEFAULT_alarm_PvsCleanupLagInMinSkipDbs          = "";
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMinForSrv           = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.for.srv";
+	public static final String  DEFAULT_alarm_PvsCleanupLagInMinForSrv           = "";
+	public static final String  PROPKEY_alarm_PvsCleanupLagInMinSkipSrv          = CM_NAME + ".alarm.system.if.PvsCleanupLagInMin.skip.srv";
+	public static final String  DEFAULT_alarm_PvsCleanupLagInMinSkipSrv          = "";
+
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPct               = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.gt";
+	public static final double  DEFAULT_alarm_PvsSizeOfUsedDataPct               = 30.0;
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctMinMb          = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.minMb";
+	public static final int     DEFAULT_alarm_PvsSizeOfUsedDataPctMinMb          = 1024;    // 1 GB
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctMaxMb          = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.maxMb";
+	public static final int     DEFAULT_alarm_PvsSizeOfUsedDataPctMaxMb          = 102_400; // 100 GB
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctForDbs         = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.for.dbs";
+	public static final String  DEFAULT_alarm_PvsSizeOfUsedDataPctForDbs         = "";
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctSkipDbs        = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.skip.dbs";
+	public static final String  DEFAULT_alarm_PvsSizeOfUsedDataPctSkipDbs        = "";
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctForSrv         = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.for.srv";
+	public static final String  DEFAULT_alarm_PvsSizeOfUsedDataPctForSrv         = "";
+	public static final String  PROPKEY_alarm_PvsSizeOfUsedDataPctSkipSrv        = CM_NAME + ".alarm.system.if.PvsSizeOfUsedDataPct.skip.srv";
+	public static final String  DEFAULT_alarm_PvsSizeOfUsedDataPctSkipSrv        = "";
+
 	public static final String  PROPKEY_alarm_DbScopedOptions                          = CM_NAME + ".alarm.system.if.DbScopedOptions.is.changed";
 	public static final boolean DEFAULT_alarm_DbScopedOptions                          = true;
 	public static final String  PROPKEY_alarm_DbScopedOptionsForDbs                    = CM_NAME + ".alarm.system.if.DbScopedOptions.for.dbs";
@@ -5590,6 +6002,21 @@ extends CountersModel
 
 		list.add(new CmSettingsHelper("vlf_count",                        isAlarmSwitch, PROPKEY_alarm_VlfCount                        , Integer.class, conf.getIntProperty   (PROPKEY_alarm_VlfCount                        , DEFAULT_alarm_VlfCount                        ), DEFAULT_alarm_VlfCount                        , "If 'vlf_count' is greater than ## then send 'AlarmEventHighVirtualLogFileCount'." ));
 
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin",               isAlarmSwitch, PROPKEY_alarm_PvsCleanupLagInMin              , Integer.class, conf.getIntProperty   (PROPKEY_alarm_PvsCleanupLagInMin              , DEFAULT_alarm_PvsCleanupLagInMin              ), DEFAULT_alarm_PvsCleanupLagInMin              , "If 'PvsCleanupLagInMin' (ADR Persistent Version Store cleanup held back, in minutes) is greater than ## and 'PvsSizeInMb' is greater than 'PvsCleanupLagInMin MinPvsSizeMb' then send 'AlarmEventAdrCleanupStuck'." ));
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin MinPvsSizeMb",                 PROPKEY_alarm_PvsCleanupLagInMinMinPvsMb      , Integer.class, conf.getIntProperty   (PROPKEY_alarm_PvsCleanupLagInMinMinPvsMb      , DEFAULT_alarm_PvsCleanupLagInMinMinPvsMb      ), DEFAULT_alarm_PvsCleanupLagInMinMinPvsMb      , "If 'PvsCleanupLagInMin' is true; Only alarm if 'PvsSizeInMb' is greater than ## MB (no alarms for small PVS)." ));
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin ForDbs",                       PROPKEY_alarm_PvsCleanupLagInMinForDbs        , String .class, conf.getProperty      (PROPKEY_alarm_PvsCleanupLagInMinForDbs        , DEFAULT_alarm_PvsCleanupLagInMinForDbs        ), DEFAULT_alarm_PvsCleanupLagInMinForDbs        , "If 'PvsCleanupLagInMin' is true; Only for the databases listed (regexp is used, blank=for-all-dbs). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin SkipDbs",                      PROPKEY_alarm_PvsCleanupLagInMinSkipDbs       , String .class, conf.getProperty      (PROPKEY_alarm_PvsCleanupLagInMinSkipDbs       , DEFAULT_alarm_PvsCleanupLagInMinSkipDbs       ), DEFAULT_alarm_PvsCleanupLagInMinSkipDbs       , "If 'PvsCleanupLagInMin' is true; Discard databases listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                     new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin ForSrv",                       PROPKEY_alarm_PvsCleanupLagInMinForSrv        , String .class, conf.getProperty      (PROPKEY_alarm_PvsCleanupLagInMinForSrv        , DEFAULT_alarm_PvsCleanupLagInMinForSrv        ), DEFAULT_alarm_PvsCleanupLagInMinForSrv        , "If 'PvsCleanupLagInMin' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.",   new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsCleanupLagInMin SkipSrv",                      PROPKEY_alarm_PvsCleanupLagInMinSkipSrv       , String .class, conf.getProperty      (PROPKEY_alarm_PvsCleanupLagInMinSkipSrv       , DEFAULT_alarm_PvsCleanupLagInMinSkipSrv       ), DEFAULT_alarm_PvsCleanupLagInMinSkipSrv       , "If 'PvsCleanupLagInMin' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                       new RegExpInputValidator()));
+
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct",             isAlarmSwitch, PROPKEY_alarm_PvsSizeOfUsedDataPct            , Double .class, conf.getDoubleProperty(PROPKEY_alarm_PvsSizeOfUsedDataPct            , DEFAULT_alarm_PvsSizeOfUsedDataPct            ), DEFAULT_alarm_PvsSizeOfUsedDataPct            , "If 'PvsSizeInMb' (ADR Persistent Version Store) is greater than ## percent of 'DataSizeUsedInMb' (but at least 'MinMb' and at most 'MaxMb') then send 'AlarmEventAdrPvsSizeHigh'." ));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct MinMb",                      PROPKEY_alarm_PvsSizeOfUsedDataPctMinMb       , Integer.class, conf.getIntProperty   (PROPKEY_alarm_PvsSizeOfUsedDataPctMinMb       , DEFAULT_alarm_PvsSizeOfUsedDataPctMinMb       ), DEFAULT_alarm_PvsSizeOfUsedDataPctMinMb       , "If 'PvsSizeOfUsedDataPct' is true; The threshold is never lower than ## MB (no alarms for small databases)." ));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct MaxMb",                      PROPKEY_alarm_PvsSizeOfUsedDataPctMaxMb       , Integer.class, conf.getIntProperty   (PROPKEY_alarm_PvsSizeOfUsedDataPctMaxMb       , DEFAULT_alarm_PvsSizeOfUsedDataPctMaxMb       ), DEFAULT_alarm_PvsSizeOfUsedDataPctMaxMb       , "If 'PvsSizeOfUsedDataPct' is true; The threshold is never higher than ## MB (for very big databases, where the percent would be too high)." ));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct ForDbs",                     PROPKEY_alarm_PvsSizeOfUsedDataPctForDbs      , String .class, conf.getProperty      (PROPKEY_alarm_PvsSizeOfUsedDataPctForDbs      , DEFAULT_alarm_PvsSizeOfUsedDataPctForDbs      ), DEFAULT_alarm_PvsSizeOfUsedDataPctForDbs      , "If 'PvsSizeOfUsedDataPct' is true; Only for the databases listed (regexp is used, blank=for-all-dbs). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct SkipDbs",                    PROPKEY_alarm_PvsSizeOfUsedDataPctSkipDbs     , String .class, conf.getProperty      (PROPKEY_alarm_PvsSizeOfUsedDataPctSkipDbs     , DEFAULT_alarm_PvsSizeOfUsedDataPctSkipDbs     ), DEFAULT_alarm_PvsSizeOfUsedDataPctSkipDbs     , "If 'PvsSizeOfUsedDataPct' is true; Discard databases listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                     new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct ForSrv",                     PROPKEY_alarm_PvsSizeOfUsedDataPctForSrv      , String .class, conf.getProperty      (PROPKEY_alarm_PvsSizeOfUsedDataPctForSrv      , DEFAULT_alarm_PvsSizeOfUsedDataPctForSrv      ), DEFAULT_alarm_PvsSizeOfUsedDataPctForSrv      , "If 'PvsSizeOfUsedDataPct' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.",   new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("PvsSizeOfUsedDataPct SkipSrv",                    PROPKEY_alarm_PvsSizeOfUsedDataPctSkipSrv     , String .class, conf.getProperty      (PROPKEY_alarm_PvsSizeOfUsedDataPctSkipSrv     , DEFAULT_alarm_PvsSizeOfUsedDataPctSkipSrv     ), DEFAULT_alarm_PvsSizeOfUsedDataPctSkipSrv     , "If 'PvsSizeOfUsedDataPct' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                       new RegExpInputValidator()));
+
 		list.add(new CmSettingsHelper("DbScopedOptions",                  isAlarmSwitch, PROPKEY_alarm_DbScopedOptions                 , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_DbScopedOptions                , DEFAULT_alarm_DbScopedOptions                 ), DEFAULT_alarm_DbScopedOptions                 , "If 'db_scoped_nondefault_configs' is changed then send 'AlarmEventDatabaseOption'."));
 		list.add(new CmSettingsHelper("DbScopedOptions ForDbs",                          PROPKEY_alarm_DbScopedOptionsForDbs           , String .class, conf.getProperty       (PROPKEY_alarm_DbScopedOptionsForDbs          , DEFAULT_alarm_DbScopedOptionsForDbs           ), DEFAULT_alarm_DbScopedOptionsForDbs           , "If 'db_scoped_nondefault_configs' is changed; Only for the databases listed (regexp is used, blank=for-all-dbs). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));
 		list.add(new CmSettingsHelper("DbScopedOptions SkipDbs",                         PROPKEY_alarm_DbScopedOptionsSkipDbs          , String .class, conf.getProperty       (PROPKEY_alarm_DbScopedOptionsSkipDbs         , DEFAULT_alarm_DbScopedOptionsSkipDbs          ), DEFAULT_alarm_DbScopedOptionsSkipDbs          , "If 'db_scoped_nondefault_configs' is changed; Discard databases listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                     new RegExpInputValidator()));
@@ -5652,6 +6079,20 @@ extends CountersModel
 			.highlightColumns("vlf_count")
 			.bgColor("#FF6666")
 			.fgColor("#fff"));
+
+		// ORANGE cell — ADR: Persistent Version Store cleanup is held back (by a transaction or an AG secondary)
+		list.add(new CmHighlighterDescriptor()
+			.name("PVS Cleanup Blocked (transaction)")
+			.startsWith("PvsCleanupWait", "ACTIVE_")
+			.scopeCell()
+			.highlightColumns("PvsCleanupWait")
+			.bgColor("#FFB347"));
+		list.add(new CmHighlighterDescriptor()
+			.name("PVS Cleanup Blocked (AG secondary)")
+			.startsWith("PvsCleanupWait", "AG_SECONDARY")
+			.scopeCell()
+			.highlightColumns("PvsCleanupWait")
+			.bgColor("#FFB347"));
 
 		// ORANGE cell — Log usage > 80%
 		list.add(new CmHighlighterDescriptor()

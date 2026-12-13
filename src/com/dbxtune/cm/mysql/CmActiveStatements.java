@@ -45,6 +45,7 @@ import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.mysql.AlarmEventMyBlockingSession;
 import com.dbxtune.alarm.events.mysql.AlarmEventMyLongRunningStatement;
+import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -217,8 +218,9 @@ extends CountersModel
 		{
 			// The same SQL Text and Execution Plan is seen in many samples, so only store them once
 			map = new HashMap<>();
-			map.put("SqlText" , new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION));
-			map.put("ExecPlan", new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION));
+			map.put("SqlText"   , new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION));
+			map.put("TxnSqlText", new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION));
+			map.put("ExecPlan"  , new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION));
 
 			// Set the map in the super
 			setPcsColumnOptions(map);
@@ -284,10 +286,12 @@ extends CountersModel
 			+ "    ,s.NO_INDEX_USED                                          as NoIndexUsed \n"
 			+ "    ,CAST(s.LOCK_TIME / 1000000000000.0 as DECIMAL(12,3))     as LockTimeSec \n"
 			+ "    ,0                                                        as HasSqlText \n"
+			+ "    ,0                                                        as HasTxnSqlText \n"
 			+ "    ,0                                                        as HasExecPlan \n"
 			+ "    ,0                                                        as HasPidLocks \n"
 			+ "    ,0                                                        as HasBlockedPidsInfo \n"
 			+ "    ,t.PROCESSLIST_INFO                                       as SqlText \n"
+			+ "    ,IF(1 = 0, t.PROCESSLIST_INFO, NULL)                      as TxnSqlText \n"
 			+ "    ,IF(1 = 0, t.PROCESSLIST_INFO, NULL)                      as ExecPlan \n"
 			+ "    ,IF(1 = 0, t.PROCESSLIST_INFO, NULL)                      as PidLocks \n"
 			+ "    ,IF(1 = 0, t.PROCESSLIST_INFO, NULL)                      as BlockedPidsInfo \n"
@@ -327,7 +331,7 @@ extends CountersModel
 	@Override
 	public ResultSetMetaDataCached modifyResultSetMetaData(ResultSetMetaDataCached rsmdc)
 	{
-		for (String colName : new String[] { "HasSqlText", "HasExecPlan", "HasPidLocks", "HasBlockedPidsInfo" })
+		for (String colName : new String[] { "HasSqlText", "HasTxnSqlText", "HasExecPlan", "HasPidLocks", "HasBlockedPidsInfo" })
 		{
 			int colPos = rsmdc.findColumn(colName);
 			if (colPos != -1)
@@ -359,6 +363,17 @@ extends CountersModel
 				Object sqlText = getValueAt(modelRow, pos_SqlText);
 				if (sqlText != null && StringUtil.hasValue(sqlText.toString()))
 					return "<html><pre>" + StringEscapeUtils.escapeHtml4(StringUtil.makeApproxLineBreak(sqlText.toString(), 150, 10, "\n")) + "</pre></html>";
+			}
+		}
+
+		if ("HasTxnSqlText".equals(colName) || "TxnSqlText".equals(colName))
+		{
+			int pos_TxnSqlText = findColumn("TxnSqlText");
+			if (pos_TxnSqlText >= 0)
+			{
+				Object txnSqlText = getValueAt(modelRow, pos_TxnSqlText);
+				if (txnSqlText != null && StringUtil.hasValue(txnSqlText.toString()))
+					return "<html><pre>" + StringEscapeUtils.escapeHtml4(StringUtil.makeApproxLineBreak(txnSqlText.toString(), 150, 10, "\n")) + "</pre></html>";
 			}
 		}
 
@@ -577,6 +592,13 @@ extends CountersModel
 		}
 
 		//---------------------------------------------------------------
+		// Has an open transaction, or blocks others: TxnSqlText = the statements of the transaction (from the history)
+		// Not executing anything (Command is Sleep): ExecPlan = a short text why there is no plan
+		//---------------------------------------------------------------
+		if (conn != null)
+			lookupTxnSqlText(conn, newSample);
+
+		//---------------------------------------------------------------
 		// The checkbox 'HasSqlText': true when the row has a SQL Text
 		//---------------------------------------------------------------
 		int pos_HasSqlText = newSample.findColumn("HasSqlText");
@@ -605,6 +627,105 @@ extends CountersModel
 		//---------------------------------------------------------------
 		if (conn != null && conf.getBooleanProperty(PROPKEY_sample_execPlan, DEFAULT_sample_execPlan) && ! Boolean.FALSE.equals(_execPlanAllowed))
 			lookupExecPlans(conn, newSample, conf.getIntProperty(PROPKEY_sample_execPlan_minExecTimeInSec, DEFAULT_sample_execPlan_minExecTimeInSec));
+	}
+
+	/**
+	 * 'TxnSqlText', 'HasTxnSqlText' and 'ExecPlan' of a connection that has an open transaction, or blocks others.<br>
+	 * The lock that blocks others may have been taken by an earlier statement of the transaction, not the one in 'SqlText' (and a blocker that waits for
+	 * its client, Command=Sleep, has no 'SqlText' at all).
+	 * <ul>
+	 *   <li>TxnSqlText = the statements of its open transaction: from performance_schema.events_statements_history (the last 10 per thread)
+	 *       + events_statements_current (the running or last statement). If the transaction is not instrumented (events_transactions_current): the last statements.</li>
+	 *   <li>ExecPlan, when it does not execute anything (no 'SqlText') = a short text: EXPLAIN FOR CONNECTION only works for a running statement, so there is no plan.</li>
+	 * </ul>
+	 * ONE statement for those connections, with a short timeout.
+	 */
+	private void lookupTxnSqlText(DbxConnection conn, CounterSample newSample)
+	{
+		int pos_ThreadId          = newSample.findColumn("ThreadId");
+		int pos_Command           = newSample.findColumn("Command");
+		int pos_HasOpenTxn        = newSample.findColumn("HasOpenTxn");
+		int pos_BlockingOtherPids = newSample.findColumn("BlockingOtherPids");
+		int pos_SqlText           = newSample.findColumn("SqlText");
+		int pos_TxnSqlText        = newSample.findColumn("TxnSqlText");
+		int pos_HasTxnSqlText     = newSample.findColumn("HasTxnSqlText");
+		int pos_ExecPlan          = newSample.findColumn("ExecPlan");
+
+		if (pos_ThreadId == -1 || pos_Command == -1 || pos_HasOpenTxn == -1 || pos_BlockingOtherPids == -1 || pos_SqlText == -1 || pos_TxnSqlText == -1 || pos_HasTxnSqlText == -1 || pos_ExecPlan == -1)
+			return;
+
+		Map<Long, Integer> threadToRowId = new HashMap<>();
+		String             threadList    = "";
+		for (int rowId = 0; rowId < newSample.getRowCount(); rowId++)
+		{
+			boolean hasOpenTxn = "Y".equals(newSample.getValueAsString(rowId, pos_HasOpenTxn));
+			boolean isBlocking = StringUtil.hasValue(newSample.getValueAsString(rowId, pos_BlockingOtherPids));
+			if ( ! hasOpenTxn && ! isBlocking )
+				continue;
+
+			long threadId = newSample.getValueAsLong(rowId, pos_ThreadId, -1L);
+			threadToRowId.put(threadId, rowId);
+			threadList += (threadList.isEmpty() ? "" : ", ") + threadId;
+		}
+
+		if (threadList.isEmpty())
+			return;
+
+		// The statements from where the open transaction started: the statement that started it (BEGIN/START TRANSACTION = the transaction's NESTING_EVENT_ID), or the transaction event itself (the first statement with autocommit=0)
+		// Event ids are per thread, and in the order they happened (statements and transactions share the counter)
+		// 'InTxn' is 0 when the transaction is not instrumented: then the statements are the last ones
+		String sql = ""
+			+ "select h.THREAD_ID, h.SQL_TEXT, CASE WHEN tx.EVENT_ID is null THEN 0 ELSE 1 END as InTxn \n"
+			+ "from ( \n"
+			+ "    select THREAD_ID, EVENT_ID, SQL_TEXT from performance_schema.events_statements_history where THREAD_ID in (" + threadList + ") \n"
+			+ "    union \n"
+			+ "    select THREAD_ID, EVENT_ID, SQL_TEXT from performance_schema.events_statements_current where THREAD_ID in (" + threadList + ") \n"
+			+ ") h \n"
+			+ "left join performance_schema.events_transactions_current tx on tx.THREAD_ID = h.THREAD_ID and tx.STATE = 'ACTIVE' \n"
+			+ "where h.SQL_TEXT is not null \n"
+			+ "  and (tx.EVENT_ID is null or h.EVENT_ID >= COALESCE(tx.NESTING_EVENT_ID, tx.EVENT_ID)) \n"
+			+ "order by h.THREAD_ID, h.EVENT_ID";
+
+		Map<Long, StringBuilder> textPerThread = new HashMap<>();
+		Map<Long, Boolean>       inTxnPerThread = new HashMap<>();
+		try (Statement stmnt = conn.createStatement())
+		{
+			stmnt.setQueryTimeout(LOOKUP_QUERY_TIMEOUT_SEC);
+			try (ResultSet rs = stmnt.executeQuery(sql))
+			{
+				while (rs.next())
+				{
+					long threadId = rs.getLong(1);
+					textPerThread.computeIfAbsent(threadId, k -> new StringBuilder()).append(rs.getString(2).trim()).append(";\n\n");
+					inTxnPerThread.put(threadId, rs.getInt(3) == 1);
+				}
+			}
+		}
+		catch (SQLException ex)
+		{
+			_logger.info(getName() + ": Problems getting the statements of the open transactions (column 'TxnSqlText' is empty in this sample). Caught: " + ex);
+		}
+
+		for (Map.Entry<Long, Integer> entry : threadToRowId.entrySet())
+		{
+			int    rowId   = entry.getValue();
+			String command = newSample.getValueAsString(rowId, pos_Command);
+
+			// Not executing anything: ExecPlan = a short text, so it is clear why there is none (HasExecPlan stays false: it is not a plan)
+			if ( ! StringUtil.hasValue(newSample.getValueAsString(rowId, pos_SqlText)) )
+				newSample.setValueAt("-- No execution plan: the connection is not executing a statement (Command=" + command + "). EXPLAIN FOR CONNECTION only works for a running statement.", rowId, pos_ExecPlan);
+
+			StringBuilder sb = textPerThread.get(entry.getKey());
+			if (sb == null)
+				continue;
+
+			String header = Boolean.TRUE.equals(inTxnPerThread.get(entry.getKey()))
+					? "-- The statements of its open transaction (Command=" + command + "; performance_schema statement history, max the last 10):\n"
+					: "-- Its last statements (Command=" + command + "; performance_schema statement history, max the last 10):\n";
+
+			newSample.setValueAt(header + sb.toString().trim(), rowId, pos_TxnSqlText);
+			newSample.setValueAt(Boolean.TRUE                 , rowId, pos_HasTxnSqlText);
+		}
 	}
 
 	/** Is this connection blocked by a ROW lock (set above, before the metadata locks are looked at) */
@@ -1155,13 +1276,33 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("NoIndexUsed",          "<html>1 = the statement read a table without an index.</html>");
 		setLocalToolTipTextOnTableColumnHeader("LockTimeSec",          "<html>Time the statement waited for table locks, in seconds.</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasSqlText",           "<html>Checked if 'SqlText' has a value. Hover over the cell to see the SQL Text.</html>");
+		setLocalToolTipTextOnTableColumnHeader("HasTxnSqlText",        "<html>Checked if 'TxnSqlText' has a value. Hover over the cell to see the statements of the open transaction.</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasExecPlan",          "<html>Checked if 'ExecPlan' has a value. Hover over the cell to see the execution plan.</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasPidLocks",          "<html>Checked if 'PidLocks' has a value. Hover over the cell to see the locks.</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasBlockedPidsInfo",   "<html>Checked if 'BlockedPidsInfo' has a value. Hover over the cell to see the connections this one blocks.</html>");
-		setLocalToolTipTextOnTableColumnHeader("SqlText",              "<html>The statement that runs (or, for a Sleep connection, nothing: MySQL does not keep the text of the last statement here).</html>");
+		setLocalToolTipTextOnTableColumnHeader("SqlText",              "<html>The statement that runs. Empty when the connection does not execute anything (Command is Sleep): see 'TxnSqlText'.</html>");
+		setLocalToolTipTextOnTableColumnHeader("TxnSqlText",           "<html>For a connection that has an open transaction or blocks others: the statements of the open transaction (the lock that blocks others may be from an earlier statement than the one in 'SqlText').<br>"
+		                                                             + "From the statement history (performance_schema.events_statements_history, the last 10 per connection, + events_statements_current). If transactions are not instrumented (events_transactions_current): its last statements.</html>");
 		setLocalToolTipTextOnTableColumnHeader("ExecPlan",             "<html>The execution plan (EXPLAIN FORMAT=JSON FOR CONNECTION) of a statement that has run for a while (property '" + PROPKEY_sample_execPlan_minExecTimeInSec + "').<br>"
-		                                                             + "<b>Note</b>: MySQL only allows it when the login has ALL global privileges. The normal monitoring login (no access to user data) does not, so this is normally empty (it says so once in the log).</html>");
+		                                                             + "<b>Note</b>: MySQL only allows it when the login has ALL global privileges. The normal monitoring login (no access to user data) does not, so this is normally empty (it says so once in the log).<br>"
+		                                                             + "For a connection that does not execute anything (Command is Sleep) but has an open transaction or blocks others: a short text that there is no plan ('HasExecPlan' is not checked).</html>");
 		setLocalToolTipTextOnTableColumnHeader("PidLocks",             "<html>The locks of a connection that blocks others or is blocked: row locks (performance_schema.data_locks) and metadata locks (performance_schema.metadata_locks), grouped. Waiting/pending ones in red.</html>");
 		setLocalToolTipTextOnTableColumnHeader("BlockedPidsInfo",      "<html>For a connection that blocks others: the connections that waits for it, what they execute, and their locks.</html>");
+	}
+
+	/**
+	 * Row colours for the web (DbxCentral: Counter Details), the same rules as in CmActiveStatementsPanel (Swing).
+	 * Lower priority first, a later match overrides: 'Blocked' (110) wins over 'Blocking Others' (105), so RED is only a root blocker.
+	 */
+	@Override
+	public List<CmHighlighterDescriptor> createHighlighterDescriptors()
+	{
+		List<CmHighlighterDescriptor> list = new ArrayList<>();
+		list.add(new CmHighlighterDescriptor().name("Multi-Sampled").notEmpty("MultiSampled").bgColor("#FFD480").priority(100));
+		list.add(new CmHighlighterDescriptor().name("Open Transaction, waits for the client").strEquals("Command", "Sleep").bgColor("#FFFF80").priority(101));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").notEmpty("BlockingOtherPids").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocked").gt("BlockedByPid", 0).bgColor("#FFB6C1").priority(110));
+
+		return list;
 	}
 }

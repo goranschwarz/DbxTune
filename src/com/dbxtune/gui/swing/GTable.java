@@ -583,6 +583,9 @@ extends JXTable
 
 	private void init()
 	{
+		// Ctrl+C: a NUL (0x00) in a value cuts the pasted text, see SwingUtils.toClipboardSafe()
+		SwingUtils.installClipboardSafeCopy(this);
+
 		// wait 1 seconds before column layout is saved, this simply means less config writes...
 		_columnLayoutTimer = new Timer(1000, new ColumnLayoutTimerAction(this));
 //		_thisTable = this;

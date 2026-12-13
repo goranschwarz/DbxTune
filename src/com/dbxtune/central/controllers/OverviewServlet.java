@@ -79,6 +79,7 @@ import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.central.pcs.objects.DbxCentralServerLayout;
 import com.dbxtune.central.pcs.objects.DbxCentralSessions;
+import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.pcs.report.DailySummaryReportFactory;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
@@ -2053,6 +2054,8 @@ public class OverviewServlet extends HttpServlet
 			{
 				File f = new File(file);
 				if (f.isDirectory())
+					continue;
+				if (f.getName().endsWith(DailySummaryReportDefault.LLM_DIGEST_FILE_SUFFIX)) // the AI digest of a report, not a report
 					continue;
 				reportCount++;
 

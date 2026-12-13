@@ -114,7 +114,7 @@ implements LlmClient
 	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the cloud region. Amazon Bedrock: an AWS region, for example `us-east-1`. Google Vertex AI: `global` (recommended), `us`, `eu` or a region like `us-east5`.")
 	public static final String PROPKEY_PART_region = "region";
 
-	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the models offered in the dropdown, comma separated (the first is the provider's default). A name is the model id, unless `<name>.model` is set: then it is a short name of your own, with its own settings.")
+	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.", tools = "central", desc = "LLM Optimization Advice: the models offered in the dropdown, comma separated (the first is the provider's default, unless `DbxCentral.llm.model.default` names another one). A name is the model id, unless `<name>.model` is set: then it is a short name of your own, with its own settings.")
 	@PropDoc(prefix = "DbxCentral.llm.<PROVIDER>.<MODEL>.", tools = "central", desc = "LLM Optimization Advice: the model id behind a short name of your own (so the same model can be offered several times with different settings).")
 	public static final String PROPKEY_PART_model = "model";
 
@@ -258,7 +258,30 @@ implements LlmClient
 	@Override
 	public String getModel()
 	{
-		return getModels().get(0).getModelId();
+		return getDefaultModelEntry().getModelId();
+	}
+
+	/** The entry named by {@link LlmClientRegistry#PROPKEY_DEFAULT_MODEL} when this provider has it, else the first one. */
+	@Override
+	public LlmModelEntry getDefaultModelEntry()
+	{
+		List<LlmModelEntry> entries = getModels();
+		LlmModelEntry entry = findModelEntry(entries, LlmClientRegistry.getDefaultModelName());
+		return entry != null ? entry : entries.get(0);
+	}
+
+	/** The entry whose name is 'nameOrModelId', else the first whose model id is it; null if none (or the value is blank). */
+	static LlmModelEntry findModelEntry(List<LlmModelEntry> entries, String nameOrModelId)
+	{
+		if (StringUtil.isNullOrBlank(nameOrModelId))
+			return null;
+		for (LlmModelEntry entry : entries)
+			if (entry.getName().equals(nameOrModelId))
+				return entry;
+		for (LlmModelEntry entry : entries)
+			if (entry.getModelId().equals(nameOrModelId))
+				return entry;
+		return null;
 	}
 
 	/**
@@ -296,9 +319,10 @@ implements LlmClient
 	@Override
 	public LlmModelEntry getModelEntry(String name)
 	{
-		List<LlmModelEntry> entries = getModels();
 		if (StringUtil.isNullOrBlank(name))
-			return entries.get(0);
+			return getDefaultModelEntry();
+
+		List<LlmModelEntry> entries = getModels();
 
 		for (LlmModelEntry entry : entries)
 		{

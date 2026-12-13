@@ -63,7 +63,7 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
 import com.dbxtune.Version;
-import com.dbxtune.cache.XmlPlanCache;
+import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.ui.rsyntaxtextarea.AsetuneSyntaxConstants;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxUtilitiesX;
@@ -586,9 +586,9 @@ implements ActionListener
 	}
 
 	/**
-	 * Load and display a XML plan from the <code>XmlPlanCache</code><br>
+	 * Load and display a XML plan from the <code>ExecPlanCache</code><br>
 	 * @param planName
-	 * @throws RuntimeException if the XmlPlanCache isn't initialized
+	 * @throws RuntimeException if the ExecPlanCache isn't initialized
 	 */
 	public String loadXmlFromCache(String planName)
 	{
@@ -597,14 +597,14 @@ implements ActionListener
 
 	
 	/**
-	 * Load and display a XML plan from the <code>XmlPlanCache</code><br>
+	 * Load and display a XML plan from the <code>ExecPlanCache</code><br>
 	 * @param planName
 	 * @param planId
-	 * @throws RuntimeException if the XmlPlanCache isn't initialized
+	 * @throws RuntimeException if the ExecPlanCache isn't initialized
 	 */
 	public String loadXmlFromCache(String planName, int planId)
 	{
-		String xmlString = XmlPlanCache.getInstance().getPlan(planName, planId);
+		String xmlString = ExecPlanCache.getInstance().getPlan(planName, planId);
 		loadXml(xmlString);
 		setTitle(TITLE + " - " + planName + (planId<=0 ? "" : ":" + planId) );
 		setVisible(true);
@@ -638,7 +638,7 @@ implements ActionListener
 	public String loadXmlFromCacheDeferred(String planName, int planId)
 	{
 //System.out.println("+++ loadXmlFromCacheDeferred() planName='"+planName+"', planId="+planId);
-		String xmlString = XmlPlanCache.getInstance().getPlan(planName, planId);
+		String xmlString = ExecPlanCache.getInstance().getPlan(planName, planId);
 		if (_deferredCachedXmlPlan != null && _deferredCachedXmlPlan.equals(xmlString))
 			return _deferredCachedXmlPlan;
 

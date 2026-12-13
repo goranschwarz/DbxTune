@@ -10,6 +10,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -20,7 +21,7 @@ using Microsoft.Win32;
 
 namespace DbxInstaller
 {
-    internal enum InstallMode { Install, Upgrade, Remove }
+    internal enum InstallMode { Install, Upgrade, Remove, Diagnose }
 
     internal class InstallConfig
     {
@@ -54,6 +55,10 @@ namespace DbxInstaller
 
         // DBMS servers the user wants to configure
         public List<string> SelectedDbms { get; set; } = new();
+
+        // Exclude the recordings folder (DbxSaveDir, H2 databases) from Microsoft Defender scanning.
+        // Checkbox on Ready to Install / Ready to Upgrade; ON by default (every H2 write is scanned otherwise).
+        public bool DefenderExclusion { get; set; } = true;
 
         // DbxStarterService web UI settings (written to appsettings.json next to the service exe)
         // WebPort < 0  →  HTTP server is not started at all
@@ -264,6 +269,13 @@ namespace DbxInstaller
                 "Also reads  <DbxUserHome>\\DBXTUNE.env.bat  and verifies that the\n" +
                 "built-in DBXTUNE_HOME default matches  <InstallDir>\\0.",
                 VerifyDbxDirs),
+            new("Defender exclusion for recordings",   StepKind.Action,
+                "Add-MpPreference -ExclusionPath \"<DbxSaveDir>\"\n\n" +
+                "Microsoft Defender then no longer scans the H2 recording databases on every write.\n" +
+                "Only when 'Exclude the recordings folder from Microsoft Defender' is ticked (default),\n" +
+                "and only when Defender is the active anti-virus. Read back afterwards: when Group Policy /\n" +
+                "Intune manages the exclusions, a local one may not apply — then it says so (no failure).",
+                AddDefenderExclusion),
 
             new("DbxStarter Companion",                StepKind.Header),
             new("Copy DbxStarter executables",         StepKind.Action,
@@ -292,9 +304,9 @@ namespace DbxInstaller
                 "    = <DbxConfDir>",
                 WriteServiceConfig),
             new("Configure service account",           StepKind.Action,
-                "sc config DbxStarterService obj= \".\\<account>\" password= ***\n\n" +
+                "ChangeServiceConfig(DbxStarterService, account, password)\n\n" +
                 "Sets the service to run under the service account.\n" +
-                "Configures failure recovery: restart/60s → restart/60s → reboot/60s.",
+                "Configures failure recovery: restart/60s → restart/60s → restart/60s.",
                 ConfigureServiceAccount),
 
             new("Finish",                              StepKind.Header),
@@ -410,7 +422,7 @@ namespace DbxInstaller
         }
 
         // Identify the process listening on a given TCP port using netstat -ano.
-        private static string? FindPortOwner(int port)
+        internal static string? FindPortOwner(int port)
         {
             try
             {
@@ -709,7 +721,7 @@ namespace DbxInstaller
         }
 
         // gMSA accounts end with '$' (e.g. CORP\svc_dbx$). AD manages their password automatically.
-        private static bool IsGmsa(string account) => account.TrimEnd().EndsWith('$');
+        internal static bool IsGmsa(string account) => account.TrimEnd().EndsWith('$');
 
         private static bool IsDomain(string account) =>
             account.Contains('\\') || account.Contains('@') || IsGmsa(account);
@@ -884,7 +896,7 @@ namespace DbxInstaller
         // What the installer sets up for the service account, and what breaks when a domain Group
         // Policy takes it away again — used by "Check logon rights" (CheckLogonRights, BuildPolicyWarning).
         // NotForGmsa: a gMSA can't log on interactively or with Remote Desktop, so those don't apply to it.
-        private static readonly (string Right, string Name, string Consequence, bool NotForGmsa)[] PolicyAllowRights =
+        internal static readonly (string Right, string Name, string Consequence, bool NotForGmsa)[] PolicyAllowRights =
         {
             (LsaPrivileges.SeServiceLogonRight,           "Log on as a service",   "DbxStarterService fails to start (error 1069)", false),
             (LsaPrivileges.SeInteractiveLogonRight,       "Allow log on locally",  "the account can no longer log on to this machine (error 1385), e.g. to run DbxStarterClient as the account", true),
@@ -900,7 +912,7 @@ namespace DbxInstaller
         };
         // The local groups AddPerformanceGroups puts the account in — by well-known SID, so the check
         // doesn't depend on the OS language.
-        private static readonly (string Sid, string Name, string Consequence, bool NotForGmsa)[] PolicyLocalGroups =
+        internal static readonly (string Sid, string Name, string Consequence, bool NotForGmsa)[] PolicyLocalGroups =
         {
             ("S-1-5-32-559", "Performance Log Users",     "typeperf / performance counter logging may fail", false),
             ("S-1-5-32-558", "Performance Monitor Users", "real-time WMI / PerfMon counter queries may fail", false),
@@ -1572,6 +1584,14 @@ namespace DbxInstaller
         // can't log on interactively (RunAsAdmin), as the admin with the account's folders.
         private static (bool ok, string output) RunAs(string exe, string args, InstallConfig c, InstallLog log)
         {
+            // 'Deny log on locally': run it as the account through a service logon (like the service itself);
+            // only when that can't be done either, as the admin with the account's folders (below).
+            if (c.NoInteractiveLogon && !IsGmsa(c.ServiceAccount))
+            {
+                var (ran, ok, output) = RunAsViaServiceLogon(exe, args, c, log);
+                if (ran) return (ok, output);
+            }
+
             if (RunAsAdmin(c))
             {
                 log($"  ({RunAsAdminReason(c)}: running as you, {Environment.UserDomainName}\\{Environment.UserName}, with the account's folders)");
@@ -1633,6 +1653,55 @@ namespace DbxInstaller
             {
                 return (false, ex.Message);
             }
+        }
+
+        // RunAs for an account that may not log on locally: RunAsServiceLogon with the output into a file of a
+        // temporary folder only the account and admins may use. ran = false: it could not be started that way
+        // (Secondary Logon service disabled, logon failed, …) — the caller falls back to running as the admin.
+        private static (bool Ran, bool Ok, string Output) RunAsViaServiceLogon(string exe, string args, InstallConfig c, InstallLog log)
+        {
+            string tmp = "";
+            try
+            {
+                tmp = CreateTempDirFor(c.ServiceAccount);
+                string outFile = Path.Combine(tmp, "out.txt");
+                log($"  ('{c.ServiceAccount}' may not log on locally: running it as the account through a service logon)");
+                var (err, step, exit) = RunAsServiceLogon(c.ServiceAccount, c.Password,
+                    $"cmd.exe /d /c \"\"{exe}\" {args} > \"{outFile}\" 2>&1\"", tmp, 15 * 60_000);
+                if (err != 0)
+                {
+                    log(err == -1 ? "  Warning: it did not finish within 15 minutes (stopped)."
+                                  : $"  Warning: could not run it through a service logon ({step}: {Win32Message(err).TrimEnd('.')}, Win32 error {err}" +
+                                    (err == 1058 ? " — the 'Secondary Logon' service is disabled" : "") + ").");
+                    if (err == -1) return (true, false, "");
+                    log("  Falling back to running it as you, with the account's folders.");
+                    return (false, false, "");
+                }
+                string output = File.Exists(outFile) ? File.ReadAllText(outFile, Encoding.Latin1).Trim() : "";
+                return (true, exit == 0, output);
+            }
+            catch (Exception ex)
+            {
+                log($"  Warning: could not run it through a service logon: {ex.Message} — falling back to running it as you.");
+                return (false, false, "");
+            }
+            finally
+            {
+                if (tmp.Length > 0) try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // A new folder under %ProgramData%\DbxInstaller that only Administrators, SYSTEM and the account may
+        // use — for a script / output file of a process run as the account (RunAsServiceLogon). Caller deletes it.
+        internal static string CreateTempDirFor(string account)
+        {
+            string tmp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                                      "DbxInstaller", "run_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(tmp);
+            string sid = LsaPrivileges.GetSidString(account);
+            var (ok, output) = Run("icacls", $"\"{tmp}\" /inheritance:r /grant *S-1-5-32-544:(OI)(CI)F /grant *S-1-5-18:(OI)(CI)F /grant *{sid}:(OI)(CI)M");
+            if (!ok) throw new Exception($"icacls on {tmp} failed: {output.Trim()}");
+            return tmp;
         }
 
         private static Task<bool> SetDbxEnvVars(InstallConfig c, InstallLog log)
@@ -1745,7 +1814,8 @@ namespace DbxInstaller
         // Read DBXTUNE_* environment variables from the service account's user hive.
         // Returns an empty dictionary if the account doesn't exist, has no profile, or any error occurs.
         // Never touches the current user's environment — always reads from HKU\<SID>\Environment.
-        public static Dictionary<string, string> ReadUserEnvVars(string accountName)
+        // allVars: every variable (PATH, JAVA_HOME, … — for the health check), else only DBXTUNE_*.
+        public static Dictionary<string, string> ReadUserEnvVars(string accountName, bool allVars = false)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -1787,8 +1857,9 @@ namespace DbxInstaller
                     if (env != null)
                     {
                         foreach (string name in env.GetValueNames())
-                            if (name.StartsWith("DBXTUNE_", StringComparison.OrdinalIgnoreCase))
-                                result[name] = env.GetValue(name)?.ToString() ?? "";
+                            if (allVars || name.StartsWith("DBXTUNE_", StringComparison.OrdinalIgnoreCase))
+                                result[name] = (allVars ? env.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames) // expanded later with the ACCOUNT's values
+                                                       : env.GetValue(name))?.ToString() ?? "";
                     }
                 }
                 finally
@@ -1840,6 +1911,44 @@ namespace DbxInstaller
 
         [DllImport("advapi32.dll", SetLastError = false)]
         private static extern int RegCloseKey(IntPtr hKey);
+
+        // Excludes the recordings folder from Microsoft Defender (opt-out checkbox, default on). Never
+        // fails the install: Defender not active, or the exclusion not taking effect (managed by GPO /
+        // Intune), is logged with what to do — the health check (8.) shows the same afterwards.
+        private static Task<bool> AddDefenderExclusion(InstallConfig c, InstallLog log)
+        {
+            string dir = c.DbxSaveDir.Length > 0 ? c.DbxSaveDir : Path.Combine(c.DbxUserHome, "dbxc", "data");
+            if (!c.DefenderExclusion)
+            {
+                log($"Not selected — skipped. Defender keeps scanning {dir} (the health check reminds you).");
+                return Task.FromResult(true);
+            }
+
+            string ps(string cmd) => Run("powershell", $"-NoProfile -NonInteractive -Command \"{cmd}\"").output.Trim();
+            string q = "'" + dir.Replace("'", "''") + "'";
+            bool Excluded() => ps("(Get-MpPreference).ExclusionPath -join ';'")
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(p => (Path.GetFullPath(dir).TrimEnd('\\') + "\\").StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+
+            if (!ps("(Get-MpComputerStatus).AntivirusEnabled").Equals("True", StringComparison.OrdinalIgnoreCase))
+            {
+                log($"Microsoft Defender is not the active anti-virus here — skipped. Exclude {dir} in your anti-virus instead.");
+                return Task.FromResult(true);
+            }
+            if (Excluded())
+            {
+                log($"Already excluded from Microsoft Defender: {dir}");
+                return Task.FromResult(true);
+            }
+
+            string err = ps($"Add-MpPreference -ExclusionPath {q}");
+            if (Excluded())
+                log($"Excluded from Microsoft Defender scanning: {dir}");
+            else
+                log($"WARNING: the Defender exclusion for {dir} did not take effect" + (err.Length > 0 ? $" ({err.Split('\n')[0].Trim()})" : "") +
+                    ". Defender is probably managed centrally (Group Policy / Intune) — ask your security team to exclude this folder.");
+            return Task.FromResult(true);
+        }
 
         private static Task<bool> CopyExecutables(InstallConfig c, InstallLog log)
         {
@@ -2101,27 +2210,31 @@ namespace DbxInstaller
                 throw new Exception(
                     "DbxStarterService is not registered — the Register step must succeed before configuring the account.");
 
-            // sc config expects:
-            //   local account  → obj= ".\username"      password= "secret"
-            //   domain account → obj= "DOMAIN\username" password= "secret"
-            //   gMSA           → obj= "DOMAIN\name$"    password= ""  (AD manages it)
-            string objArg = IsDomain(c.ServiceAccount)
+            // ChangeServiceConfig (not "sc config ... password=") so the password reaches the SCM
+            // exactly as typed — a '"' or a trailing '\' is mangled by command-line parsing, and the
+            // password is never visible in a process list.
+            //   local account  → ".\username"       + password
+            //   domain account → "DOMAIN\username"  + password
+            //   gMSA           → "DOMAIN\name$"     + null (AD manages the password)
+            string account = IsDomain(c.ServiceAccount)
                 ? c.ServiceAccount                  // domain\user or DOMAIN\svc$
                 : $".\\{c.ServiceAccount}";         // local
 
-            string pwdArg = IsGmsa(c.ServiceAccount) ? "" : c.Password;
+            string? password = IsGmsa(c.ServiceAccount) ? null : c.Password;
 
-            log($"Service will run as: {objArg}");
+            log($"Service will run as: {account}");
             if (IsGmsa(c.ServiceAccount))
-                log("gMSA — password managed by Active Directory, passing empty string to sc.");
+                log("gMSA — password managed by Active Directory, none passed.");
 
-            var (ok, output) = Run("sc",
-                $"config DbxStarterService obj= \"{objArg}\" password= \"{pwdArg}\"");
-            log(output);
-            if (!ok) throw new Exception("Failed to configure service account.");
+            int err = WithService(SERVICE_CHANGE_CONFIG, h =>
+                ChangeServiceConfig(h, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+                    null, null, IntPtr.Zero, null, account, password, null) ? 0 : Marshal.GetLastWin32Error());
+            if (err != 0)
+                throw new Exception($"Failed to configure service account: {Win32Message(err).TrimEnd('.')} (Win32 error {err}).");
+            log("Service account set (ChangeServiceConfig) — OK.");
 
-            Run("sc", "failure DbxStarterService reset= 86400 actions= restart/60000/restart/60000/reboot/60000");
-            log("Failure recovery: restart → restart → reboot.");
+            Run("sc", "failure DbxStarterService reset= 86400 actions= restart/60000/restart/60000/restart/60000");
+            log("Failure recovery: restart → restart → restart.");
 
             // Grant the service account rights to start/stop/query the service.
             // By default only Administrators can manage services; we must add an explicit
@@ -2204,18 +2317,80 @@ namespace DbxInstaller
 
         // Runs (optionally) starts the service and/or launches the GUI client — the decisions are
         // made by the caller (a wizard page checkbox) rather than via a MessageBox prompt here.
-        internal static Task<bool> StartServiceCore(InstallConfig c, InstallLog log, bool startService, bool launchClient, bool launchWebUi = false, bool launchCentralUi = false)
+        //
+        // Starting = StartService, then wait until the service is RUNNING (max 60 s), check that it
+        // stays up for ~10 s (the .NET host can report Running and stop right after, e.g. on a
+        // missing SERVER_LIST or a port that is taken) and that the web port answers. When it does
+        // not run, DiagnoseServiceStartFailure writes why. Returns false only when the service was
+        // to be started and is not running.
+        internal static async Task<bool> StartServiceCore(InstallConfig c, InstallLog log, bool startService, bool launchClient, bool launchWebUi = false, bool launchCentralUi = false)
         {
             const string svcName = "DbxStarterService";
             int          webPort = c.WebPort;
+            bool         running = false;
 
             if (startService)
             {
                 log($"Starting {svcName}…");
-                var (ok, output) = Run("sc", $"start {svcName}");
-                if (!string.IsNullOrWhiteSpace(output)) log($"  {output}");
-                if (ok) log($"  Service started.");
-                else    log($"  Warning: sc start returned a non-zero exit code — the service may already be running.");
+                DateTime startTime = DateTime.Now;
+
+                // StartService returns once the service process is created and connected to the SCM
+                // (logon failures etc. are returned right here) — can take seconds, keep the UI alive.
+                int startErr = await Task.Run(() => WithService(SERVICE_START, h => StartService(h, 0, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error()));
+                if      (startErr == 0)                               log("  Start request accepted — waiting for the service to be running…");
+                else if (startErr == ERROR_SERVICE_ALREADY_RUNNING)   log("  The service is already running.");
+                else                                                  log($"  Start FAILED: {Win32Message(startErr).TrimEnd('.')} (Win32 error {startErr}).");
+
+                if (startErr == 0 || startErr == ERROR_SERVICE_ALREADY_RUNNING)
+                {
+                    var sw = Stopwatch.StartNew();
+                    var st = QueryServiceStatus();
+                    int lastState = -1;
+                    while (st != null && sw.Elapsed.TotalSeconds < 60)
+                    {
+                        if (st.Value.dwCurrentState != lastState)
+                        {
+                            lastState = st.Value.dwCurrentState;
+                            log($"    {ServiceStateName(lastState)}  ({sw.Elapsed.TotalSeconds:0.0} s)");
+                        }
+                        if (lastState == SERVICE_RUNNING || lastState == SERVICE_STOPPED) break;
+                        await Task.Delay(500);
+                        st = QueryServiceStatus();
+                    }
+
+                    if (st?.dwCurrentState == SERVICE_RUNNING)
+                    {
+                        log($"  Running (PID {st.Value.dwProcessId}) — checking that it stays up{(webPort >= 0 ? $" and that port {webPort} answers" : "")}…");
+                        bool portOk = webPort < 0;
+                        var  upSw   = Stopwatch.StartNew();
+                        while (upSw.Elapsed.TotalSeconds < 10 || (!portOk && upSw.Elapsed.TotalSeconds < 30))
+                        {
+                            await Task.Delay(500);
+                            st = QueryServiceStatus();
+                            if (st?.dwCurrentState != SERVICE_RUNNING)
+                            {
+                                log($"  The service STOPPED again, {sw.Elapsed.TotalSeconds:0.0} s after the start.");
+                                break;
+                            }
+                            if (!portOk && await Task.Run(() => IsPortAnswering(webPort)))
+                            {
+                                portOk = true;
+                                log($"  Web UI port {webPort} answers.");
+                            }
+                        }
+                        running = st?.dwCurrentState == SERVICE_RUNNING;
+                        if (running)
+                            log(portOk ? "  Service started and running — OK."
+                                       : $"  WARNING: the service is running, but nothing answers on port {webPort} — see {Path.Combine(c.DbxLogDir, "DbxStarterService.log")}.");
+                    }
+                    else if (st?.dwCurrentState != SERVICE_STOPPED)
+                    {
+                        log($"  The service is still {ServiceStateName(st?.dwCurrentState ?? -1)} after 60 s.");
+                    }
+                }
+
+                if (!running)
+                    DiagnoseServiceStartFailure(c, startTime, startErr, log);
             }
             else
             {
@@ -2264,7 +2439,7 @@ namespace DbxInstaller
 
                 if (launchWebUi)
                 {
-                    if (startService)
+                    if (running)
                     {
                         try
                         {
@@ -2275,7 +2450,7 @@ namespace DbxInstaller
                     }
                     else
                     {
-                        log("  Browser launch skipped — service was not started.");
+                        log("  Browser launch skipped — the service is not running.");
                     }
                 }
             }
@@ -2296,7 +2471,7 @@ namespace DbxInstaller
 
                 if (launchCentralUi)
                 {
-                    if (startService)
+                    if (running)
                     {
                         try
                         {
@@ -2307,12 +2482,275 @@ namespace DbxInstaller
                     }
                     else
                     {
-                        log("  Browser launch skipped — service was not started.");
+                        log("  Browser launch skipped — the service is not running.");
                     }
                 }
             }
 
-            return Task.FromResult(true);
+            return running || !startService;
+        }
+
+        // Called when DbxStarterService is not running after a start: writes everything that tells
+        // why — the service's state and exit codes, its account, the SCM and .NET events since the
+        // start, the tail of its own log file — and a hint for the error codes found.
+        internal static void DiagnoseServiceStartFailure(InstallConfig c, DateTime startTime, int startErr, InstallLog log)
+        {
+            const string svcName = "DbxStarterService";
+            string bar = new string('=', 70);
+            var codes = new HashSet<int>();         // Win32 errors + event ids — for the hints at the end
+            // Access denied from StartService itself = this process may not start the service (not
+            // elevated) — not the service program being denied access, so keep it apart from code 5.
+            if (startErr != 0 && startErr != 5) codes.Add(startErr);
+
+            log("");
+            log(bar);
+            log($"  ERROR: {svcName} did not start — diagnosis");
+            log(bar);
+
+            // ── State + exit codes ──
+            var st = QueryServiceStatus();
+            if (st == null)
+            {
+                log("  Service state: could not be read (is the service registered?).");
+            }
+            else
+            {
+                var s = st.Value;
+                log($"  Service state      : {ServiceStateName(s.dwCurrentState)}");
+                if (s.dwWin32ExitCode != 0 && s.dwWin32ExitCode != ERROR_SERVICE_SPECIFIC_ERROR)
+                {
+                    codes.Add(s.dwWin32ExitCode);
+                    log($"  Win32 exit code    : {s.dwWin32ExitCode} — {Win32Message(s.dwWin32ExitCode).TrimEnd('.')}");
+                }
+                if (s.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR || s.dwServiceSpecificExitCode != 0)
+                {
+                    codes.Add(ERROR_SERVICE_SPECIFIC_ERROR);
+                    log($"  Service exit code  : {s.dwServiceSpecificExitCode}");
+                }
+            }
+
+            // ── Configuration (account, exe path, start type) ──
+            var (_, qc) = Run("sc", $"qc {svcName}");
+            foreach (var line in qc.Replace("\r\n", "\n").Split('\n'))
+            {
+                string t = line.Trim();
+                if (t.StartsWith("START_TYPE") || t.StartsWith("BINARY_PATH_NAME") || t.StartsWith("SERVICE_START_NAME"))
+                    log($"  {t}");
+            }
+
+            // ── Event logs ── SCM messages use the display name, .NET/crash messages the exe name.
+            string displayName = svcName;
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{svcName}");
+                displayName = key?.GetValue("DisplayName") as string ?? svcName;
+            }
+            catch { }
+
+            DateTime since = startTime.AddMinutes(-1);
+            log("");
+            log("  System event log (Service Control Manager) since the start:");
+            var scmEvents = ReadRecentEvents("System", new[] { "Service Control Manager" }, since,
+                m => m.Contains(svcName, StringComparison.OrdinalIgnoreCase) || m.Contains(displayName, StringComparison.OrdinalIgnoreCase));
+            if (scmEvents.Count == 0) log("    (none found)");
+            foreach (var e in scmEvents)
+            {
+                codes.Add(e.Id);
+                log($"    {e.Time:HH:mm:ss}  event {e.Id}: {e.Message}");
+            }
+
+            log("");
+            log("  Application event log (.NET Runtime / Application Error) since the start:");
+            var appEvents = ReadRecentEvents("Application", new[] { ".NET Runtime", "Application Error" }, since,
+                m => m.Contains(svcName, StringComparison.OrdinalIgnoreCase));
+            if (appEvents.Count == 0) log("    (none found)");
+            foreach (var e in appEvents)
+            {
+                codes.Add(e.Id);
+                log($"    {e.Time:HH:mm:ss}  {e.Provider} event {e.Id}:");
+                foreach (var line in e.Message.Replace("\r\n", "\n").Split('\n').Where(l => l.Trim().Length > 0).Take(30))
+                    log($"      {line.TrimEnd()}");
+            }
+
+            // ── The service's own log file ── (the service deletes it at each start, so it is this run's)
+            string svcLog = Path.Combine(c.DbxLogDir, "DbxStarterService.log");
+            bool svcLogFromThisStart = false;
+            log("");
+            if (!File.Exists(svcLog))
+            {
+                log($"  Service log: {svcLog} does not exist.");
+            }
+            else
+            {
+                svcLogFromThisStart = File.GetLastWriteTime(svcLog) >= since;
+                log($"  Service log: {svcLog}  (last written {File.GetLastWriteTime(svcLog):yyyy-MM-dd HH:mm:ss}" +
+                    $"{(svcLogFromThisStart ? "" : " — BEFORE this start, so it is from an earlier run")}), last 40 lines:");
+                try
+                {
+                    using var fs = new FileStream(svcLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var sr = new StreamReader(fs);
+                    var lines = sr.ReadToEnd().Replace("\r\n", "\n").Split('\n');
+                    foreach (var line in lines.Where(l => l.Length > 0).TakeLast(40))
+                        log($"    {line}");
+                }
+                catch (Exception ex) { log($"    (could not read it: {ex.Message})"); }
+            }
+
+            // ── Hints ──
+            log("");
+            log("  What it most likely means:");
+            int hints = 0;
+            void Hint(string text) { log($"  - {text}"); hints++; }
+            if (startErr == 5)
+                Hint("The installer was not allowed to start the service — run it as Administrator (or start the service from services.msc).");
+            if (codes.Contains(1069) || codes.Contains(7038))
+                Hint($"Logon failure for '{c.ServiceAccount}': wrong password, account locked/expired/disabled, or the password was changed in AD. " +
+                      "Fix the password (services.msc > DbxStarterService > Log On, or run this installer again: Upgrade / Repair).");
+            if (codes.Contains(ERROR_LOGON_TYPE_NOT_GRANTED) || codes.Contains(7041))
+                Hint($"'{c.ServiceAccount}' may not 'Log on as a service' on this computer (or a 'Deny log on as a service' applies) — " +
+                      "usually a domain Group Policy; see the 'Check logon rights' step, and ask the AD administrator.");
+            if (codes.Contains(1053) || codes.Contains(7009))
+                Hint("The program did not report 'started' in time: check that the ASP.NET Core Runtime 10 (x64) is installed, " +
+                      "and that anti-virus / AppLocker does not block DbxStarterService.exe (see the Application events above).");
+            if (codes.Contains(2) || codes.Contains(3))
+                Hint("The service program was not found — check BINARY_PATH_NAME above.");
+            if (codes.Contains(5))
+                Hint($"Access denied — check that '{c.ServiceAccount}' may read/execute {Path.Combine(c.InstallDir, "win", "bin")} and write {c.DbxUserHome}.");
+            if (codes.Contains(1058))
+                Hint("The service is disabled — set its start type to Automatic (services.msc).");
+            if (codes.Overlaps(new[] { 1067, 7023, 7024, 7031, 7034, ERROR_SERVICE_SPECIFIC_ERROR }) || (st?.dwCurrentState == SERVICE_STOPPED && svcLogFromThisStart))
+                Hint("The service started and then stopped — the reason is in the service log lines and/or the .NET Runtime event above " +
+                      "(e.g. 'SERVER_LIST file not found', or the web port already in use).");
+            if (hints == 0 && !svcLogFromThisStart)
+                Hint("The service's own code never ran (no service log from this start): it failed before startup — logon, .NET runtime or access. " +
+                      "See the events above.");
+            if (hints == 0)
+                Hint("No known cause found — see the events and the service log above.");
+            log(bar);
+        }
+
+        // Newest-last list of events from 'logName' by the given providers since 'since', whose
+        // message passes 'match' (max 10, of the latest 200 looked at).
+        private static List<(DateTime Time, int Id, string Provider, string Message)> ReadRecentEvents(
+            string logName, string[] providers, DateTime since, Func<string, bool> match)
+        {
+            var result = new List<(DateTime, int, string, string)>();
+            try
+            {
+                string prov  = string.Join(" or ", providers.Select(p => $"@Name='{p}'"));
+                string xpath = $"*[System[Provider[{prov}] and TimeCreated[@SystemTime>='{since.ToUniversalTime():yyyy-MM-ddTHH:mm:ss.fffZ}']]]";
+                var query = new System.Diagnostics.Eventing.Reader.EventLogQuery(logName, System.Diagnostics.Eventing.Reader.PathType.LogName, xpath) { ReverseDirection = true };
+                using var reader = new System.Diagnostics.Eventing.Reader.EventLogReader(query);
+                for (int n = 0; n < 200 && result.Count < 10; n++)
+                {
+                    using var r = reader.ReadEvent();
+                    if (r == null) break;
+                    string msg = "";
+                    try { msg = r.FormatDescription() ?? ""; } catch { }
+                    if (msg.Length == 0) msg = string.Join(", ", r.Properties.Select(p => p.Value?.ToString()));
+                    if (match(msg))
+                        result.Add((r.TimeCreated ?? DateTime.MinValue, r.Id, r.ProviderName, msg.Trim()));
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Add((DateTime.Now, 0, "", $"(could not read the {logName} event log: {ex.Message})"));
+            }
+            result.Reverse();
+            return result;
+        }
+
+        internal static bool IsPortAnswering(int port)
+        {
+            try
+            {
+                using var tcp = new TcpClient();
+                return tcp.ConnectAsync(IPAddress.Loopback, port).Wait(1000) && tcp.Connected;
+            }
+            catch { return false; }
+        }
+
+        // ── Service Control Manager API ── (StartService/ChangeServiceConfig/QueryServiceStatusEx:
+        // exit codes and Win32 errors directly, and the password never on a command line)
+        private const uint SC_MANAGER_CONNECT    = 0x0001;
+        private const uint SERVICE_CHANGE_CONFIG = 0x0002;
+        private const uint SERVICE_QUERY_STATUS  = 0x0004;
+        private const uint SERVICE_START         = 0x0010;
+        private const uint SERVICE_NO_CHANGE     = 0xFFFFFFFF;
+        private const int  SC_STATUS_PROCESS_INFO = 0;
+        private const int  SERVICE_STOPPED       = 1;
+        private const int  SERVICE_RUNNING       = 4;
+        private const int  ERROR_SERVICE_ALREADY_RUNNING = 1056;
+        private const int  ERROR_SERVICE_SPECIFIC_ERROR  = 1066;
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct SERVICE_STATUS_PROCESS
+        {
+            public int dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode,
+                       dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint, dwProcessId, dwServiceFlags;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "OpenSCManagerW")]
+        private static extern IntPtr OpenSCManager(string? machineName, string? databaseName, uint access);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "OpenServiceW")]
+        private static extern IntPtr OpenService(IntPtr scManager, string serviceName, uint access);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool CloseServiceHandle(IntPtr handle);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "StartServiceW")]
+        private static extern bool StartService(IntPtr service, int numArgs, IntPtr args);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool QueryServiceStatusEx(IntPtr service, int infoLevel, out SERVICE_STATUS_PROCESS status, int bufSize, out int bytesNeeded);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "ChangeServiceConfigW")]
+        private static extern bool ChangeServiceConfig(IntPtr service, uint serviceType, uint startType, uint errorControl,
+            string? binaryPathName, string? loadOrderGroup, IntPtr tagId, string? dependencies,
+            string? serviceStartName, string? password, string? displayName);
+
+        // Opens DbxStarterService with 'access', runs 'action' (returns a Win32 error, 0 = OK), closes.
+        private static int WithService(uint access, Func<IntPtr, int> action)
+        {
+            IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
+            if (scm == IntPtr.Zero) return Marshal.GetLastWin32Error();
+            try
+            {
+                IntPtr svc = OpenService(scm, "DbxStarterService", access);
+                if (svc == IntPtr.Zero) return Marshal.GetLastWin32Error();
+                try { return action(svc); }
+                finally { CloseServiceHandle(svc); }
+            }
+            finally { CloseServiceHandle(scm); }
+        }
+
+        internal static SERVICE_STATUS_PROCESS? QueryServiceStatus()
+        {
+            SERVICE_STATUS_PROCESS st = default;
+            int err = WithService(SERVICE_QUERY_STATUS, h =>
+                QueryServiceStatusEx(h, SC_STATUS_PROCESS_INFO, out st, Marshal.SizeOf<SERVICE_STATUS_PROCESS>(), out _) ? 0 : Marshal.GetLastWin32Error());
+            return err == 0 ? st : null;
+        }
+
+        internal static string ServiceStateName(int state) => state switch
+        {
+            1 => "STOPPED",
+            2 => "START_PENDING",
+            3 => "STOP_PENDING",
+            4 => "RUNNING",
+            5 => "CONTINUE_PENDING",
+            6 => "PAUSE_PENDING",
+            7 => "PAUSED",
+            _ => $"unknown ({state})",
+        };
+
+        // Appends a block to a (closed) install log file — used by the pages after the progress page.
+        internal static void AppendToLogFile(string? path, string text)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            try { File.AppendAllText(path, text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine), Encoding.UTF8); }
+            catch { }
         }
 
         // ── DBMS configuration — decomposed into plain data-in/data-out steps ───
@@ -2355,19 +2793,94 @@ namespace DbxInstaller
         }
 
         // Reads the embedded DB-user setup-instructions resource for a DBMS profile as plain text
-        // for inline (read-only) display in the wizard.
-        public static string GetDbSetupInstructionsText(DbmsProfile profile)
+        // for inline (read-only) display in the wizard. A template with {{LOGIN}} / {{CREATE_LOGIN}}
+        // (sqlserver.txt) gets the monitoring login filled in: a name with '\' is a Windows login
+        // (CREATE LOGIN ... FROM WINDOWS), anything else a SQL Server login with a password.
+        // 'loginComment' (where the name came from, caveats) is written above the CREATE LOGIN.
+        public static string GetDbSetupInstructionsText(DbmsProfile profile, string? login = null, string? loginComment = null)
         {
             string resName = $"DbxInstaller.DbmsSetup.{profile.SetupFile}";
+            string text;
             try
             {
                 var asm = Assembly.GetExecutingAssembly();
                 using var src = asm.GetManifestResourceStream(resName);
                 if (src == null) return $"(Embedded setup file not found: {resName})";
                 using var reader = new StreamReader(src, System.Text.Encoding.UTF8);
-                return reader.ReadToEnd();
+                text = reader.ReadToEnd();
             }
             catch (Exception ex) { return $"(Could not read setup instructions: {ex.Message})"; }
+
+            if (!text.Contains("{{LOGIN}}")) return text;
+
+            login = string.IsNullOrWhiteSpace(login) ? "dbxtune" : login.Trim();
+            string q = "[" + login.Replace("]", "]]") + "]";   // quoted identifier
+            bool windowsLogin = login.Contains('\\');
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(loginComment))
+                foreach (string line in loginComment.Split('\n'))
+                    sb.Append("-- ").Append(line.TrimEnd('\r')).Append("\r\n");
+            // The template itself holds both variants as commented examples; here only the active one.
+            if (windowsLogin)
+            {
+                sb.Append($"-- as any SQL Server login with 'sysadmin' create the Windows login {q}\r\n");
+                sb.Append($"CREATE LOGIN {q} FROM WINDOWS;");
+            }
+            else
+            {
+                sb.Append($"-- as any SQL Server login with 'sysadmin' create the login {q}\r\n");
+                sb.Append($"CREATE LOGIN {q} WITH PASSWORD         = 'the_long_and_arbitrary_password', \r\n");
+                sb.Append("                            DEFAULT_DATABASE = master, \r\n");
+                sb.Append("                            CHECK_POLICY     = OFF, \r\n");
+                sb.Append("                            CHECK_EXPIRATION = OFF;");
+            }
+            return text.Replace("{{CREATE_LOGIN}}", sb.ToString()).Replace("{{LOGIN}}", q);
+        }
+
+        // The login the SQL Server collector will connect with, read from the start script edited in
+        // the previous sub-step: the last effective 'set dbmsUser=X' (not 'rem', not an 'IF ... set').
+        // X = integratedSecurity -> the service account as a Windows login (DOMAIN\user; a local
+        // account as MACHINE\user). Returns the login and a comment saying where it came from.
+        public static (string Login, string Comment) GetSqlServerMonitorLogin(DbmsProfile profile, InstallConfig c)
+        {
+            string script = GetStartScriptPath(profile, c);
+            string? dbmsUser = null;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(script))
+                {
+                    var m = Regex.Match(raw, @"^\s*set\s+""?dbmsUser\s*=\s*([^""]*?)""?\s*$", RegexOptions.IgnoreCase);
+                    if (m.Success && m.Groups[1].Value.Length > 0) dbmsUser = m.Groups[1].Value;
+                }
+            }
+            catch { /* no script: fall back below */ }
+
+            string scriptName = Path.GetFileName(script);
+            if (dbmsUser == null)
+                return ("dbxtune", $"Login: 'dbxtune' (no 'set dbmsUser=...' found in {scriptName}) -- change it in the Login field above if needed");
+
+            if (!dbmsUser.Equals("integratedSecurity", StringComparison.OrdinalIgnoreCase))
+                return (dbmsUser, $"Login: '{dbmsUser}' (from {scriptName}: dbmsUser={dbmsUser})\n" +
+                                  $"Remember to store its password for the service account: dbxPassword.bat set -U{dbmsUser} -S<srvName> -P<password>");
+
+            string acct = c.ServiceAccount.Trim();
+            string from = $"from {scriptName}: dbmsUser=integratedSecurity -> the service account '{acct}'";
+            string? note = null;
+            if (acct.StartsWith(".\\")) acct = Environment.MachineName + acct[1..];
+            if (acct.Contains('@'))
+            {
+                // SQL Server wants DOMAIN\user, not a UPN — ask Windows for the down-level name.
+                try { acct = new NTAccount(acct).Translate(typeof(SecurityIdentifier)).Translate(typeof(NTAccount)).Value; }
+                catch { note = "Could not translate the UPN to DOMAIN\\user -- SQL Server needs the DOMAIN\\user form."; }
+            }
+            else if (!acct.Contains('\\'))
+                acct = Environment.MachineName + "\\" + acct;
+
+            if (!ProfileCheck.IsDomainName(acct))
+                note = $"'{acct}' is a LOCAL Windows account: it only works when SQL Server runs on this machine ({Environment.MachineName}).\n" +
+                       "For a remote SQL Server use a domain account (or gMSA) as service account, or a SQL Server login.";
+            return (acct, $"Login: '{acct}' ({from})" + (note == null ? "" : "\nNOTE: " + note));
         }
 
         // Run an interactive/GUI process as service user, wait for it to exit, and return its stdout+stderr.
@@ -2576,7 +3089,8 @@ namespace DbxInstaller
                 lines.Insert(0, $"{key} = {value}");
             }
 
-            File.WriteAllLines(path, lines, System.Text.Encoding.UTF8);
+            // No BOM: Java reads .properties as ISO-8859-1, a BOM would end up in the first line.
+            File.WriteAllLines(path, lines, new UTF8Encoding(false));
         }
 
         // Searches one or more DBMS collector .properties files (as reported by
@@ -2678,6 +3192,79 @@ namespace DbxInstaller
                 if (pattern.IsMatch(key) && !keys.Contains(key, StringComparer.OrdinalIgnoreCase)) keys.Add(key);
             }
             return keys;
+        }
+
+        // The active value of a key in a Java .properties file; null when the file is missing or the key absent/commented.
+        public static string? ReadJavaProp(string path, string key)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                foreach (var rawLine in File.ReadLines(path))
+                {
+                    var line = rawLine.Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == '!') continue;
+                    int eq = line.IndexOf('=');
+                    if (eq >= 0 && line[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) return line[(eq + 1)..].Trim();
+                }
+            }
+            catch { /* unreadable file — treat as absent */ }
+            return null;
+        }
+
+        // Mail from DbxCentral (DBX_CENTRAL.conf): the Daily Summary Report sender (default: ReportSenderToMail)
+        // and, if configured, AlarmWriterToMail in AlarmHandler.WriterClass. "Off" = the report sender is
+        // ReportSenderNoOp (reports are still created and saved, just not mailed) and no alarm mail writer.
+        public const string DsrSenderKey       = "DailySummaryReport.sender.classname";
+        public const string DsrSenderToMail    = "com.dbxtune.pcs.report.senders.ReportSenderToMail";
+        public const string DsrSenderNoOp      = "com.dbxtune.pcs.report.senders.ReportSenderNoOp";
+        public const string AlarmWriterClassKey = "AlarmHandler.WriterClass";
+
+        public static bool IsCentralMailEnabled(string confPath)
+        {
+            string sender = ReadJavaProp(confPath, DsrSenderKey) ?? DsrSenderToMail;
+            bool alarmMail = (ReadJavaProp(confPath, AlarmWriterClassKey) ?? "").Contains("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase);
+            return alarmMail || !sender.EndsWith("ReportSenderNoOp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Off: the active mail lines (mail.* and *ToMail.*) are commented out with a marker, so On can
+        // bring back exactly those lines (not the template's always-commented examples).
+        private const string MailOffMarker = "#MAIL-OFF# ";
+
+        public static void SetCentralMailEnabled(string confPath, bool enabled)
+        {
+            var mailKey = new Regex(@"^(?:mail|\w*ToMail)\.", RegexOptions.IgnoreCase);
+            static string KeyOf(string t) => t.Contains('=') ? t[..t.IndexOf('=')].Trim() : "";
+            static bool Active(string t) => t.Length > 0 && t[0] != '#' && t[0] != '!';
+            static bool IsWriterLine(string t) => KeyOf(t).Equals(AlarmWriterClassKey, StringComparison.OrdinalIgnoreCase);
+
+            var lines = File.ReadAllLines(confPath).ToList();
+            bool writerRestored = enabled && lines.Any(l => l.TrimStart().StartsWith(MailOffMarker) && IsWriterLine(l.TrimStart()[MailOffMarker.Length..]));
+            var result = new List<string>();
+            foreach (string line in lines)
+            {
+                string t = line.TrimStart();
+                if (enabled)
+                {
+                    if (t.StartsWith(MailOffMarker)) result.Add(t[MailOffMarker.Length..]);
+                    else if (writerRestored && Active(t) && IsWriterLine(t)) { /* the stripped copy: replaced by the restored one */ }
+                    else result.Add(line);
+                }
+                else if (Active(t) && mailKey.IsMatch(KeyOf(t)))
+                    result.Add(MailOffMarker + t);
+                else if (Active(t) && IsWriterLine(t) && t.Contains("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Keep the original (marked) for "on", and an active copy without the mail writer.
+                    string rest = string.Join(", ", t[(t.IndexOf('=') + 1)..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                                    .Where(w => !w.EndsWith("AlarmWriterToMail", StringComparison.OrdinalIgnoreCase)));
+                    result.Add(MailOffMarker + t);
+                    result.Add($"{AlarmWriterClassKey} = {rest}");
+                }
+                else result.Add(line);
+            }
+            File.WriteAllLines(confPath, result, new UTF8Encoding(false));
+
+            WriteJavaProp(confPath, DsrSenderKey, enabled ? DsrSenderToMail : DsrSenderNoOp);
         }
 
         // Returns null when the file is missing or the key is absent (as opposed to set to 0).
@@ -2840,7 +3427,7 @@ namespace DbxInstaller
         // success, else the Win32 error. When sids isn't null, the account's SID and every group SID
         // in the logon token are added to it — the token holds the membership Windows itself uses
         // for user rights: nested domain groups, local groups, and well-known ones (Authenticated Users).
-        private static int LogonAs(string account, string password, int logonType, HashSet<string>? sids)
+        internal static int LogonAs(string account, string password, int logonType, HashSet<string>? sids)
         {
             var (domain, username) = SplitAccount(account);
             if (!LogonUser(username, domain, password, logonType, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
@@ -2858,6 +3445,190 @@ namespace DbxInstaller
             }
             finally { CloseHandle(token); }
         }
+
+        // Runs a command line AS the account, through a service logon (LOGON32_LOGON_SERVICE) — the same
+        // kind of logon DbxStarterService gets, so it works also when 'Deny log on locally' applies.
+        // CreateProcessWithTokenW with LOGON_WITH_PROFILE: the account's profile and environment (its
+        // DBXTUNE_* variables, its PATH) like the service's processes. Needs SeImpersonatePrivilege (an
+        // elevated admin has it) and the 'Secondary Logon' service. The output is not piped: the command
+        // writes it to a file itself (that it can write there is part of what callers test).
+        // Returns Err: 0 = it ran (ExitCode = its exit code), else the Win32 error of the logon / start,
+        // with Step = "logon" or "start"; -1 = timeout (the process is killed).
+        internal static (int Err, string Step, int ExitCode) RunAsServiceLogon(string account, string password, string cmdLine,
+                                                                              string workDir, int timeoutMs)
+        {
+            var (domain, username) = SplitAccount(account);
+            if (!LogonUser(username, domain, password, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
+                return (Marshal.GetLastWin32Error(), "logon", 0);
+            // The process runs on the caller's desktop (WinSta0\Default), which the account may not use:
+            // then any program that loads user32 (java.exe does, cmd.exe does not) dies with 0xC0000142
+            // STATUS_DLL_INIT_FAILED and an "unable to start correctly" box on the admin's screen, while
+            // cmd itself exits 0. CreateProcessWithTokenW (unlike CreateProcessWithLogonW) does not grant
+            // that access — so grant it here, to this logon session's own logon SID only, while the process
+            // runs (as Microsoft's "Starting an Interactive Client Process" sample does), and remove it after.
+            var grant = WindowStationGrant.TryCreate(token);
+            try
+            {
+                var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = @"WinSta0\Default" };
+                if (!CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, null, cmdLine,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, workDir, ref si, out PROCESS_INFORMATION pi))
+                    return (Marshal.GetLastWin32Error(), "start", 0);
+                try
+                {
+                    if (WaitForSingleObject(pi.hProcess, (uint)timeoutMs) != 0)
+                    {
+                        TerminateProcess(pi.hProcess, 1);
+                        return (-1, "run", 0);
+                    }
+                    GetExitCodeProcess(pi.hProcess, out uint exit);
+                    return (0, "run", unchecked((int)exit));
+                }
+                finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+            }
+            finally { grant?.Dispose(); CloseHandle(token); }
+        }
+
+        // Access for one logon session (its logon SID, from the token) to WinSta0 and WinSta0\Default, removed
+        // again on Dispose. Null when it can't be set (then the process may still fail with 0xC0000142).
+        private sealed class WindowStationGrant : IDisposable
+        {
+            private const int WINSTA_ALL_ACCESS  = 0x37F;
+            private const int DESKTOP_ALL_ACCESS = 0x1FF;
+            private const int READ_CONTROL = 0x20000, WRITE_DAC = 0x40000, STANDARD_RIGHTS_REQUIRED = 0xF0000;
+            private readonly SecurityIdentifier _sid;
+
+            private WindowStationGrant(SecurityIdentifier sid) => _sid = sid;
+
+            public static WindowStationGrant? TryCreate(IntPtr token)
+            {
+                try
+                {
+                    var sid = LogonSid(token);
+                    if (sid == null) return null;
+                    var g = new WindowStationGrant(sid);
+                    g.Change(add: true);
+                    return g;
+                }
+                catch { return null; }
+            }
+
+            public void Dispose() { try { Change(add: false); } catch { /* best effort */ } }
+
+            private void Change(bool add)
+            {
+                IntPtr ws = OpenWindowStation("WinSta0", false, READ_CONTROL | WRITE_DAC);
+                if (ws == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                try { Apply(ws, WINSTA_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED, add); }
+                finally { CloseWindowStation(ws); }
+
+                IntPtr desk = OpenDesktop("Default", 0, false, READ_CONTROL | WRITE_DAC);
+                if (desk == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                try { Apply(desk, DESKTOP_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED, add); }
+                finally { CloseDesktop(desk); }
+            }
+
+            private void Apply(IntPtr handle, int mask, bool add)
+            {
+                using var h = new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle, ownsHandle: false);
+                var sec = new WindowObjectSecurity(h);
+                var rule = new WindowObjectAccessRule(_sid, mask, AccessControlType.Allow);
+                if (add) sec.AddRule(rule); else sec.RemoveRule(rule);
+                sec.Save(h);
+            }
+
+            // The token's logon SID (S-1-5-5-x-y): the group with SE_GROUP_LOGON_ID.
+            private static SecurityIdentifier? LogonSid(IntPtr token)
+            {
+                const int TokenGroups = 2;
+                const uint SE_GROUP_LOGON_ID = 0xC0000000;
+                GetTokenInformation(token, TokenGroups, IntPtr.Zero, 0, out int len);
+                IntPtr buf = Marshal.AllocHGlobal(len);
+                try
+                {
+                    if (!GetTokenInformation(token, TokenGroups, buf, len, out len)) return null;
+                    int count = Marshal.ReadInt32(buf);
+                    int size = Marshal.SizeOf<SID_AND_ATTRIBUTES>();
+                    IntPtr first = buf + IntPtr.Size;   // DWORD GroupCount, padded to pointer size
+                    for (int i = 0; i < count; i++)
+                    {
+                        var g = Marshal.PtrToStructure<SID_AND_ATTRIBUTES>(first + i * size);
+                        if ((g.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID) return new SecurityIdentifier(g.Sid);
+                    }
+                    return null;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+
+            [StructLayout(LayoutKind.Sequential)] private struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }
+
+            [DllImport("advapi32.dll", SetLastError = true)]
+            private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int infoLength, out int returnLength);
+            [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            private static extern IntPtr OpenWindowStation(string name, bool inherit, int access);
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool CloseWindowStation(IntPtr h);
+            [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            private static extern IntPtr OpenDesktop(string name, int flags, bool inherit, int access);
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool CloseDesktop(IntPtr h);
+        }
+
+        // .NET has no security class for window stations / desktops: NativeObjectSecurity with ResourceType.WindowObject.
+        private sealed class WindowObjectSecurity : NativeObjectSecurity
+        {
+            public WindowObjectSecurity(SafeHandle h) : base(false, ResourceType.WindowObject, h, AccessControlSections.Access) { }
+            public void AddRule(AccessRule r) => AddAccessRule(r);
+            public void RemoveRule(AccessRule r) => RemoveAccessRuleSpecific(r);
+            public void Save(SafeHandle h) => Persist(h, AccessControlSections.Access);
+            public override Type AccessRightType => typeof(int);
+            public override Type AccessRuleType  => typeof(WindowObjectAccessRule);
+            public override Type AuditRuleType   => typeof(AuditRule);
+            public override AccessRule AccessRuleFactory(IdentityReference id, int mask, bool isInherited, InheritanceFlags inh,
+                                                         PropagationFlags prop, AccessControlType type) => new WindowObjectAccessRule(id, mask, type);
+            public override AuditRule AuditRuleFactory(IdentityReference id, int mask, bool isInherited, InheritanceFlags inh,
+                                                       PropagationFlags prop, AuditFlags flags) => throw new NotSupportedException();
+        }
+
+        private sealed class WindowObjectAccessRule : AccessRule
+        {
+            public WindowObjectAccessRule(IdentityReference id, int mask, AccessControlType type)
+                : base(id, mask, false, InheritanceFlags.None, PropagationFlags.None, type) { }
+        }
+
+        private const int  LOGON_WITH_PROFILE         = 0x00000001;
+        private const uint CREATE_NO_WINDOW           = 0x08000000;
+        private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO
+        {
+            public int cb;
+            public string? lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION
+        {
+            public IntPtr hProcess, hThread;
+            public int dwProcessId, dwThreadId;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CreateProcessWithTokenW(IntPtr hToken, int dwLogonFlags, string? lpApplicationName,
+            string lpCommandLine, uint dwCreationFlags, IntPtr lpEnvironment, string? lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
         // LogonUser's (domain, username): "DOMAIN\user" → ("DOMAIN", "user"), UPN "user@domain" →
         // ("", "user@domain") — the full UPN as username, empty domain —, plain "user" → (".", "user").
@@ -2926,7 +3697,7 @@ namespace DbxInstaller
         }
 
         private const int LOGON32_LOGON_INTERACTIVE    = 2;
-        private const int LOGON32_LOGON_SERVICE        = 5;
+        internal const int LOGON32_LOGON_SERVICE       = 5;
         private const int LOGON32_PROVIDER_DEFAULT     = 0;
         private const int ERROR_LOGON_FAILURE          = 1326;
         private const int ERROR_NO_SUCH_USER           = 1317;
@@ -2976,15 +3747,17 @@ namespace DbxInstaller
 
             public static UserImpersonation? TryCreate(InstallConfig c, InstallLog log)
             {
-                if (RunAsAdmin(c))
+                if (IsGmsa(c.ServiceAccount))
                 {
                     log($"  ({RunAsAdminReason(c)}: impersonation not possible; files owned by admin, icacls will grant access)");
                     return null;
                 }
 
+                // 'Deny log on locally' (c.NoInteractiveLogon): a service logon still works — the files are
+                // owned by the account just the same.
                 var (domain, username) = SplitAccount(c.ServiceAccount);
                 bool ok = LogonUser(username, domain, c.Password,
-                    LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token);
+                    c.NoInteractiveLogon ? LOGON32_LOGON_SERVICE : LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token);
                 if (!ok)
                 {
                     int err = Marshal.GetLastWin32Error();
@@ -3000,7 +3773,7 @@ namespace DbxInstaller
                     return null;
                 }
 
-                log($"  Impersonating '{c.ServiceAccount}' — files will be owned by the service account.");
+                log($"  Impersonating '{c.ServiceAccount}'{(c.NoInteractiveLogon ? " (service logon)" : "")} — files will be owned by the service account.");
                 return new UserImpersonation(token);
             }
 
@@ -3022,6 +3795,7 @@ namespace DbxInstaller
                 InstallMode.Install => "install",
                 InstallMode.Upgrade => "upgrade",
                 InstallMode.Remove  => "remove",
+                InstallMode.Diagnose => "diagnose",
                 _ => "install",
             };
             string ts = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");

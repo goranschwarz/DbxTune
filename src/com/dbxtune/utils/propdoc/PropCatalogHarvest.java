@@ -75,12 +75,23 @@ public class PropCatalogHarvest
 
 		// key -> line (the first one wins: a CM can list the same key twice)
 		Map<String, ObjectNode> entries = new TreeMap<>();
+		// Every CM of the tool, also those without settings of their own: {"cm":"CmXxx","tools":[...],"desc":"display name"} (for <CM_NAME> in the config file editor)
+		Map<String, ObjectNode> cms = new TreeMap<>();
 
 		for (CountersModel cm : CounterController.getInstance().getCmList())
 		{
 			String src = "CM:" + cm.getName();
 			// The host monitor CMs (CmOsXxx) are the same in every tool, and DbxCentral has them too (DBX_CENTRAL.conf): for all tools
 			String cmTool = cm.getClass().getName().startsWith("com.dbxtune.cm.os.") ? null : tool;
+			if (cm.getName() != null && ! cms.containsKey(cm.getName()))
+			{
+				ObjectNode n = _om.createObjectNode();
+				n.put("cm", cm.getName());
+				if (cmTool != null)
+					n.putArray("tools").add(cmTool);
+				n.put("desc", toPlainText(cm.getDisplayName()));
+				cms.put(cm.getName(), n);
+			}
 			try { add(entries, cm.getLocalSettings(),      cmTool, src, "PUBLIC");   } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalSettings(): "      + ex); }
 			try { add(entries, cm.getLocalAlarmSettings(), cmTool, src, "ADVANCED"); } catch (RuntimeException ex) { System.out.println("WARNING: " + src + ".getLocalAlarmSettings(): " + ex); }
 		}
@@ -101,12 +112,14 @@ public class PropCatalogHarvest
 		}
 		try { add(entries, DailySummaryReportFactory      .getAvailableSettings(), null, "DailySummaryReport",                    "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: DailySummaryReportFactory: " + ex); }
 		try { add(entries, new ReportSenderToMail()       .getAvailableSettings(), null, "ReportSender:ReportSenderToMail",       "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: ReportSenderToMail: "        + ex); }
-		try { add(entries, new PersistWriterToDbxCentral().getAvailableSettings(), null, "PersistWriter:PersistWriterToDbxCentral", "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToDbxCentral: " + ex); }
-		try { add(entries, new PersistWriterToHttpJson()  .getAvailableSettings(), null, "PersistWriter:PersistWriterToHttpJson",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToHttpJson: "   + ex); }
-		try { add(entries, new PersistWriterToInfluxDb()  .getAvailableSettings(), null, "PersistWriter:PersistWriterToInfluxDb",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToInfluxDb: "   + ex); }
+		try { add(entries, new PersistWriterToDbxCentral().getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToDbxCentral", "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToDbxCentral: " + ex); }
+		try { add(entries, new PersistWriterToHttpJson()  .getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToHttpJson",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToHttpJson: "   + ex); }
+		try { add(entries, new PersistWriterToInfluxDb()  .getAvailableSettings(), PropertyCatalog.COLLECTORS, "PersistWriter:PersistWriterToInfluxDb",   "PUBLIC"); } catch (Exception ex) { System.out.println("WARNING: PersistWriterToInfluxDb: "   + ex); }
 
 		StringBuilder sb = new StringBuilder();
 		for (ObjectNode n : entries.values())
+			sb.append(_om.writeValueAsString(n)).append('\n');
+		for (ObjectNode n : cms.values())
 			sb.append(_om.writeValueAsString(n)).append('\n');
 		Files.write(new File(filename).toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
 		return entries.size();
@@ -131,7 +144,7 @@ public class PropCatalogHarvest
 				continue;
 
 			// Writers (and CmOsXxx) are for all tools, but some texts name the tool ("starting SqlServerTune with -D..."): one text for all
-			if (tool == null && Version.getAppName() != null)
+			if ((tool == null || PropertyCatalog.COLLECTORS.equals(tool)) && Version.getAppName() != null)
 				desc = desc.replace(Version.getAppName(), "XxxTune");
 
 			ObjectNode n = _om.createObjectNode();
@@ -142,6 +155,9 @@ public class PropCatalogHarvest
 			n.put("desc", desc);
 			if (sh.getDataType() != null)
 				n.put("type", sh.getDataType().getSimpleName());
+			// The check of a value (RegExpInputValidator, ...): DbxCentral's config file editor runs the same class (the type check is InputValidatorBasic)
+			if (sh.getInputValidator() != null && ! (sh.getInputValidator() instanceof CmSettingsHelper.InputValidatorBasic))
+				n.put("validator", sh.getInputValidator().getClass().getName());
 
 			// A default that holds a path of the machine that ran the harvest does not belong in the catalog
 			String def = sh.getDefaultValue();
@@ -194,6 +210,7 @@ public class PropCatalogHarvest
 	 * <p>
 	 * Per key: tools with the same text share one entry (their "tools" are joined). Entries without "tools"
 	 * (AlarmWriters, report sender, PCS writers: for all tools) with the same text become one entry.
+	 * The CM name lines (<code>{"cm":...}</code>) are merged the same way and written last.
 	 *
 	 * @param args out-file tool-file...
 	 */
@@ -223,7 +240,8 @@ public class PropCatalogHarvest
 				if (line.trim().isEmpty())
 					continue;
 				ObjectNode n = (ObjectNode) _om.readTree(line);
-				String key  = n.get("key").asText();
+				// A CM name line ({"cm":...}): one line per name and display name, the tools joined (the "~cm~" key sorts them after the keys)
+				String key  = n.has("cm") ? "~cm~" + n.get("cm").asText() : n.get("key").asText();
 				// Tools share an entry only when the text AND the default (and type) are the same (CmSummary has another default in Postgres)
 				String desc = n.get("desc").asText() + "\u0000" + n.path("default").asText("<none>") + "\u0000" + n.path("type").asText("");
 				Map<String, ObjectNode> byDesc = merged.computeIfAbsent(key, k -> new LinkedHashMap<>());

@@ -23,7 +23,11 @@ package com.dbxtune.central.mcp;
 import java.io.File;
 import java.lang.invoke.MethodHandles;
 import java.net.ConnectException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,6 +48,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,9 +59,12 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.Version;
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.alarm.AlarmMuteManager;
+import com.dbxtune.central.controllers.LlmDsrAnalysisServlet;
 import com.dbxtune.central.controllers.OverviewServlet;
 import com.dbxtune.central.pcs.CentralPersistReader;
+import com.dbxtune.mgt.controllers.ErrorsServlet;
 import com.dbxtune.mgt.controllers.TopSqlServlet;
+import com.dbxtune.pcs.report.DailySummaryReportDefault;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.HtmlQueryString;
 import com.dbxtune.central.pcs.CentralPersistReader.SampleType;
@@ -65,6 +74,7 @@ import com.dbxtune.central.pcs.objects.DbxCentralSessions;
 import com.dbxtune.central.pcs.objects.DbxGraphData;
 import com.dbxtune.central.pcs.objects.DbxGraphProperties;
 import com.dbxtune.sql.SqlParserUtils;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -136,8 +146,10 @@ public class McpHandler
 
 	private static final String SERVER_INSTRUCTIONS =
 			"DbxCentral monitors database performance across multiple servers (SQL Server, PostgreSQL, MySQL, Oracle, Sybase ASE, Db2, and more). "
-			+ "Use list_servers to discover monitored servers, list_metrics to see available performance counters, "
+			+ "Start with get_servers_overview (all servers: collector status, active alarms, alarm counts, the latest daily report), "
+			+ "use list_servers to discover monitored servers, list_metrics to see available performance counters, "
 			+ "and the analysis tools to investigate performance issues. "
+			+ "get_errors shows problems with the monitoring itself (Collector/DbxCentral errors, failing or slow CMs, CMs that need a change). "
 			+ "Time ranges use relative syntax like '-2h' (last 2 hours), '-30m' (last 30 minutes), '-7d' (last 7 days), "
 			+ "or absolute ISO-8601 timestamps.";
 
@@ -319,34 +331,52 @@ public class McpHandler
 		ArrayNode tools = _om.createArrayNode();
 
 		// -- Discovery --------------------------------------------------------
+		tools.add(buildReadOnlyTool("get_servers_overview", "Get Servers Overview",
+				"Start here for 'how are my servers?': one call, all monitored servers (or one). Per server: is the collector sampling "
+				+ "(age of the last sample), the active alarms (one line each), the alarms raised in the last 'hours' per alarm class, "
+				+ "and the latest Daily Summary Report's level with its ERROR/WARNING sections. Servers that need attention come first.",
+				buildSchema(
+					"hours",           "integer", "The period for the alarm counts. Default: 24",         false,
+					"serverName",      "string",  "Only this server (optional)",                          false,
+					"includeDisabled", "boolean", "Also servers disabled in DbxCentral. Default: false",  false
+				)));
+
 		tools.add(buildReadOnlyTool("list_servers", "List Monitored Servers",
 				"List all monitored database servers with their current status, DBMS type, version, and last sample time.",
 				buildSchema()));
 
 		tools.add(buildReadOnlyTool("list_metrics", "List Server Metrics",
-				"List all available performance counter graphs for a specific server. Returns counter model names, graph names, labels, and categories.",
+				"List the performance counter graphs of a server: one row per graph (cmName, graphName, graphLabel, category). "
+				+ "Filter with cmName / category. Read one with get_metric_data.",
 				buildSchema(
-					"serverName", "string", "Name of the monitored database server (as returned by list_servers)", true
+					"serverName", "string",  "Name of the monitored database server (as returned by list_servers)", true,
+					"cmName",     "string",  "Only the graphs of this counter model (e.g. CmSummary)",               false,
+					"category",   "string",  "Only the graphs of this category (e.g. CPU, WAITS, DISK, SRV_CONFIG)",  false,
+					"full",       "boolean", "All the stored graph properties (server, session, table name...). Default: false", false
 				)));
 
 		// -- Performance data -------------------------------------------------
 		tools.add(buildReadOnlyTool("get_metric_data", "Get Metric Time-Series Data",
-				"Fetch time-series performance data for a specific metric graph. Use list_metrics to discover available cmName/graphName combinations.",
+				"Read one metric graph. Default: a summary per series (min, avg, max, the time of the max, last) for the time range; "
+				+ "raw=true = the time series itself (can be large). Use list_metrics to find the cmName/graphName.",
 				addEnum(buildSchema(
 					"serverName",   "string", "Name of the monitored server",                                            true,
 					"cmName",       "string", "Counter model name (e.g. CmWaitStats, CmExecQueryStats, CmSummary)",      true,
 					"graphName",    "string", "Graph name within the counter model (e.g. aaCpuGraph, aaWaitGraph)",      true,
 					"startTime",    "string", "Start of time range. Relative: '-2h', '-30m', '-7d'. Default: '-2h'",     false,
-					"endTime",      "string", "End of time range. Default: 'now'",                                        false,
-					"aggregation",  "string", "Aggregation mode. Default: AUTO",                                          false
+					"endTime",      "string", "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"aggregation",  "string", "Aggregation mode. Default: AUTO",                                          false,
+					"raw",          "boolean", "The time series instead of the summary. Default: false",                  false
 				), "aggregation", "ALL", "AUTO", "AVG_OVER_MINUTES", "MAX_OVER_MINUTES", "SUM_OVER_MINUTES")));
 
 		tools.add(buildReadOnlyTool("get_performance_summary", "Get Performance Summary",
-				"Get a high-level performance overview for a server: CPU, active sessions, memory, and I/O from the CmSummary counter.",
+				"Get a high-level performance overview for a server (CPU, sessions, transactions, I/O...: the CmSummary graphs). "
+				+ "Per graph and series: min, avg, max, the time of the max, last. raw=true = the time series (large).",
 				buildSchema(
-					"serverName",  "string", "Name of the monitored server",                         true,
-					"startTime",   "string", "Start of time range. Default: '-1h'",                  false,
-					"endTime",     "string", "End of time range. Default: 'now'",                    false
+					"serverName",  "string",  "Name of the monitored server",                         true,
+					"startTime",   "string",  "Start of time range. Default: '-1h'",                  false,
+					"endTime",     "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"raw",         "boolean", "The time series instead of the summary. Default: false", false
 				)));
 
 		// -- Wait & Blocking --------------------------------------------------
@@ -375,17 +405,71 @@ public class McpHandler
 		// -- Query performance ------------------------------------------------
 		tools.add(buildReadOnlyTool("get_top_queries", "Get Top SQL Queries",
 				"Get the most expensive SQL statements across any DBMS vendor over a time window (including across midnight), "
-				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions). "
+				+ "ranked by share (max share across all angles), elapsed, cpu, wait, lio (reads), pio (physical_reads), write, sort (spills/temp), compile, or execs (executions); "
+				+ "with compare='1d'/'7d'/'custom' also by 'regressed' (slower per execution than in the compare period) or 'new' (not seen then; the 'gone' list = seen then, not now); "
+				+ "'planchange' = statements whose plan changed. DbxTune's own monitoring SQL is left out (excludeOwnSql=false to see it). "
+				+ "For one statement: get_top_query_detail. "
 				+ "Queries the collector's /api/mgt/top-sql endpoint when online (returning full SQL text, shares, per-exec averages, and plan counts), "
-				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series.",
-				addEnum(buildSchema(
+				+ "falling back to DbxCentral trend-graph series if the collector is offline. Set topN=0 for raw trend-graph time-series. "
+				+ "Without the per-bucket series (sparklines, timeline) and the plan list unless includeDetails=true.",
+				addEnum(addEnum(addEnum(buildSchema(
 					"serverName",  "string",  "Name of the monitored server",                                                          true,
 					"startTime",   "string",  "Start of time range (e.g. '-4h', '-30m', 'yyyy-MM-dd HH:mm:ss'). Default: '-1h'",       false,
 					"endTime",     "string",  "End of time range. Default: 'now'",                                                     false,
 					"rankBy",      "string",  "Ranking angle. Default: elapsed",                                                       false,
 					"dbname",      "string",  "Optional database/schema filter",                                                       false,
-					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false
-				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs")));
+					"topN",        "integer", "Max entries to return. Default: 25. Set 0 for raw graph time-series.",                  false,
+					"aggMode",     "string",  "Rank by the total (default), the average per execution ('avg') or the share of the server ('share')", false,
+					"search",      "string",  "Only statements whose SQL text, statement id, database or object name contains this", false,
+					"minExecs",    "integer", "Only statements executed at least this many times. Default: 0", false,
+					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true", false,
+					"users",       "string",  "Only these users, comma separated (the figures are theirs only). Postgres usename, SQL Server procedures schema, HANA user; see 'users' in the answer for the ones in the period", false,
+					"excludeUsers", "string", "Not these users, comma separated", false,
+					"excludeDatabases", "string", "Not these databases/schemas, comma separated (the shares are of the databases left); see 'databases' / 'databaseExecs' in the answer", false,
+					"conditions",  "string",  "Figure conditions on the period's figures, comma separated, all must hold: '<total|avg>.<metric><'>'|'<'><value>', for example 'avg.elapsed>500,total.lio>1000000'. Metrics: elapsed, cpu, wait (ms), lio, pio, write, sort, compile, execs, rows (execs and rows: total only). Values in the stored unit: ms for times, pages/blocks for I/O, counts for the rest. The shares stay of all statements; 'condUnused' in the answer lists conditions on a metric this source does not record", false,
+					"compare",     "string",  "Compare with: '1d' = the same window a day earlier, '7d' = a week earlier, 'custom' = cmpStartTime/cmpEndTime. Default: none", false,
+					"cmpStartTime", "string", "With compare='custom': the start of the compare period (a timestamp, or relative to endTime like '-2d')", false,
+					"cmpEndTime",  "string",  "With compare='custom': the end of the compare period. Default: as long as the main period", false,
+					"minExecsCmp", "integer", "With compare: the executions a statement needs in both periods to be compared. Default: 10", false,
+					"maxSqlChars", "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all (get_top_query_detail has the whole text)", false,
+					"includeDetails", "boolean", "Also the sparklines per statement, the timeline and the plan list. Default: false", false,
+					"source",      "string",  TOP_SQL_SOURCE_DESC, false
+				), "rankBy", "share", "elapsed", "cpu", "wait", "lio", "pio", "write", "sort", "compile", "execs", "regressed", "new", "planchange"), "compare", "none", "1d", "7d", "custom"), "aggMode", "total", "avg", "share")));
+
+		tools.add(buildReadOnlyTool("get_top_query_detail", "Get One SQL Statement",
+				"One statement from get_top_queries (by its statementId): its figures in the period, the time line (per bucket: execs, elapsed, cpu, wait, reads...), "
+				+ "its plans and plan changes, the plan texts, the tables and indexes it uses (DDL, sizes), and for ASE the wait stats. "
+				+ "Uses the collector's Top SQL Explorer (the collector must be online).",
+				buildSchema(
+					"serverName",   "string",  "Name of the monitored server",                                                     true,
+					"statementId",  "string",  "The statementId from get_top_queries (query hash / sql_id / queryid...)",            true,
+					"startTime",    "string",  "Start of time range. Default: '-1h'",                                               false,
+					"endTime",      "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"dbname",       "string",  "The statement's database (from get_top_queries), helps to find its plans and tables", false,
+					"planHandle",   "string",  "Only this plan (SQL Server plan_handle, from the statement's plans)",               false,
+					"maxPlanChars", "integer", "Cut each plan text after this many characters. Default: 20000, 0 = all",            false,
+					"includeTableDdl", "boolean", "Also the full DDL text of each table (can be 100s of KB; 'ddlContext' has the columns, indexes and sizes). Default: false", false,
+					"source",       "string",  TOP_SQL_SOURCE_DESC + " Use the source get_top_queries found the statement in (statement ids differ between sources).", false
+				)));
+
+		tools.add(buildReadOnlyTool("get_chatty_statements", "Get Chatty Statements (N+1)",
+				"Cheap statements that run very often (ranked by executions), and for each one the N+1 parent when found: "
+				+ "a statement whose rows per sample follow the child's executions (an application looping over a result). "
+				+ "Uses the collector's Top SQL Explorer (the collector must be online).",
+				buildSchema(
+					"serverName",    "string",  "Name of the monitored server",                                    true,
+					"startTime",     "string",  "Start of time range. Default: '-1h'",                             false,
+					"endTime",       "string",  "End of time range. Default: 'now'",                               false,
+					"dbname",        "string",  "Optional database/schema filter",                                 false,
+					"search",        "string",  "Only statements whose SQL text or id contains this",              false,
+					"topN",          "integer", "Max statements. Default: 25",                                     false,
+					"excludeOwnSql", "boolean", "Leave out DbxTune's own monitoring SQL. Default: true",           false,
+					"users",         "string",  "Only these users, comma separated (Postgres)",                    false,
+					"excludeUsers",  "string",  "Not these users, comma separated (Postgres)",                     false,
+					"excludeDatabases", "string", "Not these databases/schemas, comma separated",                  false,
+					"maxSqlChars",   "integer", "Cut each SQL text after this many characters. Default: 1000, 0 = all", false,
+					"source",        "string",  TOP_SQL_SOURCE_DESC, false
+				)));
 
 		tools.add(buildReadOnlyTool("get_active_statements", "Get Active SQL Statements",
 				"Get active SQL statements with full session context, referenced tables, and execution plans.\n"
@@ -500,7 +584,7 @@ public class McpHandler
 				+ "  - extraInfoText: table size, row counts, index list, space usage\n"
 				+ "  - dependsText: object dependencies (e.g. tables referenced by a view or proc)\n"
 				+ "  - optdiagText: optimizer diagnostics (Sybase ASE)\n"
-				+ "Execution plans are stored with type='SS' and dbname='statement_cache'; objectName is the plan handle (e.g. '0x06000500...').\n"
+				+ "Execution plans are stored with type='SS' and dbname='statement_cache'; objectName is the plan handle (e.g. '0x06000500...'); SQL Server: a later, other plan of the same plan handle (a statement recompiled inside a procedure) is stored as 'planHandle_queryPlanHash'.\n"
 				+ "This tool proxies live data from the collector - the collector must be online.\n"
 				+ "Use get_table_schema for a DSR-enriched view; use this tool for raw DDL and live metadata.",
 				buildSchema(
@@ -514,16 +598,33 @@ public class McpHandler
 				)));
 
 		tools.add(buildReadOnlyTool("list_daily_reports", "List Daily Summary Reports",
-				"List available Daily Summary Report (DSR) files for a server. "
-				+ "DSRs are generated once per day and contain a rich pre-computed snapshot: "
+				"List available Daily Summary Report (DSR) files, newest first. "
+				+ "DSRs are generated once per day (just after midnight, for the day before) and contain a rich pre-computed snapshot: "
 				+ "top SQL, wait stats, blocking, I/O, configuration issues, alarms, database sizes, and more. "
-				+ "Reports are kept for ~60 days. Use get_daily_report_section to read specific sections.",
+				+ "Each entry has 'reportDay' (the day the report covers) and 'issueLevel' (ERROR, WARNING, FYI, NTR = nothing to report). "
+				+ "Reports are kept for ~60 days. Read a day with get_daily_report_digest first (small), "
+				+ "then get_daily_report_section for the details of one section.",
 				buildSchema(
-					"serverName", "string", "Filter by server name (optional - omit to list reports for all servers)", false
+					"serverName", "string",  "Filter by server name (optional - omit to list reports for all servers)", false,
+					"startDate",  "string",  "Only reports covering this day or later: 'YYYY-MM-DD' (optional)",          false,
+					"endDate",    "string",  "Only reports covering this day or earlier: 'YYYY-MM-DD' (optional)",        false,
+					"limit",      "integer", "Max reports per server, newest first. Default: 14. 0 = all",               false
+				)));
+
+		tools.add(buildReadOnlyTool("get_daily_report_digest", "Get Daily Summary Report Digest",
+				"The digest of a Daily Summary Report (DSR): the best first look at a whole day of a server (small, at most ~40 KB). "
+				+ "JSON with the report level, the period, and per section: subject, level (ERROR, WARNING, FYI, NONE), the reason, "
+				+ "key facts and a few numbers (top rows of the main table, or a chart's min/avg/max). Sections with ERROR come first. "
+				+ "Numbers and names only, no SQL text: use get_daily_report_section with a section's 'subject' for the full section, "
+				+ "get_top_queries / get_query_context for the SQL.",
+				buildSchema(
+					"serverName", "string", "Name of the monitored server",                                                                 true,
+					"date",       "string", "The day the report covers: 'YYYY-MM-DD' (yesterday's report is created just after midnight), or 'latest'. Default: 'latest'", false
 				)));
 
 		tools.add(buildReadOnlyTool("get_daily_report_section", "Get Daily Summary Report Section",
 				"Extract and read a section from a Daily Summary Report (DSR) as plain text. "
+				+ "Start with get_daily_report_digest (much smaller: every section's level, reason and key numbers), then read the sections it points at here. "
 				+ "Call with section=null (or omit section) to get the Table of Contents showing all available sections. "
 				+ "Then call again with a specific section name to read that section's data.\n\n"
 				+ "Key sections for performance analysis:\n"
@@ -542,7 +643,7 @@ public class McpHandler
 				+ "  'DBMS Configuration' / 'Config Issues' - settings and issues",
 				buildSchema(
 					"serverName", "string", "Name of the monitored server",                                  true,
-					"date",       "string", "Report date: 'latest' or 'YYYY-MM-DD'. Default: 'latest'",      false,
+					"date",       "string", "When the report was SAVED (the 'date' of list_daily_reports, just after midnight of the day after the one it covers): 'latest', 'YYYY-MM-DD' or 'YYYY-MM-DD_HHmm'. Default: 'latest'", false,
 					"section",    "string", "Section subject to extract (from Table of Contents). Omit to get the TOC.", false
 				)));
 
@@ -681,18 +782,43 @@ public class McpHandler
 		tools.add(buildReadOnlyTool("get_active_alarms", "Get Active Alarms",
 				"Get currently active performance alarms. Alarms are triggered when metrics exceed configured thresholds.",
 				buildSchema(
-					"serverName",  "string", "Filter by server name (optional - omit to get alarms from all servers)", false
+					"serverName",      "string",  "Filter by server name (optional - omit to get alarms from all servers)", false,
+					"includeExtended", "boolean", "Also the extended descriptions (HTML with graphs/tables, 50-300 KB per alarm). Default: false", false
 				)));
 
 		tools.add(buildReadOnlyTool("get_alarm_history", "Get Alarm History",
-				"Get historical alarm events in a time range. Shows when alarms were raised and cancelled.",
+				"Get the alarms in a time range. Default: one row per alarm (server, alarmClass, serviceInfo, extraInfo) with the "
+				+ "number of RAISE / RE-RAISE / CANCEL events, the first and last time, the worst severity and the last description. "
+				+ "includeDetails=true = the single events.",
 				buildSchema(
-					"serverName",  "string", "Filter by server name (optional)", false,
-					"startTime",   "string", "Start of time range. Default: '-24h'",   false,
-					"endTime",     "string", "End of time range. Default: 'now'",       false,
-					"type",        "string", "Filter by alarm type/class (optional)",   false,
-					"category",    "string", "Filter by alarm category (optional)",     false
+					"serverName",      "string",  "Filter by server name (optional)", false,
+					"startTime",       "string",  "Start of time range. Default: '-24h'",   false,
+					"endTime",         "string",  "End of time range ('now', '-18h' (relative to now) or a timestamp). Default: 'now'", false,
+					"alarmClass",      "string",  "Filter by alarm class, e.g. HighCpuUtilization (optional)", false,
+					"type",            "string",  "Filter by action: RAISE, RE-RAISE or CANCEL (optional)", false,
+					"category",        "string",  "Filter by alarm category, e.g. CPU, SPACE, LOCK (optional)", false,
+					"includeDetails",  "boolean", "The single events instead of one row per alarm. Default: false", false,
+					"includeExtended", "boolean", "With includeDetails: also the extended descriptions (HTML, 50-300 KB per event). Default: false", false
 				)));
+
+		// -- Errors/health of the monitoring itself (DbxCentral + Collectors) --
+		tools.add(buildReadOnlyTool("get_errors", "Get Monitoring Errors",
+				"Is anything wrong with the MONITORING itself (not the monitored DBMS)? The WARN/ERROR messages a Collector "
+				+ "(serverName) or DbxCentral (no serverName) keeps in memory (the last 1000, lost at a restart), grouped so a "
+				+ "repeated message counts once; health findings (not connected, a CM that fails, misses DBMS configuration/permission "
+				+ "or is slow, the PCS writer behind, Java heap); and 'cmIssues': problems where the CM itself needs a change "
+				+ "(duplicate-pk: the PK does not identify a row; pcs-insert: the insert into the CM's table failed; sql-error: the "
+				+ "CM's SQL fails on this version; timeout; exception: a bug in the CM), each with a count, times, the last detail and a hint.\n"
+				+ "serverName='*' = all Collectors: counts, health and cmIssues per server (find the same CM failing on many servers).\n"
+				+ "Actions: summary (default: groups + health + cmIssues), list (the messages, newest first), health, cm-issues.",
+				addEnum(addEnum(buildSchema(
+					"serverName",        "string",  "A Collector's server name, '*' for all Collectors, or omit for DbxCentral itself", false,
+					"action",            "string",  "summary (default), list, health or cm-issues",                                    false,
+					"since",             "string",  "Only messages/issues after this time: '-2h', '-1d' or a timestamp. Default: all kept in memory", false,
+					"level",             "string",  "WARN (default: WARN and ERROR) or ERROR (only ERROR)",                            false,
+					"limit",             "integer", "Max groups/messages. Default: 100",                                                 false,
+					"includeStacktrace", "boolean", "action=list: add the stack traces (at most 40 lines each). Default: false",        false
+				), "action", "summary", "list", "health", "cm-issues"), "level", "WARN", "ERROR")));
 
 		// -- Config (gated by exposeDbmsConfig) --------------------------------
 		if (_exposeDbmsConfig)
@@ -755,6 +881,8 @@ public class McpHandler
 				case "get_wait_stats":               resultText = toolGetWaitStats(args);             break;
 				case "get_blocking_info":            resultText = toolGetBlockingInfo(args);          break;
 				case "get_top_queries":              resultText = toolGetTopQueries(args);            break;
+				case "get_top_query_detail":         resultText = toolGetTopQueryDetail(args);        break;
+				case "get_chatty_statements":        resultText = toolGetChattyStatements(args);      break;
 				case "get_active_statements":        resultText = toolGetActiveStatements(args);      break;
 				case "get_memory_analysis":          resultText = toolGetMemoryAnalysis(args);        break;
 				case "get_io_analysis":              resultText = toolGetIoAnalysis(args);            break;
@@ -766,6 +894,7 @@ public class McpHandler
 				case "get_object_ddl":               resultText = toolGetObjectDdl(args);             break;
 				case "list_daily_reports":           resultText = toolListDailyReports(args);         break;
 				case "get_daily_report_section":     resultText = toolGetDailyReportSection(args);    break;
+				case "get_daily_report_digest":      resultText = toolGetDailyReportDigest(args);     break;
 				case "compare_baseline":             resultText = toolCompareBaseline(args);          break;
 				case "trigger_query_store_extract":  resultText = toolTriggerQueryStoreExtract(args); break;
 				case "get_query_store_databases":    resultText = toolGetQueryStoreDatabases(args);   break;
@@ -774,7 +903,9 @@ public class McpHandler
 				case "get_deadlocks":                resultText = toolGetDeadlocks(args);             break;
 				case "get_job_history":              resultText = toolGetJobHistory(args);            break;
 				case "get_active_alarms":            resultText = toolGetActiveAlarms(args);          break;
+				case "get_servers_overview":         resultText = toolGetServersOverview(args);       break;
 				case "get_alarm_history":            resultText = toolGetAlarmHistory(args);          break;
+				case "get_errors":                   resultText = toolGetErrors(args);                break;
 				case "get_dbms_config":              resultText = toolGetDbmsConfig(args);            break;
 				default:
 					throw new McpInvalidParamsException("Unknown tool: '" + name + "'. Use tools/list to see available tools.");
@@ -804,6 +935,8 @@ public class McpHandler
 			case "get_wait_stats":
 			case "get_blocking_info":
 			case "get_top_queries":
+			case "get_top_query_detail":
+			case "get_chatty_statements":
 			case "get_active_statements":
 			case "get_memory_analysis":
 			case "get_io_analysis":
@@ -815,6 +948,7 @@ public class McpHandler
 			case "get_object_ddl":
 			case "list_daily_reports":
 			case "get_daily_report_section":
+			case "get_daily_report_digest":
 			case "compare_baseline":
 			case "trigger_query_store_extract":
 			case "get_query_store_databases":
@@ -823,7 +957,9 @@ public class McpHandler
 			case "get_deadlocks":
 			case "get_job_history":
 			case "get_active_alarms":
+			case "get_servers_overview":
 			case "get_alarm_history":
+			case "get_errors":
 			case "get_dbms_config":
 				return true;
 			default:
@@ -850,10 +986,34 @@ public class McpHandler
 	private String toolListMetrics(JsonNode args) 
 	throws Exception
 	{
-		String serverName = getRequiredString(args, "serverName");
+		String  serverName = getRequiredString (args, "serverName");
+		String  cmFilter   = getOptionalString (args, "cmName",   null);
+		String  catFilter  = getOptionalString (args, "category", null);
+		boolean full       = getOptionalBoolean(args, "full",     false);
 		requireServerSession(serverName);
 		List<DbxGraphProperties> props = CentralPersistReader.getInstance().getGraphProperties(serverName, null);
-		return _om.writeValueAsString(props);
+		if (full)
+			return _om.writeValueAsString(props);
+
+		// One small row per graph (the full rows repeat the server name, session start, table name, graph props...)
+		ArrayNode rows = _om.createArrayNode();
+		for (DbxGraphProperties p : props)
+		{
+			if (cmFilter  != null && !cmFilter .equalsIgnoreCase(p.getCmName()))        continue;
+			if (catFilter != null && !catFilter.equalsIgnoreCase(p.getGraphCategory())) continue;
+			ObjectNode r = rows.addObject();
+			r.put("cmName",     p.getCmName());
+			r.put("graphName",  p.getGraphName());
+			r.put("graphLabel", p.getGraphLabel());
+			r.put("category",   p.getGraphCategory());
+			if (p.isPercentGraph())
+				r.put("percent", true);
+		}
+		ObjectNode result = _om.createObjectNode();
+		result.put("count", rows.size());
+		result.put("hint",  "Read a graph with get_metric_data (cmName + graphName); it returns min/avg/max/last per series by default.");
+		result.set("metrics", rows);
+		return _om.writeValueAsString(result);
 	}
 
 	// -- get_metric_data -------------------------------------------------------
@@ -867,9 +1027,12 @@ public class McpHandler
 		String startTime   = getOptionalString(args, "startTime",   "-2h");
 		String endTime     = getOptionalString(args, "endTime",     "now");
 		String aggStr      = getOptionalString(args, "aggregation", "AUTO");
+		boolean raw        = getOptionalBoolean(args, "raw",        false);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		SampleType sampleType;
 		try { sampleType = SampleType.fromString(aggStr); }
@@ -877,7 +1040,10 @@ public class McpHandler
 
 		List<DbxGraphData> data = CentralPersistReader.getInstance()
 				.getGraphData(serverName, cmName, graphName, startTime, endTime, sampleType, -1, null);
-		return _om.writeValueAsString(data);
+		if (raw)
+			return _om.writeValueAsString(data);
+		ObjectNode summary = summarizeGraphData(data);
+		return summary == null ? "{\"message\":\"No data for " + cmName + "/" + graphName + " in the time range.\"}" : _om.writeValueAsString(summary);
 	}
 
 	// -- get_performance_summary -----------------------------------------------
@@ -888,19 +1054,45 @@ public class McpHandler
 		String serverName = getRequiredString(args, "serverName");
 		String startTime  = getOptionalString(args, "startTime", "-1h");
 		String endTime    = getOptionalString(args, "endTime",   "now");
+		boolean raw       = getOptionalBoolean(args, "raw",      false);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 
-		// Look up which CmSummary graphs exist for this server (names are DBMS-specific)
+		// Look up which CmSummary graphs exist for this server (names are DBMS-specific): the ones shown at startup,
+		// or all of them when none is (Sybase ASE has no CmSummary graph visible at startup)
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
-		ArrayNode combined = _om.createArrayNode();
+		List<String> graphNames = new ArrayList<>();
 		for (DbxGraphProperties p : props)
-		{
 			if ("CmSummary".equals(p.getCmName()) && p.isVisibleAtStartup())
-				appendGraphData(combined, reader, serverName, "CmSummary", p.getGraphName(), startTime, endTime);
+				graphNames.add(p.getGraphName());
+		if (graphNames.isEmpty())
+			for (DbxGraphProperties p : props)
+				if ("CmSummary".equals(p.getCmName()))
+					graphNames.add(p.getGraphName());
+
+		ArrayNode combined = _om.createArrayNode();
+		for (String graphName : graphNames)
+		{
+			if (raw)
+			{
+				appendGraphData(combined, reader, serverName, "CmSummary", graphName, startTime, endTime);
+				continue;
+			}
+			try
+			{
+				ObjectNode summary = summarizeGraphData(reader.getGraphData(serverName, "CmSummary", graphName, startTime, endTime, SampleType.AUTO, -1, null));
+				if (summary != null)
+					combined.add(summary);
+			}
+			catch (Exception e)
+			{
+				_logger.debug("MCP get_performance_summary: no data for CmSummary/{} on {}: {}", graphName, serverName, e.getMessage());
+			}
 		}
 		return _om.writeValueAsString(combined);
 	}
@@ -916,7 +1108,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -958,7 +1152,9 @@ public class McpHandler
 		String endTime    = getOptionalString(args, "endTime",   "now");
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -975,15 +1171,32 @@ public class McpHandler
 	private String toolGetTopQueries(JsonNode args)
 	throws Exception
 	{
-		String serverName = getRequiredString(args, "serverName");
-		String startTime  = getOptionalString(args, "startTime", "-1h");
-		String endTime    = getOptionalString(args, "endTime",   "now");
-		String rankBy     = getOptionalString(args, "rankBy",    "elapsed");
-		String dbname     = getOptionalString(args, "dbname",    "");
-		int    topN       = getOptionalInt   (args, "topN",      25);
+		String serverName      = getRequiredString (args, "serverName");
+		String startTime       = getOptionalString (args, "startTime", "-1h");
+		String endTime         = getOptionalString (args, "endTime",   "now");
+		String rankBy          = getOptionalString (args, "rankBy",    "elapsed");
+		String dbname          = getOptionalString (args, "dbname",    "");
+		int    topN            = getOptionalInt    (args, "topN",      25);
+		boolean includeDetails = getOptionalBoolean(args, "includeDetails", false);
+		boolean excludeOwnSql  = getOptionalBoolean(args, "excludeOwnSql",  true);  // DbxTune's own monitoring SQL is often the top CPU on a quiet server
+		String  aggMode        = getOptionalString (args, "aggMode",        "");
+		String  search         = getOptionalString (args, "search",         "");
+		int     minExecs       = getOptionalInt    (args, "minExecs",       0);
+		String  compare        = getOptionalString (args, "compare",        "");
+		String  cmpStartTime   = getOptionalString (args, "cmpStartTime",   "");
+		String  cmpEndTime     = getOptionalString (args, "cmpEndTime",     "");
+		int     minExecsCmp    = getOptionalInt    (args, "minExecsCmp",    0);
+		int     maxSqlChars    = getOptionalInt    (args, "maxSqlChars",    1000);
+		String  source         = getOptionalString (args, "source",         "");
+		String  users          = getOptionalString (args, "users",          "");
+		String  excludeUsers   = getOptionalString (args, "excludeUsers",   "");
+		String  excludeDbs     = getOptionalString (args, "excludeDatabases", "");
+		String  conditions     = getOptionalString (args, "conditions",     "");
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		// Prefer the collector's cross-vendor /api/mgt/top-sql endpoint when topN > 0 and collector is online
 		if (topN > 0)
@@ -1000,16 +1213,53 @@ public class McpHandler
 			try
 			{
 				String ccJson = proxyCollector(serverName, "/api/mgt/top-sql",
-						"action",      "topSql",
-						"startTime",   startTime,
-						"endTime",     endTime,
-						"rankBy",      mappedRank,
-						"dbname",      dbname,
-						"topN",        String.valueOf(topN),
-						"confirmLong", "true");
+						"action",        "topSql",
+						"startTime",     startTime,
+						"endTime",       endTime,
+						"rankBy",        mappedRank,
+						"aggMode",       aggMode,
+						"dbname",        dbname,
+						"search",        search,
+						"topN",          String.valueOf(topN),
+						"minExecs",      minExecs     > 0 ? String.valueOf(minExecs)    : "",
+						"excludeOwnSql", String.valueOf(excludeOwnSql),
+						"users",         users,
+						"excludeUsers",  excludeUsers,
+						"excludeDatabases", excludeDbs,
+						"cond",          conditions,
+						"compare",       compare,
+						"cmpStartTime",  cmpStartTime,
+						"cmpEndTime",    cmpEndTime,
+						"minExecsCmp",   minExecsCmp  > 0 ? String.valueOf(minExecsCmp) : "",
+						"source",        source,
+						"confirmLong",   "true");
 				JsonNode parsed = _om.readTree(ccJson);
+				throwOnTopSqlError(parsed);
 				if (parsed != null && !parsed.has("error") && parsed.has("statements"))
-					return ccJson;
+				{
+					noteSourceFallback((ObjectNode) parsed, source);
+					if (includeDetails)
+						return _om.writeValueAsString(parsed);
+					// Without the per-bucket series (the Explorer's charts): sparklines, the timeline and the plan list (planCount stays)
+					compactTopSqlAnswer((ObjectNode) parsed);
+					for (JsonNode st : parsed.get("statements"))
+					{
+						ObjectNode so = (ObjectNode) st;
+						removeSparkFields(so);
+						so.remove("plans");
+						JsonNode pc = so.get("planChanges");
+						if (pc != null && pc.isArray())
+							so.put("planChanges", pc.size());
+						cutSqlText(so, maxSqlChars);
+					}
+					for (JsonNode st : parsed.path("gone")) // with compare: seen then, not now
+						cutSqlText((ObjectNode) st, maxSqlChars);
+					return _om.writeValueAsString(parsed);
+				}
+			}
+			catch (McpInvalidParamsException ex)
+			{
+				throw ex;
 			}
 			catch (Exception ex)
 			{
@@ -1057,6 +1307,239 @@ public class McpHandler
 		return _om.writeValueAsString(result);
 	}
 
+	/**
+	 * The collector's Top SQL answered, but with an error for the request (bad parameter, busy, query error): tell the
+	 * caller instead of falling back to the graph series. Only 'no recording' (503) and an offline collector fall back.
+	 */
+	private void throwOnTopSqlError(JsonNode parsed)
+	{
+		if (parsed == null || !"collector-http-error".equals(parsed.path("error").asText()))
+			return;
+		int status = parsed.path("httpStatus").asInt();
+		if (status == 503)
+			return;
+		String msg = parsed.path("body").asText();
+		try { msg = _om.readTree(msg).path("message").asText(msg); } catch (Exception ignored) {}
+		throw new McpInvalidParamsException("The collector's Top SQL answered HTTP " + status + ": " + msg);
+	}
+
+	/** The 'source' parameter of the Top SQL tools (TopSqlServlet.resolveVendorSpec has the sources) */
+	private static final String TOP_SQL_SOURCE_DESC =
+			"Where the statements are read from. Default: the vendor's default. "
+			+ "SQL Server: 'cache' (plan cache, CmExecQueryStats, default), 'procs' (procedures, CmExecProcedureStats), 'querystore' (Query Store of all databases, extracted nightly or with trigger_query_store_extract); "
+			+ "Sybase ASE: 'sqlcap' (SQL Capture, MonSqlCapStatements: only statements above the capture thresholds; default when it has rows), 'cache' (statement cache, CmStmntCacheDetails: every cached statement); "
+			+ "PostgreSQL 'pgss', Oracle 'sqlstats', MySQL/MariaDB 'digest', Db2 'pkgcache', HANA 'plancache' (one source each). "
+			+ "The answer's 'selectedSource' is the one used and 'availableSources' the choices for the server.";
+
+	/** Top-level fields of a Top SQL answer the Explorer uses for its charts and menus (not for reading the result) */
+	private static void compactTopSqlAnswer(ObjectNode answer)
+	{
+		answer.remove(Arrays.asList("timeline", "angleLabels", "angleNotes", "supportedAngles"));
+	}
+
+	/** The collector uses its default source for a source the server does not have: say so, the caller asked for another */
+	private static void noteSourceFallback(ObjectNode answer, String requestedSource)
+	{
+		String selected = answer.path("selectedSource").asText("");
+		String req      = "qs".equalsIgnoreCase(requestedSource) ? "querystore" : requestedSource.toLowerCase(java.util.Locale.ROOT);
+		if (!req.isEmpty() && !"auto".equals(req) && !selected.isEmpty() && !req.equals(selected))
+			answer.put("sourceNote", "source '" + requestedSource + "' is not available for this server; '" + selected + "' was used (see availableSources)");
+	}
+
+	/** The SQL text (most of the answer's size): cut after maxChars (0 = all); 'sqlTextPreview' (its start) goes */
+	private static void cutSqlText(ObjectNode statement, int maxChars)
+	{
+		statement.remove("sqlTextPreview");
+		String text = statement.path("sqlText").asText("");
+		if (maxChars > 0 && text.length() > maxChars)
+		{
+			statement.put("sqlText", text.substring(0, maxChars));
+			statement.put("sqlTextCut", "first " + maxChars + " of " + text.length() + " chars; all: get_top_query_detail");
+		}
+	}
+
+	private static void removeSparkFields(ObjectNode statement)
+	{
+		List<String> drop = new ArrayList<>();
+		statement.fieldNames().forEachRemaining(f -> { if (f.startsWith("spark") || f.startsWith("cmpSpark")) drop.add(f); });
+		statement.remove(drop);
+	}
+
+	// -- get_top_query_detail --------------------------------------------------
+
+	/**
+	 * One statement: its figures in the period (Top SQL action 'topSql', the statement found by its id) with the time line,
+	 * the plans and plan changes, plus action 'detail': the plan texts, the tables / indexes, wait stats (ASE).
+	 */
+	private String toolGetTopQueryDetail(JsonNode args)
+	throws Exception
+	{
+		String  serverName   = getRequiredString (args, "serverName");
+		String  statementId  = getRequiredString (args, "statementId");
+		String  startTime    = getOptionalString (args, "startTime",    "-1h");
+		String  endTime      = getOptionalString (args, "endTime",      "now");
+		String  dbname       = getOptionalString (args, "dbname",       "");
+		String  planHandle   = getOptionalString (args, "planHandle",   "");
+		int     maxPlanChars = getOptionalInt    (args, "maxPlanChars", 20000);
+		boolean includeTableDdl = getOptionalBoolean(args, "includeTableDdl", false);
+		String  source       = getOptionalString (args, "source",       "");
+
+		requireServerSession(serverName);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
+
+		ObjectNode result = _om.createObjectNode();
+
+		// 1: the statement's figures, time line, plans and plan changes (the same row as in get_top_queries)
+		JsonNode top = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",        "topSql",
+				"startTime",     startTime,
+				"endTime",       endTime,
+				"dbname",        dbname,
+				"search",        statementId,
+				"topN",          "100",
+				"excludeOwnSql", "false",
+				"source",        source,
+				"confirmLong",   "true"));
+		throwOnTopSqlError(top);
+		if (top.has("error"))
+			return _om.writeValueAsString(top);
+		if (top instanceof ObjectNode)
+		{
+			noteSourceFallback((ObjectNode) top, source);
+			result.put("selectedSource", top.path("selectedSource").asText());
+			if (top.has("sourceNote"))
+				result.set("sourceNote", top.get("sourceNote"));
+		}
+		ObjectNode stmt = null;
+		for (JsonNode st : top.path("statements"))
+		{
+			boolean inGroup = false; // SQL Server Query Store: a query_id of a query_hash group (literal SQL variants)
+			for (JsonNode qid : st.path("queryIds"))
+				if (statementId.equals(qid.asText())) { inGroup = true; break; }
+			if (statementId.equals(st.path("statementId").asText()) || inGroup)
+			{
+				stmt = (ObjectNode) st;
+				break;
+			}
+		}
+		result.put("startTime", top.path("startTime").asText());
+		result.put("endTime",   top.path("endTime").asText());
+		result.put("bucketSec", top.path("bucketSec").asInt());
+		if (stmt == null)
+			result.put("note", "Statement '" + statementId + "' did not run in this period (only its plans/tables below, if any were stored). Widen startTime/endTime, or check the id with get_top_queries.");
+		else
+		{
+			// the time line: one value per bucket (bucketSec) from startTime; the Explorer's duplicates of it go
+			stmt.remove(Arrays.asList("sparkElapsedMs", "sparkExecs", "sparkAvgMs", "cmpSparkAvgMs", "cmpSparkExecs"));
+			JsonNode series = stmt.remove("sparkSeries");
+			if (series != null)
+			{
+				ObjectNode timeline = result.putObject("timeline");
+				timeline.put("note", "One value per " + top.path("bucketSec").asInt() + " s bucket from startTime; all-zero series left out.");
+				series.fields().forEachRemaining(e -> {
+					boolean any = false;
+					for (JsonNode v : e.getValue())
+						if (v.asDouble() != 0d) { any = true; break; }
+					if (any)
+						timeline.set(e.getKey(), e.getValue());
+				});
+			}
+			result.set("statement", stmt);
+		}
+
+		// 2: the plan texts, the tables and indexes it uses (from what the collector stored)
+		// The SQL text helps it find the tables; only a short one (it goes in the URL)
+		String sqlTextHint = stmt == null ? "" : stmt.path("sqlText").asText("");
+		if (sqlTextHint.length() > 2000)
+			sqlTextHint = "";
+		// SQL Server Query Store, grouped by query_hash: the plans are looked up by the group's query_ids
+		StringBuilder queryIds = new StringBuilder();
+		if (stmt != null)
+			for (JsonNode qid : stmt.path("queryIds"))
+				queryIds.append(queryIds.length() > 0 ? "," : "").append(qid.asText());
+		JsonNode detail = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",      "detail",
+				"startTime",   startTime,
+				"endTime",     endTime,
+				"dbname",      dbname,
+				"statementId", statementId,
+				"queryIds",    queryIds.toString(),
+				"planHandle",  planHandle,
+				"source",      source,
+				"sqlText",     sqlTextHint));
+		throwOnTopSqlError(detail);
+		if (detail instanceof ObjectNode)
+		{
+			ObjectNode d = (ObjectNode) detail;
+			d.remove(Arrays.asList("tableInfoHtml", "vendor", "dbVendor", "statementId", "dbname")); // HTML of the 'tables' and 'ddlContext' / known already
+			// 'ddlContext' = the tables' DDL, indexes and sizes, made for an LLM; the full DDL text per table (ASE: 250 KB for one table) only when asked for
+			if (!includeTableDdl)
+				for (JsonNode t : d.path("tables"))
+					((ObjectNode) t).remove("objectText");
+			for (JsonNode plan : d.path("plans"))
+			{
+				String text = plan.path("planText").asText("");
+				if (maxPlanChars > 0 && text.length() > maxPlanChars)
+				{
+					((ObjectNode) plan).put("planText", text.substring(0, maxPlanChars));
+					((ObjectNode) plan).put("planTextCut", "first " + maxPlanChars + " of " + text.length() + " chars (maxPlanChars=0 for all)");
+				}
+			}
+			result.set("detail", d);
+		}
+		return _om.writeValueAsString(result);
+	}
+
+	// -- get_chatty_statements -------------------------------------------------
+
+	/** Cheap statements that run very often, with the N+1 parent of each (Top SQL action 'chatty', as the DSR). */
+	private String toolGetChattyStatements(JsonNode args)
+	throws Exception
+	{
+		String  serverName    = getRequiredString (args, "serverName");
+		String  startTime     = getOptionalString (args, "startTime",     "-1h");
+		String  endTime       = getOptionalString (args, "endTime",       "now");
+		String  dbname        = getOptionalString (args, "dbname",        "");
+		String  search        = getOptionalString (args, "search",        "");
+		int     topN          = getOptionalInt    (args, "topN",          25);
+		boolean excludeOwnSql = getOptionalBoolean(args, "excludeOwnSql", true);
+		int     maxSqlChars   = getOptionalInt    (args, "maxSqlChars",   1000);
+		String  source        = getOptionalString (args, "source",        "");
+		String  users         = getOptionalString (args, "users",         "");
+		String  excludeUsers  = getOptionalString (args, "excludeUsers",  "");
+		String  excludeDbs    = getOptionalString (args, "excludeDatabases", "");
+
+		requireServerSession(serverName);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
+
+		JsonNode parsed = _om.readTree(proxyCollector(serverName, "/api/mgt/top-sql",
+				"action",        "chatty",
+				"users",         users,
+				"excludeUsers",  excludeUsers,
+				"excludeDatabases", excludeDbs,
+				"source",        source,
+				"startTime",     startTime,
+				"endTime",       endTime,
+				"dbname",        dbname,
+				"search",        search,
+				"topN",          String.valueOf(topN),
+				"excludeOwnSql", String.valueOf(excludeOwnSql),
+				"confirmLong",   "true"));
+		throwOnTopSqlError(parsed);
+		if (parsed instanceof ObjectNode)
+		{
+			compactTopSqlAnswer((ObjectNode) parsed);
+			noteSourceFallback((ObjectNode) parsed, source);
+			for (JsonNode st : parsed.path("statements"))
+				cutSqlText((ObjectNode) st, maxSqlChars);
+		}
+		return _om.writeValueAsString(parsed);
+	}
+
 	// -- get_active_statements -------------------------------------------------
 
 	/**
@@ -1093,7 +1576,12 @@ public class McpHandler
 		boolean includePlan = getOptionalBoolean(args, "includePlan", true);
 
 		requireServerSession(serverName);
-		if (startTime != null) validateTimeRange(startTime, endTime);
+		if (startTime != null)
+		{
+			String[] timeRange = validateTimeRange(startTime, endTime);
+			startTime = timeRange[0];
+			endTime   = timeRange[1];
+		}
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 
@@ -1310,7 +1798,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1343,7 +1833,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1374,7 +1866,9 @@ public class McpHandler
 		int    topN       = getOptionalInt   (args, "topN",      25);
 
 		requireServerSession(serverName);
-		validateTimeRange(startTime, endTime);
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = timeRange[1];
 
 		CentralPersistReader reader = CentralPersistReader.getInstance();
 		List<DbxGraphProperties> props = reader.getGraphProperties(serverName, null);
@@ -1464,7 +1958,7 @@ public class McpHandler
 			result.put("serverName",  serverName);
 			result.put("sampleTime",  root.has("resolvedTime") ? root.get("resolvedTime").asText() : timeNow);
 			result.put("cmCount",     flat.size());
-			result.put("hint",        "Use cmName with get_metric_data to fetch time-series, or /api/mgt/cm/data for the live snapshot.");
+			result.put("hint",        "Use cmName with get_metric_data for its graphs (a summary; raw=true for the time series), or /api/mgt/cm/data for the live snapshot.");
 			result.set("cms",         flat);
 			return _om.writeValueAsString(result);
 		}
@@ -1895,6 +2389,7 @@ public class McpHandler
 		"missing index", // CmIndexMissing
 		"unused index",  // CmIndexUnused
 		"page usage",    // CmIndexPhysical avg page space used
+		"columnstore",   // CmColumnstore: Columnstore Health (SQL Server)
 		"table/index"    // ASE: Top TABLE/INDEX Activity, Blocking Lock Wait Statistics, etc.
 	);
 
@@ -2287,6 +2782,21 @@ public class McpHandler
 	throws Exception
 	{
 		String serverNameFilter = getOptionalString(args, "serverName", null);
+		String startDate        = getOptionalString(args, "startDate",  null);
+		String endDate          = getOptionalString(args, "endDate",    null);
+		int    limitPerServer   = getOptionalInt   (args, "limit",      14);
+
+		LocalDate startDay = null;
+		LocalDate endDay   = null;
+		try
+		{
+			if (startDate != null && !startDate.isBlank()) startDay = LocalDate.parse(startDate.trim());
+			if (endDate   != null && !endDate  .isBlank()) endDay   = LocalDate.parse(endDate  .trim());
+		}
+		catch (DateTimeParseException ex)
+		{
+			throw new McpInvalidParamsException("'startDate' and 'endDate' must be dates as 'YYYY-MM-DD'. " + ex.getMessage());
+		}
 
 		String reportsDir = DbxTuneCentral.getAppReportsDir();
 		if (reportsDir == null || reportsDir.isEmpty())
@@ -2312,6 +2822,8 @@ public class McpHandler
 
 		ArrayNode reports = _om.createArrayNode();
 		SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd_HHmm");
+		Map<String, Integer> countPerServer = new HashMap<>();
+		int skippedByLimit = 0;
 
 		for (File f : files)
 		{
@@ -2345,13 +2857,28 @@ public class McpHandler
 			Date reportDate = null;
 			try { reportDate = sdf.parse(dateStr); } catch (ParseException ignored) {}
 
+			// The day the report covers: it is saved just after midnight, for the day before (as the Overview page shows it)
+			LocalDate reportDay = reportDate == null ? null : reportDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().minusDays(1);
+			if (startDay != null && (reportDay == null || reportDay.isBefore(startDay))) continue;
+			if (endDay   != null && (reportDay == null || reportDay.isAfter (endDay  ))) continue;
+
+			int cnt = countPerServer.merge(srvName, 1, Integer::sum);
+			if (limitPerServer > 0 && cnt > limitPerServer)
+			{
+				skippedByLimit++;
+				continue;
+			}
+
 			ObjectNode entry = _om.createObjectNode();
 			entry.put("filename",        name);
 			entry.put("serverName",      srvName);
+			if (reportDay != null)
+				entry.put("reportDay",   reportDay.toString());
 			entry.put("date",            dateStr);
 			entry.put("nothingToReport", nothingToReport);
 			entry.put("issueLevel",      issueLevel);
 			entry.put("sizeKB",          f.length() / 1024);
+			entry.put("hasDigestFile",   DailySummaryReportDefault.getLlmDigestFile(f).isFile());
 			if (reportDate != null)
 				entry.put("reportDateIso", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm").format(reportDate));
 			reports.add(entry);
@@ -2360,7 +2887,65 @@ public class McpHandler
 		ObjectNode result = _om.createObjectNode();
 		result.put("reportsDir", reportsDir);
 		result.put("count",      reports.size());
+		if (skippedByLimit > 0)
+			result.put("note", skippedByLimit + " older report(s) not listed: more than limit=" + limitPerServer + " per server. Use 'limit' (0 = all) or 'startDate'/'endDate'.");
+		result.put("hint", "'reportDay' is the day a report covers ('date' is when it was saved). "
+				+ "Read one with get_daily_report_digest (date=reportDay). 'hasDigestFile'=false: the digest is read from the report itself "
+				+ "(works for reports made by a recent DbxTune; older ones have none, then use get_daily_report_section).");
 		result.set("reports",    reports);
+		return _om.writeValueAsString(result);
+	}
+
+	// -- get_daily_report_digest -----------------------------------------------
+
+	private String toolGetDailyReportDigest(JsonNode args)
+	throws Exception
+	{
+		String serverName = getRequiredString(args, "serverName");
+		String date       = getOptionalString(args, "date", "latest").trim();
+
+		String reportsDir = DbxTuneCentral.getAppReportsDir();
+		if (reportsDir == null || reportsDir.isEmpty())
+			throw new McpInvalidParamsException("DbxCentral reports directory is not configured.");
+
+		// 'latest': the newest report of the server. A day: the report whose period begins on that day (as the AI Analysis page finds it)
+		File   reportFile;
+		String digestJson;
+		if (date.isEmpty() || "latest".equalsIgnoreCase(date))
+		{
+			reportFile = resolveDsrFile(new File(reportsDir), serverName, "latest");
+			if (reportFile == null)
+				throw new McpInvalidParamsException("No Daily Summary Report found for server '" + serverName + "'. Use list_daily_reports to see available reports.");
+			digestJson = LlmDsrAnalysisServlet.readDigest(reportFile);
+		}
+		else
+		{
+			LocalDate day;
+			try { day = LocalDate.parse(date.length() > 10 ? date.substring(0, 10) : date); }
+			catch (DateTimeParseException ex) { throw new McpInvalidParamsException("'date' must be 'latest' or the day the report covers as 'YYYY-MM-DD', not '" + date + "'."); }
+
+			Object[] found = LlmDsrAnalysisServlet.findReportForPeriod(serverName, day, _om);
+			if (found == null)
+				throw new McpInvalidParamsException("No Daily Summary Report with a digest found for server '" + serverName + "' covering the day " + day + ". "
+						+ "Use list_daily_reports (field 'reportDay'); a report without a digest (made by an older DbxTune) can still be read with get_daily_report_section.");
+			reportFile = (File)   found[0];
+			digestJson = (String) found[1];
+		}
+
+		if (digestJson == null)
+			throw new McpInvalidParamsException("The report '" + reportFile.getName() + "' has no digest: it was made by an older DbxTune, or with '"
+					+ DailySummaryReportDefault.PROPKEY_llmDigestEnabled + "=false'. Use get_daily_report_section (no section = the table of contents) instead.");
+
+		// get_daily_report_section takes the SAVE time of the file name ({srv}.{yyyy-MM-dd_HHmm}...html), not the day the report covers
+		Matcher savedM = Pattern.compile("\\.(\\d{4}-\\d{2}-\\d{2}_\\d{4})\\.").matcher(reportFile.getName());
+		String  saved  = savedM.find() ? savedM.group(1) : "latest";
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("filename", reportFile.getName());
+		result.put("hint", "Sections are sorted: ERROR, WARNING, FYI, then the rest. 'namesOnly' = sections with nothing to say, "
+				+ "'dropped' = sections left out for size. For the full data of a section: get_daily_report_section serverName='" + serverName
+				+ "' date='" + saved + "' section=<subject>.");
+		result.set("digest", _om.readTree(digestJson));
 		return _om.writeValueAsString(result);
 	}
 
@@ -3045,12 +3630,215 @@ public class McpHandler
 		}
 	}
 
+	// -- get_servers_overview -------------------------------------------------
+
+	/**
+	 * One call for "how are my servers?": per server the collector status (age of the last sample), the active alarms
+	 * (one line each), the alarm events of the period counted per alarm class, and the latest Daily Summary Report's level
+	 * with its ERROR/WARNING sections (from its digest). Only what DbxCentral has: no collector is called.
+	 */
+	private String toolGetServersOverview(JsonNode args)
+	throws Exception
+	{
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		int     hours           = getOptionalInt    (args, "hours",           24);
+		boolean includeDisabled = getOptionalBoolean(args, "includeDisabled", false);
+
+		requireReader();
+		if (serverName != null)
+			requireServerSession(serverName);
+		if (hours < 1 || hours > _maxTimeRangeHours)
+			throw new McpInvalidParamsException("'hours' must be 1 - " + _maxTimeRangeHours + " (DbxTuneCentral.mcp.maxTimeRangeHours).");
+
+		CentralPersistReader reader = CentralPersistReader.getInstance();
+		long      nowMs = System.currentTimeMillis();
+		Timestamp since = new Timestamp(nowMs - hours * 3_600_000L);
+		SimpleDateFormat hm = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+
+		// The alarm events of the period: per server, per alarm class (counted in the DB, no descriptions read)
+		Map<String, Map<String, ObjectNode>> alarmsBySrv = new HashMap<>();
+		for (Map<String, Object> row : reader.getAlarmHistoryCounts(serverName, since))
+		{
+			String srv = (String) row.get("srvName");
+			String cls = (String) row.get("alarmClass");
+			ObjectNode c = alarmsBySrv.computeIfAbsent(srv, k -> new LinkedHashMap<>()).computeIfAbsent(cls, k -> {
+				ObjectNode n = _om.createObjectNode();
+				n.put("alarmClass", k);
+				n.put("raise", 0);
+				n.put("cancel", 0);
+				return n;
+			});
+			String action   = (String) row.get("action");
+			String severity = (String) row.get("severity");
+			int    count    = (Integer) row.get("count");
+			if ("RAISE".equals(action) || "RE-RAISE".equals(action))
+				c.put("raise", c.get("raise").asInt() + count);
+			else if ("CANCEL".equals(action))
+				c.put("cancel", c.get("cancel").asInt() + count);
+			String worst = c.path("severity").asText("");
+			if (!"ERROR".equals(worst) && ("ERROR".equals(severity) || "WARNING".equals(severity) || worst.isEmpty()))
+				c.put("severity", severity);
+			Timestamp last = (Timestamp) row.get("lastEventTime");
+			if (last != null && (!c.has("lastEvent") || hm.format(last).compareTo(c.get("lastEvent").asText()) > 0))
+				c.put("lastEvent", hm.format(last));
+		}
+
+		// The active alarms, per server
+		Map<String, List<DbxAlarmActive>> activeBySrv = new HashMap<>();
+		for (DbxAlarmActive a : reader.getAlarmActive(serverName))
+			activeBySrv.computeIfAbsent(a.getSrvName(), k -> new ArrayList<>()).add(a);
+		AlarmMuteManager muteMgr = AlarmMuteManager.getInstance();
+
+		// The Daily Summary Reports: the folder is listed once; the newest report per server
+		Map<String, File>   latestDsr     = new HashMap<>();
+		Map<String, String> latestDsrTime = new HashMap<>();
+		File[] reports = new File(DbxTuneCentral.getAppReportsDir()).listFiles(f -> f.getName().endsWith(".html"));
+		Pattern dsrName = Pattern.compile("^(.+?)\\.(\\d{4}-\\d{2}-\\d{2}_\\d{4})(\\.[^.]+)?\\.html$"); // {srv}.{saved yyyy-MM-dd_HHmm}[.-NTR-|.-FYI-|.-WARN-].html
+		if (reports != null)
+			for (File f : reports)
+			{
+				Matcher m = dsrName.matcher(f.getName());
+				if (!m.matches())
+					continue;
+				String srv   = m.group(1);
+				String saved = m.group(2);
+				if (saved.compareTo(latestDsrTime.getOrDefault(srv, "")) > 0)
+				{
+					latestDsr    .put(srv, f);
+					latestDsrTime.put(srv, saved);
+				}
+			}
+
+		ArrayNode servers = _om.createArrayNode();
+		int attentionCount = 0;
+		List<DbxCentralSessions> sessions = reader.getSessions(true, -1);
+		for (DbxCentralSessions sess : sessions)
+		{
+			String srv = sess.getServerName();
+			if (serverName != null && !serverName.equals(srv))
+				continue;
+			boolean disabled = sess.hasStatus(DbxCentralSessions.ST_DISABLED);
+			if (disabled && !includeDisabled)
+				continue;
+
+			ObjectNode so = _om.createObjectNode();
+			List<String> attention = new ArrayList<>();
+			so.put("serverName", srv);
+			so.put("dbxApp",     sess.getProductString());
+			if (disabled)
+				so.put("disabled", true);
+
+			// Collector status: no sample for 3 sample intervals (min 10 minutes) = not collecting
+			long ageSec   = sess.getLastSampleAgeInSec();
+			int  interval = sess.getCollectorSampleInterval();
+			so.put("lastSample",       sess.getLastSampleTime() == null ? "" : hm.format(sess.getLastSampleTime()));
+			so.put("lastSampleAgeMin", Math.round(ageSec / 6.0) / 10.0);
+			if (!disabled && ageSec > Math.max(600, 3L * interval))
+				attention.add("no samples for " + (ageSec >= 7200 ? (ageSec / 3600) + " hours" : (ageSec / 60) + " minutes"));
+
+			// Active alarms: one line each
+			ArrayNode act = _om.createArrayNode();
+			for (DbxAlarmActive a : activeBySrv.getOrDefault(srv, Collections.emptyList()))
+			{
+				String desc = StringUtil.hasValue(a.getLastDescription()) ? a.getLastDescription() : a.getDescription();
+				desc = desc == null ? "" : desc.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+				if (desc.length() > 200)
+					desc = desc.substring(0, 200) + "...";
+				boolean muted = a.getAlarmId() != null && muteMgr.isMuted(a.getAlarmId());
+				act.add(a.getSeverity() + " " + a.getAlarmClass()
+						+ (StringUtil.hasValue(a.getExtraInfo()) ? " [" + a.getExtraInfo() + "]" : "")
+						+ (a.getCreateTime() != null ? " since " + hm.format(a.getCreateTime()) : "")
+						+ (muted ? " (MUTED)" : "")
+						+ (desc.isEmpty() ? "" : ": " + desc));
+				if (!muted && ("ERROR".equals(a.getSeverity()) || "WARNING".equals(a.getSeverity())))
+					attention.add("active " + a.getSeverity() + " alarm " + a.getAlarmClass());
+			}
+			so.set("activeAlarms", act);
+
+			// The alarm events of the period: most raised first, at most 10 classes
+			List<ObjectNode> classes = new ArrayList<>(alarmsBySrv.getOrDefault(srv, Collections.emptyMap()).values());
+			classes.sort(Comparator.comparingInt((ObjectNode c) -> c.get("raise").asInt()).reversed());
+			int raised = 0;
+			for (ObjectNode c : classes)
+				raised += c.get("raise").asInt();
+			ObjectNode per = so.putObject("alarmsInPeriod");
+			per.put("raised", raised);
+			ArrayNode byClass = per.putArray("byClass");
+			classes.stream().limit(10).forEach(byClass::add);
+			if (classes.size() > 10)
+				per.put("more", (classes.size() - 10) + " more alarm classes: get_alarm_history serverName='" + srv + "'");
+
+			// The latest Daily Summary Report: its level and the ERROR/WARNING sections (from the digest)
+			File dsr = latestDsr.get(srv);
+			if (dsr != null)
+			{
+				ObjectNode dr = so.putObject("latestDailyReport");
+				dr.put("filename", dsr.getName());
+				try
+				{
+					String digest = LlmDsrAnalysisServlet.readDigest(dsr);
+					if (digest == null)
+						dr.put("note", "made by an older DbxTune: no digest, read it with get_daily_report_section");
+					else
+					{
+						JsonNode d = _om.readTree(digest);
+						String begin = d.path("periodBegin").asText("");
+						dr.put("reportDay", begin.length() >= 10 ? begin.substring(0, 10) : begin);
+						dr.put("level",     d.path("reportLevel").asText(""));
+						ArrayNode issues = dr.putArray("issues");
+						for (JsonNode sec : d.path("sections"))
+						{
+							String lvl = sec.path("level").asText("");
+							if (("ERROR".equals(lvl) || "WARNING".equals(lvl)) && issues.size() < 8)
+								issues.add(lvl + ": " + sec.path("subject").asText("") + (sec.hasNonNull("reason") ? " - " + sec.get("reason").asText() : ""));
+						}
+						if ("ERROR".equals(d.path("reportLevel").asText()))
+							attention.add("latest daily report has ERROR sections");
+					}
+				}
+				catch (Exception ex)
+				{
+					dr.put("note", "could not read its digest: " + ex.getMessage());
+				}
+				long dsrAgeDays = (nowMs - dsr.lastModified()) / 86_400_000L;
+				if (dsrAgeDays >= 2 && !disabled)
+					dr.put("age", "saved " + dsrAgeDays + " days ago: no newer report");
+			}
+
+			if (!attention.isEmpty())
+			{
+				attentionCount++;
+				ArrayNode att = _om.createArrayNode();
+				attention.forEach(att::add);
+				so.set("needsAttention", att);
+			}
+			servers.add(so);
+		}
+
+		// Servers that need attention first, then by name
+		List<JsonNode> sorted = new ArrayList<>();
+		servers.forEach(sorted::add);
+		sorted.sort(Comparator.comparing((JsonNode n) -> !n.has("needsAttention")).thenComparing(n -> n.path("serverName").asText()));
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("generatedAt", hm.format(new Timestamp(nowMs)));
+		result.put("periodHours", hours);
+		result.put("serverCount", sorted.size());
+		result.put("needAttention", attentionCount);
+		result.put("hint", "Servers that need attention come first. Next: get_daily_report_digest (a day), get_alarm_history (alarms of one server), "
+				+ "get_performance_summary / get_wait_stats / get_top_queries (now).");
+		ArrayNode out = result.putArray("servers");
+		sorted.forEach(out::add);
+		return _om.writeValueAsString(result);
+	}
+
 	// -- get_active_alarms -----------------------------------------------------
 
 	private String toolGetActiveAlarms(JsonNode args)
 	throws Exception
 	{
-		String serverName = getOptionalString(args, "serverName", null);
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		boolean includeExtended = getOptionalBoolean(args, "includeExtended", false);
 
 		requireReader();
 
@@ -3078,28 +3866,110 @@ public class McpHandler
 			}
 		}
 
-		return _om.writeValueAsString(alarms);
+		ArrayNode out = _om.valueToTree(alarms);
+		if (!includeExtended)
+			for (JsonNode a : out)
+				((ObjectNode) a).remove(ALARM_EXTENDED_FIELDS);
+		return _om.writeValueAsString(out);
 	}
+
+	/** The HTML of an alarm (graphs, tables): ~50-300 KB per alarm. Left out of the alarm tools unless includeExtended=true. */
+	private static final List<String> ALARM_EXTENDED_FIELDS = Arrays.asList("extendedDescription", "lastExtendedDescription");
 
 	// -- get_alarm_history -----------------------------------------------------
 
 	private String toolGetAlarmHistory(JsonNode args)
 	throws Exception
 	{
-		String serverName = getOptionalString(args, "serverName", null);
-		String startTime  = getOptionalString(args, "startTime",  "-24h");
-		String endTime    = getOptionalString(args, "endTime",    null);
-		String type       = getOptionalString(args, "type",       null);
-		String category   = getOptionalString(args, "category",   null);
+		String  serverName      = getOptionalString (args, "serverName",      null);
+		String  startTime       = getOptionalString (args, "startTime",       "-24h");
+		String  endTime         = getOptionalString (args, "endTime",         null);
+		String  type            = getOptionalString (args, "type",            null);
+		String  category        = getOptionalString (args, "category",        null);
+		String  alarmClass      = getOptionalString (args, "alarmClass",      null);
+		boolean includeDetails  = getOptionalBoolean(args, "includeDetails",  false);
+		boolean includeExtended = getOptionalBoolean(args, "includeExtended", false);
 
 		requireReader();
 
 		if (serverName != null && !serverName.isEmpty())
 			requireServerSession(serverName);
 
+		// 'type' and 'category' go as text into the SQL: only names
+		if ((type != null && !type.matches("[A-Za-z_-]+")) || (category != null && !category.matches("[A-Za-z_-]+")))
+			throw new McpInvalidParamsException("'type' is an action (RAISE, RE-RAISE, CANCEL) and 'category' a category name (for example CPU, SPACE, LOCK): letters, '_' and '-' only.");
+
+		String[] timeRange = validateTimeRange(startTime, endTime);
+		startTime = timeRange[0];
+		endTime   = "now".equalsIgnoreCase(timeRange[1]) ? null : timeRange[1];
+
 		List<DbxAlarmHistory> history = CentralPersistReader.getInstance()
-				.getAlarmHistory(serverName, startTime, endTime, type, category);
-		return _om.writeValueAsString(history);
+				.getAlarmHistory(serverName, startTime, endTime, type, category, includeDetails && includeExtended);
+		if (alarmClass != null)
+		{
+			String cls = alarmClass.replaceFirst("^AlarmEvent", ""); // stored without the 'AlarmEvent' prefix
+			history.removeIf(h -> !cls.equalsIgnoreCase(String.valueOf(h.getAlarmClass()).replaceFirst("^AlarmEvent", "")));
+		}
+
+		if (includeDetails)
+		{
+			ArrayNode out = _om.valueToTree(history);
+			if (!includeExtended)
+				for (JsonNode h : out)
+					((ObjectNode) h).remove(ALARM_EXTENDED_FIELDS);
+			return _om.writeValueAsString(out);
+		}
+
+		// The default: one row per alarm (server + class + serviceInfo + extraInfo), the events counted
+		Map<String, ObjectNode> groups = new LinkedHashMap<>();
+		for (DbxAlarmHistory h : history)
+		{
+			String key = h.getSrvName() + "|" + h.getAlarmClass() + "|" + h.getServiceInfo() + "|" + h.getExtraInfo();
+			ObjectNode g = groups.get(key);
+			if (g == null)
+			{
+				g = _om.createObjectNode();
+				g.put("srvName",    h.getSrvName());
+				g.put("alarmClass", h.getAlarmClass());
+				g.put("serviceInfo", h.getServiceInfo());
+				g.put("extraInfo",  h.getExtraInfo());
+				g.put("category",   h.getCategory());
+				g.put("severity",   h.getSeverity());
+				g.put("events", 0);
+				g.put("raise", 0);
+				g.put("reRaise", 0);
+				g.put("cancel", 0);
+				g.put("firstTime", String.valueOf(h.getEventTime()));
+				groups.put(key, g);
+			}
+			g.put("events", g.get("events").asInt() + 1);
+			String action = h.getAction();
+			String cntField = "RAISE".equals(action) ? "raise" : "RE-RAISE".equals(action) ? "reRaise" : "CANCEL".equals(action) ? "cancel" : null;
+			if (cntField != null)
+				g.put(cntField, g.get(cntField).asInt() + 1);
+			if ("ERROR".equals(h.getSeverity()) || ("WARNING".equals(h.getSeverity()) && !"ERROR".equals(g.get("severity").asText())))
+				g.put("severity", h.getSeverity()); // the worst seen
+			g.put("lastTime",   String.valueOf(h.getEventTime()));
+			g.put("lastAction", action);
+			String desc = StringUtil.hasValue(h.getLastDescription()) ? h.getLastDescription() : h.getDescription();
+			if (StringUtil.hasValue(desc))
+				g.put("lastDescription", desc);
+			if (h.getThreshold() != null)
+				g.put("threshold", h.getThreshold());
+		}
+		List<ObjectNode> sorted = new ArrayList<>(groups.values());
+		sorted.sort(Comparator.comparingInt((ObjectNode g) -> g.get("events").asInt()).reversed());
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("startTime",   startTime);
+		result.put("endTime",     endTime == null ? "now" : endTime);
+		result.put("eventCount",  history.size());
+		result.put("alarmCount",  sorted.size());
+		result.put("hint", "One row per alarm (server + alarmClass + serviceInfo + extraInfo), most events first; times are the first and last event. "
+				+ "The single events: includeDetails=true (with alarmClass / type / category to narrow it).");
+		ArrayNode alarms = result.putArray("alarms");
+		sorted.forEach(alarms::add);
+		return _om.writeValueAsString(result);
 	}
 
 	// -- get_dbms_config -------------------------------------------------------
@@ -3144,6 +4014,138 @@ public class McpHandler
 			err.put("message", "Collector at " + baseUrl + " is not reachable: " + ex.getMessage());
 			return _om.writeValueAsString(err);
 		}
+	}
+
+	// -- get_errors ------------------------------------------------------------
+
+	/**
+	 * Errors/health of the monitoring itself: a Collector (its /api/mgt/errors), DbxCentral (in this process), or '*' all Collectors
+	 */
+	private String toolGetErrors(JsonNode args)
+	throws Exception
+	{
+		String  serverName        = getOptionalString (args, "serverName",        null);
+		String  action            = getOptionalString (args, "action",            "summary");
+		String  since             = getOptionalString (args, "since",             null);
+		String  level             = getOptionalString (args, "level",             "WARN");
+		int     limit             = getOptionalInt    (args, "limit",             100);
+		boolean includeStacktrace = getOptionalBoolean(args, "includeStacktrace", false);
+
+		if (!Arrays.asList("summary", "list", "health", "cm-issues").contains(action))
+			throw new McpInvalidParamsException("'action' must be summary, list, health or cm-issues.");
+		long sinceMs = StringUtil.hasValue(since) ? resolveTimestamp(since).getTime() : 0;
+
+		// DbxCentral itself: in this process
+		if (StringUtil.isNullOrBlank(serverName))
+		{
+			Map<String, Object> res = ErrorsServlet.getErrors(action, sinceMs, "ERROR".equalsIgnoreCase(level), limit, includeStacktrace);
+
+			// DbxCentral's view of the Collectors: the ones that stopped sending (same rule as get_servers_overview)
+			if (("summary".equals(action) || "health".equals(action)) && CentralPersistReader.hasInstance())
+			{
+				@SuppressWarnings("unchecked")
+				List<Map<String, Object>> health = (List<Map<String, Object>>) res.get("health");
+				for (DbxCentralSessions sess : CentralPersistReader.getInstance().getSessions(true, -1))
+				{
+					if (sess.hasStatus(DbxCentralSessions.ST_DISABLED))
+						continue;
+					long ageSec = sess.getLastSampleAgeInSec();
+					if (ageSec > Math.max(600, 3L * sess.getCollectorSampleInterval()))
+					{
+						Map<String, Object> f = new LinkedHashMap<>();
+						f.put("severity", "WARN");
+						f.put("check",    "collector-not-sending");
+						f.put("server",   sess.getServerName());
+						f.put("message",  "No samples from the Collector for " + (ageSec >= 7200 ? (ageSec / 3600) + " hours" : (ageSec / 60) + " minutes") + ".");
+						health.add(f);
+					}
+				}
+			}
+			return _om.writeValueAsString(res);
+		}
+
+		// One Collector
+		if (!"*".equals(serverName))
+		{
+			requireServerSession(serverName);
+			return proxyCollector(serverName, "/api/mgt/errors",
+					"action",            action,
+					"sinceMs",           sinceMs > 0 ? Long.toString(sinceMs) : "",
+					"level",             level,
+					"limit",             Integer.toString(limit),
+					"includeStacktrace", Boolean.toString(includeStacktrace));
+		}
+
+		// All Collectors (in parallel): per server the counts, health and cmIssues (not the message groups)
+		requireReader();
+		List<String> srvNames = new ArrayList<>();
+		for (DbxCentralSessions sess : CentralPersistReader.getInstance().getSessions(true, -1))
+			if (!sess.hasStatus(DbxCentralSessions.ST_DISABLED))
+				srvNames.add(sess.getServerName());
+		Collections.sort(srvNames, String.CASE_INSENSITIVE_ORDER);
+
+		Map<String, CompletableFuture<String>> answers = new LinkedHashMap<>();
+		for (String srv : srvNames)
+		{
+			try
+			{
+				String[] collectorInfo = resolveCollectorInfo(srv);
+				HtmlQueryString qs = new HtmlQueryString(collectorInfo[0] + "/api/mgt/errors");
+				qs.add("action", "summary");
+				qs.addIfNotEmpty("sinceMs", sinceMs > 0 ? Long.toString(sinceMs) : "");
+				qs.add("level",  level);
+				qs.add("limit",  "1"); // the groups are not shown here, only counted
+				HttpRequest.Builder rb = HttpRequest.newBuilder().uri(URI.create(qs.toString())).timeout(Duration.ofSeconds(20)).GET();
+				if (StringUtil.hasValue(collectorInfo[1]))
+					rb.header("Authorization", collectorInfo[1]);
+				answers.put(srv, _httpClient.sendAsync(rb.build(), HttpResponse.BodyHandlers.ofString())
+						.thenApply(r -> r.statusCode() == 200 ? r.body() : "{\"error\":\"collector-http-error\",\"httpStatus\":" + r.statusCode() + "}")
+						.exceptionally(ex -> "{\"error\":\"collector-offline\",\"message\":" + quoteJson("Collector is not reachable: " + ex.getMessage()) + "}"));
+			}
+			catch (Exception ex)
+			{
+				answers.put(srv, CompletableFuture.completedFuture("{\"error\":\"no-collector\",\"message\":" + quoteJson(ex.getMessage()) + "}"));
+			}
+		}
+
+		ArrayNode servers = _om.createArrayNode();
+		for (Map.Entry<String, CompletableFuture<String>> e : answers.entrySet())
+		{
+			ObjectNode so = servers.addObject();
+			so.put("serverName", e.getKey());
+			JsonNode ans;
+			try { ans = _om.readTree(e.getValue().get(30, TimeUnit.SECONDS)); }
+			catch (Exception ex) { ans = _om.createObjectNode().put("error", "collector-timeout").put("message", ex.toString()); }
+
+			if (ans.has("error"))
+			{
+				so.set("error", ans.get("error"));
+				if (ans.has("message"))
+					so.set("message", ans.get("message"));
+				if (ans.has("httpStatus"))
+					so.set("httpStatus", ans.get("httpStatus"));
+				continue;
+			}
+			JsonNode log = ans.path("log");
+			so.put("errorCount", log.path("errorCount").asInt());
+			so.put("warnCount",  log.path("warnCount").asInt());
+			so.put("groupCount", ans.path("groupCount").asInt());
+			so.set("health",     ans.path("health"));
+			so.set("cmIssues",   ans.path("cmIssues"));
+		}
+
+		ObjectNode result = _om.createObjectNode();
+		if (sinceMs > 0)
+			result.put("since", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(sinceMs)));
+		result.put("note", "Drill into one server with get_errors serverName='<name>' (action=summary for the message groups, list for the messages).");
+		result.set("servers", servers);
+		return _om.writeValueAsString(result);
+	}
+
+	private String quoteJson(String str)
+	{
+		try { return _om.writeValueAsString(str == null ? "" : str); }
+		catch (Exception ex) { return "\"\""; }
 	}
 
 	// -- get_deadlocks --------------------------------------------------------
@@ -3564,7 +4566,8 @@ public class McpHandler
 			+ "## Step 1 — Identify the server and its DBMS type\n"
 			+ (hasSrv
 				? "Server is already specified: **" + serverName + "**.\n"
-				: "Call `list_servers` to see all monitored servers. Pick the one to investigate.\n")
+				: "Call `get_servers_overview` (all servers: collector status, active alarms, alarm counts, the latest daily report) "
+				+ "and pick the server(s) listed under 'needsAttention'.\n")
 			+ "Check the `productString` field to determine the DBMS type, then follow the matching workflow:\n\n"
 			+ "  - **SqlServerTune** → follow the `diagnose_sqlserver` prompt workflow\n"
 			+ "  - **AseTune**       → follow the `diagnose_ase` prompt workflow\n"
@@ -3573,9 +4576,14 @@ public class McpHandler
 			+ "  - **Db2Tune**       → use get_wait_stats (CmTimeSpent) + get_top_queries (CmStatements, totals) + get_active_statements (blocking, long statements, idle transactions with locks) + get_active_alarms + get_dbms_config (its config issues), and the Daily Summary Report section 'Top SQL Statements' for the single statements\n\n"
 			+ "## Step 2 — Always start with alarms\n"
 			+ "Call `get_active_alarms` (and `get_alarm_history` startTime='" + timeRange + "') "
-			+ "to see what thresholds have been breached — this often points directly to the problem area.\n\n"
+			+ "to see what thresholds have been breached — this often points directly to the problem area.\n"
+			+ "For a whole day (or 'yesterday'), also call `get_daily_report_digest` (date = that day): the Daily Summary Report's "
+			+ "findings per section, ERROR first, in one small answer.\n\n"
 			+ "## Step 3 — DBMS-specific deep dive\n"
-			+ "Proceed with the vendor-specific workflow above based on the DBMS type found in Step 1.\n\n"
+			+ "Proceed with the vendor-specific workflow above based on the DBMS type found in Step 1.\n"
+			+ "For the SQL (all DBMS types with an online collector): `get_top_queries` for the expensive statements; "
+			+ "'it was faster yesterday' = `get_top_queries` compare='1d' rankBy='regressed' (or 'new'); "
+			+ "one statement's time line, plans and tables = `get_top_query_detail`; many tiny statements = `get_chatty_statements` (N+1).\n\n"
 			+ "## Final output\n"
 			+ "Synthesize findings into:\n"
 			+ "  (a) What the problem is and which metric confirms it\n"
@@ -3794,8 +4802,31 @@ public class McpHandler
 			throw new McpInvalidParamsException("Server '" + serverName + "' not found. Use list_servers to see available servers.");
 	}
 
-	private void validateTimeRange(String startTime, String endTime)
+	/**
+	 * Checks the max time range, and returns {startTime, endTime} to use.<br>
+	 * When there is an end (not 'now'), relative times are resolved to timestamps, relative to now: the readers take only
+	 * 'now' or a timestamp as the end (H2 "Cannot parse TIMESTAMP" otherwise), and they ignore the end when the start is
+	 * relative. '-24h' to '-18h' = from 24 hours ago to 18 hours ago.
+	 */
+	private String[] validateTimeRange(String startTime, String endTime)
 	{
+		if (endTime != null && !endTime.isBlank() && !"now".equalsIgnoreCase(endTime.trim()))
+		{
+			long nowMs = System.currentTimeMillis();
+			SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+			try
+			{
+				if (endTime.trim().startsWith("-"))
+					endTime = sdf.format(TopSqlServlet.parseTimestampExpr(endTime, nowMs));
+				if (startTime != null && startTime.trim().startsWith("-"))
+					startTime = sdf.format(TopSqlServlet.parseTimestampExpr(startTime, nowMs));
+			}
+			catch (IllegalArgumentException ex)
+			{
+				throw new McpInvalidParamsException("Use 'now', a relative time like '-18h' / '-30m' / '-2d', or a timestamp 'YYYY-MM-DD HH:mm[:ss]'. " + ex.getMessage());
+			}
+		}
+
 		// Enforce max time range
 		// We do a rough check: if relative (starts with '-'), parse the hours
 		if (startTime != null && startTime.matches("-\\d+[hH]"))
@@ -3827,6 +4858,7 @@ public class McpHandler
 		{
 			// a form parseTimestampExpr does not know: the tool reading the data validates it
 		}
+		return new String[] { startTime, endTime };
 	}
 
 	private void appendGraphData(ArrayNode target, CentralPersistReader reader,
@@ -3883,6 +4915,72 @@ public class McpHandler
 				_logger.debug("MCP aggregated: no data for {}/{} on {}: {}", cmName, p.getGraphName(), serverName, e.getMessage());
 			}
 		}
+	}
+
+	/**
+	 * One graph's time series as a summary: per series min/avg/max/last and the time of the max, in the graph's own series order.
+	 * <pre>
+	 * { cmName, graphName, graphLabel, percent, samples, fromTime, toTime,
+	 *   series: [ {name, min, avg, max, maxTime, last}, ... ] }
+	 * </pre>
+	 * @return null when there are no rows
+	 */
+	private ObjectNode summarizeGraphData(List<DbxGraphData> rows)
+	{
+		if (rows == null || rows.isEmpty()) return null;
+
+		DbxGraphData first = rows.get(0);
+		Map<String, double[]>  acc     = new LinkedHashMap<>(); // series -> [min, max, sum, count, last]
+		Map<String, Timestamp> maxTime = new HashMap<>();
+		Timestamp minTs = null, maxTs = null;
+
+		for (DbxGraphData row : rows)
+		{
+			Timestamp ts = row.getSessionSampleTime();
+			if (ts != null)
+			{
+				if (minTs == null || ts.before(minTs)) minTs = ts;
+				if (maxTs == null || ts.after(maxTs))  maxTs = ts;
+			}
+			if (row.getData() == null) continue;
+			for (Map.Entry<String, Double> e : row.getData().entrySet())
+			{
+				if (e.getValue() == null) continue;
+				double v = e.getValue();
+				double[] a = acc.computeIfAbsent(e.getKey(), k -> new double[] { Double.MAX_VALUE, -Double.MAX_VALUE, 0, 0, 0 });
+				if (v < a[0]) a[0] = v;
+				if (v > a[1]) { a[1] = v; maxTime.put(e.getKey(), ts); }
+				a[2] += v;
+				a[3]++;
+				a[4] = v; // rows are in time order
+			}
+		}
+
+		ObjectNode result = _om.createObjectNode();
+		result.put("cmName",     first.getCmName());
+		result.put("graphName",  first.getGraphName());
+		result.put("graphLabel", first.getGraphLabel() != null ? first.getGraphLabel() : "");
+		if (first.isPercentGraph())
+			result.put("percent", true);
+		result.put("samples",    rows.size());
+		if (minTs != null) result.put("fromTime", minTs.toString());
+		if (maxTs != null) result.put("toTime",   maxTs.toString());
+
+		ArrayNode series = result.putArray("series");
+		for (Map.Entry<String, double[]> e : acc.entrySet())
+		{
+			double[] a = e.getValue();
+			ObjectNode sn = series.addObject();
+			sn.put("name", e.getKey());
+			sn.put("min",  round2(a[0]));
+			sn.put("avg",  round2(a[2] / a[3]));
+			sn.put("max",  round2(a[1]));
+			Timestamp mt = maxTime.get(e.getKey());
+			if (mt != null)
+				sn.put("maxTime", mt.toString());
+			sn.put("last", round2(a[4]));
+		}
+		return result;
 	}
 
 	/**

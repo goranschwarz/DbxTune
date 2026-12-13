@@ -23,7 +23,14 @@ package com.dbxtune.central.controllers;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -33,6 +40,8 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.central.mcp.McpTokenStore;
+import com.dbxtune.central.mcp.McpTokenStore.Entry;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.CentralPersistWriterJdbc;
@@ -62,6 +71,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  *   <li>{@code reject}        — reject a pending user (sets Status=LOCKED): username</li>
  *   <li>{@code lock}          — lock an active user: username</li>
  *   <li>{@code unlock}        — unlock a locked user: username</li>
+ *   <li>{@code revokeMcp}     — remove the user's MCP tokens (OAuth logins from MCP clients): username</li>
  * </ul>
  */
 public class UsersAdminServlet extends HttpServlet
@@ -109,6 +119,7 @@ public class UsersAdminServlet extends HttpServlet
 				case "reject":        handleReject       (req, resp, om, writer); break;
 				case "lock":          handleLock         (req, resp, om, writer); break;
 				case "unlock":        handleUnlock       (req, resp, om, writer); break;
+				case "revokeMcp":     handleRevokeMcp    (req, resp, om        ); break;
 				default:
 					resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 					om.writeValue(resp.getWriter(), buildError("Unknown operation: '" + op + "'."));
@@ -154,6 +165,12 @@ public class UsersAdminServlet extends HttpServlet
 	{
 		List<DbxCentralUser> users = CentralPersistReader.getInstance().getDbxCentralUsers();
 		ArrayNode arr = om.createArrayNode();
+
+		// MCP calls per user the last 7 days (the MCP usage log); the user list is shown even if this fails
+		Map<String, Long> mcpCalls7d = new HashMap<>();
+		try { mcpCalls7d = CentralPersistReader.getInstance().getMcpUsageCallsPerUser(System.currentTimeMillis() - 7 * 24 * 3600_000L); }
+		catch (SQLException ex) { _logger.warn("UsersAdminServlet: could not read the MCP usage log. Caught: " + ex); }
+
 		for (DbxCentralUser u : users)
 		{
 			ObjectNode node = om.createObjectNode();
@@ -171,9 +188,95 @@ public class UsersAdminServlet extends HttpServlet
 			node.put("lastLoginDate",  u.getLastLoginDate() != null ? u.getLastLoginDate().toString(): "");
 			node.put("loginFailCount", u.getLoginFailCount());
 			node.put("loginCount",     u.getLoginCount());
+
+			// MCP clients that logged in as this user (OAuth): how many, which, and when last used
+			List<Entry> tokens = McpTokenStore.getInstance().list(u.getUsername());
+			long   mcpLastUsed = 0;
+			Set<String> mcpClients = new TreeSet<>();
+			for (Entry e : tokens)
+			{
+				mcpLastUsed = Math.max(mcpLastUsed, e.lastUsed);
+				if (e.client != null) mcpClients.add(e.client);
+			}
+			node.put("mcpTokenCount",  tokens.size());
+			node.put("mcpClients",     String.join(", ", mcpClients));
+			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			node.put("mcpCalls7d",     mcpCalls7d.getOrDefault(u.getUsername(), 0L));
+			addMcpTokens(node, tokens);
+			arr.add(node);
+		}
+
+		// MCP clients of users that are not in the table (the built-in 'admin' before its password was changed),
+		// so they can be seen and revoked too
+		Set<String> dbUsers = new TreeSet<>();
+		for (DbxCentralUser u : users)
+			dbUsers.add(u.getUsername());
+		Map<String, List<Entry>> others = new TreeMap<>();
+		for (Entry e : McpTokenStore.getInstance().list(null))
+			if (!dbUsers.contains(e.user))
+				others.computeIfAbsent(e.user, k -> new ArrayList<>()).add(e);
+		for (Map.Entry<String, List<Entry>> me : others.entrySet())
+		{
+			long   mcpLastUsed = 0;
+			Set<String> mcpClients = new TreeSet<>();
+			for (Entry e : me.getValue())
+			{
+				mcpLastUsed = Math.max(mcpLastUsed, e.lastUsed);
+				if (e.client != null) mcpClients.add(e.client);
+			}
+			ObjectNode node = om.createObjectNode();
+			node.put("username",       me.getKey());
+			node.put("notInDb",        true);
+			node.put("roles",          "admin".equals(me.getKey()) ? DbxCentralRealm.ROLE_ADMIN : "");
+			node.put("status",         UserStatus.ACTIVE.getBit());
+			node.put("statusLabel",    "Built-in");
+			node.put("source",         "built-in");
+			node.put("email",          "");
+			node.put("fullName",       "");
+			node.put("requestReason",  "");
+			node.put("addDate",        "");
+			node.put("lastLoginDate",  "");
+			node.put("loginCount",     0);
+			node.put("loginFailCount", 0);
+			node.put("mcpTokenCount",  me.getValue().size());
+			node.put("mcpClients",     String.join(", ", mcpClients));
+			node.put("mcpLastUsed",    mcpLastUsed > 0 ? new Timestamp(mcpLastUsed).toString() : "");
+			node.put("mcpCalls7d",     mcpCalls7d.getOrDefault(me.getKey(), 0L));
+			addMcpTokens(node, me.getValue());
 			arr.add(node);
 		}
 		om.writeValue(resp.getWriter(), arr);
+	}
+
+	/** One entry per MCP token (times in ms), for the tooltip of the 'MCP Clients' column */
+	private static void addMcpTokens(ObjectNode node, List<Entry> tokens)
+	{
+		ArrayNode list = node.putArray("mcpTokens");
+		for (Entry e : tokens)
+		{
+			ObjectNode t = list.addObject();
+			t.put("client",     e.client != null ? e.client : "");
+			t.put("created",    e.created);
+			t.put("expires",    e.expires);
+			t.put("lastUsed",   e.lastUsed);
+			t.put("lastUsedIp", e.lastUsedIp != null ? e.lastUsedIp : "");
+		}
+	}
+
+	private void handleRevokeMcp(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om)
+	throws IOException
+	{
+		String username = StringUtil.nullToValue(req.getParameter("username"), "").trim();
+		if (username.isEmpty())
+		{
+			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+			om.writeValue(resp.getWriter(), buildError("Parameter 'username' is required."));
+			return;
+		}
+
+		int count = McpTokenStore.getInstance().revokeUser(username);
+		_logger.info("UsersAdminServlet.handleRevokeMcp: {} MCP token(s) of '{}' revoked by '{}'.", count, username, req.getRemoteUser());
+		om.writeValue(resp.getWriter(), buildOk(count + " MCP client login(s) of '" + username + "' removed. Those clients have to log in again."));
 	}
 
 	private void handleAdd(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, CentralPersistWriterJdbc writer)
@@ -287,6 +390,7 @@ public class UsersAdminServlet extends HttpServlet
 		}
 
 		writer.deleteDbxCentralUser(username);
+		McpTokenStore.getInstance().revokeUser(username);
 		_logger.info("UsersAdminServlet.handleDelete: Admin deleted user '" + username + "'.");
 		om.writeValue(resp.getWriter(), buildOk("User '" + username + "' has been deleted."));
 	}
@@ -353,6 +457,7 @@ public class UsersAdminServlet extends HttpServlet
 		}
 
 		writer.updateDbxCentralUserStatus(username, UserStatus.LOCKED.getBit());
+		McpTokenStore.getInstance().revokeUser(username);
 		_logger.info("UsersAdminServlet.handleReject: '{}' rejected (Status=LOCKED) by '{}'.", username, req.getRemoteUser());
 
 		NewAccountNotifier.sendUserDecisionNotification(username, userEmail, false, req.getRemoteUser());
@@ -387,6 +492,7 @@ public class UsersAdminServlet extends HttpServlet
 		DbxCentralUser user = CentralPersistReader.getInstance().getDbxCentralUser(username);
 		int newStatus = (user != null) ? UserStatus.set(user.getStatus(), UserStatus.LOCKED) : UserStatus.LOCKED.getBit();
 		writer.updateDbxCentralUserStatus(username, newStatus);
+		McpTokenStore.getInstance().revokeUser(username);
 		_logger.info("UsersAdminServlet.handleLock: '{}' locked by '{}'.", username, req.getRemoteUser());
 		om.writeValue(resp.getWriter(), buildOk("User '" + username + "' has been locked."));
 	}

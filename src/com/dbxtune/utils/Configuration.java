@@ -1705,6 +1705,29 @@ extends Properties
 		return str.startsWith(ENCRYPTED_PREFIX);
 	}
 
+	/**
+	 * Can this value (as written in a config file) be encrypted with {@link #encryptPropertyValue(String, String)}?
+	 * Not: an empty value, a value that is already encrypted, a <code>&lt;placeholder&gt;</code>, or a value that
+	 * {@link #parseProperty(String, String)} resolves to something else (<code>${ENV}</code> anywhere in it, because it is
+	 * substituted before the decryption, <code>prop:</code>, <code>oscmd:</code>), and a GCP IAM login (<code>gcp-iam</code>,
+	 * <code>gcp-iam:&lt;key file&gt;</code>, which is not a password).
+	 *
+	 * @param val  The value, a ':' may be escaped as '\:' (as in a properties file)
+	 * @return null if it can be encrypted, else why not (a short sentence)
+	 */
+	public static String getNotEncryptableReason(String val)
+	{
+		String v = val == null ? "" : val.trim().replace("\\:", ":");
+		if (v.isEmpty())                                 return "The value is empty.";
+		if (v.startsWith(ENCRYPTED_PREFIX))              return "The value is already encrypted.";
+		if (v.contains("${"))                            return "The value refers to an environment variable (${...}).";
+		if (v.startsWith("prop:"))                       return "The value refers to another property (prop:).";
+		if (v.startsWith("oscmd:") || v.startsWith("oscmd-n:")) return "The value is the output of an OS command (oscmd:).";
+		if (v.matches("<[^>]*>"))                        return "The value is a placeholder.";
+		if (v.equalsIgnoreCase("gcp-iam") || v.regionMatches(true, 0, "gcp-iam:", 0, 8)) return "A GCP IAM login (gcp-iam) is not a password.";
+		return null;
+	}
+
 //	@Override
 //	public synchronized Object put(Object key, Object value)
 //	{

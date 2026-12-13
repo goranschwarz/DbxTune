@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -62,6 +63,7 @@ import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
+import com.dbxtune.pcs.PersistWriterBase;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -279,6 +281,15 @@ extends CountersModel
 			_logger.warn("Problems in cm='" + CM_NAME + "', adding addMonTableDictForVersion. Caught: " + e); 
 		//	System.out.println("Problems in cm='" + CM_NAME + "', adding addMonTableDictForVersion. Caught: " + e); 
 		}
+	}
+
+	@Override
+	public List<String[]> getPcsExtraIndexes(int type)
+	{
+		// Top SQL "Table Information" reads this per table (AseAbstract.getTableAndIndexInfo), also on the live day: the same columns as the DSR index
+		if (type == PersistWriterBase.DIFF) return Collections.singletonList(new String[] { "DBName", "ObjectName", "IndexName" });
+		if (type == PersistWriterBase.ABS ) return Collections.singletonList(new String[] { "DBName", "ObjectName", "IndexName", "SessionSampleTime" });
+		return Collections.emptyList();
 	}
 
 	@Override

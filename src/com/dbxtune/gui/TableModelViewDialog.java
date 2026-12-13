@@ -258,7 +258,7 @@ implements ActionListener
 		{
 			String asciiTable = SwingUtils.tableToString(_table);
 			
-			StringSelection data = new StringSelection(asciiTable);
+			StringSelection data = new StringSelection(SwingUtils.toClipboardSafe(asciiTable));
 			Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
 			clipboard.setContents(data, data);
 		}

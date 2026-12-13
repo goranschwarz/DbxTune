@@ -84,6 +84,8 @@ implements ICentralPersistWriter
 		CENTRAL_SESSIONS,
 		CENTRAL_GRAPH_PROFILES,
 		CENTRAL_USERS,
+		CENTRAL_MCP_TOKENS,
+		CENTRAL_MCP_USAGE,
 		DSR_SKIP_ENTRIES,
 		SESSION_SAMPLES,
 		SESSION_SAMPLE_SUM,
@@ -391,6 +393,8 @@ implements ICentralPersistWriter
 		case CENTRAL_SESSIONS:         return          lq + "DbxCentralSessions"          + rq;
 		case CENTRAL_GRAPH_PROFILES:   return          lq + "DbxCentralGraphProfiles"     + rq;
 		case CENTRAL_USERS:            return          lq + "DbxCentralUsers"             + rq;
+		case CENTRAL_MCP_TOKENS:       return          lq + "DbxCentralMcpTokens"         + rq;
+		case CENTRAL_MCP_USAGE:        return          lq + "DbxCentralMcpUsage"          + rq;
 		case DSR_SKIP_ENTRIES:         return          lq + "DbxDsrSkipEntries"           + rq;
 		case SESSION_SAMPLES:          return prefix + lq + "DbxSessionSamples"           + rq;
 		case SESSION_SAMPLE_SUM:       return prefix + lq + "DbxSessionSampleSum"         + rq;
@@ -525,6 +529,42 @@ implements ICentralPersistWriter
 				sbSql.append("   ," + fill(lq + "ApproveDate"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(true ) + "\n");
 				sbSql.append("\n");
 				sbSql.append("   ,PRIMARY KEY (" + lq + "UserName" + rq + ")\n");
+				sbSql.append(") \n");
+			}
+			else if (Table.CENTRAL_MCP_TOKENS.equals(type))
+			{
+				// The personal MCP tokens from the OAuth login (McpTokenStore). Only a SHA-256 hash of a token is stored, never the token.
+				sbSql.append("create table " + tabName + "\n");
+				sbSql.append("( \n");
+				sbSql.append("    " + fill(lq + "TokenHash"          + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   64),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "UserName"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  128),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "ClientName"         + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  255),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "CreatedTime"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "ExpiresTime"        + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "LastUsedTime"       + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "LastUsedIp"         + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   64),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("\n");
+				sbSql.append("   ,PRIMARY KEY (" + lq + "TokenHash" + rq + ")\n");
+				sbSql.append(") \n");
+			}
+			else if (Table.CENTRAL_MCP_USAGE.equals(type))
+			{
+				// One row per MCP call (McpUsageLog): tools/call, resources/read, prompts/get. Old rows are removed by CentralPcsJdbcCleaner.
+				sbSql.append("create table " + tabName + "\n");
+				sbSql.append("( \n");
+				sbSql.append("    " + fill(lq + "CallTime"           + rq,40) + " " + fill(getDatatype(conn, Types.TIMESTAMP    ),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "AuthType"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   20),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "UserName"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  128),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "ClientName"         + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  255),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "ClientIp"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   64),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "Method"             + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   30),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "Name"               + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  255),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "SrvName"            + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   60),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "ArgsJson"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR, 2000),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "ExecTimeMs"         + rq,40) + " " + fill(getDatatype(conn, Types.INTEGER      ),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "ResponseChars"      + rq,40) + " " + fill(getDatatype(conn, Types.INTEGER      ),20) + " " + getNullable(true ) + "\n");
+				sbSql.append("   ," + fill(lq + "Status"             + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,   10),20) + " " + getNullable(false) + "\n");
+				sbSql.append("   ," + fill(lq + "ErrorMsg"           + rq,40) + " " + fill(getDatatype(conn, Types.VARCHAR,  512),20) + " " + getNullable(true ) + "\n");
 				sbSql.append(") \n");
 			}
 			else if (Table.DSR_SKIP_ENTRIES.equals(type))
@@ -1240,6 +1280,11 @@ implements ICentralPersistWriter
 //		{
 //			return null;
 //		}
+		else if (type.equals(Table.CENTRAL_MCP_USAGE))
+		{
+			// The admin page filters on the period, and the cleaner deletes on it
+			return "create index " + lq + "DbxCentralMcpUsage_ix1" + rq + " on " + getTableName(conn, null, type, null, true) + "(" + lq + "CallTime" + rq + ")\n";
+		}
 		else if ( type.equals(Table.ABS) || type.equals(Table.DIFF) || type.equals(Table.RATE) )
 		{
 			String tabName   = getTableName(conn, null, type, cm, false);

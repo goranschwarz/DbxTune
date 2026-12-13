@@ -38,6 +38,7 @@ import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
+import com.dbxtune.mgt.controllers.ErrorsServlet;
 import com.dbxtune.mgt.controllers.ExecSqlServlet;
 import com.dbxtune.mgt.controllers.CmDataServlet;
 import com.dbxtune.mgt.controllers.CmListServlet;
@@ -77,7 +78,7 @@ public class NoGuiManagementServer
 	 * Change this value — and redeploy both sides — if the token is ever compromised.
 	 * Can be overridden via config property: {@code DbxTune.central.registration.token}
 	 */
-	@PropDoc(level = Level.ADVANCED, sensitive = true, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
+	@PropDoc(level = Level.ADVANCED, sensitive = true, tools = { "collectors", "central" }, desc = "Shared token the collectors use to authenticate to DbxCentral (collector registration, fetching active alarms and the server group). Must be the same on DbxCentral and on all collectors; change it from the built-in default.")
 	public static final String  PROPKEY_collectorRegToken                      = "DbxTune.central.registration.token";
 	public static final String  DEFAULT_collectorRegToken                      = "DbxTune-CollectorReg-2026-v1";
 
@@ -295,7 +296,8 @@ public class NoGuiManagementServer
 				context.addServlet(new ServletHolder(new JobSchedulerServlet())      , "/mgt/job-scheduler");
 				context.addServlet(new ServletHolder(new LogLevelServlet())          , "/mgt/log-level");
 				context.addServlet(new ServletHolder(new AlarmWriterTryServlet())    , "/mgt/writer/try");
-				context.addServlet(new ServletHolder(new ExecSqlServlet())           , "/mgt/exec-sql");   // DbxCentral "SQL Query Tool": ad-hoc SQL on the monitored DBMS
+				context.addServlet(new ServletHolder(new ExecSqlServlet())           , "/mgt/exec-sql");
+				context.addServlet(new ServletHolder(new ErrorsServlet())            , "/mgt/errors");     // DbxCentral MCP 'get_errors': in-memory WARN/ERROR messages, health findings, CM problems   // DbxCentral "SQL Query Tool": ad-hoc SQL on the monitored DBMS
 
 				// I guess the URL would be '/api/mgt/reports/...' Can we change this to '/reports' with another context (or should we do it in another way???)
 				// AND: I guess the below implementations will just "stream" over HTML as the "end-result", or how should we do it ???

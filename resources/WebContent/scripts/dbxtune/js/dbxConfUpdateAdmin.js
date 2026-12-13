@@ -156,11 +156,1676 @@ var dbxConfUpdateAdmin = (function()
 				{
 					registerPropertiesMode();
 					registerPlainFileModes();
-					return loadScriptOnce(CM_ACTIVE_JS_URL, function() { return true; });
+					ensureStylesheet(CM_HINT_CSS_URL);
+					return Promise.all([
+						loadScriptOnce(CM_ACTIVE_JS_URL, function() { return true; }),
+						loadScriptOnce(CM_HINT_JS_URL,   function() { return typeof window.CodeMirror.showHint === 'function'; })
+					]);
 				})
 				.catch(function(err) { _cmLibsPromise = null; throw err; });
 		}
 		return _cmLibsPromise;
+	}
+
+	// =====================================================================
+	// Property assist for the .conf editors, from the property dictionary (/api/property-catalog, only this file's tool):
+	//   Ctrl+Space    a key: 'CmSumm' = starts with, '*alarm*lock' = contains these, in this order, '?words' = search the descriptions;
+	//                 after the '=': the value (true / false, the default)
+	//   hover a key   what it means
+	//   unknown key   a yellow underline (a typo?)
+	// =====================================================================
+	var CATALOG_API_URL = '/api/property-catalog';
+	var VALIDATE_URL    = '/admin/property-validate';
+	// 'encrypted:' hides a value (no plain text when the file is shown, mailed or pasted), it does not make it secure: the key is in DbxTune's source
+	var SECRET_NOTE     = 'An encrypted value is hidden, not secure: anyone who can read the file and knows DbxTune can decrypt it. '
+		+ 'The real protection is the file\'s permissions, or the password file (~/.passwd.enc) for the DBMS and SSH logins.';
+	var SECRET_PLAIN    = 'A secret (password, API key, token) in plain text: encrypt it so it is not in plain text in the file.';   // DbxCentral checks the values with the collectors' own checks (PropertyValidateServlet)
+	var CM_HINT_JS_URL  = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.js';
+	var CM_HINT_CSS_URL = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.css';
+	var MAX_HINTS       = 300;
+	var _catalogs       = {};   // tool ('' = all tools) -> Promise of the catalog (null if it could not be read)
+
+	var HAS_PLACEHOLDER  = /<[A-Za-z_]+>|\{[A-Za-z_]+\}/;   // as PropertyCatalog.PLACEHOLDER
+	var CM_PLACEHOLDERS  = ['<CM_NAME>', '<CMNAME>'];
+	var KEY_LINE_RE      = /^(\s*#*\s*)([A-Za-z_][\w.<>{}$\-]*)(\s*[=:])/;   // [1] indent + '#', [2] key: also a commented-out key
+	var KEY_CHARS_RE     = /[\w.<>{}*$\-]/;
+
+	var ASSIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: complete a key</span> (<code>*</code> = any text, <code>?words</code> = search the descriptions; after <code>=</code>: the value), hover a key to see what it means.'
+		+ ' <span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>: the Properties panel.</span>';
+
+	var SERVERLIST_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: a new server entry or <code>#FORMAT</code> row (empty line), the start scripts and the switches (field 4)</span>; hover a word to see what it means.';
+
+	var INTERNAL_NOTE = 'Internal: not one of the documented settings. It works, but it may change or go away in a later version: change it only if you know why (or were told to).';
+
+	var PANEL_PREFS_KEY = 'dbxConfEditor.propertiesPanel';   // localStorage: { open, width, q, adv, internal }
+	var PANEL_DEFAULT_W = 380, PANEL_MIN_W = 240, PANEL_MAX_ROWS = 200;
+
+	var TOOL_NAMES = { ase: 'AseTune', sqlserver: 'SqlServerTune', postgres: 'PostgresTune', oracle: 'OracleTune', mysql: 'MySqlTune', db2: 'Db2Tune',
+		hana: 'HanaTune', iq: 'IqTune', rs: 'RsTune', rax: 'RaxTune', central: 'DbxCentral' };
+
+	function loadPropertyCatalog(tool)
+	{
+		tool = tool || '';
+		if (!_catalogs[tool])
+		{
+			_catalogs[tool] = new Promise(function(resolve)
+			{
+				$.ajax({ url: CATALOG_API_URL, data: tool ? { tool: tool, internal: true } : { internal: true }, dataType: 'json' })
+					.done(function(rows) { resolve(buildCatalog(rows || [], tool)); })
+					.fail(function() { delete _catalogs[tool]; resolve(null); });
+			});
+		}
+		return _catalogs[tool];
+	}
+
+	/** "<CM_NAME>.postponeTime" -> /^[^.]+\.postponeTime$/ (as PropertyCatalog.toPattern: a placeholder at the end may hold dots) */
+	function patternRegExp(key)
+	{
+		var rx = /<[A-Za-z_]+>|\{[A-Za-z_]+\}/g, re = '', last = 0, m;
+		while ((m = rx.exec(key)) !== null)
+		{
+			re += key.substring(last, m.index).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (m.index + m[0].length === key.length ? '.+' : '[^.]+');
+			last = m.index + m[0].length;
+		}
+		return new RegExp('^' + re + key.substring(last).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
+	}
+
+	/** The rows of /api/property-catalog: one row per key (this tool's own entry first), the patterns, the CM names, lookup() */
+	function buildCatalog(rows, tool)
+	{
+		var byKey = {}, list = [], patterns = [], cmNames = {}, cms = null;
+		rows.forEach(function(r)
+		{
+			if (r.kind === 'CM')   // the tool's Counter Models (also those without settings): not keys
+			{
+				cms = cms || {};
+				cms[r.key] = r;
+				cmNames[r.key] = true;
+				return;
+			}
+			var prev = byKey[r.key];
+			if (prev && !(tool && r.tools && r.tools.indexOf(tool) >= 0 && !(prev.tools && prev.tools.indexOf(tool) >= 0)))
+				return;
+			if (prev)
+				list[list.indexOf(prev)] = r;
+			else
+				list.push(r);
+			byKey[r.key] = r;
+		});
+		list.forEach(function(r)
+		{
+			if (HAS_PLACEHOLDER.test(r.key))
+				patterns.push({ row: r, re: patternRegExp(r.key), literal: r.key.replace(/<[A-Za-z_]+>|\{[A-Za-z_]+\}/g, '').length });
+			else
+			{
+				var m = /^(Cm[A-Z][A-Za-z0-9_]*)\./.exec(r.key);
+				if (m)
+					cmNames[m[1]] = true;
+			}
+		});
+		patterns.sort(function(a, b) { return b.literal - a.literal; });   // the most specific pattern first
+		list.sort(function(a, b) { return a.key.toLowerCase() < b.key.toLowerCase() ? -1 : 1; });
+		return {
+			tool:    tool,
+			rows:    list,
+			cmNames: Object.keys(cmNames).sort(),
+			cms:     cms,   // name -> { key, desc: the display name }; null = an older DbxCentral: no CM name check
+			lookup:  function(key)
+			{
+				if (byKey[key] && !HAS_PLACEHOLDER.test(key))
+					return byKey[key];
+				for (var i = 0; i < patterns.length; i++)
+					if (patterns[i].re.test(key))
+						return patterns[i].row;
+				return byKey[key] || null;
+			}
+		};
+	}
+
+	/**
+	 * How a typed word matches a row: null = no match, otherwise { score, ranges (in the key), words (the ?words) }.
+	 * 'CmSumm' = the key starts with it, '*alarm*lock' = the key contains 'alarm' and then 'lock', '?blocking time' = every word in the key or the description
+	 */
+	function matchRow(query, row)
+	{
+		var lk = row.key.toLowerCase();
+		if (query.charAt(0) === '?')
+		{
+			var words = query.substring(1).toLowerCase().split(/\s+/).filter(Boolean);
+			var desc = (row.desc || '').toLowerCase(), inKey = 0, ranges = [];
+			for (var i = 0; i < words.length; i++)
+			{
+				var k = lk.indexOf(words[i]);
+				if (k >= 0)
+				{
+					inKey++;
+					ranges.push([k, k + words[i].length]);
+				}
+				else if (desc.indexOf(words[i]) < 0)
+					return null;
+			}
+			return { score: inKey, ranges: ranges, words: words };
+		}
+		var parts = query.toLowerCase().split('*'), pos = 0, rngs = [];
+		if (parts.length === 1)
+			return lk.indexOf(parts[0]) === 0 ? { score: 0, ranges: parts[0] ? [[0, parts[0].length]] : [], words: [] } : null;
+		for (var p = 0; p < parts.length; p++)
+		{
+			if (!parts[p])
+				continue;
+			var at = lk.indexOf(parts[p], pos);
+			if (at < 0 || (p === 0 && at !== 0))   // no leading '*': the key starts with the first part
+				return null;
+			rngs.push([at, at + parts[p].length]);
+			pos = at + parts[p].length;
+		}
+		return { score: 0, ranges: rngs, words: [] };
+	}
+
+	/** text as HTML, the ranges ([from, to]) wrapped in <tag> */
+	function markRanges(text, ranges, tag)
+	{
+		var rs = ranges.slice().sort(function(a, b) { return a[0] - b[0]; }), html = '', pos = 0;
+		rs.forEach(function(r)
+		{
+			if (r[1] <= pos)
+				return;
+			var from = Math.max(r[0], pos);
+			html += esc(text.substring(pos, from)) + '<' + tag + '>' + esc(text.substring(from, r[1])) + '</' + tag + '>';
+			pos = r[1];
+		});
+		return html + esc(text.substring(pos));
+	}
+
+	/** Every place of the words in the text (for <mark>) */
+	function wordRanges(text, words)
+	{
+		var lt = (text || '').toLowerCase(), ranges = [];
+		(words || []).forEach(function(w)
+		{
+			for (var at = lt.indexOf(w); w && at >= 0; at = lt.indexOf(w, at + w.length))
+				ranges.push([at, at + w.length]);
+		});
+		return ranges;
+	}
+
+	/** A row as HTML for the info box and the hover: key, badges, description, default, unit, since, read at start */
+	function assistRowHtml(row, words, extra)
+	{
+		var internal = row.level === 'INTERNAL';
+		var desc = row.desc || (internal ? 'No description.' : '');
+		var meta = [];
+		if (row['default'] !== undefined && row['default'] !== '') meta.push('default: <code>' + esc(row['default']) + '</code>');
+		if (row.unit)            meta.push('unit: ' + esc(row.unit));
+		if (row.type)            meta.push('type: ' + esc(row.type));
+		if (row.check)           meta.push('checked as: ' + esc(row.check === 'RegExp' ? 'a regular expression (Java)' : row.check));
+		if (row.since)           meta.push('since ' + esc(row.since));
+		if (row.restartRequired) meta.push('<span class="text-warning-emphasis">read at start: a restart is needed</span>');
+		return '<div class="dbx-pa-key">' + esc(row.key)
+			+ (row.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
+			+ (internal ? ' <span class="badge text-bg-warning">internal</span>' : '')
+			+ (row.sensitive ? ' <span class="badge text-bg-light border">secret</span>' : '') + '</div>'
+			+ (internal ? '<div class="dbx-pa-internal">' + esc(INTERNAL_NOTE) + '</div>' : '')
+			+ (HAS_PLACEHOLDER.test(row.key) ? '<div class="dbx-pa-meta"><i>A pattern: the part in brackets is a name (a Counter Model, a provider, ...).</i></div>' : '')
+			+ '<div class="dbx-pa-desc">' + (words && words.length ? markRanges(desc, wordRanges(desc, words), 'mark') : propDocText(desc)) + '</div>'
+			+ (meta.length ? '<div class="dbx-pa-meta">' + meta.join(' &middot; ') + '</div>' : '')
+			+ (extra || '');
+	}
+
+	/** A floating box (one per name) for the completion info and the hover */
+	function assistBox(name)
+	{
+		var $b = $('#dbx-pa-' + name);
+		if (!$b.length)
+			$b = $('<div id="dbx-pa-' + name + '" class="dbx-pa-box" style="display:none;"></div>').appendTo(document.body);
+		return $b;
+	}
+
+	/** Put the box beside a rectangle (right of it, or left if there is no room), inside the window */
+	function placeBox($b, rect, below)
+	{
+		$b.css({ left: 0, top: 0 }).show();
+		var w = $b.outerWidth(), h = $b.outerHeight(), left, top;
+		if (below)
+		{
+			left = Math.min(rect.left, window.innerWidth - w - 4);
+			top  = rect.bottom + 4 + h < window.innerHeight ? rect.bottom + 4 : rect.top - h - 4;
+		}
+		else
+		{
+			left = rect.right + 4 + w < window.innerWidth ? rect.right + 4 : rect.left - w - 4;
+			top  = Math.min(rect.top, window.innerHeight - h - 4);
+		}
+		$b.css({ left: Math.max(4, left), top: Math.max(4, top) });
+	}
+
+	/**
+	 * fn(lineHandle, match) for every line: match = KEY_LINE_RE on the line, null on a value's continuation line
+	 * (the line before ends with an odd number of '\': "    where a = 1" in a SQL is not a key)
+	 */
+	function eachKeyLine(cm, fn)
+	{
+		var cont = false;
+		cm.eachLine(function(lh)
+		{
+			var t = lh.text, bs = /\\+$/.exec(t);
+			var m = cont ? null : KEY_LINE_RE.exec(t);
+			var comment = !cont && /^\s*[#!]/.test(t);   // a comment line does not continue
+			cont = !comment && !!bs && bs[0].length % 2 === 1;
+			fn(lh, m);
+		});
+	}
+
+	/** The key of line 'ln' (KEY_LINE_RE match), null when the line continues the value of the line before */
+	function keyLineMatch(cm, ln)
+	{
+		var n = 0, bs;
+		while (ln - n - 1 >= 0 && (bs = /\\+$/.exec(cm.getLine(ln - n - 1))) && bs[0].length % 2 === 1)
+			n++;
+		if (n > 0 && !/^\s*[#!]/.test(cm.getLine(ln - n)))   // the first of the lines ending with '\' is not a comment
+			return null;
+		return KEY_LINE_RE.exec(cm.getLine(ln) || '');
+	}
+
+	/** The keys that are set (not commented out) in the editor: key -> line number */
+	function keysInEditor(cm)
+	{
+		var keys = {};
+		eachKeyLine(cm, function(lh, m)
+		{
+			if (m && m[1].indexOf('#') < 0 && keys[m[2]] === undefined)
+				keys[m[2]] = cm.getLineNumber(lh);
+		});
+		return keys;
+	}
+
+	// ---- User Defined Counters (udc.<UDC_NAME>.xxx) ----
+	var UDC_KEY_RE = /^(hostmon\.)?udc\.([^.]+)\./;
+
+	/** The UDC names in the editor (udc.X.... or, with host = true, hostmon.udc.X....) */
+	function udcNamesInEditor(cm, host)
+	{
+		var names = {};
+		eachKeyLine(cm, function(lh, m)
+		{
+			var u = m && m[1].indexOf('#') < 0 && UDC_KEY_RE.exec(m[2]);
+			if (u && !!u[1] === !!host && !HAS_PLACEHOLDER.test(u[2]))
+				names[u[2]] = true;
+		});
+		return Object.keys(names).sort();
+	}
+
+	/** What is wrong with a UDC name: { error: true } = the collector refuses it (CountersModel.checkForValidCmName), a hint, or null */
+	function udcNameProblem(name)
+	{
+		if (/^cm/i.test(name))              return { error: true, text: 'The collector refuses this name: "Cm" at the start is only for the built-in Counter Models. Start it with "Udc".' };
+		if (name.length > 20)               return { error: true, text: 'The collector refuses this name: at most 20 characters (it has ' + name.length + ').' };
+		if (!/^[A-Za-z0-9]+$/.test(name))   return { error: true, text: 'The collector refuses this name: only letters and digits.' };
+		if (!/^Udc/.test(name))             return { error: false, text: 'Works, but User Defined Counter names start with "Udc" (UdcMyCounter): then they are easy to tell from the built-in "Cm" ones.' };
+		return null;
+	}
+
+	/** A User Defined Counter that works on the tool's DBMS (one row per pk; diff = counters; a graph of the rate) */
+	var UDC_EXAMPLES = {
+		ase:       { name: 'UdcSysWaits',   displayName: 'System Waits (UDC)',          description: 'What the ASE server waits on (master..monSysWaits)',
+		             sql: ['select WaitEventID, Waits, WaitTime', 'from master..monSysWaits'], pk: 'WaitEventID', diff: 'Waits, WaitTime',
+		             needRole: 'mon_role', toolTipMonTables: 'monSysWaits', graph: { label: 'System Wait Time (UDC)', cols: 'WaitTime', methods: 'rateSum', labels: 'Wait time per second' } },
+		sqlserver: { name: 'UdcWaitStats',  displayName: 'Wait Statistics (UDC)',       description: 'What the SQL Server waits on (sys.dm_os_wait_stats)',
+		             sql: ['select wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms', 'from sys.dm_os_wait_stats', 'where waiting_tasks_count > 0'],
+		             pk: 'wait_type', diff: 'waiting_tasks_count, wait_time_ms, signal_wait_time_ms',
+		             graph: { label: 'Wait Time per second (UDC)', cols: 'wait_time_ms, signal_wait_time_ms', methods: 'rateSum, rateSum', labels: 'Wait time ms, Signal wait time ms' } },
+		postgres:  { name: 'UdcDbXacts',    displayName: 'Database Transactions (UDC)', description: 'Commits, rollbacks and block reads per database (pg_stat_database)',
+		             sql: ['select datname, xact_commit, xact_rollback, blks_read, blks_hit', 'from pg_stat_database', 'where datname is not null'],
+		             pk: 'datname', diff: 'xact_commit, xact_rollback, blks_read, blks_hit',
+		             graph: { label: 'Transactions per second (UDC)', cols: 'xact_commit, xact_rollback', methods: 'rateSum, rateSum', labels: 'Commits, Rollbacks' } },
+		oracle:    { name: 'UdcSysEvents',  displayName: 'System Events (UDC)',         description: 'What the Oracle instance waits on (v$system_event, no idle events)',
+		             sql: ['select event, total_waits, time_waited_micro', 'from v$system_event', "where wait_class <> 'Idle'"], pk: 'event', diff: 'total_waits, time_waited_micro',
+		             graph: { label: 'Wait Time per second (UDC)', cols: 'time_waited_micro', methods: 'rateSum', labels: 'Wait time us' } },
+		mysql:     { name: 'UdcWaitEvents', displayName: 'Wait Events (UDC)',           description: 'Wait events (performance_schema.events_waits_summary_global_by_event_name)',
+		             sql: ['select EVENT_NAME, COUNT_STAR, SUM_TIMER_WAIT', 'from performance_schema.events_waits_summary_global_by_event_name', 'where COUNT_STAR > 0'],
+		             pk: 'EVENT_NAME', diff: 'COUNT_STAR, SUM_TIMER_WAIT',
+		             graph: { label: 'Waits per second (UDC)', cols: 'COUNT_STAR', methods: 'rateSum', labels: 'Waits' } },
+		db2:       { name: 'UdcDbActivity', displayName: 'Database Activity (UDC)',     description: 'Commits, rollbacks and rows read per member (MON_GET_DATABASE)',
+		             sql: ['select MEMBER, TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS, ROWS_READ', 'from TABLE(MON_GET_DATABASE(-2))'],
+		             pk: 'MEMBER', diff: 'TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS, ROWS_READ',
+		             graph: { label: 'Commits per second (UDC)', cols: 'TOTAL_APP_COMMITS, TOTAL_APP_ROLLBACKS', methods: 'rateSum, rateSum', labels: 'Commits, Rollbacks' } },
+		other:     { name: 'UdcMyCounter',  displayName: 'My Counter (UDC)',            description: 'Replace the SQL, pk and diff with your own',
+		             sql: ['select my_key_column, my_counter_column', 'from my_table'], pk: 'my_key_column', diff: 'my_counter_column',
+		             graph: { label: 'My Counter per second (UDC)', cols: 'my_counter_column', methods: 'rateSum', labels: 'My counter' } }
+	};
+
+	/** The UDC example block (as the native GUI's wizard writes it) for a tool, with 'name' as the counter name */
+	function udcExampleText(tool, name)
+	{
+		var x = UDC_EXAMPLES[tool] || UDC_EXAMPLES.other, p = 'udc.' + name + '.', lines = [];
+		function kv(k, v) { lines.push((p + k + '                              ').substring(0, p.length + 27) + '= ' + v); }
+		lines.push('### ================================================================================');
+		lines.push('### BEGIN: UDC(User Defined Counter) - ' + name);
+		lines.push('### --------------------------------------------------------------------------------');
+		lines.push('## name: at most 20 letters and digits, not starting with "Cm" (the built-in counters): start it with "Udc".');
+		lines.push('## The collector reads its User Defined Counters when it starts: restart it after a change.');
+		kv('name', name);
+		kv('displayName', x.displayName);
+		kv('description', x.description);
+		lines.push('## sql: one row per pk. On several lines: start the value with \\, each line with \\ (that keeps the indent), end each line but the last with \\n\\');
+		kv('sql', '\\');
+		x.sql.forEach(function(s, i) { lines.push('\\    ' + s + (i < x.sql.length - 1 ? ' \\n\\' : '')); });
+		lines.push('## pk: the columns that make a row unique. diff: the counters (only growing): their difference and rate per second are calculated');
+		kv('pk', x.pk);
+		kv('diff', x.diff);
+		kv('negativeDiffCountersToZero', 'true');
+		if (x.needRole)         kv('needRole', x.needRole);
+		if (x.toolTipMonTables) kv('toolTipMonTables', x.toolTipMonTables);
+		lines.push('## graph (optional): byCol = one line per column (rateSum = the rate of all rows added together), byRow = one line per row');
+		kv('graph', 'true');
+		kv('graph.type', 'byCol');
+		kv('graph.label', x.graph.label);
+		kv('graph.data.cols', x.graph.cols);
+		kv('graph.data.methods', x.graph.methods);
+		kv('graph.data.labels', x.graph.labels);
+		lines.push('### ================================================================================');
+		lines.push('### END: UDC(User Defined Counter) - ' + name);
+		lines.push('### --------------------------------------------------------------------------------');
+		lines.push('');   // an empty line before what follows
+		return lines.join('\n');
+	}
+
+	/** Before a save: the values the collector would not accept, true = save anyway (or nothing wrong) */
+	function confirmValueProblems(assist)
+	{
+		var list = assist ? assist.problems() : [];
+		if (!list.length)
+			return true;
+		var lines = list.slice(0, 10).map(function(p) { return '  line ' + (p.line + 1) + ': ' + p.key + ' = ' + p.value + '\n      ' + p.error; });
+		return confirm(list.length + ' value(s) the collector would not accept:\n\n' + lines.join('\n')
+			+ (list.length > 10 ? '\n  ...and ' + (list.length - 10) + ' more' : '') + '\n\nSave anyway?');
+	}
+
+	/**
+	 * Adds Ctrl+Space completion, the hover and the unknown-key underline to the CodeMirror editor of a .conf file.
+	 * @param tool  the dictionary's tool of the file ('ase', 'central', ...), '' = not known (all tools)
+	 * @param aopts { secrets: true } = mark the secrets in plain text, Encrypt them, a password prompt when a secret key is inserted (a .conf file that is saved with plainWrite)
+	 * @return { lookup(key) }: the dictionary entry of a key (null while the dictionary is loading, or for an unknown key); 'ready' is triggered on cm when it is loaded
+	 */
+	function attachPropertyAssist(cm, tool, aopts)
+	{
+		aopts = aopts || {};
+		var cat = null, toolText = tool ? (TOOL_NAMES[tool] || tool) : 'all tools';
+		var $info = assistBox('info'), $tip = assistBox('tip');
+
+		loadPropertyCatalog(tool).then(function(c)
+		{
+			cat = c;
+			markUnknownKeys();
+			window.CodeMirror.signal(cm, 'cursorActivity', cm);   // the cursor-line help, now with the dictionary
+		});
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { complete(); } });
+		// Escape closes the list only, not the modal dialog around the editor
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();
+		});
+
+		function complete()
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			if (!cat)
+			{
+				$info.html('<i class="fa fa-spinner fa-spin"></i> Loading the property dictionary...');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 1500);
+				return;
+			}
+			cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[()\[\]{};>,]/ });
+		}
+
+		// ---- what is before the cursor: a key (or *wildcard / ?words), or a value ----
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor('from'), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);   // 'from': a selected value is replaced, not a filter
+			var vm = /^\s*#*\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]\s*/.exec(before);
+			if (vm)
+				return valueHints(vm[1], { line: cur.line, ch: vm[0].length }, { line: cur.line, ch: line.length }, before.substring(vm[0].length));
+
+			var km = /^(\s*(?:#+\s*)?)(.*)$/.exec(before), text = km[2];
+			if (text.charAt(0) !== '?' && !/^[\w.<>{}*$\-]*$/.test(text))
+				return null;   // comment text
+			var end = cur.ch;
+			while (text.charAt(0) !== '?' && end < line.length && KEY_CHARS_RE.test(line.charAt(end)))
+				end++;   // Ctrl+Space in the middle of a key: replace all of it
+			return keyHints(text, { line: cur.line, ch: km[1].length }, { line: cur.line, ch: end });
+		}
+		hintAtCursor.supportsSelection = true;   // Ctrl+Space on the selected default value (after a pick): the value list
+
+		function keyHints(query, from, to)
+		{
+			var inFile = keysInEditor(cm), hits = [];
+			// a new User Defined Counter (an example): on an empty line, or for 'u', 'ud', 'udc', 'new' (not in DBX_CENTRAL.conf)
+			var udcItem = tool !== 'central' && (query === '' || /^(u|ud|udc|n|ne|new)$/i.test(query)) ? {
+				text:   '',
+				udc:    true,
+				hint:   insertUdcExample,
+				render: function(el) { el.innerHTML = '<span class="dbx-pa-hk"><i class="fa fa-plus-circle"></i> New User Defined Counter (an example)</span><span class="dbx-pa-def">udc.Udc...</span>'; }
+			} : null;
+			cat.rows.forEach(function(r)
+			{
+				var m = matchRow(query, r);
+				if (m)
+					hits.push({ row: r, m: m, line: inFile[r.key] });
+			});
+			// not yet in the file first, the internal keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
+			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+			var shown = hits.slice(0, MAX_HINTS);
+			var data = {
+				from: from,
+				to:   to,
+				list: (udcItem ? [udcItem] : []).concat(shown.map(function(h)
+				{
+					return {
+						text:   h.row.key,
+						hit:    h,
+						hint:   applyKey,
+						render: function(el)
+						{
+							var def = h.row['default'] !== undefined ? String(h.row['default']) : '';
+							el.innerHTML = '<span class="dbx-pa-hk">' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
+								+ (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
+								+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="Internal: not one of the documented settings">int</span>' : '')
+								+ (h.line !== undefined ? '<span class="dbx-pa-in" title="Already set in this file (line ' + (h.line + 1) + ')">&#10003;</span>' : '')
+								+ '<span class="dbx-pa-def">' + esc(def) + '</span>';
+							if (h.line !== undefined)
+								el.className += ' dbx-pa-infile';
+						}
+					};
+				}))
+			};
+			var foot = '<div class="dbx-pa-foot">' + (hits.length > shown.length ? 'First ' + shown.length + ' of ' : '') + hits.length + ' of ' + cat.rows.length + ' ' + esc(toolText) + ' keys'
+				+ ' &middot; <code>*</code> = any text &middot; <code>?words</code> = search the descriptions &middot; <span class="dbx-pa-adv dbx-pa-int">int</span> = internal (last)</div>';
+			if (!hits.length && !udcItem)
+			{
+				$info.html(foot + '<div class="dbx-pa-meta">No key matches <code>' + esc(query) + '</code>.</div>');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 2500);
+				return null;
+			}
+			window.CodeMirror.on(data, 'select', function(c, el)
+			{
+				if (c.udc)
+				{
+					$info.html(foot + '<div class="dbx-pa-key">New User Defined Counter</div>'
+						+ '<div class="dbx-pa-desc">Inserts an example that works on ' + esc(toolText === 'all tools' ? 'a DBMS (replace the SQL)' : toolText + "'s DBMS")
+						+ ': the SQL, the primary key, the counters (diff) and a graph, each with a short help line, as the native GUI\'s wizard writes it.\n'
+						+ 'The name is selected in every line: type the new one (it starts with <code>Udc</code>).</div>'
+						+ '<div class="dbx-pa-meta">The collector reads its User Defined Counters when it starts: restart it after a change.</div>');
+					placeBox($info, el.parentNode.getBoundingClientRect(), false);
+					return;
+				}
+				$info.html(foot + assistRowHtml(c.hit.row, c.hit.m.words,
+					c.hit.line !== undefined ? '<div class="dbx-pa-meta">&#10003; Already set in this file, line ' + (c.hit.line + 1) + '.</div>' : ''));
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+			return data;
+		}
+
+		/** The UDC example on the line, its name selected in every line (typing renames it everywhere) */
+		function insertUdcExample(cm2, data)
+		{
+			var x = UDC_EXAMPLES[tool] || UDC_EXAMPLES.other, used = udcNamesInEditor(cm2, false), name = x.name, n = 1;
+			while (used.indexOf(name) >= 0)
+				name = x.name + (++n);
+			var text = udcExampleText(tool, name), first = data.from.line;
+			cm2.replaceRange(text, { line: first, ch: 0 }, { line: data.to.line, ch: cm2.getLine(data.to.line).length }, 'complete');
+			var sels = [];
+			text.split('\n').forEach(function(l, i)
+			{
+				for (var at = l.indexOf(name); at >= 0; at = l.indexOf(name, at + name.length))
+					sels.push({ anchor: { line: first + i, ch: at }, head: { line: first + i, ch: at + name.length } });
+			});
+			cm2.setSelections(sels, 0);
+			cm2.scrollIntoView({ line: first + text.split('\n').length - 1, ch: 0 });
+			cm2.scrollIntoView({ line: first, ch: 0 });
+		}
+
+		/**
+		 * Insert 'key = default' (keep a value already on the line), select the value, or the first placeholder of a pattern.
+		 * A new key line also gets its description as a '## ...' comment above it (one line per paragraph).
+		 */
+		function applyKey(cm2, data, c)
+		{
+			cm2.operation(function() { applyKeyOp(cm2, data, c); });   // one undo step: the comment and the key
+		}
+		function applyKeyOp(cm2, data, c)
+		{
+			var row = c.hit.row, lineNo = data.from.line;
+			var hasValue = /^\s*[=:]/.test(cm2.getLine(lineNo).substring(data.to.ch));
+			var def = row['default'] !== undefined ? String(row['default']) : '';
+			var indent = cm2.getLine(lineNo).substring(0, data.from.ch);
+			if (!hasValue && /^\s*$/.test(indent) && row.desc)
+			{
+				var comment = String(row.desc).replace(/\r/g, '').split('\n').map(function(p)
+				{
+					p = $.trim(p);
+					return indent + (p ? '## ' + p : '##');
+				});
+				if (lineNo === 0 || cm2.getLine(lineNo - 1) !== comment[comment.length - 1])   // not twice
+				{
+					cm2.replaceRange(comment.join('\n') + '\n', { line: lineNo, ch: 0 }, null, 'complete');
+					lineNo += comment.length;
+					data = { from: { line: lineNo, ch: data.from.ch }, to: { line: lineNo, ch: data.to.ch } };
+				}
+			}
+			cm2.replaceRange(row.key + (hasValue ? '' : ' = ' + def), data.from, data.to, 'complete');
+			var ph = HAS_PLACEHOLDER.exec(row.key);
+			if (ph)
+			{
+				var pFrom = { line: lineNo, ch: data.from.ch + ph.index }, pTo = { line: lineNo, ch: data.from.ch + ph.index + ph[0].length };
+				cm2.setSelection(pFrom, pTo);
+				var names = CM_PLACEHOLDERS.indexOf(ph[0]) >= 0 ? cat.cmNames.concat(udcNamesInEditor(cm2, false), udcNamesInEditor(cm2, true))
+					: (ph[0] === '<UDC_NAME>' ? udcNamesInEditor(cm2, /^hostmon\./.test(row.key)) : []);
+				var what  = ph[0] === '<UDC_NAME>' ? 'User Defined Counters in this file' : 'Counter Models in ' + toolText + ' (and the User Defined Counters in this file)';
+				if (names.length)
+					setTimeout(function() { nameHints(pFrom, ph[0], names, what); }, 0);
+			}
+			else if (!hasValue && def)
+			{
+				var vFrom = data.from.ch + row.key.length + 3;
+				cm2.setSelection({ line: lineNo, ch: vFrom }, { line: lineNo, ch: vFrom + def.length });
+			}
+			// A secret (not a pattern: its name is not complete yet): ask for the value in a password field, so it is never in plain text in the editor
+			if (!ph && !hasValue && row.sensitive && aopts.secrets)
+			{
+				var keyLine = cm2.getLineHandle(lineNo), valueCh = data.from.ch + row.key.length + 3;
+				setTimeout(function() { promptSecretValue(row.key, keyLine, valueCh); }, 0);
+			}
+		}
+
+		/** The password prompt of a secret key that was just inserted: 'Encrypt and insert' / 'Insert as plain text' / Cancel (the value stays empty) */
+		function promptSecretValue(key, keyLine, valueCh)
+		{
+			smallDialog({
+				title:   '<i class="fa fa-lock"></i> Value of <code>' + esc(key) + '</code>',
+				body:    '<label class="form-label small mb-1">The value (a password, API key or token):</label>'
+					+    '<input type="password" class="form-control form-control-sm dbx-sec-val" autocomplete="new-password" spellcheck="false">'
+					+    '<div class="form-check small mt-1"><input class="form-check-input dbx-sec-show" type="checkbox" id="dbx-sec-show"><label class="form-check-label" for="dbx-sec-show">Show the value</label></div>'
+					+    '<div class="small text-muted mt-2">Encrypted, it is written as <code>encrypted:...</code>: DbxTune decrypts it when it reads the file. ' + esc(SECRET_NOTE) + '</div>',
+				buttons: [{ id: 'enc', label: '<i class="fa fa-lock"></i> Encrypt and insert', cls: 'btn-primary' }, { id: 'plain', label: 'Insert as plain text', cls: 'btn-outline-secondary' }, { id: null, label: 'Cancel', cls: 'btn-secondary' }],
+				focus:   '.dbx-sec-val',
+				onShown: function($m)
+				{
+					$m.find('.dbx-sec-show').on('change', function() { $m.find('.dbx-sec-val').attr('type', this.checked ? 'text' : 'password'); });
+					$m.find('.dbx-sec-val').on('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); $m.find('[data-dbx-btn="enc"]').trigger('click'); } });
+				}
+			}, function(id, $m)
+			{
+				var value = id ? $m.find('.dbx-sec-val').val() : '';
+				cm.focus();
+				if (!id || value === '')
+					return;
+				var put = function(v)
+				{
+					var ln = cm.getLineNumber(keyLine);   // the line may have moved (lines added above it)
+					if (ln === null || (cm.getLine(ln) || '').indexOf(key) < 0)
+						return;
+					cm.replaceRange(v, { line: ln, ch: valueCh }, { line: ln, ch: cm.getLine(ln).length });
+					cm.setCursor({ line: ln, ch: valueCh + v.length });
+				};
+				if (id === 'plain')
+					return put(value);
+				$.ajax({ url: API_URL + '?op=encryptValue', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ key: key, value: value }) })
+					.done(function(res) { put(res.value); })
+					.fail(function(xhr) { alert('The value was not inserted: ' + ((xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status))); });
+			});
+		}
+
+		/** A list of names (the CMs of this tool, the UDCs in the file) for the placeholder 'ph' that starts at 'from' */
+		function nameHints(from, ph, names, what)
+		{
+			function hint(cm2)
+			{
+				var to = cm2.getCursor('to');
+				if (to.line !== from.line || to.ch < from.ch)
+					return null;
+				var typed = cm2.getRange(from, to);
+				if (typed === ph)
+					typed = '';
+				var list = names.filter(function(n) { return n.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
+				if (!list.length)
+					return null;
+				var data = { from: from, to: to, list: list };
+				window.CodeMirror.on(data, 'select', function(c, el)
+				{
+					var cmRow = cat.cms && cat.cms[c];
+					$info.html((cmRow && cmRow.desc ? '<div class="dbx-pa-desc"><b>' + esc(c) + '</b>: ' + esc(cmRow.desc) + '</div>' : '')
+						+ '<div class="dbx-pa-foot">' + list.length + ' ' + esc(what) + '</div>');
+					placeBox($info, el.parentNode.getBoundingClientRect(), false);
+				});
+				window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+				return data;
+			}
+			hint.supportsSelection = true;   // the placeholder is selected (show-hint does nothing on a selection otherwise)
+			cm.showHint({ completeSingle: false, closeCharacters: /[\s.=]/, hint: hint });
+		}
+
+		/** After the '=': true / false for a boolean, the default */
+		function valueHints(key, from, to, typed)
+		{
+			var row = cat.lookup(key);
+			if (!row)
+				return null;
+			var def  = row['default'] !== undefined ? String(row['default']) : null;
+			var vals = /^boolean$/i.test(row.type || '') ? ['true', 'false'] : [];
+			if (def !== null && def !== '' && vals.indexOf(def) < 0)
+				vals.unshift(def);
+			vals = vals.filter(function(v) { return v.toLowerCase().indexOf(typed.toLowerCase()) === 0; });
+			if (!vals.length)
+				return null;
+			var data = {
+				from: from,
+				to:   to,
+				list: vals.map(function(v) { return { text: v, displayText: v + (v === def ? '   (default)' : '') }; })
+			};
+			window.CodeMirror.on(data, 'select', function(c, el)
+			{
+				$info.html(assistRowHtml(row));
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(data, 'close', function() { $info.hide(); });
+			return data;
+		}
+
+		// ---- hover: what the key under the mouse means ----
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		function showTip(x, y)
+		{
+			if (!cat || !document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window');
+			var m = keyLineMatch(cm, pos.line);
+			if (!m)
+				return hideTip();
+			var kFrom = cm.charCoords({ line: pos.line, ch: m[1].length }, 'window');
+			var kTo   = cm.charCoords({ line: pos.line, ch: m[1].length + m[2].length }, 'window');
+			var lineEnd = cm.charCoords({ line: pos.line, ch: (cm.getLine(pos.line) || '').length }, 'window');
+			var right   = valueProblems[pos.line] ? lineEnd.left : kTo.left;   // a wrong value: the tip also over the value
+			if (x < kFrom.left || x > right || y < kFrom.top || y > kFrom.bottom)
+				return hideTip();
+			var row = cat.lookup(m[2]);
+			if (!row && m[1].indexOf('#') >= 0)
+				return hideTip();   // comment text, not a commented-out key
+			var u = row && m[1].indexOf('#') < 0 && /^udc\./.test(m[2]) && UDC_KEY_RE.exec(m[2]), up = u && udcNameProblem(u[2]);
+			var vp = row && m[1].indexOf('#') < 0 && valueProblems[pos.line];
+			var uc = row && m[1].indexOf('#') < 0 && unknownCmName(m[2], row, null);
+			$tip.html(row ? assistRowHtml(row, null,
+				  (uc ? '<div class="dbx-pa-internal">' + esc(unknownCmPlain(uc)) + '</div>' : '')
+				+ (up ? '<div class="dbx-pa-internal' + (up.error ? ' dbx-pa-err' : '') + '">' + esc(up.text) + '</div>' : '')
+				+ (vp ? '<div class="dbx-pa-internal dbx-pa-err">Not accepted by the collector: ' + esc(vp.error) + '</div>' : '')
+				+ secretTipHtml(pos.line)) : unknownText(m[2]) + secretTipHtml(pos.line));
+			placeBox($tip, { left: kFrom.left, top: kFrom.top, right: kTo.left, bottom: kFrom.bottom }, true);
+		}
+
+		var CM_KEY_RE = /^<CM_?NAME>\./;
+		/**
+		 * A &lt;CM_NAME&gt; key (CmXxx.postponeTime) whose CM is not one of the tool's and not a User Defined Counter in the file: the name, else null
+		 * @param udcs  the UDC names in the file (name -> true), null = look them up now
+		 */
+		function unknownCmName(key, row, udcs)
+		{
+			if (!row || !cat.cms || !CM_KEY_RE.test(row.key))
+				return null;
+			var name = key.substring(0, key.indexOf('.'));
+			if (cat.cms[name])
+				return null;
+			if (!udcs)
+			{
+				udcs = {};
+				udcNamesInEditor(cm, false).concat(udcNamesInEditor(cm, true)).forEach(function(n) { udcs[n] = true; });
+			}
+			return udcs[name] ? null : name;
+		}
+		function unknownCmPlain(name)
+		{
+			return toolText + ' has no Counter Model \'' + name + '\': maybe a typo (a User Defined Counter must have its udc. keys in this file).';
+		}
+
+		/** Why a key is underlined (plain text: the hover and the underline's own title say the same) */
+		function unknownPlain()
+		{
+			return 'Unknown to the property dictionary for ' + toolText + ': maybe a typo, but it can still be valid (an internal, user-defined or version-specific key).';
+		}
+
+		function unknownText(key)
+		{
+			return '<div class="dbx-pa-key">' + esc(key) + '</div><div class="dbx-pa-desc">' + esc(unknownPlain()) + '</div>'
+				+ '<div class="dbx-pa-meta">Ctrl+Space lists the known keys.</div>';
+		}
+
+		// ---- unknown keys (set, not commented out): a yellow underline ----
+		var marks = [], markTimer = null;
+		function markUnknownKeys()
+		{
+			marks.forEach(function(mk) { mk.clear(); });
+			marks = [];
+			if (!cat)
+				return;
+			var udcSeen = {}, udcs = {};
+			udcNamesInEditor(cm, false).concat(udcNamesInEditor(cm, true)).forEach(function(n) { udcs[n] = true; });
+			eachKeyLine(cm, function(lh, m)
+			{
+				if (!m || m[1].indexOf('#') >= 0)
+					return;
+				var ln = cm.getLineNumber(lh);
+				var row = cat.lookup(m[2]);
+				if (!row)
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
+						{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+					return;
+				}
+				var uc = unknownCmName(m[2], row, udcs);   // CmSummaryy.postponeTime: the CM name
+				if (uc)
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + uc.length },
+						{ className: 'dbx-pa-unknown', title: unknownCmPlain(uc) }));
+					return;
+				}
+				// a User Defined Counter's name: checked at its first key
+				var u = /^udc\./.test(m[2]) && UDC_KEY_RE.exec(m[2]), up = u && !udcSeen[u[2]] && udcNameProblem(u[2]);
+				if (u)
+					udcSeen[u[2]] = true;
+				if (up)
+				{
+					var at = m[1].length + 4;   // after 'udc.'
+					marks.push(cm.markText({ line: ln, ch: at }, { line: ln, ch: at + u[2].length },
+						{ className: up.error ? 'dbx-pa-error' : 'dbx-pa-hint', title: up.text }));
+				}
+			});
+		}
+		cm.on('change', function()
+		{
+			clearTimeout(markTimer);
+			markTimer = setTimeout(markUnknownKeys, 500);
+			clearTimeout(checkTimer);
+			checkTimer = setTimeout(checkValues, 1200);
+		});
+
+		// ---- the values: DbxCentral checks them as the collector would (type, regular expression, URL, cron, ...): a red underline ----
+		var valueProblems = {}, valueMarks = [], checkTimer = null, checkSeq = 0;
+		function checkValues()
+		{
+			var seq = ++checkSeq, text = cm.getValue();
+			$.ajax({ url: VALIDATE_URL, method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ tool: tool || '', text: text }) })
+				.done(function(list)
+				{
+					if (seq !== checkSeq || cm.getValue() !== text)
+						return;   // the text changed meanwhile: a newer check comes
+					valueMarks.forEach(function(mk) { mk.clear(); });
+					valueMarks = [];
+					valueProblems = {};
+					(list || []).forEach(function(p)
+					{
+						var m = keyLineMatch(cm, p.line);
+						if (!m)
+							return;
+						valueProblems[p.line] = p;
+						var line = cm.getLine(p.line), from = m[0].length;
+						while (from < line.length && /\s/.test(line.charAt(from)))
+							from++;
+						var end = p.line;   // a value continued on the next lines (ends with a '\'): underline all of it
+						while (end + 1 < cm.lineCount() && /(^|[^\\])(\\\\)*\\$/.test(cm.getLine(end)))
+							end++;
+						valueMarks.push(cm.markText({ line: p.line, ch: from }, { line: end, ch: Math.max(end > p.line ? 0 : from + 1, cm.getLine(end).length) },
+							{ className: 'dbx-pa-error', title: 'The collector would not accept this value: ' + p.error }));
+					});
+				});   // no answer (not logged in as admin, an old DbxCentral): no check
+		}
+		loadPropertyCatalog(tool).then(function() { checkValues(); });
+
+		// ---- secrets (passwords, API keys, tokens): DbxCentral finds them (PropertyCatalog.isSecretKey), the plain text ones get an
+		//      orange underline and an orange line number, an encrypted value that does not decrypt with its key a red one (aopts.secrets only) ----
+		var secretLines = [], secretMarks = [], secretGutters = [], secretTimer = null, secretSeq = 0, secretListeners = [];
+		function secretAt(ln)
+		{
+			for (var i = 0; i < secretLines.length; i++)
+				if (secretLines[i].line === ln)
+					return secretLines[i];
+			return null;
+		}
+		function secretTipHtml(ln)
+		{
+			var sl = aopts.secrets && secretAt(ln);
+			if (!sl)
+				return '';
+			if (sl.state === 'plain')
+				return '<div class="dbx-pa-internal"><i class="fa fa-unlock"></i> ' + esc(SECRET_PLAIN) + ' Put the cursor on the line: <b>Encrypt this value</b> below the editor, or <b>Encrypt secrets</b> above it.</div>';
+			if (sl.state === 'badEncrypted')
+				return '<div class="dbx-pa-internal dbx-pa-err"><i class="fa fa-lock"></i> ' + esc(sl.reason) + '</div>';
+			if (sl.state === 'encrypted')
+				return '<div class="dbx-pa-meta"><i class="fa fa-lock"></i> Encrypted (decrypted when DbxTune reads the file).</div>';
+			return '';
+		}
+		/** Ask DbxCentral which lines are secrets; done(lines) (an older DbxCentral or an error: []) */
+		function fetchSecrets(done)
+		{
+			var seq = ++secretSeq, text = cm.getValue();
+			$.ajax({ url: API_URL + '?op=secretLines', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ text: text }) })
+				.done(function(res)
+				{
+					if (seq !== secretSeq || cm.getValue() !== text)
+						return done && done(null);   // the text changed meanwhile: a newer check comes
+					secretMarks.forEach(function(mk) { mk.clear(); });
+					secretGutters.forEach(function(g) { cm.removeLineClass(g.lh, 'gutter', g.cls); });
+					secretMarks = []; secretGutters = [];
+					secretLines = res.lines || [];
+					secretLines.forEach(function(sl)
+					{
+						if (sl.state !== 'plain' && sl.state !== 'badEncrypted')
+							return;
+						var m = keyLineMatch(cm, sl.line);
+						if (!m)
+							return;
+						var line = cm.getLine(sl.line), from = m[0].length;
+						while (from < line.length && /\s/.test(line.charAt(from)))
+							from++;
+						var plain = sl.state === 'plain', cls = plain ? 'dbx-pa-secret-gutter' : 'dbx-pa-secret-gutter-bad';
+						secretMarks.push(cm.markText({ line: sl.line, ch: from }, { line: sl.endLine, ch: Math.max(sl.endLine > sl.line ? 0 : from + 1, cm.getLine(sl.endLine).length) },
+							{ className: plain ? 'dbx-pa-secret' : 'dbx-pa-error', title: plain ? SECRET_PLAIN : sl.reason }));
+						secretGutters.push({ lh: cm.addLineClass(sl.line, 'gutter', cls), cls: cls });
+					});
+					secretListeners.forEach(function(fn) { fn(secretLines); });
+					if (done)
+						done(secretLines);
+				})
+				.fail(function() { if (done) done([]); });
+		}
+		/**
+		 * Encrypt the plain text secrets: lines = the key lines (0 based), null = all. DbxCentral encrypts (the key is not in the browser),
+		 * the editor puts the new lines in (one undo step). done(count) or done(null, error)
+		 */
+		function encryptSecrets(lines, done)
+		{
+			var text = cm.getValue();
+			$.ajax({ url: API_URL + '?op=encryptLines', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify(lines ? { text: text, lines: lines } : { text: text }) })
+				.done(function(res)
+				{
+					var reps = res.replacements || [];
+					if (cm.getValue() !== text)
+						return done && done(null, 'The text was changed meanwhile: try again.');
+					cm.operation(function()
+					{
+						for (var i = reps.length - 1; i >= 0; i--)   // from the end: the line numbers before stay right
+							cm.replaceRange(reps[i].text, { line: reps[i].line, ch: 0 }, { line: reps[i].endLine, ch: cm.getLine(reps[i].endLine).length }, '+encrypt');
+					});
+					fetchSecrets(null);
+					if (done)
+						done(reps.length);
+				})
+				.fail(function(xhr) { if (done) done(null, (xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status)); });
+		}
+		if (aopts.secrets)
+		{
+			cm.on('change', function()
+			{
+				clearTimeout(secretTimer);
+				secretTimer = setTimeout(function() { fetchSecrets(null); }, 1000);
+			});
+			fetchSecrets(null);
+		}
+
+		// ---- the Properties side panel (the Properties button, Ctrl+Shift+Space): search in the keys and descriptions, Insert, jump to a key in the file ----
+		var $wrap = $(cm.getWrapperElement()).parent(), $panel = null, panelTimer = null;
+		cm.addKeyMap({ 'Shift-Ctrl-Space': function() { togglePanel(); } });
+
+		function panelPrefs()
+		{
+			try { return JSON.parse(localStorage.getItem(PANEL_PREFS_KEY)) || {}; } catch (e) { return {}; }
+		}
+		function savePanelPrefs(change)
+		{
+			try { localStorage.setItem(PANEL_PREFS_KEY, JSON.stringify($.extend(panelPrefs(), change))); } catch (e) { /* private mode */ }
+		}
+
+		function togglePanel(open)
+		{
+			open = open === undefined ? !$panel : !!open;
+			if (open === !!$panel)
+				return;
+			savePanelPrefs({ open: open });
+			if (!open)
+			{
+				$wrap.removeClass('dbx-pa-split').children('.dbx-pa-splitter, .dbx-pa-panel').remove();
+				$panel = null;
+				syncButton();
+				cm.refresh();
+				cm.focus();
+				return;
+			}
+			var p = panelPrefs();
+			$wrap.addClass('dbx-pa-split');
+			$panel = $('<div class="dbx-pa-panel"><div class="dbx-pa-pin">'
+				+ '<div class="dbx-pa-phead">'
+				+   '<input type="search" class="form-control form-control-sm dbx-pa-q" placeholder="Search keys and descriptions...">'
+				+   '<button type="button" class="btn-close btn-sm dbx-pa-pclose" title="Close the panel (Ctrl+Shift+Space)"></button>'
+				+ '</div>'
+				+ '<div class="dbx-pa-popts small">'
+				+   '<label><input type="checkbox" class="dbx-pa-adv-cb"' + (p.adv === false ? '' : ' checked') + '> Advanced</label>'
+				+   '<label title="' + esc(INTERNAL_NOTE) + '"><input type="checkbox" class="dbx-pa-int-cb"' + (p.internal ? ' checked' : '') + '> Internal</label>'
+				+   '<span class="dbx-pa-pcount ms-auto"></span>'
+				+ '</div>'
+				+ '<div class="dbx-pa-plist"></div>'
+				+ '</div></div>');
+			$panel.css('width', Math.max(PANEL_MIN_W, p.width || PANEL_DEFAULT_W) + 'px');
+			$wrap.append('<div class="dbx-pa-splitter" title="Drag to change the width (double click: default width)"></div>').append($panel);
+			syncButton();
+			cm.refresh();
+			renderPanel();
+			$panel.find('.dbx-pa-q').val(p.q || '').trigger('focus');
+
+			$panel.on('input', '.dbx-pa-q', function()
+			{
+				clearTimeout(panelTimer);
+				panelTimer = setTimeout(renderPanel, 150);
+			});
+			$panel.on('change', '.dbx-pa-adv-cb, .dbx-pa-int-cb', renderPanel);
+			$panel.on('keydown', '.dbx-pa-q', function(ev)
+			{
+				if (ev.key === ' ' && ev.ctrlKey && ev.shiftKey)   // as in the editor
+				{
+					ev.preventDefault();
+					togglePanel(false);
+				}
+				else if (ev.key === 'Escape' && this.value)
+				{
+					ev.stopPropagation();   // clear the search, not close the dialog
+					this.value = '';
+					renderPanel();
+				}
+			});
+			$panel.on('click', '.dbx-pa-pclose', function() { togglePanel(false); });
+			$panel.on('click', '.dbx-pa-pdesc', function() { $(this).toggleClass('dbx-pa-open'); });
+			$panel.on('click', '.dbx-pa-pins', function()
+			{
+				var row = cat && cat.rows[+$(this).closest('.dbx-pa-prow').attr('data-i')];
+				if (row)
+					insertRow(row);
+			});
+			$panel.on('click', '.dbx-pa-pjump', function()
+			{
+				var ln = +$(this).attr('data-line');
+				cm.focus();
+				cm.setCursor({ line: ln, ch: 0 });
+				cm.scrollIntoView({ line: ln, ch: 0 }, cm.getScrollInfo().clientHeight / 3);
+			});
+
+			// the splitter: drag = width, double click = the default width
+			$wrap.children('.dbx-pa-splitter').on('pointerdown', function(ev)
+			{
+				ev.preventDefault();
+				var startX = ev.clientX, startW = $panel.outerWidth(), maxW = Math.max(PANEL_MIN_W, $wrap.width() * 0.7);
+				this.setPointerCapture(ev.pointerId);
+				$(this).on('pointermove.pa', function(mv)
+				{
+					$panel.css('width', Math.round(Math.min(maxW, Math.max(PANEL_MIN_W, startW + startX - mv.clientX))) + 'px');
+				}).on('pointerup.pa pointercancel.pa', function()
+				{
+					$(this).off('.pa');
+					savePanelPrefs({ width: $panel.outerWidth() });
+					cm.refresh();
+				});
+			}).on('dblclick', function()
+			{
+				$panel.css('width', PANEL_DEFAULT_W + 'px');
+				savePanelPrefs({ width: PANEL_DEFAULT_W });
+				cm.refresh();
+			});
+		}
+
+		function renderPanel()
+		{
+			if (!$panel)
+				return;
+			var $list = $panel.find('.dbx-pa-plist');
+			if (!cat)
+			{
+				$list.html('<div class="text-muted small p-2"><i class="fa fa-spinner fa-spin"></i> Loading the property dictionary...</div>');
+				return;
+			}
+			var q = $.trim($panel.find('.dbx-pa-q').val() || ''), adv = $panel.find('.dbx-pa-adv-cb').prop('checked'), internal = $panel.find('.dbx-pa-int-cb').prop('checked');
+			savePanelPrefs({ q: q, adv: adv, internal: internal });
+			var inFile = keysInEditor(cm), hits = [];
+			cat.rows.forEach(function(r, i)
+			{
+				if ((!adv && r.level === 'ADVANCED') || (!internal && r.level === 'INTERNAL'))
+					return;
+				var m = q ? matchRow('?' + q, r) : { score: 0, ranges: [], words: [] };
+				if (m)
+					hits.push({ row: r, i: i, m: m });
+			});
+			hits.sort(function(a, b) { return (b.m.score - a.m.score) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')); });
+			var shown = hits.slice(0, PANEL_MAX_ROWS);
+			$panel.find('.dbx-pa-pcount').text(hits.length + ' of ' + cat.rows.length + ' ' + toolText + ' keys');
+			$list.html(shown.map(function(h)
+			{
+				var r = h.row, line = inFile[r.key], desc = r.desc || (r.level === 'INTERNAL' ? 'No description.' : '');
+				var def = r['default'] !== undefined && r['default'] !== '' ? String(r['default']) : null;
+				return '<div class="dbx-pa-prow' + (line !== undefined ? ' dbx-pa-infile' : '') + '" data-i="' + h.i + '">'
+					+ '<div class="dbx-pa-pkey">'
+					+   '<span class="dbx-pa-hk">' + markRanges(r.key, h.m.ranges, 'mark') + '</span>'
+					+   (r.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
+					+   (r.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="' + esc(INTERNAL_NOTE) + '">int</span>' : '')
+					+   (line !== undefined ? '<a href="#" class="dbx-pa-pjump" data-line="' + line + '" title="In this file: line ' + (line + 1) + ' (click to go there)" onclick="return false;">&#10003; ' + (line + 1) + '</a>' : '')
+					+   '<button type="button" class="btn btn-outline-primary dbx-pa-pins" title="Insert ' + esc(r.key) + (def !== null ? ' = ' + esc(def) : '') + ' at the cursor (on its own line)">Insert</button>'
+					+ '</div>'
+					+ '<div class="dbx-pa-pdesc" title="Click: show all / less">' + markRanges(desc, wordRanges(desc, h.m.words), 'mark') + '</div>'
+					+ (def !== null ? '<div class="dbx-pa-pmeta">default: <code>' + esc(def) + '</code>' + (r.unit ? ' &middot; ' + esc(r.unit) : '') + '</div>' : '')
+					+ '</div>';
+			}).join('')
+				+ (hits.length > shown.length ? '<div class="text-muted small p-2">The first ' + shown.length + ' of ' + hits.length + ': type more words to narrow the list.</div>' : '')
+				+ (!hits.length ? '<div class="text-muted small p-2">No key or description has all of <b>' + esc(q) + '</b>.</div>' : ''));
+		}
+
+		/** key = default on the cursor's line if it is empty, otherwise on a new line below it (then as a pick in the Ctrl+Space list) */
+		function insertRow(row)
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			var ln = cm.getCursor().line, text = cm.getLine(ln);
+			if ($.trim(text) !== '')
+			{
+				cm.replaceRange('\n', { line: ln, ch: text.length });
+				ln++;
+			}
+			cm.focus();
+			applyKey(cm, { from: { line: ln, ch: 0 }, to: { line: ln, ch: cm.getLine(ln).length } }, { hit: { row: row } });
+			cm.scrollIntoView(null, 60);
+		}
+
+		var $button = $();
+		function syncButton()
+		{
+			$button.toggleClass('active', !!$panel).attr('aria-pressed', !!$panel);
+		}
+
+		cm.on('change', function()   // the ✓ (in the file) of the rows
+		{
+			if ($panel)
+			{
+				clearTimeout(panelTimer);
+				panelTimer = setTimeout(renderPanel, 600);
+			}
+		});
+		loadPropertyCatalog(tool).then(function() { renderPanel(); });
+		if (panelPrefs().open)
+			setTimeout(function() { togglePanel(true); }, 0);
+
+		return {
+			lookup:      function(key) { return cat ? cat.lookup(key) : null; },
+			/** The values the collector would not accept (the last check): [{ line, key, value, error }] */
+			problems:    function() { return Object.keys(valueProblems).map(function(k) { return valueProblems[k]; }); },
+			togglePanel: togglePanel,
+			/** The secret on line ln (0 based): { line, endLine, key, state: plain | encrypted | badEncrypted | skipped, reason }, null = none (aopts.secrets) */
+			secretAt:       secretAt,
+			/** fn(lines) after each check of the secrets */
+			onSecrets:      function(fn) { secretListeners.push(fn); },
+			fetchSecrets:   fetchSecrets,
+			encryptSecrets: encryptSecrets,
+			/** The button that opens / closes the panel (shown pressed while it is open) */
+			setButton:   function($b) { $button = $b; $b.on('click', function() { togglePanel(); }); syncButton(); }
+		};
+	}
+
+
+	// ======================================================================================================
+	// SERVER_LIST: Ctrl+Space (a new server entry, #FORMAT rows, the start scripts and the collector switches), hover help
+	// ======================================================================================================
+	var SERVER_ADMIN_URL = '/admin/server-admin';
+	var SL_DBMS_NAMES    = { ase: 'ASE', rs: 'Replication Server', sqlserver: 'SQL Server', postgres: 'Postgres', mysql: 'MySQL', oracle: 'Oracle', db2: 'Db2' };
+	var _serverListData  = null;   // Promise of { isWindows, ext, wrappers, types, switches } (the "Add server" dialog's own data)
+
+	var SL_FIELDS = [
+		'Field 1 - the server name: the connection info sent to the collector (<code>&lt;SRVNAME&gt;</code> in field 4). Must be unique. '
+			+ 'With <code>/ \\ : ;</code> in it (<code>host:port</code>, <code>HOST\\INSTANCE</code>, <code>host:port/SERVICE</code>) add <code>-A alias</code> in field 4.',
+		'Field 2 - <code>1</code> = enabled (DbxCentral starts the collector), <code>0</code> = disabled.',
+		'Field 3 - a description of the server (shown in DbxCentral).',
+		'Field 4 - the command that starts the collector: normally a start script in <code>${DBXTUNE_CENTRAL_BASE}/bin</code>, followed by <code>&lt;SRVNAME&gt;</code> and any switches.'
+	];
+	var SL_WORDS = {
+		'#FORMAT':    'A layout row for the DbxCentral landing page (not a server): <code>#FORMAT; GROUP; name; border=true</code> or <code>#FORMAT; LABEL; text</code>.',
+		'GROUP':      'The servers below this row are one group (a box on the landing page) until the next GROUP. '
+			+ 'The group name is also used by the alarm writers: the <code>${serverGroup}</code> variable, the "same group" active alarms summary and the group filter.',
+		'LABEL':      'A heading between the server buttons on the landing page (an empty text = just a new line).',
+		'border':     '<code>border=true</code> draws a border around the group\'s box on the landing page (default: no border).',
+		'<SRVNAME>':  'Replaced with the server name in field 1 when the collector is started.',
+		'${DBXTUNE_CENTRAL_BASE}': 'DbxCentral\'s base directory, normally <code>${HOME}/.dbxtune/dbxc</code> (the start scripts are in its <code>bin</code>).'
+	};
+
+	function loadServerListData()
+	{
+		if (!_serverListData)
+		{
+			_serverListData = Promise.all([
+				$.getJSON(SERVER_ADMIN_URL, { op: 'scripts' }),
+				$.getJSON(SERVER_ADMIN_URL, { op: 'switches' })
+			]).then(function(r)
+			{
+				var s = r[0] || {};
+				return { isWindows: !!s.isWindows, ext: s.isWindows ? '.bat' : '.sh', wrappers: s.wrappers || [], types: s.types || [], switches: (r[1] || {}).switches || [] };
+			}, function() { _serverListData = null; return null; });
+		}
+		return _serverListData;
+	}
+
+	/** The -A alias for a server name with / \ : ; (the same rules as the "Add server" dialog), '' if none is needed */
+	function serverListAlias(name)
+	{
+		if (!/[\/\\:;]/.test(name))
+			return '';
+		var alias = /:\d+\//.test(name) ? name.split(':')[0] + '-' + name.split('/').pop()   // host:port/SERVICE -> host-SERVICE
+			: (name.indexOf('\\') >= 0 ? name.replace(/\\/g, '__')                            // HOST\INSTANCE     -> HOST__INSTANCE
+			: name.split(':')[0]);                                                              // host:port         -> host
+		return alias.replace(/[^A-Za-z0-9_.-]/g, '_');
+	}
+
+	/** The fields of a SERVER_LIST line up to 'ch': { format: true|false, field: 0.., start: ch where the field starts } (an escaped \; is not a separator) */
+	function serverListField(line, ch)
+	{
+		var format = /^\s*#+\s*FORMAT\s*;/i.test(line), field = 0, start = 0;
+		for (var i = 0; i < ch; i++)
+		{
+			if (line.charAt(i) === '\\') { i++; continue; }
+			if (line.charAt(i) === ';') { field++; start = i + 1; }
+		}
+		return { format: format, field: field, start: start };
+	}
+
+	function attachServerListAssist(cm)
+	{
+		var data = null, $info = assistBox('info'), $tip = assistBox('tip');
+		loadServerListData().then(function(d) { data = d; });
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { complete(); } });
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();   // close the list, not the dialog
+		});
+
+		function complete()
+		{
+			if (cm.getOption('readOnly'))
+				return;
+			if (!data)
+			{
+				$info.html('<i class="fa fa-spinner fa-spin"></i> Loading the start scripts and switches...');
+				placeBox($info, cm.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 1500);
+				return;
+			}
+			cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[;]/ });
+		}
+
+		/** An item: text to insert (or hint fn), the label, a short note, the help for the info box */
+		function item(text, label, note, help, hintFn)
+		{
+			return {
+				text: text, help: help, hint: hintFn,
+				render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + label + '</span>' + (note ? '<span class="dbx-pa-def">' + esc(note) + '</span>' : ''); }
+			};
+		}
+
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor(), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);
+			var f = serverListField(line, cur.ch), list = [], from, to = cur;
+
+			if (f.format)
+			{
+				var word = /[^;\s]*$/.exec(before)[0];
+				from = { line: cur.line, ch: cur.ch - word.length };
+				if (f.field === 1)
+				{
+					list.push(item(' GROUP; ',  'GROUP',  'a box of servers', SL_WORDS.GROUP));
+					list.push(item(' LABEL; ',  'LABEL',  'a heading',        SL_WORDS.LABEL));
+				}
+				else if (f.field === 3 && /GROUP/i.test(line.split(';')[1] || ''))
+				{
+					list.push(item('border=true',  'border=true',  'a border around the group', SL_WORDS.border));
+					list.push(item('border=false', 'border=false', 'no border (default)',       SL_WORDS.border));
+				}
+				else
+					return showHelp(f.field === 2 ? 'The text: the group name or the label.' : SL_WORDS['#FORMAT']);
+			}
+			else if (/^\s*#/.test(before) && !/^\s*#+\s*[A-Za-z]*$/.test(before))
+				return null;   // comment text
+			else if (f.field === 0)
+			{
+				var m = /^(\s*)(.*)$/.exec(before), typed = m[2].replace(/^#+\s*/, '');
+				from = { line: cur.line, ch: 0 };
+				to   = { line: cur.line, ch: line.length };
+				if (/^#?\s*F?O?R?M?A?T?$/i.test(m[2]) && (m[2] === '' || m[2].charAt(0) === '#'))
+				{
+					list.push(item('#FORMAT; GROUP; Group Name; border=false', '<i class="fa fa-object-group"></i> #FORMAT; GROUP; ...', 'a box of servers', SL_WORDS.GROUP, insertSelecting('Group Name')));
+					list.push(item('#FORMAT; LABEL; Label Text',               '<i class="fa fa-font"></i> #FORMAT; LABEL; ...',        'a heading',        SL_WORDS.LABEL, insertSelecting('Label Text')));
+					if (m[2].charAt(0) === '#')
+						typed = '';
+				}
+				if (m[2].charAt(0) !== '#')
+					data.types.forEach(function(t) { entryItems(t, typed).forEach(function(it) { list.push(it); }); });
+			}
+			else if (f.field === 1)
+			{
+				from = { line: cur.line, ch: f.start };
+				to   = { line: cur.line, ch: line.indexOf(';', f.start) >= 0 ? line.indexOf(';', f.start) : line.length };
+				list.push(item(' 1 ', '1', 'enabled',  SL_FIELDS[1]));
+				list.push(item(' 0 ', '0', 'disabled', SL_FIELDS[1]));
+			}
+			else if (f.field === 2)
+				return showHelp(SL_FIELDS[2]);
+			else
+				return field4Hints(cur, line, before, f);
+
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: to };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html('<div class="dbx-pa-desc">' + (c.help || '') + '</div>');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		/** "New server entry" items for a DBMS type: one per start script of that type in bin/ (else the standard name) */
+		function entryItems(t, typed)
+		{
+			var scripts = data.wrappers.filter(function(w) { return w.dbmsType === t.key && w.usable !== false; }).map(function(w) { return w.name; });
+			var std = 'start_' + t.key + 'tune' + data.ext, missing = !scripts.length;
+			if (missing)
+				scripts = [std];
+			var hostStyle = t.key === 'oracle' || t.key === 'db2';
+			var name = typed || (hostStyle ? 'host:' + t.defaultPort + '/' + (t.key === 'oracle' ? 'SERVICE' : 'DBNAME') : 'SERVERNAME');
+			var alias = serverListAlias(name), dbms = SL_DBMS_NAMES[t.key] || t.key;
+			return scripts.map(function(script)
+			{
+				var text = name + ' ; 1 ; ' + dbms + ' ; ${DBXTUNE_CENTRAL_BASE}/bin/' + script + ' <SRVNAME>' + (alias ? ' -A ' + alias : '');
+				var help = '<div class="dbx-pa-key">New ' + esc(dbms) + ' server (' + esc(t.product) + ')</div>'
+					+ '<div class="dbx-pa-desc"><code>' + esc(text) + '</code>\n\n' + SL_FIELDS.join('\n') + '</div>'
+					+ (missing ? '<div class="dbx-pa-internal dbx-pa-err">bin/' + esc(std) + ' does not exist yet: create it with <b>Add server...</b> (DBMS Server Administration), which copies the template.</div>' : '')
+					+ (typed ? '' : '<div class="dbx-pa-meta">The name is selected: type the server name (the <code>-A</code> alias follows it).</div>');
+				return item(text, '<i class="fa fa-plus-circle"></i> New ' + esc(dbms) + ' server', script, help, typed ? null : insertSelecting(name, true));
+			});
+		}
+
+		/** A hint fn: insert the item's text, then select the placeholder in it (aliasFollows: the -A alias follows the typed server name) */
+		function insertSelecting(placeholder, aliasFollows)
+		{
+			return function(cm2, res, c)
+			{
+				cm2.replaceRange(c.text, res.from, res.to);
+				var at = c.text.indexOf(placeholder), ln = res.from.line;
+				cm2.setSelection({ line: ln, ch: res.from.ch + at }, { line: ln, ch: res.from.ch + at + placeholder.length });
+				if (aliasFollows)
+					followAlias(cm2, cm2.getLineHandle(ln));
+			};
+		}
+
+		/** While the cursor is on the new entry's line: a changed server name (field 1) gets the matching -A alias (added, changed or removed) */
+		function followAlias(cm2, lh)
+		{
+			function onChange()
+			{
+				var ln = cm2.getLineNumber(lh);
+				if (ln === null || cm2.getCursor().line !== ln)
+					return stop();
+				var line = lh.text, name = line.split(';')[0].trim(), alias = serverListAlias(name);
+				var m = /(\s+-A\s+\S+)?\s*$/.exec(line), want = alias ? ' -A ' + alias : '';
+				if ((m[1] || '') !== want)
+					cm2.replaceRange(want, { line: ln, ch: m.index }, { line: ln, ch: m.index + (m[1] || '').length }, '+followAlias');
+			}
+			function onCursor() { var ln = cm2.getLineNumber(lh); if (ln === null || cm2.getCursor().line !== ln) stop(); }
+			function stop() { cm2.off('changes', onChange); cm2.off('cursorActivity', onCursor); }
+			cm2.on('changes', onChange);
+			cm2.on('cursorActivity', onCursor);
+		}
+
+		/** Field 4: the start scripts, <SRVNAME>, ${DBXTUNE_CENTRAL_BASE} and the collector switches */
+		function field4Hints(cur, line, before, f)
+		{
+			var word = /[^\s;]*$/.exec(before)[0], from = { line: cur.line, ch: cur.ch - word.length }, list = [];
+			var rest = line.substring(f.start), lw = word.toLowerCase();
+			if (word.charAt(0) !== '-')
+			{
+				if (!/\S/.test(before.substring(f.start)) || /^[$\/]/.test(word))
+					data.wrappers.forEach(function(w)
+					{
+						var text = '${DBXTUNE_CENTRAL_BASE}/bin/' + w.name + ' <SRVNAME>';
+						if (!word || text.toLowerCase().indexOf(lw) === 0 || w.name.toLowerCase().indexOf(lw) >= 0)
+							list.push(item(text, esc('bin/' + w.name), w.dbmsType || '', 'A start script in DbxCentral\'s bin directory' + (w.cfgFile ? ' (it uses <code>' + esc(w.cfgFile) + '</code>)' : '') + ', followed by the server name.'));
+					});
+				['<SRVNAME>', '${DBXTUNE_CENTRAL_BASE}'].forEach(function(w)
+				{
+					if (rest.indexOf(w) < 0 || w.charAt(0) === '$')
+						if (!word || w.toLowerCase().indexOf(lw) === 0)
+							list.push(item(w, esc(w), '', SL_WORDS[w]));
+				});
+			}
+			var groupText = { common: '', other: '', direct: 'when field 4 starts the collector itself (a start script sets these)' };
+			data.switches.forEach(function(s)
+			{
+				var key = s.key, inLine = new RegExp('(^|\\s)(' + escRe(key) + (s['long'] ? '|' + escRe(s['long']) : '') + ')(\\s|=|$)').test(rest);
+				if (word && key.toLowerCase().indexOf(lw) !== 0 && !(s['long'] && s['long'].toLowerCase().indexOf(lw) === 0))
+					return;
+				if (!word && list.length && s.group === 'direct')
+					return;   // the direct-start switches only when asked for ('-')
+				var other = s['long'] && s['long'] !== key ? s['long'] : null;
+				list.push(item(key + (s.hasArg ? ' ' : ''), esc(key) + (other ? ' <span class="text-muted">' + esc(other) + '</span>' : '') + (inLine ? ' <span class="dbx-pa-in" title="Already in this line">&#10003;</span>' : ''),
+					s.desc, '<div class="dbx-pa-key">' + esc(key) + (other ? ', ' + esc(other) : '') + (s.hasArg ? ' &lt;value&gt;' : '') + '</div><div class="dbx-pa-desc">' + esc(s.desc) + '</div>'
+					+ (groupText[s.group] ? '<div class="dbx-pa-meta">' + esc(groupText[s.group]) + '</div>' : '')));
+			});
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: cur };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html('<div class="dbx-pa-desc">' + (c.help || '') + '</div>');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+		function showHelp(html)
+		{
+			$info.html('<div class="dbx-pa-desc">' + html + '</div>');
+			placeBox($info, cm.cursorCoords(true, 'window'), true);
+			setTimeout(function() { $info.hide(); }, 4000);
+			return null;
+		}
+
+		// ---- hover: #FORMAT, GROUP, LABEL, border, <SRVNAME>, ${DBXTUNE_CENTRAL_BASE}, a switch or a start script in field 4 ----
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		/** What the word at ch of the line means (HTML), null if nothing */
+		function wordHelp(line, ch)
+		{
+			var s = ch, e = ch;
+			while (s > 0 && /[^\s;=,]/.test(line.charAt(s - 1))) s--;
+			while (e < line.length && /[^\s;=,]/.test(line.charAt(e))) e++;
+			var w = line.substring(s, e), f = serverListField(line, ch), base;
+			if (!w)
+				return null;
+			if (f.format)
+			{
+				base = w.replace(/^#+/, '#');
+				var h = SL_WORDS[base.toUpperCase() === '#FORMAT' ? '#FORMAT' : (/^(GROUP|LABEL)$/i.test(w) ? w.toUpperCase() : (/^border$/i.test(w) ? 'border' : ''))];
+				return h ? { html: '<div class="dbx-pa-key">' + esc(w) + '</div><div class="dbx-pa-desc">' + h + '</div>', s: s, e: e } : null;
+			}
+			if (/^\s*#/.test(line))
+				return null;
+			if (f.field < 3)
+				return { html: '<div class="dbx-pa-desc">' + SL_FIELDS[f.field] + '</div>', s: s, e: e };
+			if (SL_WORDS[w])
+				return { html: '<div class="dbx-pa-key">' + esc(w) + '</div><div class="dbx-pa-desc">' + SL_WORDS[w] + '</div>', s: s, e: e };
+			if (w.indexOf('${DBXTUNE_CENTRAL_BASE}') === 0 || /start_\w+\.(sh|bat)$/.test(w))
+			{
+				var file = w.split(/[\/\\]/).pop(), wr = data && data.wrappers.filter(function(x) { return x.name === file; })[0];
+				return { html: '<div class="dbx-pa-key">' + esc(file) + '</div><div class="dbx-pa-desc">' + (wr
+					? 'A start script in DbxCentral\'s bin directory' + (wr.dbmsType ? ' for ' + esc(wr.dbmsType) : '') + (wr.cfgFile ? ', it uses <code>' + esc(wr.cfgFile) + '</code>' : '') + '.'
+					: (data ? '<span class="dbx-pa-err">Not found in DbxCentral\'s bin directory.</span>' : '')) + '</div>' + '<div class="dbx-pa-meta">' + SL_WORDS['${DBXTUNE_CENTRAL_BASE}'] + '</div>', s: s, e: e };
+			}
+			// -A, --serverAlias, -localHostMon (one dash, older rows), -Dname=value
+			var bare = /^-D./.test(w) ? 'D' : w.replace(/^-+/, '');
+			var sw = /^-/.test(w) && data && data.switches.filter(function(x) { return x.key.replace(/^-+/, '') === bare || (x['long'] && x['long'].replace(/^-+/, '') === bare); })[0];
+			if (sw)
+				return { html: '<div class="dbx-pa-key">' + esc(sw.key) + (sw['long'] && sw['long'] !== sw.key ? ', ' + esc(sw['long']) : '') + '</div><div class="dbx-pa-desc">' + esc(sw.desc) + '</div>', s: s, e: e };
+			return null;
+		}
+
+		function showTip(x, y)
+		{
+			if (!document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window'), line = cm.getLine(pos.line) || '';
+			var h = wordHelp(line, pos.ch);
+			if (!h)
+				return hideTip();
+			var a = cm.charCoords({ line: pos.line, ch: h.s }, 'window'), b = cm.charCoords({ line: pos.line, ch: h.e }, 'window');
+			if (x < a.left || x > b.left || y < a.top || y > a.bottom)
+				return hideTip();
+			$tip.html(h.html);
+			placeBox($tip, { left: a.left, top: a.top, right: b.left, bottom: a.bottom }, true);
+		}
+
+		return {
+			/** The help for the cursor's line (HTML): which field the cursor is in, or the #FORMAT row */
+			lineHelp: function()
+			{
+				var cur = cm.getCursor(), line = cm.getLine(cur.line) || '', f = serverListField(line, cur.ch);
+				if (f.format)
+					return SL_WORDS['#FORMAT'] + ' ' + (/GROUP/i.test(line) ? SL_WORDS.GROUP : (/LABEL/i.test(line) ? SL_WORDS.LABEL : ''));
+				if (/^\s*#/.test(line) || !/\S/.test(line))
+					return null;
+				return SL_FIELDS[Math.min(f.field, 3)];
+			}
+		};
+	}
+
+
+	// ======================================================================================================
+	// Start scripts (.sh / .bat): Ctrl+Space (the collector switches, -Dkey= properties, environment variables), hover help
+	// ======================================================================================================
+	var SCRIPT_HELP = '<span class="text-nowrap"><kbd>Ctrl</kbd>+<kbd>Space</kbd>: after <code>-</code> the collector switches, after <code>-D</code> a property (<code>*</code> / <code>?words</code> as in .conf files),'
+		+ ' after <code>$</code> / <code>%</code> or on a name an environment variable</span>; hover a switch, property or variable to see what it means.';
+
+	/** The catalog tool of a start script: start_sqlservertune_PROD.sh -> 'sqlserver', start_dbxcentral.bat -> 'central' */
+	function scriptTool(fileName)
+	{
+		var n = String(fileName || '').toLowerCase().split(/[\/\\]/).pop(), m = /^start_([a-z0-9]+?)tune/.exec(n);
+		if (/^start_dbxcentral/.test(n))
+			return 'central';
+		return m && catalogTool(m[1] + '.conf') ? m[1] : '';
+	}
+
+	function attachScriptAssist(cm, fileName, isBat)
+	{
+		var tool = scriptTool(fileName), cat = null, allCat = null, switches = [], $info = assistBox('info'), $tip = assistBox('tip');
+		loadPropertyCatalog(tool).then(function(c) { cat = c; });
+		loadPropertyCatalog('').then(function(c) { allCat = c; });   // the environment variables of all tools (a collector's script also uses DBXTUNE_CENTRAL_BASE)
+		loadServerListData().then(function(d) { switches = d ? d.switches : []; });
+
+		cm.addKeyMap({ 'Ctrl-Space': function() { if (!cm.getOption('readOnly')) cm.showHint({ hint: hintAtCursor, completeSingle: false, closeCharacters: /[\s"'=;]/ }); } });
+		cm.on('keydown', function(cm2, ev)
+		{
+			if (ev.key === 'Escape' && cm2.state.completionActive)
+				ev.stopPropagation();   // close the list, not the dialog
+		});
+
+		/** The variables set in the script: name -> line ("name=", "export name=", "set name=", 'set "name=') */
+		function scriptVars()
+		{
+			var vars = {};
+			cm.eachLine(function(lh)
+			{
+				var m = (isBat ? /^\s*(?:if\s+not\s+defined\s+\w+\s+)?set\s+"?([A-Za-z_]\w*)=/i : /^\s*(?:export\s+)?([A-Za-z_]\w*)=/).exec(lh.text);
+				if (m && vars[m[1]] === undefined)
+					vars[m[1]] = cm.getLineNumber(lh);
+			});
+			return vars;
+		}
+
+		/** The environment variables of the dictionary (ENV, and the SYSTEM_PROPERTY ones that are DBXTUNE_* names, also read from the environment) */
+		function envRows()
+		{
+			return allCat ? allCat.rows.filter(function(r) { return r.kind === 'ENV' || (r.kind === 'SYSTEM_PROPERTY' && /^[A-Z][A-Z0-9_]+$/.test(r.key)); }) : [];
+		}
+
+		function hintAtCursor(cm2)
+		{
+			var cur = cm2.getCursor(), line = cm2.getLine(cur.line), before = line.substring(0, cur.ch);
+			var w = /(-D[^\s"'=]*|--?[A-Za-z]*|\$\{?[A-Za-z_0-9]*|%[A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*)$/.exec(before);
+			var word = w ? w[1] : '', from = { line: cur.line, ch: cur.ch - word.length }, list = [];
+			if (!word)
+			{
+				$info.html('<div class="dbx-pa-desc">' + SCRIPT_HELP + '</div>');
+				placeBox($info, cm2.cursorCoords(true, 'window'), true);
+				setTimeout(function() { $info.hide(); }, 4000);
+				return null;
+			}
+
+			if (/^-D/.test(word) && cat)   // a property: -Dkey=value (a .conf key also works as a -D property)
+			{
+				var q = word.substring(2), hits = [];
+				cat.rows.forEach(function(r)
+				{
+					var m = (r.kind === 'PROPERTY' || r.kind === 'SYSTEM_PROPERTY' || !r.kind) && matchRow(q, r);
+					if (m)
+						hits.push({ row: r, m: m });
+				});
+				hits.sort(function(a, b) { return ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+				hits.slice(0, MAX_HINTS).forEach(function(h)
+				{
+					var def = h.row['default'] !== undefined && !h.row.sensitive ? String(h.row['default']) : '';
+					list.push({ text: '-D' + h.row.key + '=' + (/\s/.test(def) ? '' : def), help: assistRowHtml(h.row, h.m.words),
+						render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">-D' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
+							+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int">int</span>' : (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : ''))
+							+ '<span class="dbx-pa-def">' + esc(def) + '</span>'; } });
+				});
+			}
+			else if (word.charAt(0) === '-')   // a collector switch
+			{
+				var lw = word.toLowerCase();
+				switches.forEach(function(s)
+				{
+					var other = s['long'] && s['long'] !== s.key ? s['long'] : null;
+					if (s.key.toLowerCase().indexOf(lw) !== 0 && !(other && other.toLowerCase().indexOf(lw) === 0))
+						return;
+					var text = (lw.indexOf('--') === 0 && other ? other : s.key) + (s.hasArg ? ' ' : '');
+					list.push({ text: text, help: switchHtml(s),
+						render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + esc(s.key) + (other ? ' <span class="text-muted">' + esc(other) + '</span>' : '') + '</span><span class="dbx-pa-def">' + esc(s.desc) + '</span>'; } });
+				});
+			}
+			else   // an environment variable: ${NAME} / %NAME% after $ / %, else the bare name
+			{
+				var sigil = /^\$|^%/.test(word), q2 = word.replace(/^\$\{?|^%/, '').toUpperCase(), seen = {}, vars = scriptVars();
+				var add = function(name, help, note)
+				{
+					if (seen[name] || name.toUpperCase().indexOf(q2) !== 0)
+						return;
+					seen[name] = true;
+					var text = !sigil ? name : (isBat ? '%' + name + '%' : '${' + name + '}');
+					list.push({ text: text, help: help, render: function(el) { el.innerHTML = '<span class="dbx-pa-hk">' + esc(text) + '</span><span class="dbx-pa-def">' + esc(note) + '</span>'; } });
+				};
+				envRows().forEach(function(r) { add(r.key, assistRowHtml(r), r.kind === 'ENV' ? 'environment' : 'environment / -D'); });
+				Object.keys(vars).forEach(function(v) { add(v, '<div class="dbx-pa-key">' + esc(v) + '</div><div class="dbx-pa-desc">Set in this script, line ' + (vars[v] + 1) + '.</div>', 'line ' + (vars[v] + 1)); });
+			}
+			if (!list.length)
+				return null;
+			var res = { list: list, from: from, to: cur };
+			window.CodeMirror.on(res, 'select', function(c, el)
+			{
+				$info.html(c.help || '');
+				placeBox($info, el.parentNode.getBoundingClientRect(), false);
+			});
+			window.CodeMirror.on(res, 'close', function() { $info.hide(); });
+			return res;
+		}
+
+		function switchHtml(s)
+		{
+			var other = s['long'] && s['long'] !== s.key ? s['long'] : null;
+			return '<div class="dbx-pa-key">' + esc(s.key) + (other ? ', ' + esc(other) : '') + (s.hasArg ? ' &lt;value&gt;' : '') + '</div><div class="dbx-pa-desc">' + esc(s.desc) + '</div>';
+		}
+
+		/** What the word at ch means (HTML + its range), null if nothing known */
+		function wordHelp(line, ch)
+		{
+			var s = ch, e = ch;
+			while (s > 0 && /[^\s"'=;()|]/.test(line.charAt(s - 1))) s--;
+			while (e < line.length && /[^\s"'=;()|]/.test(line.charAt(e))) e++;
+			var w = line.substring(s, e), m, row;
+			if (!w)
+				return null;
+			if ((m = /^-D([^=]+)/.exec(w)) && cat && (row = cat.lookup(m[1])))
+				return { html: assistRowHtml(row), s: s, e: e };
+			if (w.charAt(0) === '-')
+			{
+				var sw = switches.filter(function(x) { return x.key === w || x['long'] === w || '--' + w.replace(/^-+/, '') === x.key; })[0]
+					|| (/^-[A-Za-z]./.test(w) && switches.filter(function(x) { return x.hasArg && x.key === w.substring(0, 2); })[0]);   // -U${dbmsUser}
+				return sw ? { html: switchHtml(sw), s: s, e: e } : null;
+			}
+			var name = (m = /\$\{?([A-Za-z_]\w*)|%([A-Za-z_]\w*)%|^([A-Za-z_]\w*)$/.exec(w)) ? (m[1] || m[2] || m[3]) : null;
+			if (!name && (m = /^(?:export\s+|set\s+"?)?([A-Za-z_]\w*)$/.exec(line.substring(s, e))))
+				name = m[1];
+			if (!name)
+				return null;
+			row = envRows().filter(function(r) { return r.key === name; })[0];
+			var vars = scriptVars();
+			if (!row && vars[name] === undefined)
+				return null;
+			return { html: (row ? assistRowHtml(row) : '<div class="dbx-pa-key">' + esc(name) + '</div>')
+				+ (vars[name] !== undefined ? '<div class="dbx-pa-meta">Set in this script, line ' + (vars[name] + 1) + '.</div>' : ''), s: s, e: e };
+		}
+
+		var tipTimer = null;
+		function hideTip() { clearTimeout(tipTimer); $tip.hide(); }
+		$(cm.getWrapperElement())
+			.on('mousemove', function(ev)
+			{
+				clearTimeout(tipTimer);
+				var x = ev.clientX, y = ev.clientY;
+				tipTimer = setTimeout(function() { showTip(x, y); }, 350);
+			})
+			.on('mouseleave mousedown', hideTip);
+		cm.on('keydown', hideTip);
+		cm.on('scroll',  hideTip);
+
+		function showTip(x, y)
+		{
+			if (!document.body.contains(cm.getWrapperElement()))
+				return hideTip();
+			var pos = cm.coordsChar({ left: x, top: y }, 'window'), h = wordHelp(cm.getLine(pos.line) || '', pos.ch);
+			if (!h)
+				return hideTip();
+			var a = cm.charCoords({ line: pos.line, ch: h.s }, 'window'), b = cm.charCoords({ line: pos.line, ch: h.e }, 'window');
+			if (x < a.left || x > b.left || y < a.top || y > a.bottom)
+				return hideTip();
+			$tip.html(h.html);
+			placeBox($tip, { left: a.left, top: a.top, right: b.left, bottom: a.bottom }, true);
+		}
+
+		return {
+			/** The help for the word at the cursor (HTML), null if nothing known */
+			cursorHelp: function() { var c = cm.getCursor(), h = wordHelp(cm.getLine(c.line) || '', c.ch); return h ? h.html : null; }
+		};
 	}
 
 	/** Lightweight Java .properties / DbxTune .conf mode for CodeMirror 5 */
@@ -390,7 +2055,61 @@ var dbxConfUpdateAdmin = (function()
 			+ 'table.dbx-sbs mark.dbx-sbs-w-del { background: rgba(220, 53, 69, 0.35); padding: 0; color: inherit; }'
 			+ 'table.dbx-sbs mark.dbx-sbs-w-add { background: rgba(25, 135, 84, 0.38); padding: 0; color: inherit; }'
 			+ 'table.dbx-sbs tr.dbx-sbs-skip td { text-align: center; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); font-family: var(--bs-body-font-family); font-size: 0.75rem; }'
-			+ 'table.dbx-sbs tr.dbx-sbs-cur td { outline: 2px solid #0d6efd; outline-offset: -2px; }';
+			+ 'table.dbx-sbs tr.dbx-sbs-cur td { outline: 2px solid #0d6efd; outline-offset: -2px; }'
+			// Property assist: the completion list (in <body>, above the modal), its info box, the hover, the unknown-key underline
+			+ 'ul.CodeMirror-hints { z-index: 2100; font-family: "Courier New", Consolas, monospace; font-size: 0.8rem; max-height: 22em; max-width: 46em; }'
+			+ 'li.CodeMirror-hint { display: flex; align-items: baseline; gap: 0.5em; padding: 1px 6px; }'
+			+ '.CodeMirror-hint .dbx-pa-hk { white-space: nowrap; }'
+			+ '.CodeMirror-hint .dbx-pa-adv { font-family: var(--bs-body-font-family); font-size: 0.65rem; border: 1px solid #adb5bd; border-radius: 3px; padding: 0 3px; opacity: 0.8; }'
+			+ '.CodeMirror-hint .dbx-pa-in { color: #198754; font-weight: bold; }'
+			+ 'li.CodeMirror-hint-active .dbx-pa-in { color: #fff; }'
+			+ '.CodeMirror-hint .dbx-pa-def { margin-left: auto; padding-left: 1.5em; opacity: 0.65; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }'
+			+ '.CodeMirror-hint.dbx-pa-infile .dbx-pa-hk { opacity: 0.6; }'
+			+ 'html[data-theme="dark"] ul.CodeMirror-hints { background: #212529; color: #dee2e6; border-color: #495057; }'
+			+ 'html[data-theme="dark"] li.CodeMirror-hint { color: #dee2e6; }'
+			+ 'html[data-theme="dark"] li.CodeMirror-hint-active { background: #0d6efd; color: #fff; }'
+			+ '.dbx-pa-box { position: fixed; z-index: 2110; max-width: 440px; padding: 6px 9px; font-size: 0.8rem; line-height: 1.35; background: #fff; color: #212529;'
+			+ '  border: 1px solid #ced4da; border-radius: 4px; box-shadow: 0 3px 12px rgba(0,0,0,0.18); pointer-events: none; }'
+			+ 'html[data-theme="dark"] .dbx-pa-box { background: #2b3035; color: #dee2e6; border-color: #495057; }'
+			+ '.dbx-pa-box .dbx-pa-key { font-family: var(--bs-font-monospace); font-weight: 600; overflow-wrap: anywhere; margin-bottom: 2px; }'
+			+ '.dbx-pa-box .dbx-pa-desc { white-space: pre-line; }'
+			+ '.dbx-pa-box .dbx-pa-meta { opacity: 0.75; margin-top: 3px; }'
+			+ '.dbx-pa-error { text-decoration: underline wavy #dc3545; text-decoration-skip-ink: none; text-underline-offset: 3px; }'
+			+ '.dbx-pa-hint { text-decoration: underline dotted #6c8ebf; text-underline-offset: 3px; }'
+			+ '.dbx-pa-box .dbx-pa-internal.dbx-pa-err { border-left-color: #dc3545; background: rgba(220, 53, 69, 0.12); }'
+			+ '.dbx-pa-box .dbx-pa-internal { margin: 3px 0; padding: 2px 6px; border-left: 3px solid #e0a800; background: rgba(255, 193, 7, 0.12); font-size: 0.75rem; }'
+			+ '.dbx-pa-int { border-color: #e0a800 !important; color: #997404; }'
+			+ '.dbx-confupd-cm-wrap.dbx-pa-split { display: flex; align-items: stretch; }'
+			+ '.dbx-confupd-cm-wrap.dbx-pa-split > .CodeMirror { flex: 1 1 auto; min-width: 0; }'
+			+ '.dbx-pa-splitter { flex: 0 0 6px; cursor: col-resize; touch-action: none; }'
+			+ '.dbx-pa-splitter:hover { background: var(--bs-secondary-bg); }'
+			+ '.dbx-pa-panel { flex: 0 0 auto; position: relative; min-width: 240px; border: 1px solid var(--bs-border-color); border-radius: 4px; background: var(--bs-body-bg); }'
+			+ '.dbx-pa-pin { position: absolute; inset: 0; display: flex; flex-direction: column; }'   /* the editor sets the height, not the list */
+			+ '.dbx-pa-phead { display: flex; align-items: center; gap: 6px; padding: 6px 6px 2px; }'
+			+ '.dbx-pa-popts { display: flex; align-items: center; gap: 10px; padding: 0 8px 4px; border-bottom: 1px solid var(--bs-border-color); }'
+			+ '.dbx-pa-popts label { display: flex; align-items: center; gap: 3px; margin: 0; }'
+			+ '.dbx-pa-pcount { opacity: 0.7; white-space: nowrap; }'
+			+ '.dbx-pa-plist { flex: 1 1 auto; overflow: auto; min-height: 0; }'
+			+ '.dbx-pa-prow { padding: 4px 8px; border-bottom: 1px solid var(--bs-border-color-translucent); font-size: 0.78rem; }'
+			+ '.dbx-pa-prow:hover { background: var(--bs-tertiary-bg); }'
+			+ '.dbx-pa-prow.dbx-pa-infile .dbx-pa-hk { opacity: 0.6; }'
+			+ '.dbx-pa-pkey { display: flex; align-items: center; gap: 5px; }'
+			+ '.dbx-pa-pkey .dbx-pa-hk { font-family: "Courier New", Consolas, monospace; font-weight: 600; word-break: break-all; flex: 1 1 auto; }'
+			+ '.dbx-pa-pkey .dbx-pa-adv { font-size: 0.65rem; border: 1px solid #adb5bd; border-radius: 3px; padding: 0 3px; opacity: 0.8; }'
+			+ '.dbx-pa-pjump { white-space: nowrap; text-decoration: none; color: var(--bs-success); }'
+			+ '.dbx-pa-pins { font-size: 0.7rem; padding: 0 6px; line-height: 1.5; }'
+			+ '.dbx-pa-pdesc { white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: pointer; opacity: 0.85; }'
+			+ '.dbx-pa-pdesc.dbx-pa-open { -webkit-line-clamp: unset; }'
+			+ '.dbx-pa-pmeta { opacity: 0.65; font-size: 0.72rem; }'
+			+ '.dbx-pa-panel mark { padding: 0; background: rgba(255, 193, 7, 0.45); color: inherit; }'
+			+ '[data-theme="dark"] .dbx-pa-int, [data-bs-theme="dark"] .dbx-pa-int { color: #ffda6a; }'
+			+ '.dbx-pa-box .dbx-pa-foot { opacity: 0.7; font-size: 0.72rem; border-bottom: 1px solid rgba(128,128,128,0.3); padding-bottom: 3px; margin-bottom: 4px; }'
+			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
+			+ 'html[data-theme="dark"] .dbx-pa-box mark { background: #806600; }'
+			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }'
+			+ '.dbx-pa-secret { text-decoration: underline dashed #fd7e14; text-underline-offset: 3px; }'
+			+ '.dbx-pa-secret-gutter .CodeMirror-linenumber { background: rgba(253, 126, 20, 0.30); }'
+			+ '.dbx-pa-secret-gutter-bad .CodeMirror-linenumber { background: rgba(220, 53, 69, 0.35); }';
 
 		var style = document.createElement('style');
 		style.type = 'text/css';
@@ -567,6 +2286,8 @@ var dbxConfUpdateAdmin = (function()
 		function fileOptions()
 		{
 			var files = st.files || [{ id: st.file }];
+			if (st.file && !files.some(function(f) { return f.id === st.file; }))
+				files = [{ id: st.file, path: st.data ? st.data.path : null }].concat(files);   // a .conf file opened with Edit: not one of the plain files
 			return files.map(function(f)
 			{
 				return '<option value="' + esc(f.id) + '"' + titleAttr(f.path) + (f.id === st.file ? ' selected' : '') + '>' + esc(f.id) + '</option>';
@@ -584,7 +2305,8 @@ var dbxConfUpdateAdmin = (function()
 				+   '<select class="form-select form-select-sm dbx-pfe-cmp dbx-path-sel" style="width:auto; max-width:100%;"></select>'
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-pfe-usebak" style="display:none;" title="Put the text of this backup in the editor (then Save to restore it)"><i class="fa fa-undo"></i> Use this backup in the editor</button>'
 				+   '<span class="dbx-pfe-dirty" style="display:none;"><span class="badge text-bg-warning"><i class="fa fa-pencil"></i> Unsaved changes</span></span>'
-				+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-pfe-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
+				+   '<button type="button" class="btn btn-sm btn-outline-warning ms-auto dbx-pfe-encrypt" style="display:none;" disabled title="' + esc(SECRET_PLAIN + ' ' + SECRET_NOTE) + '"><i class="fa fa-lock"></i> Encrypt secrets <span class="badge text-bg-warning dbx-pfe-encrypt-n">0</span></button>'
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-pfe-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
 				+   '<button type="button" class="btn btn-sm btn-primary dbx-pfe-save"><i class="fa fa-save"></i> Save (keeps a .bak)</button>'
 				+ '</div>'
 				+ '<div class="dbx-pfe-msg"></div>'
@@ -681,9 +2403,12 @@ var dbxConfUpdateAdmin = (function()
 				  '<ul class="nav nav-tabs nav-tabs-sm mb-2 dbx-pfe-tabs">'
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'edit' ? 'active' : '') + '" href="#" data-tab="edit"><i class="fa fa-pencil"></i> Edit</a></li>'
 				+   '<li class="nav-item"><a class="nav-link py-1 px-3 ' + (st.tab === 'diff' ? 'active' : '') + '" href="#" data-tab="diff"><i class="fa fa-columns"></i> Visual Diff</a></li>'
+				+   (d.kind === 'conf' ? '<li class="nav-item ms-auto dbx-pfe-props-li"' + (st.tab === 'edit' ? '' : ' style="display:none;"') + '>' + '<button type="button" class="btn btn-sm btn-outline-secondary py-0 dbx-pfe-props" title="Search the property dictionary: keys and descriptions, Insert (Ctrl+Shift+Space)"><i class="fa fa-book"></i> Properties</button>' + '</li>' : '')
 				+ '</ul>'
 				+ '<div class="dbx-pfe-pane-edit" style="' + (st.tab === 'edit' ? '' : 'display:none;') + '"><div class="dbx-confupd-cm-wrap"><textarea class="dbx-pfe-ta"></textarea></div>'
-				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i></div>' : '')
+				+   (d.kind === 'conf' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;"><i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP + '</div>' : '')
+				+   (d.kind === 'serverlist' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;">' + SERVERLIST_HELP + '</div>' : '')
+				+   (d.kind === 'sh' || d.kind === 'bat' ? '<div class="dbx-pfe-keydoc small text-muted border-top pt-1 mt-1" style="min-height:2.6em;">' + SCRIPT_HELP + '</div>' : '')
 				+ '</div>'
 				+ '<div class="dbx-pfe-pane-diff" style="' + (st.tab === 'diff' ? '' : 'display:none;') + '"></div>'
 			);
@@ -713,24 +2438,49 @@ var dbxConfUpdateAdmin = (function()
 					$e('dbx-pfe-dirty').toggle(st.dirty);
 					notifyState();
 				});
-				// What the key on the cursor's line means (from the property catalog)
+				// What the key on the cursor's line means (the property dictionary: Ctrl+Space, hover; the servlet's propDocs until it is loaded)
 				if (d.kind === 'conf')
 				{
+					var assist = st.assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name), { secrets: !d.readOnly });
+					assist.setButton($e('dbx-pfe-props'));
+					assist.onSecrets(function(lines)
+					{
+						var n = lines.filter(function(sl) { return sl.state === 'plain'; }).length;
+						$e('dbx-pfe-encrypt').toggle(!d.readOnly).prop('disabled', n === 0);
+						$e('dbx-pfe-encrypt-n').text(n).toggleClass('text-bg-warning', n > 0).toggleClass('text-bg-secondary', n === 0);
+						window.CodeMirror.signal(st.cm, 'cursorActivity', st.cm);   // the cursor-line help: the secret's state
+					});
 					st.cm.on('cursorActivity', function()
 					{
-						var line = st.cm.getLine(st.cm.getCursor().line) || '';
-						var m = /^\s*#?\s*([A-Za-z_][\w.<>{}$\-]*)\s*[=:]/.exec(line);
-						var doc = m && (d.propDocs || {})[m[1]];
+						var km  = keyLineMatch(st.cm, st.cm.getCursor().line);   // not on a value's continuation line (a SQL)
+						var m   = km && /^\s*#?\s*$/.test(km[1]) ? [km[0], km[2]] : null;
+						var doc = m && (assist.lookup(m[1]) || (d.propDocs || {})[m[1]]);
 						$e('dbx-pfe-keydoc').html(!m
-							? '<i>Put the cursor on a line with a key to see what it means.</i>'
+							? '<i>Put the cursor on a line with a key to see what it means.</i> ' + ASSIST_HELP
 							: (doc
-								? '<code>' + esc(m[1]) + '</code>' + (doc.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '') + ': '
-									+ '<span style="white-space:pre-line;">' + propDocText(doc.desc) + '</span>'
+								? '<code>' + esc(m[1]) + '</code>' + (doc.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
+									+ (doc.level === 'INTERNAL' ? ' <span class="badge text-bg-warning" title="' + esc(INTERNAL_NOTE) + '">internal</span>' : '') + ': '
+									+ '<span style="white-space:pre-line;">' + propDocText(doc.desc || (doc.level === 'INTERNAL' ? 'No description.' : '')) + '</span>'
 									+ (doc['default'] !== undefined && !doc.sensitive ? ' &middot; default: <code>' + esc(doc['default']) + '</code>' : '')
 									+ (doc.unit ? ' &middot; unit: ' + esc(doc.unit) : '')
 									+ (doc.since ? ' &middot; since ' + esc(doc.since) : '')
 									+ (doc.restartRequired ? ' &middot; <span class="text-warning-emphasis">read at start (restart needed)</span>' : '')
-								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>'));
+								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>')
+							+ (m ? secretLineHtml(st.cm.getCursor().line) : ''));
+					});
+				}
+				if (d.kind === 'sh' || d.kind === 'bat')
+				{
+					var scAssist = attachScriptAssist(st.cm, d.name, d.kind === 'bat');
+					st.cm.on('cursorActivity', function() { $e('dbx-pfe-keydoc').html(scAssist.cursorHelp() || SCRIPT_HELP); });
+				}
+				if (d.kind === 'serverlist')
+				{
+					var slAssist = attachServerListAssist(st.cm);
+					st.cm.on('cursorActivity', function()
+					{
+						var h = slAssist.lineHelp();
+						$e('dbx-pfe-keydoc').html(h ? h : SERVERLIST_HELP);
 					});
 				}
 				if (st.tab === 'diff')
@@ -810,6 +2560,22 @@ var dbxConfUpdateAdmin = (function()
 				opts.onState(!!(st.data && !st.data.readOnly && st.dirty && !st.saving));
 		}
 
+		/** The cursor-line help's part about a secret on line ln: plain text (with 'Encrypt this value'), encrypted, or encrypted for another key */
+		function secretLineHtml(ln)
+		{
+			var sl = st.assist && st.assist.secretAt(ln);
+			if (!sl)
+				return '';
+			if (sl.state === 'plain')
+				return ' &middot; <span class="text-warning-emphasis" title="' + esc(SECRET_PLAIN + ' ' + SECRET_NOTE) + '"><i class="fa fa-unlock"></i> secret in plain text</span>'
+					+ ' <a href="#" class="dbx-pfe-encrypt-line" data-line="' + sl.line + '"><i class="fa fa-lock"></i> Encrypt this value</a>';
+			if (sl.state === 'encrypted')
+				return ' &middot; <span title="' + esc(SECRET_NOTE) + '"><i class="fa fa-lock"></i> encrypted</span>';
+			if (sl.state === 'badEncrypted')
+				return ' &middot; <span class="text-danger"><i class="fa fa-lock"></i> ' + esc(sl.reason) + '</span>';
+			return ' &middot; <span class="text-muted" title="' + esc(sl.reason || '') + '"><i class="fa fa-unlock"></i> secret, not encrypted: ' + esc(sl.reason || '') + '</span>';
+		}
+
 		function save()
 		{
 			var d = st.data;
@@ -817,7 +2583,37 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			if (!st.dirty && !confirm("No changes in '" + d.name + "'. Save it anyway?"))
 				return;
+			if (d.kind === 'conf' && !confirmValueProblems(st.assist))
+				return;
+			if (d.kind !== 'conf' || !st.assist)
+				return doSave(false);
 
+			// Secrets in plain text: "Encrypt them and save" / "Save as is" / Cancel
+			st.assist.fetchSecrets(function(lines)
+			{
+				var plain = (lines || []).filter(function(sl) { return sl.state === 'plain'; });
+				if (!plain.length)
+					return doSave(false);
+				smallDialog({
+					title:   '<i class="fa fa-unlock"></i> ' + plain.length + ' secret value' + (plain.length > 1 ? 's' : '') + ' in plain text',
+					body:    '<div class="small mb-1">These passwords, API keys or tokens are in plain text in <code>' + esc(d.name) + '</code>:</div>'
+						+    '<ul class="small mb-2 ps-3">' + plain.slice(0, 10).map(function(sl) { return '<li>line ' + (sl.line + 1) + ': <code>' + esc(sl.key) + '</code></li>'; }).join('')
+						+      (plain.length > 10 ? '<li>...and ' + (plain.length - 10) + ' more</li>' : '') + '</ul>'
+						+    '<div class="small">Encrypted, a value is written as <code>encrypted:...</code> (DbxTune decrypts it when it reads the file).</div>'
+						+    '<div class="small text-muted mt-1">' + esc(SECRET_NOTE) + '</div>',
+					buttons: [{ id: 'enc', label: '<i class="fa fa-lock"></i> Encrypt them and save', cls: 'btn-primary' }, { id: 'plain', label: 'Save as is', cls: 'btn-outline-secondary' }, { id: null, label: 'Cancel', cls: 'btn-secondary' }]
+				}, function(id)
+				{
+					if (id)
+						doSave(id === 'enc');
+				});
+			});
+		}
+
+		/** encryptSecrets: DbxCentral encrypts the plain text secrets before it writes the file */
+		function doSave(encryptSecrets)
+		{
+			var d = st.data;
 			$e('dbx-pfe-save').prop('disabled', true);
 			st.saving = true;
 			notifyState();
@@ -826,7 +2622,7 @@ var dbxConfUpdateAdmin = (function()
 				url:         API_URL + '?op=plainWrite',
 				method:      'POST',
 				contentType: 'application/json',
-				data:        JSON.stringify({ file: savedId, content: editorText(), expectedLastModifiedMs: d.lastModifiedMs }),
+				data:        JSON.stringify({ file: savedId, content: editorText(), expectedLastModifiedMs: d.lastModifiedMs, encryptSecrets: !!encryptSecrets }),
 				dataType:    'json',
 				success: function(res)
 				{
@@ -859,6 +2655,7 @@ var dbxConfUpdateAdmin = (function()
 			$e('dbx-pfe-tabs').find('[data-tab="' + tab + '"]').addClass('active');
 			$e('dbx-pfe-pane-edit').toggle(tab === 'edit');
 			$e('dbx-pfe-pane-diff').toggle(tab === 'diff');
+			$e('dbx-pfe-props-li').toggle(tab === 'edit');
 			if (tab === 'diff')
 				renderDiff();
 			else if (st.cm)
@@ -913,6 +2710,25 @@ var dbxConfUpdateAdmin = (function()
 			load();
 		});
 		$host.on('click.pfe', '.dbx-pfe-save', function() { save(); });
+		function encryptDone(n, err)
+		{
+			if (err)
+				showMsg('Not encrypted: ' + esc(err), true);
+			else
+				showMsg(n + ' secret value' + (n === 1 ? '' : 's') + ' encrypted in the editor: press <b>Save</b> to write ' + (n === 1 ? 'it' : 'them') + ' to the file.', false);
+		}
+		$host.on('click.pfe', '.dbx-pfe-encrypt', function()
+		{
+			if (st.assist && st.data && !st.data.readOnly)
+				st.assist.encryptSecrets(null, encryptDone);
+		});
+		$host.on('click.pfe', '.dbx-pfe-encrypt-line', function(e)
+		{
+			e.preventDefault();
+			var line = parseInt($(this).attr('data-line'), 10);
+			if (st.assist && st.data && !st.data.readOnly && !isNaN(line))
+				st.assist.encryptSecrets([line], encryptDone);
+		});
 		$host.on('click.pfe', '.dbx-pfe-gotoline', function(e)
 		{
 			e.preventDefault();
@@ -1087,6 +2903,61 @@ var dbxConfUpdateAdmin = (function()
 			+     '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2 dbx-modal-max"><i class="fa fa-expand"></i></button>'
 			+     '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
 			+   '</div>';
+	}
+
+	/**
+	 * A small question dialog over the editor: movable (drag the header) and resizable (drag an edge or a corner, the body scrolls).
+	 * opts: title (html), body (html), buttons [{ id, label (html), cls }] (id null = just close), focus (a selector), onShown($m)
+	 * done(id, $m): the clicked button's id, null = closed; called while the dialog is still there (read its inputs), then it is closed
+	 */
+	function smallDialog(opts, done)
+	{
+		var $m = $(
+			  '<div class="modal fade" tabindex="-1" data-bs-backdrop="static" aria-label="Question">'
+			+ '<div class="modal-dialog modal-dialog-centered" style="max-width:560px;"><div class="modal-content">'
+			+   '<div class="modal-header py-2"><h6 class="modal-title">' + opts.title + '</h6><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
+			+   '<div class="modal-body py-2" style="overflow:auto; min-height:0;">' + opts.body + '</div>'
+			+   '<div class="modal-footer py-1">' + opts.buttons.map(function(b)
+				{
+					return '<button type="button" class="btn btn-sm ' + (b.cls || 'btn-secondary') + '" data-dbx-btn="' + esc(b.id === null ? '' : b.id) + '">' + b.label + '</button>';
+				}).join('') + '</div>'
+			+ '</div></div></div>').appendTo(document.body);
+		stackOnTop($m);
+		var answered = false;
+		$m.on('click', '[data-dbx-btn]', function()
+		{
+			answered = true;
+			done($(this).attr('data-dbx-btn') || null, $m);
+			bootstrap.Modal.getInstance($m[0]).hide();
+		});
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			var $dlg = $m.find('.modal-dialog');
+			if ($.fn.draggable && $.fn.resizable)   // jQuery UI: loaded on admin.html, as for the other dialogs here
+			{
+				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+				$m.find('.modal-header').css('cursor', 'move').attr('title', 'Drag to move, drag an edge or a corner of the dialog to resize');
+				$m.find('.modal-content').resizable({
+					handles:    'n, e, s, w, ne, nw, se, sw',
+					alsoResize: $dlg,
+					minWidth:   360,
+					minHeight:  180,
+					start:      function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); }
+				});
+			}
+			if (opts.onShown)
+				opts.onShown($m);
+			$m.find(opts.focus || '.modal-footer .btn').first().trigger('focus');
+		});
+		$m.on('hidden.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			if (!answered)
+				done(null, $m);
+			$m.remove();
+		});
+		new bootstrap.Modal($m[0]).show();
 	}
 
 	/**
@@ -1310,14 +3181,14 @@ var dbxConfUpdateAdmin = (function()
 			+ '<div style="width:100%; overflow-x:auto;">'
 			+   '<table class="table table-sm table-bordered table-hover align-middle mb-0 dbx-cu-table" style="width:100%; white-space:nowrap; display:none;">'
 			+     '<thead class="table-light"><tr>'
-			+       '<th>Actions</th>'
-			+       '<th>Config File</th>'
-			+       '<th>Matched Release Template</th>'
-			+       '<th>Tier</th>'
-			+       '<th>Status</th>'
-			+       '<th>Summary</th>'
-			+       '<th class="text-end">Size</th>'
-			+       '<th>Last Modified</th>'
+			+       '<th title="Edit the file as it is, compare/upgrade it with its release template, use it as the base for a new file, or restore a backup">Actions</th>'
+			+       '<th title="The config file in ~/.dbxtune/dbxc/conf (click: open the formatted viewer in a new tab)">Config File</th>'
+			+       '<th title="The template shipped with this release that the file is compared with (by DBMS type and tier)">Matched Release Template</th>'
+			+       '<th title="The template level of the file (for example SMALL / MEDIUM / LARGE): how many Counter Models are stored">Tier</th>'
+			+       '<th title="UP TO DATE = has everything in the template; NEEDS UPDATE = the template has new sections or properties; NO AUTO-TEMPLATE = no matching template">Status</th>'
+			+       '<th title="What an upgrade would do: your custom values (kept), new sections / Counter Models, new active and commented properties, and warnings (hover a warning count to see them)">Summary</th>'
+			+       '<th class="text-end" title="File size">Size</th>'
+			+       '<th title="When the file was last changed">Last Modified</th>'
 			+     '</tr></thead>'
 			+     '<tbody class="dbx-cu-tbody"></tbody>'
 			+   '</table>'
@@ -1502,7 +3373,14 @@ var dbxConfUpdateAdmin = (function()
 				if (f.addedCommentedKeysCount > 0)
 					summaryParts.push('+' + f.addedCommentedKeysCount + ' commented');
 				if (f.warningsCount > 0)
-					summaryParts.push('<span class="text-warning"><i class="fa fa-exclamation-triangle"></i> ' + f.warningsCount + ' warning(s)</span>');
+				{
+					// The tooltip lists the warnings (the first 15)
+					var w = f.warnings || [];
+					var wTip = w.length
+						? w.slice(0, 15).map(function(x) { return '- ' + x; }).join('\n') + (w.length > 15 ? '\n... and ' + (w.length - 15) + ' more (open Diff / Upgrade)' : '')
+						: 'Open Diff / Upgrade to see them';
+					summaryParts.push('<span class="text-warning" style="cursor:help;" title="' + esc(wTip) + '"><i class="fa fa-exclamation-triangle"></i> ' + f.warningsCount + ' warning(s)</span>');
+				}
 				var summaryHtml = summaryParts.length > 0 ? summaryParts.join(' &middot; ') : '<span class="text-muted">Matches stock template</span>';
 
 				var baks = f.backups || [];
@@ -2369,7 +4247,7 @@ var dbxConfUpdateAdmin = (function()
 					? '<div class="text-muted small py-2">' + (diffCnt === 0 && !state.propAll ? 'No property has a different value in ' + esc(mineLbl.toLowerCase()) + ' and the template.' : 'No property matches the filter.') + '</div>'
 					: '<div class="dbx-confupd-diff" style="background:var(--bs-body-bg);"><table class="table table-sm table-hover mb-0 small" style="table-layout:fixed;">'
 					+ '<colgroup><col style="width:34%">' + (hasMine ? '<col>' : '') + '<col><col></colgroup>'
-					+ '<thead class="table-light" style="position:sticky; top:0; z-index:1;"><tr><th>Property</th>' + (hasMine ? '<th>' + esc(mineLbl) + '</th>' : '') + '<th>Template</th><th>In the result</th></tr></thead>'
+					+ '<thead class="table-light" style="position:sticky; top:0; z-index:1;"><tr><th title="The property key">Property</th>' + (hasMine ? '<th title="The value in ' + esc(mineLbl.toLowerCase()) + ' (click to use it in the result)">' + esc(mineLbl) + '</th>' : '') + '<th title="The value in the release template (click to use it in the result)">Template</th><th title="The value that goes into the result file">In the result</th></tr></thead>'
 					+ '<tbody>' + body + '</tbody></table></div>'));
 		}
 
@@ -2598,7 +4476,7 @@ var dbxConfUpdateAdmin = (function()
 				+ '<h6 class="fw-bold mb-1"><span class="badge text-bg-' + badgeColor + ' me-1">' + list.length + '</span> ' + esc(title) + '</h6>'
 				+ '<div style="max-height:32vh; overflow:auto;">'
 				+ '<table class="table table-sm table-bordered table-hover mb-0 small" style="white-space:nowrap;">'
-				+ '<thead class="table-light"><tr><th>Kind</th><th>Property Key</th><th>Current Value</th><th>Template Default</th><th>Notes</th></tr></thead><tbody>';
+				+ '<thead class="table-light"><tr><th title="What the upgrade does with the property">Kind</th><th title="The property key">Property Key</th><th title="The value in your file now">Current Value</th><th title="The default value in the release template">Template Default</th><th title="Why, or where it goes in the result">Notes</th></tr></thead><tbody>';
 
 			list.forEach(function(item)
 			{
@@ -2641,6 +4519,7 @@ var dbxConfUpdateAdmin = (function()
 					? '<i class="fa fa-pencil text-warning"></i> You are editing the result: it is written when you press <b>' + (state.mode === 'create' ? 'Create Config File' : 'Apply') + '</b>.'
 					: 'The complete result (' + toLines(txt).lines.length + ' lines)' + (state.manualEdited ? ', with your changes.' : ', as the template merge made it.')) + '</span>'
 				+ '<div class="ms-auto d-flex gap-2">'
+				+   (state.editEnabled ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-props" title="Search the property dictionary: keys and descriptions, Insert (Ctrl+Shift+Space)"><i class="fa fa-book"></i> Properties</button>' : '')
 				+   (state.manualEdited ? '<button type="button" class="btn btn-sm btn-outline-secondary dbx-cu-discard-edit"><i class="fa fa-undo"></i> Discard all your changes</button>' : '')
 				+   (state.editEnabled ? '' : (canEditResult()
 						? '<button type="button" class="btn btn-sm btn-outline-primary dbx-cu-enable-edit"><i class="fa fa-pencil"></i> Edit the result</button>'
@@ -2654,7 +4533,8 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			}
 
-			$pane.html(head + '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>');
+			$pane.html(head + '<div class="dbx-confupd-cm-wrap"><textarea class="dbx-cu-cm-textarea"></textarea></div>'
+				+ '<div class="small text-muted mt-1">' + ASSIST_HELP + '</div>');
 			var ta = $pane.find('.dbx-cu-cm-textarea')[0];
 			ta.value = txt;
 			loadCodeMirrorLibs().then(function()
@@ -2670,6 +4550,8 @@ var dbxConfUpdateAdmin = (function()
 					lineWrapping:    false
 				});
 				state.cmInstance.on('change', function() { setResult(normNl(state.cmInstance.getValue()), { from: 'editor' }); });
+				state.assist = attachPropertyAssist(state.cmInstance, catalogTool(p.templateFile));
+				state.assist.setButton($pane.find('.dbx-cu-props'));
 			});
 		}
 
@@ -2680,6 +4562,8 @@ var dbxConfUpdateAdmin = (function()
 		{
 			var p = state.preview;
 			if (!p)
+				return;
+			if (state.editEnabled && state.cmInstance && !confirmValueProblems(state.assist))
 				return;
 
 			var targetName = (state.mode === 'create') ? ($el('dbx-cu-inp-out').val() || '').trim() : state.currentFile;
@@ -2868,7 +4752,7 @@ var dbxConfUpdateAdmin = (function()
 				+   '<span class="fw-normal text-muted">&mdash; DbxCentral starts the collectors from these (see the "DBMS Servers" section). A save keeps a timestamped <code>.bak</code>.</span></div>'
 				+ '<div style="width:100%; overflow-x:auto;">'
 				+ '<table class="table table-sm table-bordered table-hover align-middle mb-0" style="width:100%; white-space:nowrap;">'
-				+   '<thead class="table-light"><tr><th>Actions</th><th>File</th><th>Shipped Template</th><th class="text-end">Size</th><th>Last Modified</th></tr></thead>'
+				+   '<thead class="table-light"><tr><th title="Edit the file (a save keeps a timestamped .bak), or compare it with its .bak backups">Actions</th><th title="SERVER_LIST, or a start script in ~/.dbxtune/dbxc">File</th><th title="The template of this file shipped with the release">Shipped Template</th><th class="text-end" title="File size">Size</th><th title="When the file was last changed">Last Modified</th></tr></thead>'
 				+   '<tbody>' + rows + '</tbody>'
 				+ '</table></div>');
 		}
@@ -3171,7 +5055,8 @@ var dbxConfUpdateAdmin = (function()
 	}
 
 	return {
-		init:     init,
-		editFile: editFile
+		init:       init,
+		editFile:   editFile,
+		modalFrame: modalFrame   // also used by the Log Levels dialog on admin.html
 	};
 })();
