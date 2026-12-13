@@ -113,11 +113,29 @@
 		Object.keys(o).forEach(function (k) { if (OURS.indexOf(k) < 0) fo[k] = o[k]; });
 		if (extraOpts) Object.keys(extraOpts).forEach(function (k) { fo[k] = extraOpts[k]; });
 
-		// sql-formatter's own parse errors are thrown to the caller as before (it shows them). Only a
-		// failure in OUR extra steps falls back to the plain sql-formatter output - they must never be
-		// the reason formatting stops working.
+		// MySQL/MariaDB digest text has syntax that sql-formatter rejects: clean it up first (put back in _done)
+		if (_isMySql(fo.language)) sql = _mySqlPre(sql);
+
+		// sql-formatter's own parse errors are thrown to the caller as before (it shows them), unless the
+		// text is only cut off (see _formatCutOff). Only a failure in OUR extra steps falls back to the plain
+		// sql-formatter output - they must never be the reason formatting stops working.
 		var rows = _isTsql(fo.language) ? _rowsLimitPre(sql, fo) : null;
-		var out  = sqlFormatter.format(rows ? rows.sql : sql, fo);
+		var cutOff = false;
+		var out;
+		try {
+			out = sqlFormatter.format(rows ? rows.sql : sql, fo);
+		} catch (parseEx) {
+			out = _formatCutOff(rows ? rows.sql : sql, fo, parseEx);
+			if (out === null) throw parseEx;
+			cutOff = true;
+			// a ROWS LIMIT placeholder may be in the part that was cut off
+			if (rows) rows.list = rows.list.filter(function (r) { return out.indexOf(r.ph) >= 0; });
+		}
+		var base = out;
+		function _done(s) {
+			if (_isMySql(fo.language)) s = s.replace(/__DBX_ELLIPSIS__/gi, '...');
+			return cutOff ? s + '\n-- ... (the SQL text is cut off here)' : s;
+		}
 		try {
 			if (rows) out = _rowsLimitPost(out, rows, fo);
 			if (fo.indentStyle === 'standard') {
@@ -132,11 +150,48 @@
 				}
 				if (o.alignOperators && !fo.denseOperators) out = _alignWhere(out, fo);
 			}
-			return out;
+			return _done(out);
 		} catch (ex) {
 			console.warn('dbxSqlFormat: extra formatting step failed, using plain sql-formatter output: ' + (ex && ex.message ? ex.message : ex));
-			return sqlFormatter.format(sql, fo);
+			return _done(cutOff ? base : sqlFormatter.format(sql, fo));
 		}
+	}
+
+	// ---- MySQL / MariaDB: the text of a statement digest (performance_schema DIGEST_TEXT) --------------
+	// sql-formatter rejects two things in it: system variables in back ticks (@@`version_comment`), and
+	// the placeholder for a list of values ("IN (...)", "DECIMAL (...)"). The placeholder is swapped for
+	// an identifier, and put back by format().
+	function _isMySql(lang) { return lang === 'mysql' || lang === 'mariadb'; }
+
+	function _mySqlPre(sql) {
+		return sql
+			.replace(/@@(?:(GLOBAL|SESSION|LOCAL)\s*\.\s*)?`([^`]+)`/gi, function (m, scope, name) { return '@@' + (scope ? scope + '.' : '') + name; })
+			.replace(/\(\s*\.\.\.\s*\)/g, '(__DBX_ELLIPSIS__)');
+	}
+
+	// ---- SQL text that is cut off ------------------------------------------------------------------------
+	// Captured SQL is often cut at a max length (MySQL digest text 1024 characters, Postgres
+	// track_activity_query_size...), so sql-formatter stops at the end of the text («EOF»). Then the last
+	// words (max 20) are removed one at a time, the ( ) that are still open are closed, and it is formatted
+	// again. Returns the formatted text, or null if it is not cut off or still can not be parsed.
+	var CUT_OFF_MAX_WORDS = 20;
+
+	function _formatCutOff(sql, fo, parseEx) {
+		var msg = parseEx && parseEx.message ? parseEx.message : String(parseEx);
+		if (msg.indexOf('EOF') < 0)
+			return null;
+
+		var words = sql.replace(/\s+$/, '').split(/(\s+)/); // with the white space, so the text is kept as it was
+		for (var cut = 0; cut <= CUT_OFF_MAX_WORDS && words.length > 2; cut++) {
+			words.splice(words.length - (cut === 0 ? 0 : 2), cut === 0 ? 0 : 2); // a word + the white space before it
+			var text = words.join('');
+			var open = 0, m = _mask(text);
+			for (var i = 0; i < m.length; i++) { var ch = m.charAt(i); if (ch === '(') open++; else if (ch === ')' && open > 0) open--; }
+			try {
+				return sqlFormatter.format(text + new Array(open + 1).join(')'), fo);
+			} catch (ex) { /* try with one word less */ }
+		}
+		return null;
 	}
 
 	// -------------------------------------------------------------------------

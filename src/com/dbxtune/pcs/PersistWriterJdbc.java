@@ -4379,8 +4379,11 @@ public class PersistWriterJdbc
 					{
     					if (dcc.populateCacheForTable(conn, schemaName, cm.getName(), colName) == -1)
     					{
-    						// The table did NOT exist... should we create it...
-    						// Well... it should be created earlier...
+    						// The table did NOT exist: the column is NEW in an existing recording (it is added by the 'alter table' below), or it was added by an older
+    						// version that did not create the table. Create it now, as getTableDdlString() does for a new table. Otherwise every insert of a value fails (table not found)
+    						int baseJdbcType   = rsmd.getColumnType(c);
+    						int baseJdbcLength = Math.max(rsmd.getColumnDisplaySize(c), rsmd.getPrecision(c));
+    						dcc.createTable(conn, null, cm.getName(), colName, baseJdbcType, baseJdbcLength, true);
     					}
 					}
 

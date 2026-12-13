@@ -2771,7 +2771,7 @@ function dbxTuneGraphSubscribe()
 		SqlServerTune:['lastKnownSql', 'LastBufferSqlText'],
 		PostgresTune: ['last_known_sql_statement'],
 		OracleTune:   ['SqlText'],
-		MySqlTune:    ['SqlText'],
+		MySqlTune:    ['SqlText', 'TxnSqlText'],   // (TxnSqlText: the statements of the open transaction, for a blocker that waits for its client = no SqlText)
 		Db2Tune:      ['SQL_TEXT']
 	};
 	var ACTIVE_STMT_PLAN_KEYS = {
@@ -3070,6 +3070,7 @@ function dbxTuneGraphSubscribe()
 				{
 					// The tooltip goes on the CHECKBOX columns (as for the other collectors). The plan is the JSON of EXPLAIN FORMAT=JSON FOR CONNECTION (drawn by the plan dialog)
 					if (metaData.columnName === "HasSqlText"          && rowData.hasOwnProperty('SqlText')          && cellContent === true) { td.appendChild( createActiveStatementToolTipDiv(rowData.SqlText          , 'mysql') ); }
+					if (metaData.columnName === "HasTxnSqlText"       && rowData.hasOwnProperty('TxnSqlText')       && cellContent === true) { td.appendChild( createActiveStatementToolTipDiv(rowData.TxnSqlText       , 'mysql') ); }
 					if (metaData.columnName === "HasExecPlan"         && rowData.hasOwnProperty('ExecPlan')         && cellContent === true) { td.appendChild( createMySqlQueryPlanToolTipDiv( rowData.ExecPlan         , rowData, srvName) ); }
 					if (metaData.columnName === "HasPidLocks"         && rowData.hasOwnProperty('PidLocks')         && cellContent === true) { td.appendChild( createLockTableToolTipDiv(      rowData.PidLocks         , 'Lock Table'      ) ); }
 					if (metaData.columnName === "HasBlockedPidsInfo"  && rowData.hasOwnProperty('BlockedPidsInfo')  && cellContent === true) { td.appendChild( createLockTableToolTipDiv(      rowData.BlockedPidsInfo  , 'Blocked Pid Info') ); }
