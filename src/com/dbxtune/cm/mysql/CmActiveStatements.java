@@ -45,6 +45,7 @@ import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.mysql.AlarmEventMyBlockingSession;
 import com.dbxtune.alarm.events.mysql.AlarmEventMyLongRunningStatement;
+import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -1287,5 +1288,21 @@ extends CountersModel
 		                                                             + "For a connection that does not execute anything (Command is Sleep) but has an open transaction or blocks others: a short text that there is no plan ('HasExecPlan' is not checked).</html>");
 		setLocalToolTipTextOnTableColumnHeader("PidLocks",             "<html>The locks of a connection that blocks others or is blocked: row locks (performance_schema.data_locks) and metadata locks (performance_schema.metadata_locks), grouped. Waiting/pending ones in red.</html>");
 		setLocalToolTipTextOnTableColumnHeader("BlockedPidsInfo",      "<html>For a connection that blocks others: the connections that waits for it, what they execute, and their locks.</html>");
+	}
+
+	/**
+	 * Row colours for the web (DbxCentral: Counter Details), the same rules as in CmActiveStatementsPanel (Swing).
+	 * Lower priority first, a later match overrides: 'Blocked' (110) wins over 'Blocking Others' (105), so RED is only a root blocker.
+	 */
+	@Override
+	public List<CmHighlighterDescriptor> createHighlighterDescriptors()
+	{
+		List<CmHighlighterDescriptor> list = new ArrayList<>();
+		list.add(new CmHighlighterDescriptor().name("Multi-Sampled").notEmpty("MultiSampled").bgColor("#FFD480").priority(100));
+		list.add(new CmHighlighterDescriptor().name("Open Transaction, waits for the client").strEquals("Command", "Sleep").bgColor("#FFFF80").priority(101));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").notEmpty("BlockingOtherPids").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocked").gt("BlockedByPid", 0).bgColor("#FFB6C1").priority(110));
+
+		return list;
 	}
 }

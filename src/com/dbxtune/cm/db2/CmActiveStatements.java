@@ -50,6 +50,7 @@ import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventHoldingLocksWhileWaitForClientInput;
 import com.dbxtune.alarm.events.db2.AlarmEventDb2BlockingSession;
 import com.dbxtune.alarm.events.db2.AlarmEventDb2LongRunningStatement;
+import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -1317,5 +1318,21 @@ extends CountersModel
 		{
 			_logger.warn("Problems in cm='" + CM_NAME + "', adding addMonTableDictForVersion. Caught: " + e);
 		}
+	}
+
+	/**
+	 * Row colours for the web (DbxCentral: Counter Details), the same rules as in CmActiveStatementsPanel (Swing).
+	 * Lower priority first, a later match overrides: 'Blocked' (110) wins over 'Blocking Others' (105), so RED is only a root blocker.
+	 */
+	@Override
+	public List<CmHighlighterDescriptor> createHighlighterDescriptors()
+	{
+		List<CmHighlighterDescriptor> list = new ArrayList<>();
+		list.add(new CmHighlighterDescriptor().name("Multi-Sampled").notEmpty("MULTI_SAMPLED").bgColor("#FFD480").priority(100));
+		list.add(new CmHighlighterDescriptor().name("Open Unit of Work, waits for the client").strEquals("UOW_STATE", "UOWWAIT").bgColor("#FFFF80").priority(101));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").notEmpty("BLOCKING_OTHER_APPL_HANDLES").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocked").gt("BLOCKED_BY_APPL_HANDLE", 0).bgColor("#FFB6C1").priority(110));
+
+		return list;
 	}
 }

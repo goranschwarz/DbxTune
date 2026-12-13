@@ -545,6 +545,17 @@ function _asFetchTooltips(srvName) {
 					}
 					_asTooltipCache[srvName] = map;
 					delete _asTooltipFetching[srvName];
+
+					// The table is normally already shown (built before this answer came): set the header tooltips now, not at the next sample
+					var wrap   = document.getElementById("active-statements-srv-tab-" + srvName);
+					var srvDiv = wrap ? wrap.parentNode : null;
+					if (srvDiv && srvDiv._asData)
+					{
+						Array.prototype.forEach.call(wrap.querySelectorAll("table.as-tab thead th[data-ci]"), function(th) {
+							var tip = map[srvDiv._asData.cols[th.getAttribute("data-ci")]];
+							if (tip) th.title = tip;
+						});
+					}
 				},
 				error: function() { delete _asTooltipFetching[srvName]; }
 			});

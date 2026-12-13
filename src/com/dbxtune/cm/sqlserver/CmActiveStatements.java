@@ -301,6 +301,33 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("rt_row_count",                "<html>How many rows the operator has actually processed.<br><b>Note</b>: If diff/rate calculated: it will be diff or rowsPerSecond</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasRtOperators",              "<html>True if 'RtOperators' columns has values.<br>Hover to show ALL Operators and there statistics</html>");
 		setLocalToolTipTextOnTableColumnHeader("RtOperators",                 "<html>Table of Runtime values for executing Operators<br>Hover to show ALL Operators and there statistics</html>");
+
+		setLocalToolTipTextOnTableColumnHeader("sess_status",                 "<html>Status of the session, from sys.dm_exec_sessions.status: running, sleeping, dormant or preconnect.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_status",                 "<html>Status of the request, from sys.dm_exec_requests.status: running, runnable, suspended (waiting), sleeping, background, rollback, pending.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_wait_type",              "<html>What the request is waiting for right now (sys.dm_exec_requests.wait_type). NULL if it is not waiting.</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_id",                     "<html>ID of the transaction this session has open (sys.dm_tran_session_transactions.transaction_id).</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_begin_time",             "<html>When the open transaction was started (sys.dm_tran_active_transactions.transaction_begin_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("tran_name",                   "<html>Name of the open transaction (sys.dm_tran_active_transactions.name), for example 'user_transaction' or the name given in BEGIN TRAN.</html>");
+		setLocalToolTipTextOnTableColumnHeader("wal_record_count",            "<html>Number of transaction log records the open transaction has written so far (sum over all databases it touches).</html>");
+		setLocalToolTipTextOnTableColumnHeader("wal_kb_used",                 "<html>KB of transaction log the open transaction has used so far (sum over all databases it touches).</html>");
+		setLocalToolTipTextOnTableColumnHeader("ProcName",                    "<html>Schema and name of the stored procedure (or function/trigger) that is executing. Only '.' for ad-hoc SQL.</html>");
+		setLocalToolTipTextOnTableColumnHeader("StmntStart",                  "<html>Start position (in bytes) of the current statement inside the batch or procedure (sys.dm_exec_requests.statement_start_offset).</html>");
+		setLocalToolTipTextOnTableColumnHeader("HOST_NAME",                   "<html>Name of the client computer the session comes from (sys.dm_exec_sessions.host_name).</html>");
+		setLocalToolTipTextOnTableColumnHeader("database_name",               "<html>Database the request is executing in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_cpu_time",               "<html>CPU time in milliseconds used by this request (sys.dm_exec_requests.cpu_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_reads",                  "<html>Number of physical reads (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_logical_reads",          "<html>Number of logical reads (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_writes",                 "<html>Number of writes (8K pages) done by this request.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_phys_reads_mb",          "<html>Same as 'exec_reads' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_logical_reads_mb",       "<html>Same as 'exec_logical_reads' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("exec_writes_mb",              "<html>Same as 'exec_writes' but in MB.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_cpu_time",               "<html>CPU time in milliseconds used by this session since it logged in (sys.dm_exec_sessions.cpu_time).</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_reads",                  "<html>Number of physical reads (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_logical_reads",          "<html>Number of logical reads (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("sess_writes",                 "<html>Number of writes (8K pages) done by this session since it logged in.</html>");
+		setLocalToolTipTextOnTableColumnHeader("context_info_str",            "<html>CONTEXT_INFO of the request as text (set by the application with SET CONTEXT_INFO).<br>" + SqlServerCmUtils.HELPTEXT_howToDisable__context_info_str + "</html>");
+		setLocalToolTipTextOnTableColumnHeader("estimated_compl_time_dhms",   "<html>Same as 'estimated_completion_time' but in a more readable format (days, hours, minutes, seconds).</html>");
+		setLocalToolTipTextOnTableColumnHeader("estimated_finish_time",       "<html>Wall clock time when the request is estimated to be finished: now + 'estimated_completion_time'.<br>Only for commands that report progress, like BACKUP, RESTORE, DBCC, ALTER INDEX REORGANIZE, ROLLBACK.</html>");
 	}
 
 	@Override

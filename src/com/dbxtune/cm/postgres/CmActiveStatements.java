@@ -224,7 +224,7 @@ extends CountersModel
 
 			mtd.addColumn("CmActiveStatements", "datid"                             ,  "<html>OID of the database this backend is connected to  </html>");
 			mtd.addColumn("CmActiveStatements", "datname"                           ,  "<html>Name of the database this backend is connected to  </html>");
-			mtd.addColumn("CmActiveStatements",  "multiSampled"                     ,  "<html>" +
+			mtd.addColumn("CmActiveStatements", "multi_sampled"                     ,  "<html>" +
 			                                                                               "This indicates that the PrimaryKey (pid) has been in this table for more than one sample.<br>" +
 			                                                                               "Also 'query_start' has to be the <b>same</b> as in the previous sample.<br>" +
 			                                                                               "</html>");

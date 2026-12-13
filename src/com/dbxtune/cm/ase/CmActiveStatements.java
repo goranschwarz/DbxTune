@@ -43,6 +43,7 @@ import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventBlockingLockAlarm;
 import com.dbxtune.alarm.events.AlarmEventLongRunningStatement;
 import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSample;
@@ -242,6 +243,13 @@ extends CountersModel
 			mtd.addColumn("monProcess",  "LastKnownSqlText",           "Holds the last known SQL Text executed by this SPID, KPID and BatchId, NOTE: Recording Must be enabled.");
 //			mtd.addColumn("monProcess",  "TranName",                   "The transaction name. NOTE: This is get from CmProcessActivity, column 'tran_name', so that CM must be active, otherwise the value will be NULL.");
 			mtd.addColumn("monProcess",  "TranName",                   "The transaction name. (from sysprocesses.tran_name");
+			mtd.addColumn("monProcess",  "dbname",                     "Database the SPID is executing in.");
+			mtd.addColumn("monProcess",  "procname",                   "Name of the stored procedure (or trigger) that is executing. Empty for ad-hoc SQL.");
+			mtd.addColumn("monProcess",  "linenum",                    "Line number of the statement that is executing, inside the batch or procedure.");
+			mtd.addColumn("monProcess",  "UsefullExecTime",            "<html>More or less the time the SPID has been executing the current statement (ms), but with 'WaitTime' subtracted...<br>The idea is to display <i>time</i> used on something <i>usefull</i>, e.g. Not waiting.</html>");
+			mtd.addColumn("monProcess",  "WaitClassDesc",              "Description of the wait class of 'WaitEventID' (from monWaitClassInfo).");
+			mtd.addColumn("monProcess",  "WaitEventDesc",              "Description of what the SPID is waiting for: 'WaitEventID' (from monWaitEventInfo).");
+			mtd.addColumn("monProcess",  "ConnectionTime",             "When the SPID logged in: now - 'SecondsConnected'.");
 		}
 		catch (NameNotFoundException e) 
 		{
@@ -1819,6 +1827,23 @@ extends CountersModel
 //		CmSettingsHelper.add(this, list, "StatementExecInSec", "SkipSrvUserName"        , PROPKEY_alarm_StatementExecInSecSkipSrvUserName         , String .class, conf.getProperty   (PROPKEY_alarm_StatementExecInSecSkipSrvUserName         , DEFAULT_alarm_StatementExecInSecSkipSrvUserName        ), DEFAULT_alarm_StatementExecInSecSkipSrvUserName        , "If 'ExecTimeInMs/1000' is true; then we can filter out transaction names using a Regular expression... if (tranUser.matches('regexp'))... This to remove alarms of '(user1|user2)' or similar. A good place to test your regexp is 'http://www.regexplanet.com/advanced/java/index.html'.", new RegExpInputValidator());
 //		CmSettingsHelper.add(this, list, "StatementExecInSec", "SkipHostName"           , PROPKEY_alarm_StatementExecInSecSkipHostName            , String .class, conf.getProperty   (PROPKEY_alarm_StatementExecInSecSkipHostName            , DEFAULT_alarm_StatementExecInSecSkipHostName           ), DEFAULT_alarm_StatementExecInSecSkipHostName           , "If 'ExecTimeInMs/1000' is true; then we can filter out transaction names using a Regular expression... if (tranHost.matches('regexp'))... This to remove alarms of '.*-prod-.*' or similar. A good place to test your regexp is 'http://www.regexplanet.com/advanced/java/index.html'."   , new RegExpInputValidator());
 		
+		return list;
+	}
+
+	/**
+	 * Row colours for the web (DbxCentral: Counter Details), the same rules as in CmActiveStatementsPanel (Swing).
+	 * Lower priority first, a later match overrides: 'Blocked' (110) wins over 'Blocking Others' (105), so RED is only a root blocker.
+	 */
+	@Override
+	public List<CmHighlighterDescriptor> createHighlighterDescriptors()
+	{
+		List<CmHighlighterDescriptor> list = new ArrayList<>();
+		list.add(new CmHighlighterDescriptor().name("Holding Locks").strEquals("monSource", "HOLDING-LOCKS").bgColor("#FFFF80").priority(100));
+		list.add(new CmHighlighterDescriptor().name("Multi-Sampled").notEmpty("multiSampled").bgColor("#FFD480").priority(101));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").notEmpty("BlockingOtherSpids").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocking Others").strEquals("monSource", "BLOCKER").bgColor("#FF6666").fgColor("#fff").priority(105));
+		list.add(new CmHighlighterDescriptor().name("Blocked").ne("BlockingSPID", 0).bgColor("#FFB6C1").priority(110));
+
 		return list;
 	}
 }
