@@ -310,9 +310,11 @@ public class DbxCentralConfTemplateWriter
 				"  where available, its execution plan) to an LLM and show back an",
 				"  optimization suggestion. Configure at least one provider below.",
 				"",
-				"  API keys may be stored encrypted instead of in plain text: encrypt with",
-				"  Configuration.encryptPropertyValue(propName, apiKey) and store the",
-				"  resulting \"encrypted:...\" string as the property value.");
+				"  API keys (and the other passwords and tokens) can be stored encrypted",
+				"  instead of in plain text: edit the file in DbxCentral (Admin, Config",
+				"  Files) and press 'Encrypt secrets', or answer 'Encrypt them and save'.",
+				"  The value is then \"encrypted:...\". Encrypted = hidden, not secure:",
+				"  the file's permissions are the real protection.");
 		example(LlmClientRegistry.PROPKEY_ENABLED,          "false");
 		example(LlmClientRegistry.PROPKEY_DEFAULT_PROVIDER, "claude");
 		example(LlmClientRegistry.PROPKEY_DEFAULT_MODEL,    "claude-opus-5-5");

@@ -175,7 +175,11 @@ var dbxConfUpdateAdmin = (function()
 	//   unknown key   a yellow underline (a typo?)
 	// =====================================================================
 	var CATALOG_API_URL = '/api/property-catalog';
-	var VALIDATE_URL    = '/admin/property-validate';   // DbxCentral checks the values with the collectors' own checks (PropertyValidateServlet)
+	var VALIDATE_URL    = '/admin/property-validate';
+	// 'encrypted:' hides a value (no plain text when the file is shown, mailed or pasted), it does not make it secure: the key is in DbxTune's source
+	var SECRET_NOTE     = 'An encrypted value is hidden, not secure: anyone who can read the file and knows DbxTune can decrypt it. '
+		+ 'The real protection is the file\'s permissions, or the password file (~/.passwd.enc) for the DBMS and SSH logins.';
+	var SECRET_PLAIN    = 'A secret (password, API key, token) in plain text: encrypt it so it is not in plain text in the file.';   // DbxCentral checks the values with the collectors' own checks (PropertyValidateServlet)
 	var CM_HINT_JS_URL  = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.js';
 	var CM_HINT_CSS_URL = '/scripts/codemirror/5.65.18/addon/hint/show-hint.min.css';
 	var MAX_HINTS       = 300;
@@ -540,10 +544,12 @@ var dbxConfUpdateAdmin = (function()
 	/**
 	 * Adds Ctrl+Space completion, the hover and the unknown-key underline to the CodeMirror editor of a .conf file.
 	 * @param tool  the dictionary's tool of the file ('ase', 'central', ...), '' = not known (all tools)
+	 * @param aopts { secrets: true } = mark the secrets in plain text, Encrypt them, a password prompt when a secret key is inserted (a .conf file that is saved with plainWrite)
 	 * @return { lookup(key) }: the dictionary entry of a key (null while the dictionary is loading, or for an unknown key); 'ready' is triggered on cm when it is loaded
 	 */
-	function attachPropertyAssist(cm, tool)
+	function attachPropertyAssist(cm, tool, aopts)
 	{
+		aopts = aopts || {};
 		var cat = null, toolText = tool ? (TOOL_NAMES[tool] || tool) : 'all tools';
 		var $info = assistBox('info'), $tip = assistBox('tip');
 
@@ -729,6 +735,50 @@ var dbxConfUpdateAdmin = (function()
 				var vFrom = data.from.ch + row.key.length + 3;
 				cm2.setSelection({ line: lineNo, ch: vFrom }, { line: lineNo, ch: vFrom + def.length });
 			}
+			// A secret (not a pattern: its name is not complete yet): ask for the value in a password field, so it is never in plain text in the editor
+			if (!ph && !hasValue && row.sensitive && aopts.secrets)
+			{
+				var keyLine = cm2.getLineHandle(lineNo), valueCh = data.from.ch + row.key.length + 3;
+				setTimeout(function() { promptSecretValue(row.key, keyLine, valueCh); }, 0);
+			}
+		}
+
+		/** The password prompt of a secret key that was just inserted: 'Encrypt and insert' / 'Insert as plain text' / Cancel (the value stays empty) */
+		function promptSecretValue(key, keyLine, valueCh)
+		{
+			smallDialog({
+				title:   '<i class="fa fa-lock"></i> Value of <code>' + esc(key) + '</code>',
+				body:    '<label class="form-label small mb-1">The value (a password, API key or token):</label>'
+					+    '<input type="password" class="form-control form-control-sm dbx-sec-val" autocomplete="new-password" spellcheck="false">'
+					+    '<div class="form-check small mt-1"><input class="form-check-input dbx-sec-show" type="checkbox" id="dbx-sec-show"><label class="form-check-label" for="dbx-sec-show">Show the value</label></div>'
+					+    '<div class="small text-muted mt-2">Encrypted, it is written as <code>encrypted:...</code>: DbxTune decrypts it when it reads the file. ' + esc(SECRET_NOTE) + '</div>',
+				buttons: [{ id: 'enc', label: '<i class="fa fa-lock"></i> Encrypt and insert', cls: 'btn-primary' }, { id: 'plain', label: 'Insert as plain text', cls: 'btn-outline-secondary' }, { id: null, label: 'Cancel', cls: 'btn-secondary' }],
+				focus:   '.dbx-sec-val',
+				onShown: function($m)
+				{
+					$m.find('.dbx-sec-show').on('change', function() { $m.find('.dbx-sec-val').attr('type', this.checked ? 'text' : 'password'); });
+					$m.find('.dbx-sec-val').on('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); $m.find('[data-dbx-btn="enc"]').trigger('click'); } });
+				}
+			}, function(id, $m)
+			{
+				var value = id ? $m.find('.dbx-sec-val').val() : '';
+				cm.focus();
+				if (!id || value === '')
+					return;
+				var put = function(v)
+				{
+					var ln = cm.getLineNumber(keyLine);   // the line may have moved (lines added above it)
+					if (ln === null || (cm.getLine(ln) || '').indexOf(key) < 0)
+						return;
+					cm.replaceRange(v, { line: ln, ch: valueCh }, { line: ln, ch: cm.getLine(ln).length });
+					cm.setCursor({ line: ln, ch: valueCh + v.length });
+				};
+				if (id === 'plain')
+					return put(value);
+				$.ajax({ url: API_URL + '?op=encryptValue', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ key: key, value: value }) })
+					.done(function(res) { put(res.value); })
+					.fail(function(xhr) { alert('The value was not inserted: ' + ((xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status))); });
+			});
 		}
 
 		/** A list of names (the CMs of this tool, the UDCs in the file) for the placeholder 'ph' that starts at 'from' */
@@ -824,7 +874,8 @@ var dbxConfUpdateAdmin = (function()
 			$tip.html(row ? assistRowHtml(row, null,
 				  (uc ? '<div class="dbx-pa-internal">' + esc(unknownCmPlain(uc)) + '</div>' : '')
 				+ (up ? '<div class="dbx-pa-internal' + (up.error ? ' dbx-pa-err' : '') + '">' + esc(up.text) + '</div>' : '')
-				+ (vp ? '<div class="dbx-pa-internal dbx-pa-err">Not accepted by the collector: ' + esc(vp.error) + '</div>' : '')) : unknownText(m[2]));
+				+ (vp ? '<div class="dbx-pa-internal dbx-pa-err">Not accepted by the collector: ' + esc(vp.error) + '</div>' : '')
+				+ secretTipHtml(pos.line)) : unknownText(m[2]) + secretTipHtml(pos.line));
 			placeBox($tip, { left: kFrom.left, top: kFrom.top, right: kTo.left, bottom: kFrom.bottom }, true);
 		}
 
@@ -944,6 +995,97 @@ var dbxConfUpdateAdmin = (function()
 				});   // no answer (not logged in as admin, an old DbxCentral): no check
 		}
 		loadPropertyCatalog(tool).then(function() { checkValues(); });
+
+		// ---- secrets (passwords, API keys, tokens): DbxCentral finds them (PropertyCatalog.isSecretKey), the plain text ones get an
+		//      orange underline and an orange line number, an encrypted value that does not decrypt with its key a red one (aopts.secrets only) ----
+		var secretLines = [], secretMarks = [], secretGutters = [], secretTimer = null, secretSeq = 0, secretListeners = [];
+		function secretAt(ln)
+		{
+			for (var i = 0; i < secretLines.length; i++)
+				if (secretLines[i].line === ln)
+					return secretLines[i];
+			return null;
+		}
+		function secretTipHtml(ln)
+		{
+			var sl = aopts.secrets && secretAt(ln);
+			if (!sl)
+				return '';
+			if (sl.state === 'plain')
+				return '<div class="dbx-pa-internal"><i class="fa fa-unlock"></i> ' + esc(SECRET_PLAIN) + ' Put the cursor on the line: <b>Encrypt this value</b> below the editor, or <b>Encrypt secrets</b> above it.</div>';
+			if (sl.state === 'badEncrypted')
+				return '<div class="dbx-pa-internal dbx-pa-err"><i class="fa fa-lock"></i> ' + esc(sl.reason) + '</div>';
+			if (sl.state === 'encrypted')
+				return '<div class="dbx-pa-meta"><i class="fa fa-lock"></i> Encrypted (decrypted when DbxTune reads the file).</div>';
+			return '';
+		}
+		/** Ask DbxCentral which lines are secrets; done(lines) (an older DbxCentral or an error: []) */
+		function fetchSecrets(done)
+		{
+			var seq = ++secretSeq, text = cm.getValue();
+			$.ajax({ url: API_URL + '?op=secretLines', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify({ text: text }) })
+				.done(function(res)
+				{
+					if (seq !== secretSeq || cm.getValue() !== text)
+						return done && done(null);   // the text changed meanwhile: a newer check comes
+					secretMarks.forEach(function(mk) { mk.clear(); });
+					secretGutters.forEach(function(g) { cm.removeLineClass(g.lh, 'gutter', g.cls); });
+					secretMarks = []; secretGutters = [];
+					secretLines = res.lines || [];
+					secretLines.forEach(function(sl)
+					{
+						if (sl.state !== 'plain' && sl.state !== 'badEncrypted')
+							return;
+						var m = keyLineMatch(cm, sl.line);
+						if (!m)
+							return;
+						var line = cm.getLine(sl.line), from = m[0].length;
+						while (from < line.length && /\s/.test(line.charAt(from)))
+							from++;
+						var plain = sl.state === 'plain', cls = plain ? 'dbx-pa-secret-gutter' : 'dbx-pa-secret-gutter-bad';
+						secretMarks.push(cm.markText({ line: sl.line, ch: from }, { line: sl.endLine, ch: Math.max(sl.endLine > sl.line ? 0 : from + 1, cm.getLine(sl.endLine).length) },
+							{ className: plain ? 'dbx-pa-secret' : 'dbx-pa-error', title: plain ? SECRET_PLAIN : sl.reason }));
+						secretGutters.push({ lh: cm.addLineClass(sl.line, 'gutter', cls), cls: cls });
+					});
+					secretListeners.forEach(function(fn) { fn(secretLines); });
+					if (done)
+						done(secretLines);
+				})
+				.fail(function() { if (done) done([]); });
+		}
+		/**
+		 * Encrypt the plain text secrets: lines = the key lines (0 based), null = all. DbxCentral encrypts (the key is not in the browser),
+		 * the editor puts the new lines in (one undo step). done(count) or done(null, error)
+		 */
+		function encryptSecrets(lines, done)
+		{
+			var text = cm.getValue();
+			$.ajax({ url: API_URL + '?op=encryptLines', method: 'POST', contentType: 'application/json', dataType: 'json', data: JSON.stringify(lines ? { text: text, lines: lines } : { text: text }) })
+				.done(function(res)
+				{
+					var reps = res.replacements || [];
+					if (cm.getValue() !== text)
+						return done && done(null, 'The text was changed meanwhile: try again.');
+					cm.operation(function()
+					{
+						for (var i = reps.length - 1; i >= 0; i--)   // from the end: the line numbers before stay right
+							cm.replaceRange(reps[i].text, { line: reps[i].line, ch: 0 }, { line: reps[i].endLine, ch: cm.getLine(reps[i].endLine).length }, '+encrypt');
+					});
+					fetchSecrets(null);
+					if (done)
+						done(reps.length);
+				})
+				.fail(function(xhr) { if (done) done(null, (xhr.responseJSON && xhr.responseJSON.message) || ('HTTP ' + xhr.status)); });
+		}
+		if (aopts.secrets)
+		{
+			cm.on('change', function()
+			{
+				clearTimeout(secretTimer);
+				secretTimer = setTimeout(function() { fetchSecrets(null); }, 1000);
+			});
+			fetchSecrets(null);
+		}
 
 		// ---- the Properties side panel (the Properties button, Ctrl+Shift+Space): search in the keys and descriptions, Insert, jump to a key in the file ----
 		var $wrap = $(cm.getWrapperElement()).parent(), $panel = null, panelTimer = null;
@@ -1136,6 +1278,12 @@ var dbxConfUpdateAdmin = (function()
 			/** The values the collector would not accept (the last check): [{ line, key, value, error }] */
 			problems:    function() { return Object.keys(valueProblems).map(function(k) { return valueProblems[k]; }); },
 			togglePanel: togglePanel,
+			/** The secret on line ln (0 based): { line, endLine, key, state: plain | encrypted | badEncrypted | skipped, reason }, null = none (aopts.secrets) */
+			secretAt:       secretAt,
+			/** fn(lines) after each check of the secrets */
+			onSecrets:      function(fn) { secretListeners.push(fn); },
+			fetchSecrets:   fetchSecrets,
+			encryptSecrets: encryptSecrets,
 			/** The button that opens / closes the panel (shown pressed while it is open) */
 			setButton:   function($b) { $button = $b; $b.on('click', function() { togglePanel(); }); syncButton(); }
 		};
@@ -1958,7 +2106,10 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-pa-box .dbx-pa-foot { opacity: 0.7; font-size: 0.72rem; border-bottom: 1px solid rgba(128,128,128,0.3); padding-bottom: 3px; margin-bottom: 4px; }'
 			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
 			+ 'html[data-theme="dark"] .dbx-pa-box mark { background: #806600; }'
-			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }';
+			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }'
+			+ '.dbx-pa-secret { text-decoration: underline dashed #fd7e14; text-underline-offset: 3px; }'
+			+ '.dbx-pa-secret-gutter .CodeMirror-linenumber { background: rgba(253, 126, 20, 0.30); }'
+			+ '.dbx-pa-secret-gutter-bad .CodeMirror-linenumber { background: rgba(220, 53, 69, 0.35); }';
 
 		var style = document.createElement('style');
 		style.type = 'text/css';
@@ -2154,7 +2305,8 @@ var dbxConfUpdateAdmin = (function()
 				+   '<select class="form-select form-select-sm dbx-pfe-cmp dbx-path-sel" style="width:auto; max-width:100%;"></select>'
 				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-pfe-usebak" style="display:none;" title="Put the text of this backup in the editor (then Save to restore it)"><i class="fa fa-undo"></i> Use this backup in the editor</button>'
 				+   '<span class="dbx-pfe-dirty" style="display:none;"><span class="badge text-bg-warning"><i class="fa fa-pencil"></i> Unsaved changes</span></span>'
-				+   '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto dbx-pfe-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
+				+   '<button type="button" class="btn btn-sm btn-outline-warning ms-auto dbx-pfe-encrypt" style="display:none;" disabled title="' + esc(SECRET_PLAIN + ' ' + SECRET_NOTE) + '"><i class="fa fa-lock"></i> Encrypt secrets <span class="badge text-bg-warning dbx-pfe-encrypt-n">0</span></button>'
+				+   '<button type="button" class="btn btn-sm btn-outline-secondary dbx-pfe-reload" title="Read the file from disk again"><i class="fa fa-refresh"></i> Reload</button>'
 				+   '<button type="button" class="btn btn-sm btn-primary dbx-pfe-save"><i class="fa fa-save"></i> Save (keeps a .bak)</button>'
 				+ '</div>'
 				+ '<div class="dbx-pfe-msg"></div>'
@@ -2289,8 +2441,15 @@ var dbxConfUpdateAdmin = (function()
 				// What the key on the cursor's line means (the property dictionary: Ctrl+Space, hover; the servlet's propDocs until it is loaded)
 				if (d.kind === 'conf')
 				{
-					var assist = st.assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name));
+					var assist = st.assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name), { secrets: !d.readOnly });
 					assist.setButton($e('dbx-pfe-props'));
+					assist.onSecrets(function(lines)
+					{
+						var n = lines.filter(function(sl) { return sl.state === 'plain'; }).length;
+						$e('dbx-pfe-encrypt').toggle(!d.readOnly).prop('disabled', n === 0);
+						$e('dbx-pfe-encrypt-n').text(n).toggleClass('text-bg-warning', n > 0).toggleClass('text-bg-secondary', n === 0);
+						window.CodeMirror.signal(st.cm, 'cursorActivity', st.cm);   // the cursor-line help: the secret's state
+					});
 					st.cm.on('cursorActivity', function()
 					{
 						var km  = keyLineMatch(st.cm, st.cm.getCursor().line);   // not on a value's continuation line (a SQL)
@@ -2306,7 +2465,8 @@ var dbxConfUpdateAdmin = (function()
 									+ (doc.unit ? ' &middot; unit: ' + esc(doc.unit) : '')
 									+ (doc.since ? ' &middot; since ' + esc(doc.since) : '')
 									+ (doc.restartRequired ? ' &middot; <span class="text-warning-emphasis">read at start (restart needed)</span>' : '')
-								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>'));
+								: '<code>' + esc(m[1]) + '</code>: <i>no description</i>')
+							+ (m ? secretLineHtml(st.cm.getCursor().line) : ''));
 					});
 				}
 				if (d.kind === 'sh' || d.kind === 'bat')
@@ -2400,6 +2560,22 @@ var dbxConfUpdateAdmin = (function()
 				opts.onState(!!(st.data && !st.data.readOnly && st.dirty && !st.saving));
 		}
 
+		/** The cursor-line help's part about a secret on line ln: plain text (with 'Encrypt this value'), encrypted, or encrypted for another key */
+		function secretLineHtml(ln)
+		{
+			var sl = st.assist && st.assist.secretAt(ln);
+			if (!sl)
+				return '';
+			if (sl.state === 'plain')
+				return ' &middot; <span class="text-warning-emphasis" title="' + esc(SECRET_PLAIN + ' ' + SECRET_NOTE) + '"><i class="fa fa-unlock"></i> secret in plain text</span>'
+					+ ' <a href="#" class="dbx-pfe-encrypt-line" data-line="' + sl.line + '"><i class="fa fa-lock"></i> Encrypt this value</a>';
+			if (sl.state === 'encrypted')
+				return ' &middot; <span title="' + esc(SECRET_NOTE) + '"><i class="fa fa-lock"></i> encrypted</span>';
+			if (sl.state === 'badEncrypted')
+				return ' &middot; <span class="text-danger"><i class="fa fa-lock"></i> ' + esc(sl.reason) + '</span>';
+			return ' &middot; <span class="text-muted" title="' + esc(sl.reason || '') + '"><i class="fa fa-unlock"></i> secret, not encrypted: ' + esc(sl.reason || '') + '</span>';
+		}
+
 		function save()
 		{
 			var d = st.data;
@@ -2409,7 +2585,35 @@ var dbxConfUpdateAdmin = (function()
 				return;
 			if (d.kind === 'conf' && !confirmValueProblems(st.assist))
 				return;
+			if (d.kind !== 'conf' || !st.assist)
+				return doSave(false);
 
+			// Secrets in plain text: "Encrypt them and save" / "Save as is" / Cancel
+			st.assist.fetchSecrets(function(lines)
+			{
+				var plain = (lines || []).filter(function(sl) { return sl.state === 'plain'; });
+				if (!plain.length)
+					return doSave(false);
+				smallDialog({
+					title:   '<i class="fa fa-unlock"></i> ' + plain.length + ' secret value' + (plain.length > 1 ? 's' : '') + ' in plain text',
+					body:    '<div class="small mb-1">These passwords, API keys or tokens are in plain text in <code>' + esc(d.name) + '</code>:</div>'
+						+    '<ul class="small mb-2 ps-3">' + plain.slice(0, 10).map(function(sl) { return '<li>line ' + (sl.line + 1) + ': <code>' + esc(sl.key) + '</code></li>'; }).join('')
+						+      (plain.length > 10 ? '<li>...and ' + (plain.length - 10) + ' more</li>' : '') + '</ul>'
+						+    '<div class="small">Encrypted, a value is written as <code>encrypted:...</code> (DbxTune decrypts it when it reads the file).</div>'
+						+    '<div class="small text-muted mt-1">' + esc(SECRET_NOTE) + '</div>',
+					buttons: [{ id: 'enc', label: '<i class="fa fa-lock"></i> Encrypt them and save', cls: 'btn-primary' }, { id: 'plain', label: 'Save as is', cls: 'btn-outline-secondary' }, { id: null, label: 'Cancel', cls: 'btn-secondary' }]
+				}, function(id)
+				{
+					if (id)
+						doSave(id === 'enc');
+				});
+			});
+		}
+
+		/** encryptSecrets: DbxCentral encrypts the plain text secrets before it writes the file */
+		function doSave(encryptSecrets)
+		{
+			var d = st.data;
 			$e('dbx-pfe-save').prop('disabled', true);
 			st.saving = true;
 			notifyState();
@@ -2418,7 +2622,7 @@ var dbxConfUpdateAdmin = (function()
 				url:         API_URL + '?op=plainWrite',
 				method:      'POST',
 				contentType: 'application/json',
-				data:        JSON.stringify({ file: savedId, content: editorText(), expectedLastModifiedMs: d.lastModifiedMs }),
+				data:        JSON.stringify({ file: savedId, content: editorText(), expectedLastModifiedMs: d.lastModifiedMs, encryptSecrets: !!encryptSecrets }),
 				dataType:    'json',
 				success: function(res)
 				{
@@ -2506,6 +2710,25 @@ var dbxConfUpdateAdmin = (function()
 			load();
 		});
 		$host.on('click.pfe', '.dbx-pfe-save', function() { save(); });
+		function encryptDone(n, err)
+		{
+			if (err)
+				showMsg('Not encrypted: ' + esc(err), true);
+			else
+				showMsg(n + ' secret value' + (n === 1 ? '' : 's') + ' encrypted in the editor: press <b>Save</b> to write ' + (n === 1 ? 'it' : 'them') + ' to the file.', false);
+		}
+		$host.on('click.pfe', '.dbx-pfe-encrypt', function()
+		{
+			if (st.assist && st.data && !st.data.readOnly)
+				st.assist.encryptSecrets(null, encryptDone);
+		});
+		$host.on('click.pfe', '.dbx-pfe-encrypt-line', function(e)
+		{
+			e.preventDefault();
+			var line = parseInt($(this).attr('data-line'), 10);
+			if (st.assist && st.data && !st.data.readOnly && !isNaN(line))
+				st.assist.encryptSecrets([line], encryptDone);
+		});
 		$host.on('click.pfe', '.dbx-pfe-gotoline', function(e)
 		{
 			e.preventDefault();
@@ -2680,6 +2903,61 @@ var dbxConfUpdateAdmin = (function()
 			+     '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2 dbx-modal-max"><i class="fa fa-expand"></i></button>'
 			+     '<button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"></button>'
 			+   '</div>';
+	}
+
+	/**
+	 * A small question dialog over the editor: movable (drag the header) and resizable (drag an edge or a corner, the body scrolls).
+	 * opts: title (html), body (html), buttons [{ id, label (html), cls }] (id null = just close), focus (a selector), onShown($m)
+	 * done(id, $m): the clicked button's id, null = closed; called while the dialog is still there (read its inputs), then it is closed
+	 */
+	function smallDialog(opts, done)
+	{
+		var $m = $(
+			  '<div class="modal fade" tabindex="-1" data-bs-backdrop="static" aria-label="Question">'
+			+ '<div class="modal-dialog modal-dialog-centered" style="max-width:560px;"><div class="modal-content">'
+			+   '<div class="modal-header py-2"><h6 class="modal-title">' + opts.title + '</h6><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
+			+   '<div class="modal-body py-2" style="overflow:auto; min-height:0;">' + opts.body + '</div>'
+			+   '<div class="modal-footer py-1">' + opts.buttons.map(function(b)
+				{
+					return '<button type="button" class="btn btn-sm ' + (b.cls || 'btn-secondary') + '" data-dbx-btn="' + esc(b.id === null ? '' : b.id) + '">' + b.label + '</button>';
+				}).join('') + '</div>'
+			+ '</div></div></div>').appendTo(document.body);
+		stackOnTop($m);
+		var answered = false;
+		$m.on('click', '[data-dbx-btn]', function()
+		{
+			answered = true;
+			done($(this).attr('data-dbx-btn') || null, $m);
+			bootstrap.Modal.getInstance($m[0]).hide();
+		});
+		$m.on('shown.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			var $dlg = $m.find('.modal-dialog');
+			if ($.fn.draggable && $.fn.resizable)   // jQuery UI: loaded on admin.html, as for the other dialogs here
+			{
+				$dlg.draggable({ handle: '.modal-header', cancel: 'button', containment: 'window' });
+				$m.find('.modal-header').css('cursor', 'move').attr('title', 'Drag to move, drag an edge or a corner of the dialog to resize');
+				$m.find('.modal-content').resizable({
+					handles:    'n, e, s, w, ne, nw, se, sw',
+					alsoResize: $dlg,
+					minWidth:   360,
+					minHeight:  180,
+					start:      function() { $dlg.css({ maxWidth: 'none', marginLeft: $dlg[0].offsetLeft - (parseFloat($dlg.css('left')) || 0), marginRight: 0 }); }
+				});
+			}
+			if (opts.onShown)
+				opts.onShown($m);
+			$m.find(opts.focus || '.modal-footer .btn').first().trigger('focus');
+		});
+		$m.on('hidden.bs.modal', function(e)
+		{
+			if (e.target !== $m[0]) return;
+			if (!answered)
+				done(null, $m);
+			$m.remove();
+		});
+		new bootstrap.Modal($m[0]).show();
 	}
 
 	/**

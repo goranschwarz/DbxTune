@@ -22,6 +22,7 @@ package com.dbxtune.central.controllers;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringReader;
 import java.lang.invoke.MethodHandles;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -40,7 +41,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.servlet.ServletException;
@@ -246,6 +249,9 @@ extends HttpServlet
 				case "upgradeAll":    handleUpgradeAll   (req, resp, om, body); break;
 				case "restoreBackup": handleRestoreBackup(req, resp, om, body); break;
 				case "plainWrite":    handlePlainWrite   (req, resp, om, body); break;
+				case "secretLines":   handleSecretLines  (req, resp, om, body); break;
+				case "encryptLines":  handleEncryptLines (req, resp, om, body); break;
+				case "encryptValue":  handleEncryptValue (req, resp, om, body); break;
 				default:
 					sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
 					break;
@@ -1107,6 +1113,43 @@ extends HttpServlet
 		}
 
 		List<Map<String, Object>> problemsJson = new ArrayList<>();
+		String actor = "user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'";
+
+		// A .conf file: every 'encrypted:' value must decrypt with its own key (checked on the editor's text: its line numbers),
+		// then encrypt the plain text secrets (the editor's "Encrypt them and save")
+		int encryptedCount = 0;
+		if (f.getName().endsWith(".conf"))
+		{
+			for (SecretLine sl : findSecretLines(content))
+			{
+				if ( ! "badEncrypted".equals(sl.state) )
+					continue;
+				Map<String, Object> pm = new LinkedHashMap<>();
+				pm.put("lineNo",  sl.line + 1);
+				pm.put("error",   true);
+				pm.put("message", sl.reason);
+				problemsJson.add(pm);
+			}
+			if ( ! problemsJson.isEmpty() )
+			{
+				resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+				Map<String, Object> err = new LinkedHashMap<>();
+				err.put("status",   "FAILED");
+				err.put("message",  "An encrypted value does not decrypt, nothing was saved.");
+				err.put("problems", problemsJson);
+				om.writeValue(resp.getWriter(), err);
+				return;
+			}
+			if (body != null && body.path("encryptSecrets").asBoolean(false))
+			{
+				List<Map<String, Object>> reps = encryptSecretLines(content, null);
+				content        = applyLineReplacements(content, reps);
+				encryptedCount = reps.size();
+				if (encryptedCount > 0)
+					_logger.info("ConfUpdateAdminServlet: " + encryptedCount + " secret value(s) encrypted in '" + f.getName() + "' on save by " + actor + ".");
+			}
+		}
+
 		if ("SERVER_LIST".equals(f.getName()))
 		{
 			ServerAdminServlet sa = new ServerAdminServlet(resolveConfDir(), null, null, null, PlatformUtils.isWindows());
@@ -1143,7 +1186,6 @@ extends HttpServlet
 		File bak = createTimestampedBackup(f, "bak");
 		Files.write(f.toPath(), newText.getBytes(cs)); // an existing file keeps its permissions (the 'x' of a .sh)
 
-		String actor = "user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'";
 		_logger.info("ConfUpdateAdminServlet: SAVE '" + f.getAbsolutePath() + "' (size " + oldBytes.length + " -> " + f.length() + ", backup '" + bak.getName() + "') by " + actor + ".");
 
 		if ("SERVER_LIST".equals(f.getName()) && PlatformUtils.isWindows() && _confDirOverride == null) // not from unit tests
@@ -1155,7 +1197,193 @@ extends HttpServlet
 		out.put("lastModifiedMs", f.lastModified());
 		out.put("backupFile",     bak.getName());
 		out.put("problems",       problemsJson);
-		out.put("message",        "Saved '" + f.getName() + "' (backup: backup/" + bak.getName() + ").");
+		out.put("encrypted",      encryptedCount);
+		out.put("message",        "Saved '" + f.getName() + "' (backup: backup/" + bak.getName() + ")."
+				+ (encryptedCount > 0 ? " " + encryptedCount + " secret value(s) encrypted." : ""));
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	// -------------------------------------------------------------------------
+	// Secrets in a .conf file: op = secretLines / encryptLines / encryptValue (and the check in plainWrite)
+	// 'encrypted:' = hidden, not secure: the key is in the source. Values are never logged or sent back in plain text.
+	// -------------------------------------------------------------------------
+
+	/** A property whose key is a secret ({@link PropertyCatalog#isSecretKey(String)}), not commented out */
+	private static class SecretLine
+	{
+		int    line;      // 0 based: the key's line
+		int    endLine;   // the last line of the value (a value continued with '\' at the end of the line)
+		String key;
+		String state;     // plain | encrypted | badEncrypted | skipped (empty, ${ENV}, prop:, oscmd:, gcp-iam, ...)
+		String reason;    // skipped: why it can not be encrypted, badEncrypted: the error
+		String prefix;    // the line up to the value: '   key = '
+		String value;     // the value as Configuration reads it (escapes resolved, continued lines joined)
+	}
+
+	// A property line (not a comment): indent, key, separator ('=', ':' or white space), value
+	private static final Pattern SECRET_PROP_LINE = Pattern.compile("^(\\s*)([^=:\\s#!\\\\][^=:\\s\\\\]*)(\\s*[=:]\\s*|\\s+)(.*)$");
+
+	private static boolean continuesOnNextLine(String line)
+	{
+		int n = 0;
+		for (int i = line.length() - 1; i >= 0 && line.charAt(i) == '\\'; i--)
+			n++;
+		return n % 2 == 1;
+	}
+
+	/** The secret properties of a .conf text: what is plain text (can be encrypted), encrypted, encrypted for another key, or can not be encrypted */
+	private static List<SecretLine> findSecretLines(String text)
+	{
+		List<SecretLine> list  = new ArrayList<>();
+		String[]         lines = text.split("\\r?\\n", -1);
+		for (int i = 0; i < lines.length; i++)
+		{
+			String t = lines[i];
+			if (t.trim().isEmpty() || t.trim().startsWith("#") || t.trim().startsWith("!"))
+				continue;   // a comment does not continue on the next line
+			int end = i;
+			while (continuesOnNextLine(lines[end]) && end + 1 < lines.length)
+				end++;
+			int start = i;
+			i = end;   // the next key is after the value's last line
+
+			Matcher m = SECRET_PROP_LINE.matcher(t);
+			if ( ! m.matches() || ! PropertyCatalog.isSecretKey(m.group(2)) )
+				continue;
+
+			// The value as Configuration (a java.util.Properties) reads it
+			Properties p = new Properties();
+			try { p.load(new StringReader(String.join("\n", Arrays.copyOfRange(lines, start, end + 1)))); }
+			catch (IOException | IllegalArgumentException ex) { continue; }   // a bad unicode escape
+			if (p.size() != 1)
+				continue;
+			String key = p.stringPropertyNames().iterator().next();
+
+			SecretLine sl = new SecretLine();
+			sl.line    = start;
+			sl.endLine = end;
+			sl.key     = key;
+			sl.prefix  = m.group(1) + m.group(2) + m.group(3);
+			sl.value   = p.getProperty(key, "");
+			if (Configuration.isEncryptedValue(sl.value.trim()))
+			{
+				String dec = null;
+				try { dec = Configuration.decryptPropertyValue(key, sl.value.trim()); } catch (RuntimeException ignore) {}
+				// A wrong key: decrypt() returns null (bad padding), and in the rare case it passes, control characters
+				boolean ok = dec != null && ! dec.chars().anyMatch(c -> c < 0x20 && c != '\t');
+				sl.state  = ok ? "encrypted" : "badEncrypted";
+				sl.reason = ok ? null : "'" + key + "': the encrypted value does not decrypt with this key (encrypted for another key, a renamed key, or cut off). Type the value again.";
+			}
+			else
+			{
+				sl.reason = Configuration.getNotEncryptableReason(sl.value);
+				sl.state  = sl.reason == null ? "plain" : "skipped";
+			}
+			list.add(sl);
+		}
+		return list;
+	}
+
+	/**
+	 * The lines that encrypt the plain text secrets: [{ line, endLine, text }] (text = the new line, 'key = encrypted:...')
+	 * @param onlyLines  the key lines (0 based) to encrypt, null = all plain text secrets
+	 */
+	private static List<Map<String, Object>> encryptSecretLines(String text, List<Integer> onlyLines)
+	{
+		List<Map<String, Object>> reps = new ArrayList<>();
+		for (SecretLine sl : findSecretLines(text))
+		{
+			if ( ! "plain".equals(sl.state) || (onlyLines != null && ! onlyLines.contains(sl.line)) )
+				continue;
+			Map<String, Object> r = new LinkedHashMap<>();
+			r.put("line",    sl.line);
+			r.put("endLine", sl.endLine);
+			r.put("key",     sl.key);
+			r.put("text",    sl.prefix + Configuration.encryptPropertyValue(sl.key, sl.value));
+			reps.add(r);
+		}
+		return reps;
+	}
+
+	/** The text with the replacements of {@link #encryptSecretLines(String, List)} (lines separated by '\n') */
+	private static String applyLineReplacements(String text, List<Map<String, Object>> reps)
+	{
+		if (reps.isEmpty())
+			return text;
+		List<String> lines = new ArrayList<>(Arrays.asList(text.split("\\r?\\n", -1)));
+		for (int i = reps.size() - 1; i >= 0; i--)   // from the end: the line numbers before stay right
+		{
+			Map<String, Object> r = reps.get(i);
+			int from = (Integer) r.get("line"), to = (Integer) r.get("endLine");
+			for (int l = to; l > from; l--)
+				lines.remove(l);
+			lines.set(from, (String) r.get("text"));
+		}
+		return String.join("\n", lines);
+	}
+
+	/** op=secretLines { text }: the secret properties of the editor's text (no values): for the editor's marks and its "Encrypt secrets" button */
+	private void handleSecretLines(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, JsonNode body)
+	throws IOException
+	{
+		String text = body != null ? body.path("text").asText("") : "";
+		List<Map<String, Object>> lines = new ArrayList<>();
+		for (SecretLine sl : findSecretLines(text))
+		{
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("line",    sl.line);
+			m.put("endLine", sl.endLine);
+			m.put("key",     sl.key);
+			m.put("state",   sl.state);
+			if (sl.reason != null)
+				m.put("reason", sl.reason);
+			lines.add(m);
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", "success");
+		out.put("lines",  lines);
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	/** op=encryptLines { text, lines: [0 based key lines] (none = all) }: the new lines, the editor puts them in (one undo step) */
+	private void handleEncryptLines(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, JsonNode body)
+	throws IOException
+	{
+		String        text  = body != null ? body.path("text").asText("") : "";
+		List<Integer> only  = null;
+		if (body != null && body.has("lines") && body.get("lines").isArray())
+		{
+			only = new ArrayList<>();
+			for (JsonNode n : body.get("lines"))
+				only.add(n.asInt());
+		}
+		List<Map<String, Object>> reps = encryptSecretLines(text, only);
+		if ( ! reps.isEmpty() )
+			_logger.info("ConfUpdateAdminServlet: " + reps.size() + " secret value(s) encrypted in the editor by user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'.");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",       "success");
+		out.put("replacements", reps);
+		om.writeValue(resp.getWriter(), out);
+	}
+
+	/** op=encryptValue { key, value }: 'encrypted:...' for a value typed in the editor's password prompt */
+	private void handleEncryptValue(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, JsonNode body)
+	throws IOException
+	{
+		String key   = body != null ? body.path("key"  ).asText("").trim() : "";
+		String value = body != null ? body.path("value").asText("")        : "";
+		String why   = key.isEmpty() ? "No key." : Configuration.getNotEncryptableReason(value);
+		if (why != null)
+		{
+			sendErrorJson(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Not encrypted: " + why);
+			return;
+		}
+		_logger.info("ConfUpdateAdminServlet: the value of '" + key + "' encrypted in the editor by user '" + req.getRemoteUser() + "' from '" + req.getRemoteAddr() + "'.");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", "success");
+		out.put("value",  Configuration.encryptPropertyValue(key, value));
 		om.writeValue(resp.getWriter(), out);
 	}
 
