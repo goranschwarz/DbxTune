@@ -80,7 +80,11 @@ import com.dbxtune.utils.AseConnectionFactory;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbxConfUpdater;
 import com.dbxtune.utils.DbxEnvironment;
+import com.dbxtune.cloud.CloudConfig;
+import com.dbxtune.cloud.CloudProvider;
+import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.utils.OpenSslAesUtil;
+import com.dbxtune.utils.OpenSslAesUtil.PasswdFileEntry;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
@@ -108,6 +112,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code POST dryRunEdited}   - the same for the row in the Edit/Add dialog (not saved; body as buildRow)</li>
  *   <li>{@code POST start|stop|restart} - the collector of a server (Windows: through the DbxStarter service when it runs)</li>
  *   <li>{@code GET  status}         - running or not + the end of the {@code .console} file</li>
+ *   <li>{@code GET  passwords}      - "Saved passwords": the entries of the password file (never a password), which server uses which (DBMS/SSH), what is missing</li>
+ *   <li>{@code POST passwordSet|passwordRemove|passwordTest} - change the password file (backup first), log in with a saved password</li>
+ *   <li>{@code POST passwordLookup} - "Which entry is used?" for a user + server (as the collector looks it up)</li>
  * </ul>
  * The file itself (raw text, backups, diff) is edited in the "Config Files" card ({@link ConfUpdateAdminServlet}).
  */
@@ -285,6 +292,7 @@ extends HttpServlet
 				case "scripts":  out = opScripts();                             break;
 				case "switches": out = opSwitches();                            break;
 				case "status":   out = opStatus(req.getParameter("name"));      break;
+				case "passwords": out = opPasswords(isSecureOrLocal(req));      break;
 				default:
 					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown GET operation: '" + op + "'.");
 					return;
@@ -337,6 +345,10 @@ extends HttpServlet
 				case "removeStep":     out = opRemoveStep(body.path("name").asText(), body.path("step").asText(), actor); break;
 				case "setHidden":      out = opSetHidden (body.path("name").asText(), body.path("hidden").asBoolean(true), actor); break;
 				case "setEnabled":     out = opSetEnabled(body.path("name").asText(), body.path("enabled").asBoolean(true), actor); break;
+				case "passwordSet":    out = opPasswordSet   (body, actor);      break;
+				case "passwordRemove": out = opPasswordRemove(body, actor);      break;
+				case "passwordTest":   out = opPasswordTest  (body);             break;
+				case "passwordLookup": out = opPasswordLookup(body);             break;
 				default:
 					sendError(resp, om, HttpServletResponse.SC_BAD_REQUEST, "Unknown POST operation: '" + op + "'.");
 					return;
@@ -359,6 +371,15 @@ extends HttpServlet
 	{
 		private static final long serialVersionUID = 1L;
 		UserException(String msg) { super(msg); }
+	}
+
+	/** HTTPS (also behind a proxy), or a browser on this host: a password typed in the page does not go over the network as plain text */
+	private static boolean isSecureOrLocal(HttpServletRequest req)
+	{
+		if (req.isSecure() || "https".equalsIgnoreCase(req.getHeader("X-Forwarded-Proto")))
+			return true;
+		try { return java.net.InetAddress.getByName(req.getRemoteAddr()).isLoopbackAddress(); }
+		catch (Exception ex) { return false; }
 	}
 
 	private static void sendError(HttpServletResponse resp, ObjectMapper om, int httpStatus, String message)
@@ -1355,7 +1376,13 @@ extends HttpServlet
 				throw new UserException("No password: enter one, or save it first. There is none in the password file for user '" + user + "', server '" + key + "'.");
 		}
 
-		String     name  = connectServer(s);
+		return testDbmsLogin(t, connectServer(s), user, passwd, integrated, pwdFrom);
+	}
+
+	/** Log in to a DBMS (25 seconds max): the answer of testConnection, also used by the "Saved passwords" Test */
+	private Map<String, Object> testDbmsLogin(DbmsType t, String name, String user, String passwd, boolean integrated, String pwdFrom)
+	throws Exception
+	{
 		Properties props = new Properties();
 		String     url;
 		switch (t.key)
@@ -1444,6 +1471,669 @@ extends HttpServlet
 		out.put("ok",      false);
 		out.put("url",     url);
 		out.put("message", msg);
+		return out;
+	}
+
+	//-------------------------------------------------------------------------
+	// Saved passwords: op = passwords (GET), passwordSet / passwordRemove / passwordTest (POST)
+	// The password file (~/.passwd.enc) of the OS user running DbxCentral. A password never goes to the browser.
+	//-------------------------------------------------------------------------
+	/** One password a server's collector needs: the DBMS login, or the SSH login (Host Monitoring) */
+	static class PwdUse
+	{
+		String  type;        // dbms | ssh
+		String  server;      // SERVER_LIST field 1
+		String  dbmsType;
+		String  user;        // the user looked up in the password file (ssh: the lookup key, '-u user:key')
+		String  loginUser;   // the user it logs in with (ssh with '-u user:key': differs from 'user')
+		String  host;        // the server/host of the lookup (null = not known)
+		int     port = 22;   // ssh
+		String  connectName; // dbms: what the collector connects to (-S)
+		String  source;      // collector (running: what it looked up) | startCommand (stopped: from a dry run of its start command)
+		String  passwdFrom;  // passwordFile | commandLine | configFile | keyFile | notNeeded | gcpIam (DBMS: an OAuth2 token) | cloud (Host Monitoring from a Cloud API, no SSH)
+		String  credFile;    // gcpIam / cloud GCP: the GCP credentials file ("" = Application Default Credentials)
+		String  credProblem; // gcpIam / cloud GCP: what is wrong with the credentials file (null = looks OK)
+		String  cloud;       // cloud: provider + instance, like "GCP my-proj:europe-north1:pg-01"
+		Boolean found;       // running collector: did it find the password in the file
+		PasswdFileEntry entry; // the entry the lookup will use (null = none)
+		String  match;       // how the entry matched: server | shortHost | anyServer (null = none)
+	}
+
+	/** Dry run java command lines of stopped collectors: {time, command, javaCmd}, so a list does not run every start script each time */
+	private final Map<String, Object[]> _dryRunCache = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final long DRYRUN_CACHE_MS = 10 * 60 * 1000;
+
+	/** The java command line of a server's collector: the running one (info file), else a dry run of the start command (cached) */
+	private String javaCmdOf(Line l)
+	{
+		String running = getRunningPid(collectorName(l)) > 0 ? getRunningCmd(collectorName(l)) : null;
+		if (running != null)
+			return running;
+		if (StringUtil.isNullOrBlank(l.command))
+			return null;
+
+		File   script = resolveScript(l.command);
+		String key    = l.command + "|" + (script != null ? script.lastModified() : 0);
+		synchronized (_dryRunCache) // one dry run at a time (two pages open): parallel runs of dbxtune.bat collide
+		{
+			Object[] c = _dryRunCache.get(l.name);
+			if (c != null && key.equals(c[1]) && System.currentTimeMillis() - (Long) c[0] < DRYRUN_CACHE_MS)
+				return (String) c[2];
+			try
+			{
+				Object javaCmd = dryRun(l.name, l.command, getStartCommand(l), null, "Saved passwords (lookup of the switches)").get("javaCmd");
+				if (javaCmd != null)
+					_dryRunCache.put(l.name, new Object[] { System.currentTimeMillis(), key, javaCmd });
+				return (String) javaCmd;
+			}
+			catch (Exception ex)
+			{
+				_logger.info("ServerAdminServlet: Saved passwords: dry run of '" + l.name + "' failed: " + ex);
+				return null;
+			}
+		}
+	}
+
+	/** The collector switches of a java command line (what follows the com.dbxtune main class), parsed as DbxTune does. null if not possible */
+	static org.apache.commons.cli.CommandLine parseCollectorArgs(String javaCmd)
+	{
+		if (StringUtil.isNullOrBlank(javaCmd))
+			return null;
+		String[] t = StringUtil.translateCommandline(javaCmd, false);
+		for (int i = 0; i < t.length; i++)
+		{
+			if (t[i].startsWith("com.dbxtune."))
+			{
+				try
+				{
+					return new org.apache.commons.cli.DefaultParser().parse(DbxTune.buildCommandLineOptions(), Arrays.copyOfRange(t, i + 1, t.length), true);
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("parseCollectorArgs: " + ex);
+					return null;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** The info file of a running collector (null when it does not run) */
+	private Properties runningInfo(Line l)
+	{
+		if (getRunningPid(collectorName(l)) <= 0)
+			return null;
+		return readProps(new File(_infoDir, collectorName(l) + ".dbxtune"));
+	}
+
+	private static Properties readProps(File f)
+	{
+		Properties p = new Properties();
+		if (f == null || ! f.isFile())
+			return p;
+		try (java.io.Reader r = Files.newBufferedReader(f.toPath(), StandardCharsets.UTF_8))
+		{
+			p.load(r);
+		}
+		catch (Exception ex)
+		{
+			// a config file in ISO-8859-1 (old) or with bad bytes: try again as ISO
+			try (java.io.Reader r = Files.newBufferedReader(f.toPath(), StandardCharsets.ISO_8859_1)) { p.load(r); } catch (Exception ignore) {}
+		}
+		return p;
+	}
+
+	/**
+	 * The passwords a server's collector looks up, as DbxTune.init() does it: -U/-S/-A for the DBMS, -u [user:key]/-s for SSH,
+	 * else the same keys in its config file (-n). A running collector wrote what it really looked up to its info file: that wins.
+	 */
+	List<PwdUse> resolvePasswordUses(Line l, List<PasswdFileEntry> entries)
+	{
+		List<PwdUse> list = new ArrayList<>();
+		String   javaCmd = javaCmdOf(l);
+		DbmsType t       = typeFromCommand(l.command);
+		if (t == null && javaCmd != null) // a start script with a name of its own: the collector's main class (com.dbxtune.PostgresTune)
+		{
+			Matcher m = Pattern.compile("com\\.dbxtune\\.([A-Za-z0-9]+)").matcher(javaCmd);
+			if (m.find())
+				for (DbmsType x : TYPES)
+					if (x.product.equalsIgnoreCase(m.group(1)))
+						t = x;
+		}
+		org.apache.commons.cli.CommandLine cmd = parseCollectorArgs(javaCmd);
+		Properties info = runningInfo(l);
+		if (cmd == null && info == null)
+			return list;
+
+		Properties conf = new Properties();
+		if (cmd != null && cmd.hasOption('n'))
+			conf = readProps(new File(expandVars(cmd.getOptionValue('n'))));
+		String source = info != null ? "collector" : "startCommand";
+
+		// ---- DBMS
+		PwdUse d = new PwdUse();
+		d.type        = "dbms";
+		d.server      = l.name;
+		d.dbmsType    = t != null ? t.key : null;
+		d.source      = source;
+		d.user        = cmd != null && cmd.hasOption('U') ? cmd.getOptionValue('U') : conf.getProperty("conn.dbmsUsername", "sa");
+		d.loginUser   = d.user;
+		d.connectName = cmd != null ? cmd.getOptionValue('S') : null;
+		d.host        = d.connectName != null ? passwordKey(d.connectName, cmd.getOptionValue('A')) : null;
+		if      (cmd != null && cmd.hasOption('P'))                 d.passwdFrom = "commandLine";
+		else if (conf.containsKey("conn.dbmsPassword"))              d.passwdFrom = "configFile";
+		else if ("integratedSecurity".equalsIgnoreCase(d.user))      d.passwdFrom = "notNeeded";
+		else                                                         d.passwdFrom = "passwordFile";
+
+		// GCP Cloud SQL IAM database login: no password, an OAuth2 token at connect time (as DbxTune.init() and GcpCredentialsHelper decide)
+		String keyFile = cmd != null && cmd.hasOption('k') ? cmd.getOptionValue('k') : conf.getProperty("conn.sshKeyFile");
+		String pOpt    = cmd != null ? cmd.getOptionValue('P') : null;
+		boolean pIsIam = pOpt != null && ("gcp-iam".equalsIgnoreCase(pOpt.trim()) || pOpt.trim().regionMatches(true, 0, "gcp-iam:", 0, 8));
+		boolean iam    = "passwordFile".equals(d.passwdFrom) && (GcpCredentialsHelper.isGcpIamUsername(d.user) || "true".equalsIgnoreCase(conf.getProperty(GcpCredentialsHelper.PROPKEY_dbmsIamAuth, "").trim()));
+		if (iam || pIsIam)
+		{
+			d.passwdFrom = "gcpIam";
+			d.loginUser  = GcpCredentialsHelper.normalizeGcpIamPostgresUsername(d.user);
+			if (pIsIam && pOpt.trim().length() > 8)
+				d.credFile = pOpt.trim().substring(8).trim();
+			else
+				d.credFile = firstValue(conf.getProperty(GcpCredentialsHelper.PROPKEY_dbmsCredentialsFile), conf.getProperty(CloudConfig.PROPKEY_credentialsFile), gcpKeyFileOrNull(keyFile));
+			d.credFile    = d.credFile == null ? "" : expandVars(d.credFile);
+			d.credProblem = gcpCredentialsProblem(d.credFile);
+		}
+		if (info != null && info.containsKey("dbxtune.passwdFile.dbms.user") && ! "gcpIam".equals(d.passwdFrom))
+		{
+			d.user  = info.getProperty("dbxtune.passwdFile.dbms.user");
+			d.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.dbms.server")) ? info.getProperty("dbxtune.passwdFile.dbms.server") : null;
+			d.found = "true".equals(info.getProperty("dbxtune.passwdFile.dbms.found"));
+			d.passwdFrom = "passwordFile";
+		}
+		String[] dm = new String[1];
+		if ("passwordFile".equals(d.passwdFrom))
+			d.entry = findPasswdEntry(entries, d.user, d.host, dm);
+		d.match = dm[0];
+		list.add(d);
+
+		// ---- SSH (only when the collector does Host Monitoring over SSH)
+		boolean local   = (cmd != null && cmd.hasOption("localHostMon")) || "true".equalsIgnoreCase(conf.getProperty("conn.hostmon.local"));
+		String  sshUser = cmd != null && cmd.hasOption('u') ? cmd.getOptionValue('u') : conf.getProperty("conn.sshUsername");
+		if (local || StringUtil.isNullOrBlank(sshUser))
+			return list;
+
+		PwdUse s = new PwdUse();
+		s.type      = "ssh";
+		s.server    = l.name;
+		s.dbmsType  = d.dbmsType;
+		s.source    = source;
+		s.loginUser = sshUser.contains(":") ? sshUser.substring(0, sshUser.indexOf(':'))  : sshUser;
+		s.user      = sshUser.contains(":") ? sshUser.substring(sshUser.indexOf(':') + 1) : sshUser;
+		String sshHost = cmd != null && cmd.hasOption('s') ? cmd.getOptionValue('s') : conf.getProperty("conn.sshHostname");
+		if (StringUtil.isNullOrBlank(sshHost) && d.connectName != null && d.connectName.contains(":"))
+			sshHost = d.connectName.substring(0, d.connectName.indexOf(':')); // the DBMS host (as DbxTune does with conn.dbmsHostPort)
+		if (StringUtil.hasValue(sshHost) && sshHost.contains(":"))
+		{
+			String portStr = sshHost.substring(sshHost.indexOf(':') + 1);
+			if (StringUtil.isInteger(portStr))
+				s.port = Integer.parseInt(portStr);
+			sshHost = sshHost.substring(0, sshHost.indexOf(':'));
+		}
+		s.host = StringUtil.hasValue(sshHost) ? sshHost : null;
+
+		// Host Monitoring from a Cloud API (-u gcp, -s gcp://..., project:region:instance, or conn.hostmon.cloud.*): no SSH, no password
+		String rawSshHost = cmd != null && cmd.hasOption('s') ? cmd.getOptionValue('s') : conf.getProperty("conn.sshHostname");
+		CloudConfig cc = CloudConfig.fromShorthand(rawSshHost, s.loginUser, keyFile);
+		boolean cloudProps = StringUtil.hasValue(conf.getProperty(CloudConfig.PROPKEY_instance)) || StringUtil.hasValue(conf.getProperty(CloudConfig.PROPKEY_project));
+		if (cc != null || cloudProps)
+		{
+			CloudProvider prov = cc != null && cc.getProvider() != null ? cc.getProvider() : CloudProvider.fromString(conf.getProperty(CloudConfig.PROPKEY_provider));
+			String inst = firstValue(conf.getProperty(CloudConfig.PROPKEY_instance), cc != null ? cc.getInstanceId() : null);
+			String proj = firstValue(conf.getProperty(CloudConfig.PROPKEY_project),  cc != null ? cc.getProjectId()  : null);
+			String reg  = firstValue(conf.getProperty(CloudConfig.PROPKEY_region),   cc != null ? cc.getRegion()     : null);
+			s.type       = "cloud";
+			s.passwdFrom = "cloud";
+			s.user       = null;
+			s.loginUser  = null;
+			s.cloud      = prov.name() + (inst != null ? " " + (proj != null ? proj + ":" : "") + (reg != null ? reg + ":" : "") + inst : "");
+			if (prov == CloudProvider.GCP)
+			{
+				String cf     = firstValue(conf.getProperty(CloudConfig.PROPKEY_credentialsFile), cc != null ? cc.getCredentialsFile() : null);
+				s.credFile    = cf == null ? "" : expandVars(cf);
+				s.credProblem = gcpCredentialsProblem(s.credFile);
+			}
+			list.add(s);
+			return list;
+		}
+		if      (cmd != null && cmd.hasOption('p'))                                        s.passwdFrom = "commandLine";
+		else if (conf.containsKey("conn.sshPassword"))                                      s.passwdFrom = "configFile";
+		else if ((cmd != null && cmd.hasOption('k')) || conf.containsKey("conn.sshKeyFile")) s.passwdFrom = "keyFile";
+		else                                                                                s.passwdFrom = "passwordFile";
+		if (info != null && info.containsKey("dbxtune.passwdFile.ssh.user"))
+		{
+			s.user  = info.getProperty("dbxtune.passwdFile.ssh.user");
+			s.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.ssh.server")) ? info.getProperty("dbxtune.passwdFile.ssh.server") : s.host;
+			s.found = "true".equals(info.getProperty("dbxtune.passwdFile.ssh.found"));
+			if (StringUtil.hasValue(info.getProperty("dbxtune.ssh.user")))
+				s.loginUser = info.getProperty("dbxtune.ssh.user");
+			if ( ! "keyFile".equals(s.passwdFrom) )
+				s.passwdFrom = "passwordFile";
+		}
+		String[] sm = new String[1];
+		s.entry = findPasswdEntry(entries, s.user, s.host, sm);
+		s.match = sm[0];
+		list.add(s);
+		return list;
+	}
+
+	private static String firstValue(String... values)
+	{
+		for (String v : values)
+			if (StringUtil.hasValue(v))
+				return v.trim();
+		return null;
+	}
+
+	/** The Host Monitor key file, only when it is a GCP credentials file (not an SSH private key), as GcpCredentialsHelper.resolveCredentialsFile() */
+	private String gcpKeyFileOrNull(String keyFile)
+	{
+		return StringUtil.hasValue(keyFile) && GcpCredentialsHelper.isGcpCredentialsFile(expandVars(keyFile)) ? keyFile : null;
+	}
+
+	/** What is wrong with a GCP credentials file, as seen from DbxCentral (null = looks OK; "" = Application Default Credentials, not checked) */
+	private static String gcpCredentialsProblem(String credFile)
+	{
+		if (StringUtil.isNullOrBlank(credFile))
+			return null;
+		File f = new File(credFile);
+		if ( ! f.exists() )
+			return "The credentials file does not exist: " + credFile;
+		if ( ! f.canRead() )
+			return "The credentials file can't be read (by DbxCentral's OS user): " + credFile;
+		if ( ! GcpCredentialsHelper.isGcpCredentialsFile(credFile) )
+			return "Not a GCP credentials JSON file (a Service Account key has \"type\": \"service_account\"): " + credFile;
+		return null;
+	}
+
+	/**
+	 * The entry OpenSslAesUtil.readPasswdFromFile() uses: user + server (also on the short host name), else the user's entry for any server
+	 * @param matchOut  [0] = how it matched: server | shortHost | anyServer (null = no entry)
+	 */
+	static PasswdFileEntry findPasswdEntry(List<PasswdFileEntry> entries, String user, String server, String[] matchOut)
+	{
+		matchOut[0] = null;
+		if (StringUtil.isNullOrBlank(user))
+			return null;
+		PasswdFileEntry generic = null;
+		for (PasswdFileEntry e : entries)
+		{
+			if ( ! user.equals(e.user) )
+				continue;
+			if (e.server == null)
+				generic = e;
+			else if (server != null && server.equals(e.server))
+			{
+				matchOut[0] = "server";
+				return e;
+			}
+			else if (server != null && StringUtil.extractHostnameFromFqdn(server).equals(StringUtil.extractHostnameFromFqdn(e.server)))
+			{
+				matchOut[0] = "shortHost";
+				return e;
+			}
+		}
+		if (generic != null)
+			matchOut[0] = "anyServer";
+		return generic;
+	}
+
+	/** "Which entry is used?": body {user, server} -> the entry readPasswdFromFile() would use, and how it matched */
+	Map<String, Object> opPasswordLookup(JsonNode body)
+	throws Exception
+	{
+		String user   = body.path("user").asText("").trim();
+		String server = StringUtil.isNullOrBlank(body.path("server").asText("")) ? null : body.path("server").asText().trim();
+		if (StringUtil.isNullOrBlank(user))
+			throw new UserException("Enter the user.");
+
+		// Logins that use no password (as DbxTune.init() decides from the user name)
+		String noPwd = null;
+		if ("integratedSecurity".equalsIgnoreCase(user))
+			noPwd = "No password is used: 'integratedSecurity' = a Windows (AD) login as the collector's OS user.";
+		else if (GcpCredentialsHelper.isGcpIamUsername(user))
+			noPwd = "No password is used: '" + user + "' is a GCP IAM user, the collector logs in with an OAuth2 token (see the server's GCP IAM badge for the credentials file).";
+		if (noPwd != null)
+		{
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status",   "success");
+			out.put("entryRow", null);
+			out.put("match",    null);
+			out.put("fallback", false);
+			out.put("noPassword", true);
+			out.put("message",  noPwd);
+			return out;
+		}
+
+		String[] m = new String[1];
+		PasswdFileEntry e = findPasswdEntry(OpenSslAesUtil.listPasswdFileEntries(null), user, server, m);
+		String key = "user '" + user + "'" + (server != null ? ", server '" + server + "'" : "");
+		String msg;
+		if (e == null)
+			msg = "No entry: a collector with " + key + " gets no password from the file (it stops at start).";
+		else if ("server".equals(m[0]))
+			msg = "Row " + e.row + ": '" + e.user + ": " + e.server + "', the entry for this server.";
+		else if ("shortHost".equals(m[0]))
+			msg = "Row " + e.row + ": '" + e.user + ": " + e.server + "', matched on the short host name (the domain is not compared).";
+		else if (server != null)
+			msg = "Row " + e.row + ": '" + e.user + "' (any server) - a FALLBACK: there is no '" + user + ": " + server + "' entry.";
+		else
+			msg = "Row " + e.row + ": '" + e.user + "' (any server).";
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",   "success");
+		out.put("entryRow", e != null ? e.row : null);
+		out.put("match",    m[0]);
+		out.put("fallback", e != null && "anyServer".equals(m[0]) && server != null);
+		out.put("message",  msg);
+		return out;
+	}
+
+	private static Map<String, Object> useToJson(PwdUse u)
+	{
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("type",       u.type);
+		m.put("server",     u.server);
+		m.put("dbmsType",   u.dbmsType);
+		m.put("user",       u.user);
+		m.put("loginUser",  u.loginUser);
+		m.put("host",       u.host);
+		m.put("source",     u.source);
+		m.put("passwdFrom", u.passwdFrom);
+		m.put("found",      u.found);
+		m.put("entryRow",   u.entry != null ? u.entry.row : null);
+		m.put("entryServer",u.entry != null ? u.entry.server : null);
+		m.put("match",      u.match);
+		m.put("credFile",   u.credFile);
+		m.put("credProblem",u.credProblem);
+		m.put("cloud",      u.cloud);
+		// missing: the collector reads the password file, and there is no entry for it
+		m.put("missing",    "passwordFile".equals(u.passwdFrom) && u.entry == null);
+		return m;
+	}
+
+	Map<String, Object> opPasswords(boolean secureRequest)
+	throws Exception
+	{
+		String filename = OpenSslAesUtil.getPasswordFilename();
+		List<PasswdFileEntry> entries = OpenSslAesUtil.listPasswdFileEntries(filename);
+
+		// The servers, one at a time: a stopped collector is a dry run of its start script, and parallel runs
+		// of the Windows launcher (dbxtune.bat) collide (seen: no java command line printed, 20 s instead of 4 s each)
+		List<PwdUse> uses = new ArrayList<>();
+		for (Line l : readServerList().getServers())
+		{
+			try { uses.addAll(resolvePasswordUses(l, entries)); }
+			catch (Exception ex) { _logger.info("ServerAdminServlet: Saved passwords: server '" + l.name + "': " + ex); }
+		}
+
+		List<Map<String, Object>> entryList = new ArrayList<>();
+		for (PasswdFileEntry e : entries)
+		{
+			List<Map<String, Object>> usedBy = new ArrayList<>();
+			for (PwdUse u : uses)
+				if (u.entry == e && "passwordFile".equals(u.passwdFrom))
+					usedBy.add(useToJson(u));
+
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("row",     e.row);
+			m.put("user",    e.user);
+			m.put("server",  e.server);
+			m.put("version", e.version);
+			m.put("ssh",     e.user.endsWith("-os")); // a key ending with -os is always an SSH password
+			m.put("usedBy",  usedBy);
+			entryList.add(m);
+		}
+		List<Map<String, Object>> useList = new ArrayList<>();
+		for (PwdUse u : uses)
+			useList.add(useToJson(u));
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",     "success");
+		out.put("file",       filename);
+		out.put("fileExists", new File(filename).exists());
+		out.put("osUser",     System.getProperty("user.name"));
+		out.put("insecure",   ! secureRequest);
+		out.put("backupDir",  new File(_confDir, "backup").getPath());
+		out.put("entries",    entryList);
+		out.put("uses",       useList);
+		return out;
+	}
+
+	/** user / server of an entry: no blanks or ':' (the file's separator) */
+	private static void checkEntryKey(String user, String server)
+	throws UserException
+	{
+		if (StringUtil.isNullOrBlank(user))
+			throw new UserException("Enter the user.");
+		if ( ! user.matches("^[^\\s:;\"]+$") || (server != null && ! server.matches("^[^\\s:;\"]+$")))
+			throw new UserException("The user and the server/host can't have blanks, ':', ';' or '\"'.");
+	}
+
+	/** Copy the password file to conf/backup (owner read/write only on Unix): the backup file, or null when there is no file yet */
+	private File backupPasswordFile(File f)
+	throws IOException
+	{
+		if ( ! f.exists() )
+			return null;
+		File dir = new File(_confDir, "backup");
+		dir.mkdirs();
+		File bak = new File(dir, "passwd.enc." + new java.text.SimpleDateFormat("yyyy-MM-dd_HHmmss_SSS").format(new java.util.Date()) + ".bak");
+		Files.copy(f.toPath(), bak.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		if ( ! _isWindows )
+			Files.setPosixFilePermissions(bak.toPath(), PosixFilePermissions.fromString("rw-------"));
+		return bak;
+	}
+
+	/** The use (DBMS or SSH) of a SERVER_LIST row */
+	private PwdUse findUse(String serverName, String type)
+	throws IOException, UserException
+	{
+		Line l = findServerOrFail(serverName);
+		for (PwdUse u : resolvePasswordUses(l, OpenSslAesUtil.listPasswdFileEntries(null)))
+			if (u.type.equals(type))
+				return u;
+		throw new UserException("Server '" + serverName + "' has no " + ("ssh".equals(type) ? "SSH (Host Monitoring)" : "DBMS") + " login that could be found from its start command.");
+	}
+
+	private static String credText(String credFile)
+	{
+		return StringUtil.isNullOrBlank(credFile) ? "Application Default Credentials (DbxCentral's OS user)" : "'" + credFile + "'";
+	}
+
+	/** Get a fresh GCP access token (never returned): null = OK, else the error */
+	private static String gcpTokenCheck(String credFile)
+	{
+		try
+		{
+			GcpCredentialsHelper.loadCredentials(credFile).refreshAccessToken();
+			return null;
+		}
+		catch (Exception ex)
+		{
+			return "Could not get a GCP access token with " + credText(credFile) + ": " + ex.getMessage();
+		}
+	}
+
+	/** Log in with a password: the DBMS of a server, or its SSH host */
+	private Map<String, Object> testLogin(PwdUse u, String passwd, String pwdFrom)
+	throws Exception
+	{
+		if ("cloud".equals(u.type))
+		{
+			if (StringUtil.isNullOrBlank(u.credFile) && u.credProblem == null && ! u.cloud.startsWith("GCP"))
+				throw new UserException("Can't test: Host Monitoring of '" + u.server + "' uses " + u.cloud + " (only GCP can be tested here).");
+			long t0 = System.currentTimeMillis();
+			String err = gcpTokenCheck(u.credFile);
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status",  "success");
+			out.put("ok",      err == null);
+			out.put("url",     u.cloud);
+			out.put("message", err != null ? err : "Got a GCP access token with " + credText(u.credFile) + " in " + (System.currentTimeMillis() - t0) + " ms (the Cloud Monitoring permissions are not checked).");
+			return out;
+		}
+
+		if ("dbms".equals(u.type) && "gcpIam".equals(u.passwdFrom))
+		{
+			DbmsType t = getType(u.dbmsType);
+			if (t == null || ! "postgres".equals(t.key) || StringUtil.isNullOrBlank(u.connectName))
+				throw new UserException("Can't test: GCP IAM login is only for Postgres, with a known server (-S).");
+			String token;
+			try
+			{
+				token = GcpCredentialsHelper.loadCredentials(u.credFile).refreshAccessToken().getTokenValue();
+			}
+			catch (Exception ex)
+			{
+				return testFailed(u.connectName, "Could not get a GCP access token with " + credText(u.credFile) + ": " + ex.getMessage());
+			}
+			return testDbmsLogin(t, u.connectName, u.loginUser, token, false, "a GCP IAM token from " + credText(u.credFile));
+		}
+
+		if ("dbms".equals(u.type))
+		{
+			DbmsType t = getType(u.dbmsType);
+			if (t == null || StringUtil.isNullOrBlank(u.connectName))
+				throw new UserException("Can't test: the DBMS type or server (-S) of '" + u.server + "' is not known.");
+			return testDbmsLogin(t, u.connectName, u.loginUser, passwd, "integratedSecurity".equalsIgnoreCase(u.loginUser), pwdFrom);
+		}
+
+		if (StringUtil.isNullOrBlank(u.host))
+			throw new UserException("Can't test: the SSH host of '" + u.server + "' is not known (start the collector, or set -s / conn.sshHostname).");
+		final String target = u.loginUser + "@" + u.host + ":" + u.port;
+		ExecutorService ex = Executors.newSingleThreadExecutor(r -> { Thread th = new Thread(r, "ServerAdmin-testSsh"); th.setDaemon(true); return th; });
+		long t0 = System.currentTimeMillis();
+		try
+		{
+			Future<Boolean> fut = ex.submit(() -> {
+				com.dbxtune.ssh.SshConnection conn = new com.dbxtune.ssh.SshConnection(u.host, u.port, u.loginUser, passwd, null);
+				try { return conn.connect(); }
+				finally { conn.close(); }
+			});
+			boolean ok = fut.get(25, TimeUnit.SECONDS);
+			if ( ! ok )
+				return testFailed("ssh://" + target, "SSH login failed.");
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status",  "success");
+			out.put("ok",      true);
+			out.put("url",     "ssh://" + target);
+			out.put("message", "SSH login as '" + u.loginUser + "' on " + u.host + ":" + u.port + " (password from " + pwdFrom + ") in " + (System.currentTimeMillis() - t0) + " ms.");
+			return out;
+		}
+		catch (TimeoutException tex)
+		{
+			return testFailed("ssh://" + target, "No answer within 25 seconds (host/port right? firewall?).");
+		}
+		catch (java.util.concurrent.ExecutionException eex)
+		{
+			Throwable cause = eex.getCause() != null ? eex.getCause() : eex;
+			return testFailed("ssh://" + target, cause.getMessage() != null ? cause.getMessage() : cause.toString());
+		}
+		finally
+		{
+			ex.shutdownNow();
+		}
+	}
+
+	/** Log in with the SAVED password of a server's DBMS or SSH login: body {server, type} */
+	Map<String, Object> opPasswordTest(JsonNode body)
+	throws Exception
+	{
+		PwdUse u = findUse(body.path("server").asText(""), body.path("type").asText("dbms"));
+		if ( "gcpIam".equals(u.passwdFrom) || "cloud".equals(u.passwdFrom) )
+		{
+			if (u.credProblem != null)
+				return testFailed(u.cloud != null ? u.cloud : u.connectName, u.credProblem);
+			return testLogin(u, null, null); // a GCP token, no password
+		}
+		if ( ! "passwordFile".equals(u.passwdFrom) )
+			throw new UserException("'" + u.server + "' does not read this password from the password file (" + u.passwdFrom + ").");
+		String passwd = OpenSslAesUtil.readPasswdFromFile(u.user, u.host);
+		if (passwd == null)
+			throw new UserException("There is no password in the password file for user '" + u.user + "'" + (u.host != null ? ", server '" + u.host + "'" : "") + ".");
+		Map<String, Object> out = testLogin(u, passwd, "the password file (user '" + u.user + "'" + (u.host != null ? ", server '" + u.host + "'" : "") + ")");
+		out.put("server", u.server);
+		out.put("type",   u.type);
+		return out;
+	}
+
+	/**
+	 * Add or change an entry: body {user, server ("" = any server), password, testServer, testType}.
+	 * With testServer: log in with the new password first, nothing is saved when that fails.
+	 */
+	Map<String, Object> opPasswordSet(JsonNode body, String actor)
+	throws Exception
+	{
+		String user   = body.path("user").asText("").trim();
+		String server = StringUtil.isNullOrBlank(body.path("server").asText("")) ? null : body.path("server").asText().trim();
+		String passwd = body.path("password").asText("");
+		checkEntryKey(user, server);
+		if (passwd.isEmpty())
+			throw new UserException("Enter the password.");
+
+		String testServer = body.path("testServer").asText("");
+		if (StringUtil.hasValue(testServer))
+		{
+			PwdUse u = findUse(testServer, body.path("testType").asText("dbms"));
+			Map<String, Object> test = testLogin(u, passwd, "the dialog");
+			if ( ! Boolean.TRUE.equals(test.get("ok")) )
+			{
+				test.put("message", "Not saved: the login failed. " + test.get("message"));
+				return test;
+			}
+		}
+
+		File f = new File(OpenSslAesUtil.getPasswordFilename());
+		OpenSslAesUtil.createPasswordFilenameIfNotExists(f.getPath());
+		File bak = backupPasswordFile(f);
+		OpenSslAesUtil.writePasswdToFile(passwd, user, server, f.getPath());
+
+		// writePasswdToFile() only logs a failed write: read it back
+		if ( ! passwd.equals(OpenSslAesUtil.readPasswdFromFile(user, server, f.getPath())) )
+			throw new UserException("The password file '" + f + "' could not be written (is it writable for OS user '" + System.getProperty("user.name") + "'?).");
+		_logger.info("ServerAdminServlet: Saved passwords: SET the password for user '" + user + "', server '" + StringUtil.nullToValue(server, "(any)") + "' in '" + f + "'" + (bak != null ? " (backup '" + bak.getName() + "')" : "") + " by " + actor + ".");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  "success");
+		out.put("ok",      true);
+		out.put("message", "Saved the password for user '" + user + "', " + (server != null ? "server '" + server + "'" : "any server") + "."
+				+ (bak != null ? " Backup: " + bak.getName() + "." : "") + " A running collector uses it at its next start.");
+		return out;
+	}
+
+	/** Remove an entry: body {user, server (null/"" = the entry for any server)} */
+	Map<String, Object> opPasswordRemove(JsonNode body, String actor)
+	throws Exception
+	{
+		String user   = body.path("user").asText("").trim();
+		String server = StringUtil.isNullOrBlank(body.path("server").asText("")) ? null : body.path("server").asText().trim();
+		checkEntryKey(user, server);
+
+		File f = new File(OpenSslAesUtil.getPasswordFilename());
+		boolean exists = false;
+		for (PasswdFileEntry e : OpenSslAesUtil.listPasswdFileEntries(f.getPath()))
+			if (user.equals(e.user) && java.util.Objects.equals(server, e.server))
+				exists = true;
+		if ( ! exists )
+			throw new UserException("There is no entry for user '" + user + "', " + (server != null ? "server '" + server + "'" : "any server") + ".");
+
+		File bak = backupPasswordFile(f);
+		OpenSslAesUtil.removePasswdFromFile(user, server, f.getPath());
+		for (PasswdFileEntry e : OpenSslAesUtil.listPasswdFileEntries(f.getPath()))
+			if (user.equals(e.user) && java.util.Objects.equals(server, e.server))
+				throw new UserException("The password file '" + f + "' could not be written (is it writable for OS user '" + System.getProperty("user.name") + "'?).");
+		_logger.info("ServerAdminServlet: Saved passwords: REMOVED the entry for user '" + user + "', server '" + StringUtil.nullToValue(server, "(any)") + "' from '" + f + "' (backup '" + bak.getName() + "') by " + actor + ".");
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status",  "success");
+		out.put("message", "Removed the entry for user '" + user + "', " + (server != null ? "server '" + server + "'" : "any server") + ". Backup: " + bak.getName() + ".");
 		return out;
 	}
 

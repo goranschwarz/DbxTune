@@ -475,6 +475,10 @@ public abstract class DbxTune
 		Configuration storeConfigProps = new Configuration();
 		Configuration.setInstance(Configuration.PCS, storeConfigProps);
 
+		// The password file lookups done below (user, server/host, found): written to the NOGUI info file, DbxCentral shows what each collector uses
+		String pwdFileDbmsUser = null, pwdFileDbmsServer = null, pwdFileDbmsFound = null;
+		String pwdFileSshUser  = null, pwdFileSshServer  = null, pwdFileSshFound  = null;
+
 		// Set the Configuration search order when using the: Configuration.getCombinedConfiguration()
 		if (_gui)
 		{
@@ -1088,6 +1092,9 @@ public abstract class DbxTune
 				}
 				else
 				{
+					pwdFileDbmsUser   = aseUser;
+					pwdFileDbmsServer = aseServer;
+					pwdFileDbmsFound  = "false";
 					try
 					{
 						_logger.info("Reading password for DBMS server name '" + aseServer + "' from file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
@@ -1106,6 +1113,7 @@ public abstract class DbxTune
 								System.out.println("#### DEBUG ####: No DBMS password was specified. But the password '" + asePasswd + "', for user '" + aseUser + "', DBMS Server '" + aseServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 							storeConfigProps.setProperty("conn.dbmsPassword", asePasswd, true); // should we encrypt the passwd or not
+							pwdFileDbmsFound = "true";
 						}
 						else
 							_logger.warn("No DBMS password was specified. and NO entry, for user '" + aseUser + "', DBMS Server '" + aseServer + "' was found in the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
@@ -1204,6 +1212,9 @@ public abstract class DbxTune
 
 					// Note: generate a passwd in linux:  echo 'thePasswd' | openssl enc -aes-128-cbc -a -salt -pass:sybase
 					// Note: generate in RHEL 8 or above: echo 'thePasswd' | openssl enc -base64 -aes-256-cbc -pbkdf2 -iter 100000 -k sybase
+					pwdFileSshUser   = sshUserLookupKey;
+					pwdFileSshServer = sshServer;
+					pwdFileSshFound  = "false";
 					String sshPasswd = OpenSslAesUtil.readPasswdFromFile(sshUserLookupKey, sshServer);
 					
 					if (sshPasswd != null)
@@ -1217,6 +1228,7 @@ public abstract class DbxTune
 							System.out.println("#### DEBUG ####: No SSH password was specified. But the password '" + sshPasswd + "', for user '" + sshUser + "', SSH Server '" + sshServer + "' was grabbed from the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
 
 						storeConfigProps.setProperty("conn.sshPassword", sshPasswd, true); // should we encrypt the passwd or not
+						pwdFileSshFound = "true";
 					}
 					else
 						_logger.info("No SSH password was specified and NO entry, for user '" + sshUser + "', SSH Server '" + sshServer + "' was found in the file '" + OpenSslAesUtil.getPasswordFilename() + "'.");
@@ -1507,6 +1519,24 @@ if (_gui && startEvenIfGui_justToTestTheService)
 				conf.setProperty("dbxtune.dbms.srvAliasName",   dbmsSrvAliasName == null ? "" : dbmsSrvAliasName); // on null: set it to ""
 				conf.setProperty("dbxtune.dbms.srvOrAliasName", dbmsSrvOrAliasName);
 				conf.setProperty("dbxtune.refresh.rate",        storeConfigProps.getProperty("offline.sampleTime", ""));
+
+				// What this collector looked up in the password file (never the password), and the SSH connection it uses: DbxCentral 'Saved passwords' shows "used by" and "missing" from it
+				if (pwdFileDbmsUser != null)
+				{
+					conf.setProperty("dbxtune.passwdFile.dbms.user",   pwdFileDbmsUser);
+					conf.setProperty("dbxtune.passwdFile.dbms.server", StringUtil.nullToValue(pwdFileDbmsServer, ""));
+					conf.setProperty("dbxtune.passwdFile.dbms.found",  pwdFileDbmsFound);
+				}
+				if (pwdFileSshUser != null)
+				{
+					conf.setProperty("dbxtune.passwdFile.ssh.user",    pwdFileSshUser);
+					conf.setProperty("dbxtune.passwdFile.ssh.server",  StringUtil.nullToValue(pwdFileSshServer, ""));
+					conf.setProperty("dbxtune.passwdFile.ssh.found",   pwdFileSshFound);
+				}
+				conf.setProperty("dbxtune.ssh.user",     storeConfigProps.getProperty("conn.sshUsername", ""));
+				conf.setProperty("dbxtune.ssh.host",     storeConfigProps.getProperty("conn.sshHostname", ""));
+				conf.setProperty("dbxtune.ssh.keyFile",  storeConfigProps.getProperty("conn.sshKeyFile",  ""));
+				conf.setProperty("dbxtune.hostmon.local", storeConfigProps.getProperty("conn.hostmon.local", "false"));
 
 				// The command line this collector runs with (passwords masked): DbxCentral compares it with what the start script would run now
 				RuntimeMXBean rtBean = ManagementFactory.getRuntimeMXBean();

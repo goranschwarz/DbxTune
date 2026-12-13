@@ -35,6 +35,7 @@ import java.security.SecureRandom;
 
 // http://moi.vonos.net/java/symmetric-encryption-openssl-bc/
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -808,6 +809,55 @@ public class OpenSslAesUtil
 	}
 
 	
+
+	/** One row of the password file: user, server (null = any server) and encryption version. Never the password. */
+	public static class PasswdFileEntry
+	{
+		public final int    row;      // 1 based
+		public final String user;
+		public final String server;   // null = a generic entry, for any server
+		public final int    version;  // 1 or 2 ("v2;" prefix)
+
+		public PasswdFileEntry(int row, String user, String server, int version)
+		{
+			this.row     = row;
+			this.user    = user;
+			this.server  = server;
+			this.version = version;
+		}
+	}
+
+	/**
+	 * List the entries of the password file (the same rows readPasswdFromFile() looks at), without decrypting anything
+	 * @param filename    The file holding the passwords (null = ~/.passwd.enc)
+	 * @return the entries, an empty list if the file does not exist
+	 */
+	public static List<PasswdFileEntry> listPasswdFileEntries(String filename)
+	throws IOException
+	{
+		if (filename == null)
+			filename = getPasswordFilename();
+
+		List<PasswdFileEntry> list = new ArrayList<>();
+		File f = new File(filename);
+		if ( ! f.exists() )
+			return list;
+
+		int rowNumber = 0;
+		for (String line : Files.readAllLines(Paths.get(filename), Charset.forName("UTF-8")))
+		{
+			rowNumber++;
+			String[] sa = line.split(":");
+			if (sa.length < 2)
+				continue;
+
+			String fUser   = sa[0].trim();
+			String fServer = sa.length == 2 ? null : sa[1].trim();
+			String fEnc    = sa.length == 2 ? sa[1].trim() : sa[2].trim();
+			list.add(new PasswdFileEntry(rowNumber, fUser, fServer, fEnc.startsWith(VERSION_PREFIX_V2) ? 2 : 1));
+		}
+		return list;
+	}
 
 	//-------------------------------
 	// WRITE
