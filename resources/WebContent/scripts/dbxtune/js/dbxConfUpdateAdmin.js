@@ -5055,7 +5055,8 @@ var dbxConfUpdateAdmin = (function()
 	}
 
 	return {
-		init:     init,
-		editFile: editFile
+		init:       init,
+		editFile:   editFile,
+		modalFrame: modalFrame   // also used by the Log Levels dialog on admin.html
 	};
 })();

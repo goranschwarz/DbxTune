@@ -1,7 +1,8 @@
 /**
  * dbxServerAdmin.js - the "DBMS Servers" card on /admin/admin.html
  *
- *  - a table of the servers in conf/SERVER_LIST (groups, labels, collector state) with Start/Stop/Restart/Edit/...
+ *  - a table of DbxCentral itself (restart, log levels) and the servers in conf/SERVER_LIST (groups, labels, collector state) with
+ *    Start/Stop/Restart/Edit/Refresh now/Log levels/Clear alarms/...; recorded data of collectors started elsewhere has the same "..." menu
  *  - the "Add server" / "Edit server" dialog: DBMS type, name, description, group, start script (an existing wrapper,
  *    a new wrapper from a template, no wrapper, or a custom command), collector switches (short and long form),
  *    DBMS user + password (saved in the password file), Test connection, a preview of the SERVER_LIST row
@@ -74,7 +75,8 @@ var dbxServerAdmin = (function()
 			scripts:  null,   // op=scripts
 			switches: null,   // op=switches
 			polls:    {},     // server name -> timer
-			pwd:      null    // op=passwords
+			pwd:      null,   // op=passwords
+			centralLog: null  // DbxCentral's log file name (for "View log" in its row)
 		};
 
 		$root.html(
@@ -209,7 +211,7 @@ var dbxServerAdmin = (function()
 			else
 				$el('dbx-sa-problems').empty();
 
-			var html = '';
+			var html = (!filter || 'dbxcentral'.indexOf(filter) >= 0) ? centralRowHtml() : '';
 			var count = 0;
 			(l.rows || []).forEach(function(r)
 			{
@@ -255,6 +257,7 @@ var dbxServerAdmin = (function()
 					+     '<li><a class="dropdown-item" href="/log?name=' + encodeURIComponent(r.logFile) + '" target="_blank"><i class="fa fa-file-text-o fa-fw"></i> View log (' + esc(r.logFile) + ')</a></li>'
 					+     '<li><a class="dropdown-item" href="/log?name=' + encodeURIComponent(r.consoleFile) + '" target="_blank"><i class="fa fa-file-text-o fa-fw"></i> View console output (' + esc(r.consoleFile) + ')</a></li>'
 					+     '<li><a class="dropdown-item dbx-sa-act" href="#" data-act="showcmd"><i class="fa fa-terminal fa-fw"></i> Show the start command</a></li>'
+					+     (r.running ? ccMenuItems(r.recorded ? r.recorded.name : r.nameOrAlias, false) : '')
 					+     '<li><a class="dropdown-item dbx-sa-act" href="#" data-act="clearalarms"><i class="fa fa-bell-slash-o fa-fw"></i> Clear active alarms in DbxCentral</a></li>'
 					+     hideItem(r.recorded)
 					+     '<li><hr class="dropdown-divider"></li>'
@@ -285,6 +288,51 @@ var dbxServerAdmin = (function()
 			$el('dbx-sa-tbody').html(html);
 			renderLoginCells();
 			renderRecordedOnly();
+		}
+
+		/**
+		 * Menu items that talk to a running collector through DbxCentral (srv = the name its data is recorded under):
+		 * "Refresh now", "Log levels...", and with askRestart "Restart (ask the collector)" - for collectors DbxCentral did not start
+		 */
+		function ccMenuItems(srv, askRestart)
+		{
+			return '<li><a class="dropdown-item dbx-sa-cc" href="#" data-act="refresh" data-srv="' + esc(srv) + '" title="Ask the collector to take a sample now (it does not wait for its sample interval)"><i class="fa fa-bolt fa-fw"></i> Refresh now (take a sample)</a></li>'
+				+ (askRestart ? '<li><a class="dropdown-item dbx-sa-cc" href="#" data-act="ccrestart" data-srv="' + esc(srv) + '" title="Ask the collector to restart itself (for a collector that DbxCentral did not start)"><i class="fa fa-repeat fa-fw"></i> Restart (ask the collector)</a></li>' : '')
+				+ '<li><a class="dropdown-item dbx-sa-cc" href="#" data-act="loglevel" data-srv="' + esc(srv) + '" title="Show and set the log levels (Log4j) of the collector: write DEBUG or TRACE messages to its log file"><i class="fa fa-sliders fa-fw"></i> Log levels...</a></li>';
+		}
+
+		/** The first row of the table: DbxCentral itself (restart, log levels, its log) */
+		function centralRowHtml()
+		{
+			var logItems = state.centralLog
+				? '<li><a class="dropdown-item" href="/log?name=' + encodeURIComponent(state.centralLog) + '&tail=5000" target="_blank"><i class="fa fa-file-text-o fa-fw"></i> View log (' + esc(state.centralLog) + ')</a></li>'
+				+ '<li><a class="dropdown-item" href="/log?name=' + encodeURIComponent(state.centralLog.replace(/\.log$/, '') + '.console') + '&tail=5000" target="_blank"><i class="fa fa-file-text-o fa-fw"></i> View console output</a></li>'
+				: '';
+			return '<tr data-central="true" class="border-bottom border-2">'
+				+ '<td><span class="fw-semibold">DbxCentral</span><br><span class="small text-muted">this server</span></td>'
+				+ '<td><span class="badge text-bg-light border text-dark">DbxCentral</span></td>'
+				+ '<td class="small" title="The web server: it receives the samples of all the collectors, keeps the alarms and the recordings">Receives the samples of all collectors</td>'
+				+ '<td class="small text-muted">-</td>'
+				+ '<td><span class="badge text-bg-success">running</span></td>'
+				+ '<td></td>'
+				+ '<td></td>'
+				+ '<td class="text-end" style="white-space:nowrap;">'
+				+   '<div class="btn-group btn-group-sm me-1">'
+				+     '<button type="button" class="btn btn-outline-secondary dbx-sa-central-restart" data-type="normal" title="Restart DbxCentral (no collector is restarted)"><i class="fa fa-repeat"></i></button>'
+				+   '</div>'
+				+   '<div class="btn-group btn-group-sm">'
+				+     '<button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-flip="false" aria-expanded="false" title="More"><i class="fa fa-ellipsis-h"></i></button>'
+				+     '<ul class="dropdown-menu dropdown-menu-end">'
+				+       '<li><a class="dropdown-item dbx-sa-central-restart" href="#" data-type="normal"><i class="fa fa-repeat fa-fw"></i> Restart DbxCentral</a></li>'
+				+       '<li><a class="dropdown-item dbx-sa-central-restart" href="#" data-type="compact" title="Restart, and compact its H2 database while it is down (takes longer)"><i class="fa fa-compress fa-fw"></i> Restart DbxCentral (with compact)</a></li>'
+				+       '<li><a class="dropdown-item dbx-sa-central-restart" href="#" data-type="defrag" title="Restart, and defrag its H2 database while it is down (takes longer)"><i class="fa fa-th fa-fw"></i> Restart DbxCentral (with defrag)</a></li>'
+				+       '<li><hr class="dropdown-divider"></li>'
+				+       '<li><a class="dropdown-item dbx-sa-cc" href="#" data-act="loglevel" data-srv="DbxCentral" title="Show and set the log levels (Log4j) of DbxCentral"><i class="fa fa-sliders fa-fw"></i> Log levels...</a></li>'
+				+       logItems
+				+     '</ul>'
+				+   '</div>'
+				+ '</td>'
+				+ '</tr>';
 		}
 
 		function recordedHtml(rec)
@@ -331,6 +379,13 @@ var dbxServerAdmin = (function()
 						: '<button type="button" class="btn btn-outline-secondary dbx-sa-hide" data-rec="' + esc(r.name) + '" data-hidden="true" title="' + esc(HIDE_HELP) + '"><i class="fa fa-eye-slash"></i> Hide</button>')
 					+     '<button type="button" class="btn btn-outline-danger" data-record-id="' + esc(r.name) + '" data-record-title="' + esc(r.name) + '" data-bs-toggle="modal" data-bs-target="#dbx-confirm-delete-dialog" title="Stop it (when it runs here), delete its recorded data and files"><i class="fa fa-trash"></i> Remove...</button>'
 					+   '</div>'
+					+   '<div class="btn-group btn-group-sm ms-1">'
+					+     '<button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-flip="false" aria-expanded="false" title="More"><i class="fa fa-ellipsis-h"></i></button>'
+					+     '<ul class="dropdown-menu dropdown-menu-end">'
+					+       ccMenuItems(r.name, true)
+					+       '<li><a class="dropdown-item dbx-sa-cc" href="#" data-act="clearalarms" data-srv="' + esc(r.name) + '"><i class="fa fa-bell-slash-o fa-fw"></i> Clear active alarms in DbxCentral</a></li>'
+					+     '</ul>'
+					+   '</div>'
 					+ '</td>'
 					+ '</tr>';
 			}).join('');
@@ -341,7 +396,7 @@ var dbxServerAdmin = (function()
 				+   '(a collector started elsewhere, a deleted row, or a row without <code>-A</code>: its data is saved under the name the DBMS reports).</span></div>'
 				+ '<div style="width:100%; overflow-x:auto;">'
 				+ '<table class="table table-sm table-hover align-middle mb-0" style="width:100%;">'
-				+   '<thead class="table-light"><tr><th title="The server name the data is saved under in DbxCentral">Recorded as</th><th title="The collector tool that sent the data">Type</th><th title="When DbxCentral got the last sample">Recorded</th><th class="text-end" title="Hide / show it in this list, or stop it and delete its recorded data and files">Actions</th></tr></thead>'
+				+   '<thead class="table-light"><tr><th title="The server name the data is saved under in DbxCentral">Recorded as</th><th title="The collector tool that sent the data">Type</th><th title="When DbxCentral got the last sample">Recorded</th><th class="text-end" title="Hide / show it in DbxCentral, stop it and delete its recorded data and files, and more: refresh, restart, log levels, clear alarms">Actions</th></tr></thead>'
 				+   '<tbody>' + rows + '</tbody>'
 				+ '</table></div>');
 		}
@@ -1518,6 +1573,77 @@ var dbxServerAdmin = (function()
 					window.clearActiveAlarms(s.nameOrAlias);
 			}
 		});
+
+		// Talk to a running collector through DbxCentral (data-srv = the name its data is recorded under, or DbxCentral)
+		$root.on('click', '.dbx-sa-cc', function(e)
+		{
+			e.preventDefault();
+			var act = $(this).attr('data-act');
+			var srv = $(this).attr('data-srv');
+
+			if (act === 'loglevel')
+			{
+				if (typeof window.dbxLogLevelShow === 'function')
+					window.dbxLogLevelShow(srv);
+				return;
+			}
+			if (act === 'clearalarms')
+			{
+				if (typeof window.clearActiveAlarms === 'function')
+					window.clearActiveAlarms(srv);
+				return;
+			}
+			if (act === 'ccrestart' && !confirm("Ask the collector '" + srv + "' to restart itself?"))
+				return;
+
+			var what = act === 'refresh' ? 'Refresh' : 'Restart';
+			showMsg('<i class="fa fa-spinner fa-spin"></i> ' + what + ': sending it to ' + esc(srv) + '...', 'info');
+			$.ajax({ url: act === 'refresh' ? '/api/collector-refresh' : '/api/collector-restart', data: { srv: srv }, dataType: 'json' }) // no cache:false: the servlet refuses unknown parameters (like '_')
+				.done(function(res)
+				{
+					var txt = (res && res[srv]) || 'OK';
+					showMsg('<b>' + what + ' ' + esc(srv) + ':</b> ' + esc(txt), txt.indexOf('ERROR') >= 0 ? 'danger' : 'success');
+				})
+				.fail(function(xhr) { showMsg('<b>' + what + ' ' + esc(srv) + ':</b> ' + esc($('<textarea>').html(errMsg(xhr)).text()), 'danger'); }); // the servlet's message is HTML-escaped already
+		});
+
+		// Restart DbxCentral (normal, compact or defrag), then wait until it answers again
+		$root.on('click', '.dbx-sa-central-restart', function(e)
+		{
+			e.preventDefault();
+			var type = $(this).attr('data-type');
+			var how  = type === 'compact' ? ' (with compact)' : type === 'defrag' ? ' (with defrag)' : '';
+			if (!confirm('Restart DbxCentral' + how + '?\n\nNo collector is restarted, but the web pages are not available until it is up again.'))
+				return;
+
+			$.ajax({ url: '/admin/shutdown', data: 'password=secret&restart&h2ShutdownType=' + (type === 'compact' ? 'COMPACT' : type === 'defrag' ? 'DEFRAG' : 'DEFAULT') }) // the same call as the old "DbxCentral" card (no cache:false, no extra parameters)
+				.done(function()
+				{
+					var started = Date.now();
+					showMsg('<i class="fa fa-spinner fa-spin"></i> Waiting for DbxCentral to restart' + esc(how) + '...', 'info');
+					function waitForIt()
+					{
+						$.ajax({ url: '/dummy' })
+							.done(function()
+							{
+								showMsg('DbxCentral was restarted' + esc(how) + ' (' + Math.round((Date.now() - started) / 1000) + ' s).', 'success');
+								loadList();
+							})
+							.fail(function() { setTimeout(waitForIt, 1000); });
+					}
+					setTimeout(waitForIt, 4000);
+				})
+				.fail(function(xhr) { showMsg('Restart DbxCentral: ' + esc(errMsg(xhr)), 'danger'); });
+		});
+
+		// The name of DbxCentral's own log file, for "View log" in its row
+		$.ajax({ url: '/admin/log-level', data: { srv: 'DbxCentral' }, dataType: 'json', cache: false })
+			.done(function(data)
+			{
+				state.centralLog = (data.logFile || '').replace(/\\/g, '/').split('/').pop() || null;
+				if (state.list)
+					renderTable();
+			});
 
 		// SERVER_LIST or a start script was saved (in the modal editor or the Config Files card), or a server was removed: read it again
 		$(document).on('dbxConfFileSaved', function(e, id) { if (id === 'conf/SERVER_LIST') loadList(); else loadScripts(); });
