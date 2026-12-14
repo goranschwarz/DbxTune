@@ -49,6 +49,7 @@ import com.dbxtune.ICounterController.DbmsOption;
 import com.dbxtune.Version;
 import com.dbxtune.cache.DbmsObjectIdCache;
 import com.dbxtune.cache.DbmsObjectIdCache.ObjectInfo;
+import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
@@ -336,6 +337,40 @@ public class SqlServerUtils
 //		return list;
 //	}
 
+	private static String buildScopedConfigAllDbsSql(String whereClause)
+	{
+		String adminDbs = CounterSampleCatalogIteratorSqlServer.getManagedServiceAdminDbsSqlInList();
+		String whereSql = StringUtil.hasValue(whereClause) ? " " + whereClause.trim() : "";
+
+		return ""
+			    + "declare @dbOptions table(dbname nvarchar(128), dboption nvarchar(60), value sql_variant) \n"
+			    + "declare @dbname sysname \n"
+			    + "declare @cmd nvarchar(max) \n"
+			    + "declare db_cur cursor local fast_forward for \n"
+			    + "    select name from sys.databases \n"
+			    + "    where state = 0 \n"
+			    + "      and has_dbaccess(name) = 1 \n"
+			    + "      and name not in (" + adminDbs + ") \n"
+			    + "open db_cur \n"
+			    + "fetch next from db_cur into @dbname \n"
+			    + "while @@fetch_status = 0 \n"
+			    + "begin \n"
+			    + "    begin try \n"
+			    + "        set @cmd = N'select @p_db, name, value from ' + quotename(@dbname) + N'.sys.database_scoped_configurations" + whereSql + "' \n"
+			    + "        insert into @dbOptions \n"
+			    + "        exec sp_executesql @cmd, N'@p_db sysname', @p_db = @dbname \n"
+			    + "    end try \n"
+			    + "    begin catch \n"
+			    + "        -- ignore databases that cannot be queried under the current security context \n"
+			    + "    end catch \n"
+			    + "    fetch next from db_cur into @dbname \n"
+			    + "end \n"
+			    + "close db_cur \n"
+			    + "deallocate db_cur \n"
+			    + "SELECT * FROM @dbOptions \n"
+			    + "";
+	}
+
 	/**
 	 * Get Database Scoped Configurations for ALL database
 	 * 
@@ -346,12 +381,7 @@ public class SqlServerUtils
 	public static Map<String, Map<String, Object>> getDatabasesScopedConfig(DbxConnection conn)
 	throws SQLException
 	{
-		String sql = ""
-			    + "declare @dbOptions table(dbame nvarchar(128), dboption nvarchar(60), value sql_variant) \n"
-			    + "INSERT INTO @dbOptions \n"
-			    + "exec sys.sp_MSforeachdb 'select ''?'', name, value from [?].sys.database_scoped_configurations' \n"
-			    + "SELECT * FROM @dbOptions \n"
-			    + "";
+		String sql = buildScopedConfigAllDbsSql(null);
 
 		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();
 		if (versionInfo.isAzureDb())
@@ -374,12 +404,7 @@ public class SqlServerUtils
 	public static Map<String, Map<String, Object>> getDatabasesScopedConfig(DbxConnection conn, String optionName)
 	throws SQLException
 	{
-		String sql = ""
-			    + "declare @dbOptions table(dbame nvarchar(128), dboption nvarchar(60), value sql_variant) \n"
-			    + "INSERT INTO @dbOptions \n"
-			    + "exec sys.sp_MSforeachdb 'select ''?'', name, value from [?].sys.database_scoped_configurations where name = ''" + optionName + "''' \n"
-			    + "SELECT * FROM @dbOptions \n"
-			    + "";
+		String sql = buildScopedConfigAllDbsSql("where name = ''" + optionName + "''");
 
 		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();
 		if (versionInfo.isAzureDb())
@@ -402,12 +427,7 @@ public class SqlServerUtils
 	public static Map<String, Map<String, Object>> getDatabasesScopedConfigNonDefaults(DbxConnection conn, String optionName)
 	throws SQLException
 	{
-		String sql = ""
-			    + "declare @dbOptions table(dbame nvarchar(128), dboption nvarchar(60), value sql_variant) \n"
-			    + "INSERT INTO @dbOptions \n"
-			    + "exec sys.sp_MSforeachdb 'select ''?'', name, value from [?].sys.database_scoped_configurations where name = ''" + optionName + "'' and is_value_default = 0' \n"
-			    + "SELECT * FROM @dbOptions \n"
-			    + "";
+		String sql = buildScopedConfigAllDbsSql("where name = ''" + optionName + "'' and is_value_default = 0");
 
 		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();
 		if (versionInfo.isAzureDb())

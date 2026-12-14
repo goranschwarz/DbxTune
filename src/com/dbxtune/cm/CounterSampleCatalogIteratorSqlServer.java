@@ -70,6 +70,22 @@ extends CounterSampleCatalogIterator
 		return false;
 	}
 
+	/**
+	 * Returns a SQL IN-list of single-quoted managed-service admin database names,
+	 * e.g. {@code 'cloudsqladmin', 'rdsadmin', 'rdsadmin_ReportServer', 'rdsadmin_ReportServerTempDB'}.
+	 */
+	public static String getManagedServiceAdminDbsSqlInList()
+	{
+		StringBuilder sb = new StringBuilder();
+		for (String adminDb : MANAGED_SERVICE_ADMIN_DBS)
+		{
+			if (sb.length() > 0)
+				sb.append(", ");
+			sb.append("'").append(adminDb).append("'");
+		}
+		return sb.toString();
+	}
+
 	// This is used if no databases are in a "valid" state.
 	private List<String> _skipList     = null;
 	private List<String> _fallbackList = null;

@@ -1431,10 +1431,32 @@ extends CounterControllerAbstract
 
 		// Get databases which has Query Store Enabled
 		List<String> enabledDatabases = new ArrayList<>();
+		String adminDbs = CounterSampleCatalogIteratorSqlServer.getManagedServiceAdminDbsSqlInList();
 		String sql = ""
-			    + "declare @dbnames table(dbame nvarchar(128)) \n"
-			    + "INSERT INTO @dbnames \n"
-			    + "exec sys.sp_MSforeachdb 'if has_dbaccess(''?'') = 1 and ''?'' not in (''model'', ''cloudsqladmin'', ''rdsadmin'', ''rdsadmin_ReportServer'', ''rdsadmin_ReportServerTempDB'') select ''?'' from [?].sys.database_query_store_options where desired_state != 0' \n"
+			    + "declare @dbnames table(dbname nvarchar(128)) \n"
+			    + "declare @dbname sysname \n"
+			    + "declare @cmd nvarchar(max) \n"
+			    + "declare db_cur cursor local fast_forward for \n"
+			    + "    select name from sys.databases \n"
+			    + "    where state = 0 \n"
+			    + "      and has_dbaccess(name) = 1 \n"
+			    + "      and name not in ('model', " + adminDbs + ") \n"
+			    + "open db_cur \n"
+			    + "fetch next from db_cur into @dbname \n"
+			    + "while @@fetch_status = 0 \n"
+			    + "begin \n"
+			    + "    begin try \n"
+			    + "        set @cmd = N'select @p_db from ' + quotename(@dbname) + N'.sys.database_query_store_options where desired_state != 0' \n"
+			    + "        insert into @dbnames \n"
+			    + "        exec sp_executesql @cmd, N'@p_db sysname', @p_db = @dbname \n"
+			    + "    end try \n"
+			    + "    begin catch \n"
+			    + "        -- ignore databases that cannot be queried under the current security context \n"
+			    + "    end catch \n"
+			    + "    fetch next from db_cur into @dbname \n"
+			    + "end \n"
+			    + "close db_cur \n"
+			    + "deallocate db_cur \n"
 			    + "SELECT * FROM @dbnames \n"
 			    + "";
 		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
