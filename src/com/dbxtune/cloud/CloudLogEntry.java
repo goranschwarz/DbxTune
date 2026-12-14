@@ -60,6 +60,7 @@ public class CloudLogEntry
 	private Long      _queryId;
 	private String    _logfile;
 	private Long      _rowId;
+	private String    _processInfo;
 
 	public String    getInsertId()                             { return _insertId; }
 	public void      setInsertId(String insertId)              { _insertId = insertId; }
@@ -152,10 +153,29 @@ public class CloudLogEntry
 	public Long      getRowId()                                { return _rowId; }
 	public void      setRowId(Long rowId)                      { _rowId = rowId; }
 
+	public String    getProcessInfo()                          { return _processInfo; }
+	public void      setProcessInfo(String processInfo)        { _processInfo = processInfo; }
+
+	/**
+	 * Convert this entry into a 3-element row matching the exact column order of SQL Server <code>CmErrorLog</code>:
+	 * {@code [LogDate (Timestamp), ProcessInfo (String), Text (String)]}.
+	 */
+	public List<Object> toSqlServerCmErrorLogRow()
+	{
+		String procInfo = _processInfo != null ? _processInfo : (_backendType != null ? _backendType : "Server");
+		String text     = _message     != null ? _message     : "";
+
+		List<Object> row = new ArrayList<>(3);
+		row.add(_logTime); // 1: LogDate
+		row.add(procInfo); // 2: ProcessInfo
+		row.add(text);     // 3: Text
+		return row;
+	}
+
 	/**
 	 * Convert this entry into a 28-element row matching the exact column order of Postgres <code>CmErrorLog</code>.
 	 */
-	public List<Object> toCmErrorLogRow()
+	public List<Object> toPostgresCmErrorLogRow()
 	{
 		List<Object> row = new ArrayList<>(28);
 		row.add(_logTime);              //  1: log_time

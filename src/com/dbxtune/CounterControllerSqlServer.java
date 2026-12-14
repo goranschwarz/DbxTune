@@ -740,33 +740,43 @@ extends CounterControllerAbstract
 		// In NOGUI Mode, execute SQL Statements (which was added in above logic) 
 		if (!hasGui && !noGuiSqlFixCmdList.isEmpty())
 		{
-			for (Entry<String, String> entry : noGuiSqlFixCmdList.entrySet())
+			if (versionInfo.isGcpCloudSql() || versionInfo.isAwsRds())
 			{
-				String propKey    = entry.getKey();
-				String sloganName = "-unknown-";
-
-				sql = entry.getValue();
-
-				if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats)) sloganName = "Actual-Query-Plans";
-				if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans))     sloganName = "Live-Query-Plans";
-				
-				try (Statement stmnt = conn.createStatement())
+				String cloudName = versionInfo.isGcpCloudSql() ? "GCP Cloud SQL" : "AWS RDS";
+				_logger.info("Skipping NO-GUI auto-enable DBCC TRACEON command(s) " + noGuiSqlFixCmdList.values()
+						+ " because this instance is " + cloudName + " (sysadmin is not available). "
+						+ "For Actual-Query-Plans on SQL Server 2019+, enable per-database: ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON.");
+			}
+			else
+			{
+				for (Entry<String, String> entry : noGuiSqlFixCmdList.entrySet())
 				{
-					stmnt.executeUpdate(sql);
-					_logger.info("Success setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "'.");
+					String propKey    = entry.getKey();
+					String sloganName = "-unknown-";
+
+					sql = entry.getValue();
+
+					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats)) sloganName = "Actual-Query-Plans";
+					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans))     sloganName = "Live-Query-Plans";
 					
-					// Set specific internal options...
-					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats))
+					try (Statement stmnt = conn.createStatement())
 					{
-						_useLastQueryPlanStats = true;
+						stmnt.executeUpdate(sql);
+						_logger.info("Success setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "'.");
+						
+						// Set specific internal options...
+						if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats))
+						{
+							_useLastQueryPlanStats = true;
+						}
+						
+					}
+					catch(SQLException ex)
+					{
+						_logger.error("FAILED setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "', but we had problems. Continuing anyway. DBMS Error=" + ex.getErrorCode() + ", SQLState=" + ex.getSQLState() + ", Caught: " + ex);
 					}
 					
 				}
-				catch(SQLException ex)
-				{
-					_logger.error("FAILED setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "', but we had problems. Continuing anyway. DBMS Error=" + ex.getErrorCode() + ", SQLState=" + ex.getSQLState() + ", Caught: " + ex);
-				}
-				
 			}
 		}
 	}

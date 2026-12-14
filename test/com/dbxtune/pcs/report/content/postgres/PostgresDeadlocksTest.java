@@ -442,7 +442,7 @@ public class PostgresDeadlocksTest
 				+ "Process 551: /* " + "z".repeat(700) + " */ UPDATE t1 SET c = 1;\n"
 				+ "Process 552: UPDATE t2 SET c = 2;";
 		cle.setDetail(bigDetail);
-		List<Object> row = cle.toCmErrorLogRow();
+		List<Object> row = cle.toPostgresCmErrorLogRow();
 		assertEquals(bigDetail, row.get(15), "CloudLogEntry detail column holds full >700-char string");
 		CounterSample sample = new CounterSample("test", false, null, null);
 		assertTrue(cm.getDefaultQueryTimeout() > 0 && sample != null, "CmErrorLog initialized cleanly");

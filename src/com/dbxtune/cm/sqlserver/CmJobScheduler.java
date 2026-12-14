@@ -25,6 +25,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.util.ArrayList;
@@ -62,6 +63,7 @@ import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
+import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
@@ -238,6 +240,98 @@ extends CountersModel
 //
 //		return pkCols;
 		return null;
+	}
+
+	@Override
+	public boolean checkDependsOnVersion(DbxConnection conn)
+	{
+		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();
+		if (versionInfo.isAzureDb() || versionInfo.isAzureSynapseAnalytics())
+		{
+			_logger.warn("When trying to initialize Counters Model '" + getName() + "', named '" + getDisplayName() + "'. SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+
+			setActive(false, "SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+
+			TabularCntrPanel tcp = getTabPanel();
+			if (tcp != null)
+			{
+				tcp.setToolTipText("SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+			}
+			return false;
+		}
+
+		return super.checkDependsOnVersion(conn);
+	}
+
+	@Override
+	public boolean checkDependsOnRole(DbxConnection conn)
+	{
+		if ( ! super.checkDependsOnRole(conn) )
+			return false;
+
+		String username = conn.getConnProp() != null ? conn.getConnProp().getUsername() : "<user>";
+
+		// 1. Check that msdb exists and is accessible
+		String sqlAccess = "SELECT HAS_DBACCESS('msdb')";
+		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sqlAccess))
+		{
+			int hasAccess = 0;
+			if (rs.next())
+			{
+				Object val = rs.getObject(1);
+				if (val instanceof Number)
+					hasAccess = ((Number) val).intValue();
+			}
+
+			if (hasAccess != 1)
+			{
+				String msg = "The login '" + username + "' does not have access to database 'msdb' (HAS_DBACCESS('msdb') != 1). "
+						+ "Grant access with: USE msdb; CREATE USER [" + username + "] FOR LOGIN [" + username + "]; ALTER ROLE SQLAgentReaderRole ADD MEMBER [" + username + "];";
+				_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+				setActive(false, msg);
+
+				TabularCntrPanel tcp = getTabPanel();
+				if (tcp != null)
+					tcp.setToolTipText(msg);
+
+				return false;
+			}
+		}
+		catch (SQLException ex)
+		{
+			String msg = "Failed checking msdb access for '" + getName() + "'. Caught: " + ex.getMessage();
+			_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+			setActive(false, msg);
+			return false;
+		}
+
+		// 2. Probe SELECT permission on the msdb SQL Agent tables used by this CM
+		String sqlProbe = ""
+				+ "SELECT 1 FROM msdb.dbo.sysjobhistory   WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobsteps     WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobactivity  WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobs         WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobschedules WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysschedules    WHERE 1 = 2; \n"
+				+ "";
+		try (Statement stmnt = conn.createStatement())
+		{
+			stmnt.execute(sqlProbe);
+			return true;
+		}
+		catch (SQLException ex)
+		{
+			String msg = "The login '" + username + "' lacks SELECT permission on msdb SQL Server Agent tables (" + ex.getMessage() + "). "
+					+ "Grant access with: USE msdb; ALTER ROLE SQLAgentReaderRole ADD MEMBER [" + username + "];";
+			_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+			setActive(false, msg);
+
+			TabularCntrPanel tcp = getTabPanel();
+			if (tcp != null)
+				tcp.setToolTipText(msg);
+
+			return false;
+		}
 	}
 
 	@Override

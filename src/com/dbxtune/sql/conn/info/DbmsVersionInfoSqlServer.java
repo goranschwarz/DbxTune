@@ -21,13 +21,21 @@
  ******************************************************************************/
 package com.dbxtune.sql.conn.info;
 
+import java.lang.invoke.MethodHandles;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Ver;
 
 public class DbmsVersionInfoSqlServer
 extends DbmsVersionInfo
 {
-//	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	public static final long VERSION_AZURE_SQL_DB            = Ver.ver(9999, 1);
 	public static final long VERSION_AZURE_SYNAPSE_ANALYTICS = Ver.ver(9999, 2);
@@ -66,47 +74,41 @@ extends DbmsVersionInfo
 	 */
 	private void create(DbxConnection conn)
 	{
-// The below is now done in SqlServerConnection, method: getDbmsVersionNumber/getEngineEdition
-//		String sql     = null;
-//		String version = null;
-//		String edition = null;
-//		int    engineEditionInt = -1;
-//		String engineEdition = null;
-//
-//		// Get @@version and @@xxx
-//		sql = "SELECT @@version, CAST(SERVERPROPERTY('Edition') as varchar(60)), CAST(SERVERPROPERTY('EngineEdition') as int)";
-//		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
-//		{
-//			while(rs.next())
-//			{
-//				version          = rs.getString(1);
-//				edition          = rs.getString(2);
-//				engineEditionInt = rs.getInt   (3);
-//
-//				if      (engineEditionInt == 1) { engineEdition = "Personal/Desktop";   }
-//				else if (engineEditionInt == 2) { engineEdition = "Standard";           }
-//				else if (engineEditionInt == 3) { engineEdition = "Enterprise";         }
-//				else if (engineEditionInt == 4) { engineEdition = "Express";            }
-//				else if (engineEditionInt == 5) { engineEdition = "Azure SQL Database";       _isAzureDb = true; }
-//				else if (engineEditionInt == 6) { engineEdition = "Azure SQL Data Warehouse"; _isAzureSynapseAnalytics = true; }
-//			//	else if (engineEditionInt == 7) { engineEdition = "";                   }
-//				else if (engineEditionInt == 8) { engineEdition = "Azure Managed Instance";   _isAzureManagedInstance = true; }
-//				else                            { engineEdition = "-unknown-";          }
-//			}
-//		}
-//		catch (SQLException ex)
-//		{
-//			_logger.error("Problem discovering SQL-Server version using SQL=|" + sql + "|. Caught: " + ex);
-//		}
+		if (conn == null || isAnyAzure())
+			return;
+
+		// Detect managed cloud SQL Server services (GCP Cloud SQL, AWS RDS)
+		// which report standard EngineEdition (Standard/Enterprise/Express) rather than Azure editions.
+		String sql = ""
+				+ "SELECT \n"
+				+ "    is_gcp = CASE WHEN DB_ID('cloudsqladmin') IS NOT NULL OR SUSER_ID('CustomerDbRootRole') IS NOT NULL THEN 1 ELSE 0 END, \n"
+				+ "    is_aws = CASE WHEN DB_ID('rdsadmin')      IS NOT NULL                                                THEN 1 ELSE 0 END \n"
+				+ "";
+		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
+		{
+			if (rs.next())
+			{
+				_isGcpManagedDbms = (rs.getInt(1) == 1);
+				_isAwsManagedDbms = (rs.getInt(2) == 1);
+			}
+		}
+		catch (SQLException ex)
+		{
+			_logger.debug("Problem detecting managed cloud SQL Server (GCP Cloud SQL / AWS RDS). Caught: " + ex);
+		}
 	}
 
 	public void    setAzureDb              (Boolean b) { _isAzureDb               = b; }
 	public void    setAzureSynapseAnalytics(Boolean b) { _isAzureSynapseAnalytics = b; }
 	public void    setAzureManagedInstance (Boolean b) { _isAzureManagedInstance  = b; }
+	public void    setGcpCloudSql          (boolean b) { _isGcpManagedDbms        = b; }
+	public void    setAwsRds               (boolean b) { _isAwsManagedDbms        = b; }
 
 
-	public boolean  isOnPrem()                { return ! isAnyAzure(); }
+	public boolean  isOnPrem()                { return ! isCloudManagedDbms(); }
 	public boolean  isAnyAzure()              { return (isAzureDb() || isAzureManagedInstance() || isAzureSynapseAnalytics()); }
+	public boolean  isGcpCloudSql()           { return isGcpManagedDbms(); }
+	public boolean  isAwsRds()                { return isAwsManagedDbms(); }
 
 	@Override
 	public boolean  isAzureManagedDbms()      { return isAnyAzure(); }
@@ -118,6 +120,6 @@ extends DbmsVersionInfo
 	@Override
 	public String toString()
 	{
-		return super.toString() + "[longVer=" + getLongVersion() + ", isAzureDb=" + isAzureDb() + ", isAzureSynapseAnalytics=" + isAzureSynapseAnalytics() + ", isAzureManagedInstance=" + isAzureManagedInstance() + "]";
+		return super.toString() + "[longVer=" + getLongVersion() + ", isAzureDb=" + isAzureDb() + ", isAzureSynapseAnalytics=" + isAzureSynapseAnalytics() + ", isAzureManagedInstance=" + isAzureManagedInstance() + ", isGcpCloudSql=" + isGcpCloudSql() + ", isAwsRds=" + isAwsRds() + "]";
 	}
 }

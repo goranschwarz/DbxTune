@@ -59,6 +59,17 @@ public class GcpLoggingClient
 	private static final String LOGGING_API_V2_URL  = "https://logging.googleapis.com/v2/";
 	private static final String LOGGING_ENTRIES_URL = LOGGING_API_V2_URL + "entries:list";
 
+	public static final String LOG_NAME_POSTGRES  = "cloudsql.googleapis.com/postgres.log";
+	public static final String LOG_NAME_SQLSERVER = "cloudsql.googleapis.com/sqlserver.err";
+
+	/**
+	 * Matches standard SQL Server errorlog lines:
+	 * <code>2026-06-07 12:34:56.78 spid51      Starting up database 'Model'.</code>
+	 */
+	private static final Pattern SQLSERVER_ERRLOG_LINE_PATTERN = Pattern.compile(
+		"^(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)\\s+(\\S+)\\s+(.*)$"
+	);
+
 	/**
 	 * Matches Cloud SQL Postgres fixed log_line_prefix:
 	 * <code>2026-11-18 14:22:01.123 UTC [12345]: [1-1] db=mydb,user=postgres ERROR:  ...</code>
@@ -110,6 +121,7 @@ public class GcpLoggingClient
 	private final Set<String>          _recentInsertIds = new LinkedHashSet<>();
 	private       long                 _syntheticRowId  = 0L;
 
+	private       String               _logName              = LOG_NAME_POSTGRES;
 	private       List<String>         _resolvedResourceNames;
 	private       SinkRoutingInfo      _cachedSinkRouting;
 	private       long                 _resolutionFailedAtMs = 0L;
@@ -127,6 +139,23 @@ public class GcpLoggingClient
 		_httpClient        = httpClient != null ? httpClient : new GcpHttpClient(Duration.ofSeconds(10));
 		// Start tailing from now (minus 60 seconds to catch recent startup/connection events on initial connect)
 		_watermarkInstant  = Instant.now().minusSeconds(60);
+	}
+
+	public String  getLogName()               { return _logName; }
+	public void    setLogName(String logName) { if (StringUtil.hasValue(logName)) _logName = logName; }
+	public boolean isSqlServerLog()           { return LOG_NAME_SQLSERVER.equals(_logName); }
+
+	/**
+	 * Select the Cloud SQL error-log name matching the Cloud SQL instance's databaseVersion
+	 * (e.g. {@code SQLSERVER_2019_STANDARD} -> {@code cloudsql.googleapis.com/sqlserver.err},
+	 * {@code POSTGRES_17} -> {@code cloudsql.googleapis.com/postgres.log}).
+	 */
+	public void configureForDatabaseVersion(String databaseVersion)
+	{
+		if (StringUtil.hasValue(databaseVersion) && databaseVersion.toUpperCase().startsWith("SQLSERVER"))
+			_logName = LOG_NAME_SQLSERVER;
+		else
+			_logName = LOG_NAME_POSTGRES;
 	}
 
 	/**
@@ -160,7 +189,7 @@ public class GcpLoggingClient
 		String viaInfo = (resourceNames.size() == 1 && defaultRes.equals(resourceNames.get(0)))
 			? ""
 			: " via " + resourceNames;
-		return "Connected to GCP Cloud Logging ('cloudsql.googleapis.com/postgres.log') for '"
+		return "Connected to GCP Cloud Logging ('" + _logName + "') for '"
 			+ _config.getGcpDatabaseId() + "'" + viaInfo + " (verified read access; recent entries in last hour: "
 			+ (count > 0 ? "yes" : "0") + ").";
 	}
@@ -524,7 +553,7 @@ public class GcpLoggingClient
 						if (excl.path("disabled").asBoolean(false))
 							continue;
 						String exFilter = excl.path("filter").asText("").toLowerCase();
-						if (exFilter.contains("cloudsql_database") || exFilter.contains("postgres.log"))
+						if (exFilter.contains("cloudsql_database") || exFilter.contains("postgres.log") || exFilter.contains("sqlserver.err"))
 							info.defaultSinkExcludesPostgres = true;
 					}
 					continue;
@@ -912,6 +941,18 @@ public class GcpLoggingClient
 				textPayload = jp.path("message").asText(jp.toString());
 			}
 
+			if (isSqlServerLog())
+			{
+				List<CloudLogEntry> sqlSrvEntries = parseSqlServerLogPayload(textPayload, logTime, cloudSeverity, insertId);
+				for (CloudLogEntry entry : sqlSrvEntries)
+				{
+					rowId++;
+					entry.setRowId(rowId);
+					result.add(entry);
+				}
+				continue;
+			}
+
 			CloudLogEntry parsed = parseSingleLogPayload(textPayload, logTime, cloudSeverity, insertId);
 			if (parsed == null)
 				continue;
@@ -925,7 +966,7 @@ public class GcpLoggingClient
 			{
 				rowId++;
 				parsed.setRowId(rowId);
-				parsed.setLogfile("cloudsql.googleapis.com/postgres.log");
+				parsed.setLogfile(_logName);
 				if (StringUtil.isNullOrBlank(parsed.getSqlStateCode()))
 					parsed.setSqlStateCode(inferSqlState(parsed.getErrorSeverity(), parsed.getMessage()));
 				result.add(parsed);
@@ -957,7 +998,7 @@ public class GcpLoggingClient
 			for (JsonNode n : instanceEntries)
 				logNames.add(n.path("logName").asText(""));
 			out.println("  [Check Instance Logs] Found entries for '" + _config.getGcpDatabaseId() + "' under OTHER logName(s): " + logNames);
-			out.println("                        (Expected 'projects/" + _config.getProjectId() + "/logs/cloudsql.googleapis.com%2Fpostgres.log'.)");
+			out.println("                        (Expected 'projects/" + _config.getProjectId() + "/logs/" + URLEncoder.encode(_logName, StandardCharsets.UTF_8) + "'.)");
 			return;
 		}
 		out.println("  [Check Instance Logs] 0 entries of ANY logName for database_id='" + _config.getGcpDatabaseId() + "' in last 7 days.");
@@ -1080,7 +1121,7 @@ public class GcpLoggingClient
 	{
 		String projectId  = _config.getProjectId();
 		String databaseId = _config.getGcpDatabaseId();
-		String logName    = "projects/" + projectId + "/logs/" + URLEncoder.encode("cloudsql.googleapis.com/postgres.log", StandardCharsets.UTF_8);
+		String logName    = "projects/" + projectId + "/logs/" + URLEncoder.encode(_logName, StandardCharsets.UTF_8);
 
 		StringBuilder sb = new StringBuilder();
 		sb.append("resource.type=\"cloudsql_database\"");
@@ -1168,6 +1209,18 @@ public class GcpLoggingClient
 				textPayload = jp.path("message").asText(jp.toString());
 			}
 
+			if (isSqlServerLog())
+			{
+				List<CloudLogEntry> sqlSrvEntries = parseSqlServerLogPayload(textPayload, logTime, cloudSeverity, insertId);
+				for (CloudLogEntry entry : sqlSrvEntries)
+				{
+					_syntheticRowId++;
+					entry.setRowId(_syntheticRowId);
+					result.add(entry);
+				}
+				continue;
+			}
+
 			CloudLogEntry parsed = parseSingleLogPayload(textPayload, logTime, cloudSeverity, insertId);
 			if (parsed == null)
 				continue;
@@ -1183,7 +1236,7 @@ public class GcpLoggingClient
 			{
 				_syntheticRowId++;
 				parsed.setRowId(_syntheticRowId);
-				parsed.setLogfile("cloudsql.googleapis.com/postgres.log");
+				parsed.setLogfile(_logName);
 				if (StringUtil.isNullOrBlank(parsed.getSqlStateCode()))
 				{
 					parsed.setSqlStateCode(inferSqlState(parsed.getErrorSeverity(), parsed.getMessage()));
@@ -1194,6 +1247,67 @@ public class GcpLoggingClient
 		}
 
 		return result;
+	}
+
+	/**
+	 * Parse a Cloud SQL for SQL Server errorlog <code>textPayload</code>
+	 * (<code>cloudsql.googleapis.com/sqlserver.err</code>) into one {@link CloudLogEntry} per line,
+	 * preserving <code>LogDate</code>, <code>ProcessInfo</code>, and <code>Text</code> so SQL Server
+	 * <code>CmErrorLog</code> alarms (including two-line <code>Error: ###, Severity: ###</code> pairs)
+	 * work identically to <code>xp_readerrorlog</code>.
+	 */
+	public static List<CloudLogEntry> parseSqlServerLogPayload(String textPayload, Timestamp fallbackLogTime, String fallbackSeverity, String insertId)
+	{
+		List<CloudLogEntry> entries = new ArrayList<>();
+		if (StringUtil.isNullOrBlank(textPayload))
+			return entries;
+
+		String normalizedSeverity = normalizeCloudSeverity(fallbackSeverity);
+		Timestamp lastLogTime     = fallbackLogTime != null ? fallbackLogTime : new Timestamp(System.currentTimeMillis());
+		String    lastProcessInfo = "Server";
+
+		String[] lines = textPayload.split("\\r?\\n");
+		for (String rawLine : lines)
+		{
+			String line = rawLine.stripTrailing();
+			if (line.isEmpty())
+				continue;
+
+			Timestamp lineTime    = lastLogTime;
+			String    processInfo = lastProcessInfo;
+			String    text        = line;
+
+			Matcher m = SQLSERVER_ERRLOG_LINE_PATTERN.matcher(line);
+			if (m.matches())
+			{
+				String tsStr = m.group(1).trim();
+				try
+				{
+					lineTime = Timestamp.valueOf(tsStr);
+				}
+				catch (IllegalArgumentException ignore)
+				{
+					lineTime = lastLogTime;
+				}
+				processInfo = m.group(2).trim();
+				text        = m.group(3);
+
+				lastLogTime     = lineTime;
+				lastProcessInfo = processInfo;
+			}
+
+			CloudLogEntry entry = new CloudLogEntry();
+			entry.setInsertId(insertId);
+			entry.setLogTime(lineTime);
+			entry.setProcessInfo(processInfo);
+			entry.setBackendType(processInfo);
+			entry.setMessage(text);
+			entry.setErrorSeverity(normalizedSeverity);
+			entry.setLogfile(LOG_NAME_SQLSERVER);
+			entries.add(entry);
+		}
+
+		return entries;
 	}
 
 	/**

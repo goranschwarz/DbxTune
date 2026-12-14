@@ -98,6 +98,9 @@ extends HostMonitorConnectionCloud
 			+ ", memoryQuotaGB=" + String.format("%.1f", _lastSnapshot.getMemoryQuotaBytes() / (1024.0 * 1024.0 * 1024.0))
 			+ ", region=" + _lastSnapshot.getRegion() + ").");
 
+		// Select the engine-appropriate Cloud Logging logName (e.g. sqlserver.err vs postgres.log) before testing connectivity
+		_loggingClient.configureForDatabaseVersion(_lastSnapshot.getDatabaseVersion());
+
 		try
 		{
 			String logMsg = _loggingClient.testConnection();
