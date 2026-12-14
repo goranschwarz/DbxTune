@@ -420,6 +420,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DailySummaryReport.SqlServerWaitStats.selected.wait_types` | `ASYNC_NETWORK_IO, LCK_M_S, LCK_M_U, LCK_M_IX, LCK_M_X, LATCH_SH, LATCH_EX, PAGEIOLATCH_SH, PAGEIOLATCH_EX, PAGELATCH_SH, PAGELATCH_EX, SOS_SCHEDULER_YIELD, ASYNC_IO_COMPLETION, WRITELOG, TDC, OLEDB, RESOURCE_SEMAPHORE` | Daily Summary Report, SQL Server wait statistics: comma separated wait types shown in the pre-selected wait types chart.<br>*since 2020-11-03* |
 | `DailySummaryReport.SqlServerWaitStats.top.count` | `20` | Daily Summary Report, SQL Server wait statistics: number of wait types in the top list for the whole period.<br>*since 2020-11-03* |
 
+### DbmsConfig
+
+| Property | Default | Description |
+|---|---|---|
+| `DbmsConfig.SpBlitz.param.checkServerInfo`<br>**ADVANCED** | `1` | DBMS Config, sp_Blitz: the `@CheckServerInfo` parameter (1 = also list server information).<br>*since 2023-08-18* |
+| `DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects`<br>**ADVANCED** | `0` | DBMS Config, sp_Blitz: the `@CheckUserDatabaseObjects` parameter (1 = also check the objects in the user databases: slower).<br>*since 2023-08-18* |
+
 ### DbmsConfigIssue
 
 | Property | Default | Description |
@@ -484,6 +491,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `SqlServerTune.CmAny.context_info_str.enable`<br>**ADVANCED** | `true` | Add the column context_info_str (the binary `context_info` of the session as a string) in the session/statement Counter Models. Turn off if it causes problems.<br>*since 2023-05-17* |
 | `SqlServerTune.CmAny.resolve.sqlAgent.programName.enable`<br>**ADVANCED** | `true` | Replace the SQL Agent job/step ids in program_name ('SQLAgent - TSQL JobStep (Job 0x... : Step n)') with the job and step names.<br>*since 2023-11-02* |
+| `SqlServerTune.jdbc.socketTimeout`<br>**ADVANCED** | `60000` ms | JDBC `socketTimeout` of the collector's connection to SQL Server: a query that gets no answer for this long fails (instead of hanging the collector).<br>*since 2018-07-05* |
 | `SqlServerTune.nogui.autoEnable.traceflag.lastQueryPlanStats`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2019 and later: when neither trace flag 2451 nor `LAST_QUERY_PLAN_STATS` is enabled, run `dbcc traceon(2451, -1)` at connect to get Actual-Query-Plans (lost when SQL Server restarts).<br>*since 2021-10-08* |
 | `SqlServerTune.nogui.autoEnable.traceflag.liveQueryPlans`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2016 SP1 up to 2019: when trace flag 7412 is missing, run `dbcc traceon(7412, -1)` at connect to get Live-Query-Plans of other sessions (lost when SQL Server restarts).<br>*since 2021-10-08* |
 | `SqlServerTune.nogui.onConnect.enable.conn.prop.encrypt`<br>**ADVANCED** | `true` | No-GUI: add `encrypt=true` to the JDBC URL options when connecting to SQL Server, unless `encrypt` is already given.<br>*since 2022-11-27* |
@@ -501,4 +509,10 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `SqlServerTune.onRefresh.setDirtyReads`<br>**ADVANCED** | `true` | Before each sample: `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` on the monitor connection, so the collector's queries are not blocked by locks.<br>*since 2020-11-03* |
 | `SqlServerTune.onRefresh.setLockTimeout`<br>**ADVANCED** | `false` | Before each sample: `SET LOCK_TIMEOUT` (`SqlServerTune.onRefresh.setLockTimeout.ms`) on the monitor connection, so a blocked query gives up instead of waiting.<br>*since 2021-02-14* |
 | `SqlServerTune.onRefresh.setLockTimeout.ms`<br>**ADVANCED** | `3000` ms | The lock timeout used when `SqlServerTune.onRefresh.setLockTimeout` is true.<br>*since 2021-02-14* |
+
+### SqlServerUtils
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerUtils.getLockSummaryForSpid.timeout.seconds`<br>**ADVANCED** | `3` seconds | Query timeout for the lock summary of a session (the locks it holds and the sessions waiting for it), used by the blocking details.<br>*since 2024-07-02* |
 

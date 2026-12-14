@@ -125,6 +125,35 @@ public class PersistWriterJdbc
 	** DEFINITIONS
 	**---------------------------------------------------
 	*/
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's TCP server for the recording database (so other programs can read it while it is recorded).")
+	public static final String  PROPKEY_h2TcpStartServer = "h2.tcp.startServer";
+	public static final boolean DEFAULT_h2TcpStartServer = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's web console for the recording database.")
+	public static final String  PROPKEY_h2WebStartServer = "h2.web.startServer";
+	public static final boolean DEFAULT_h2WebStartServer = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's PostgreSQL protocol server for the recording database.")
+	public static final String  PROPKEY_h2PgStartServer  = "h2.pg.startServer";
+	public static final boolean DEFAULT_h2PgStartServer  = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's TCP server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2TcpPort = "h2.tcp.port";
+	public static final int     DEFAULT_h2TcpPort = 19092;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's web console; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2WebPort = "h2.web.port";
+	public static final int     DEFAULT_h2WebPort = 18082;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2PgPort  = "h2.pg.port";
+	public static final int     DEFAULT_h2PgPort  = 15435;
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "MB", desc = "H2 database cache size (the `CACHE_SIZE` URL option), for the recording database and DbxCentral's database. Not set (-1) = H2's default. Not used when the JDBC URL already has `CACHE_SIZE`.")
+	public static final String  PROPKEY_h2CacheSizeInMb = "dbxtune.h2.cacheSizeInMb";
+	public static final int     DEFAULT_h2CacheSizeInMb = -1;
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "ms", desc = "H2 `WRITE_DELAY` URL option (how long a commit may wait before it is written to disk), for the recording database and DbxCentral's database. -1 = do not set it. Not used when the JDBC URL already has `WRITE_DELAY`.")
+	public static final String  PROPKEY_h2WriteDelay = "dbxtune.h2.WRITE_DELAY";
+	public static final int     DEFAULT_h2WriteDelay = 2_000;
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Extra H2 URL options, for the recording database and DbxCentral's database. Format: `KEY1=val; KEY2=val`")
+	public static final String  PROPKEY_h2UrlExtra = "dbxtune.h2.url.extra";
+	public static final String  DEFAULT_h2UrlExtra = null;
+
 	@PropDoc(level = Level.INTERNAL, desc = "Prefix of the recording writer's properties, also used for `PersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `PersistWriterJdbc.ase.option.ENABLE_BULK_LOAD` (when the recording database is ASE).")
 	public static final String PROPKEY_BASE                      = "PersistWriterJdbc.";
 	public static final String PROPKEY_PART_jdbcDriver           = "jdbcDriver";
@@ -580,13 +609,13 @@ public class PersistWriterJdbc
 				List<String> webSwitches = new ArrayList<>();
 				List<String> pgSwitches  = new ArrayList<>();
 
-				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.tcp.startServer", true);
-				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.web.startServer", true);
-				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty("h2.pg.startServer",  true);
+				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2TcpStartServer, DEFAULT_h2TcpStartServer);
+				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2WebStartServer, DEFAULT_h2WebStartServer);
+				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2PgStartServer,  DEFAULT_h2PgStartServer);
 
-				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.tcp.port", 19092);
-				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.web.port", 18082);
-				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty("h2.pg.port",  15435);
+				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2TcpPort, DEFAULT_h2TcpPort);
+				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2WebPort, DEFAULT_h2WebPort);
+				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2PgPort,  DEFAULT_h2PgPort);
 
 				tcpBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(tcpBasePortNumber);
 				webBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(webBasePortNumber);
@@ -1791,7 +1820,7 @@ public class PersistWriterJdbc
 				// If we want to bump up the cache... Default is 64M per GB the JVM has
 				if ( ! urlMap.containsKey("CACHE_SIZE") )
 				{
-					int h2CacheInMb = getConfig().getIntProperty("dbxtune.h2.cacheSizeInMb", -1);
+					int h2CacheInMb = getConfig().getIntProperty(PROPKEY_h2CacheSizeInMb, DEFAULT_h2CacheSizeInMb);
 					if (h2CacheInMb > 0)
 					{
     					int h2CacheInKb = h2CacheInMb * 1024;
@@ -1830,7 +1859,7 @@ public class PersistWriterJdbc
 				if ( ! urlMap.containsKey("WRITE_DELAY") )
 				{
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", -1);
-					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 2_000);
+					int h2WriteDelay = getConfig().getIntProperty(PROPKEY_h2WriteDelay, DEFAULT_h2WriteDelay);
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 30_000);
 //TODO: set this to 2_000 but right now we seems to have a problem so REVERT back to what we know "worked"
 					if (h2WriteDelay > -1) // set to -1 to disable this option
@@ -1842,7 +1871,7 @@ public class PersistWriterJdbc
 				}
 
 				// Check 'dbxtune.h2.url.extra'... and get values in the format: KEY1=val; KEY2=val
-				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty("dbxtune.h2.url.extra", null), "=", ";");
+				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty(PROPKEY_h2UrlExtra, DEFAULT_h2UrlExtra), "=", ";");
 				if ( ! h2UrlExtraMap.isEmpty() )
 				{
 					for (Entry<String, String> entry : h2UrlExtraMap.entrySet())

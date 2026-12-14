@@ -161,6 +161,6 @@ public class DbxEnvironment
 	@PropDoc(kind = Kind.ENV, level = Level.ADVANCED, desc = "A number greater than 0: start the JVM with Java Flight Recorder enabled (then use `jcmd <pid> JFR.start ...`). Only bin/dbxtune.sh (Linux / Unix).")
 	public static final String DBXTUNE_ENABLE_JFR          = "DBXTUNE_ENABLE_JFR";
 
-	@PropDoc(kind = Kind.ENV, level = Level.INTERNAL, desc = "Old name for DBXTUNE_HOME.")
+	@PropDoc(kind = Kind.ENV, level = Level.INTERNAL, desc = "Old name for DBXTUNE_HOME.", replacedBy = "DBXTUNE_HOME")
 	public static final String APPL_HOME                   = "APPL_HOME";
 }

@@ -183,6 +183,8 @@ ${activeAlarmsSummaryHtml}
 ` | What content should we send (Note: this is a template, if the content starts with &lt;html&gt; then it will try to send the mail as a HTML mail.)<br>*since 2017-10-30* |
 | `AlarmWriterToMail.msg.body.template.default.html` | `true` | If 'AlarmWriterToMail.msg.body.template' is not specified, then use a HTML Template as the default.<br>*since 2018-11-01* |
 | `AlarmWriterToMail.msg.subject.template` | `<#if type == 'CANCEL'>CANCEL ✅: ${serverDisplayName} - ${alarmClassAbriviated} - ${extraInfo} - lasted ${fullDuration}<#else>${type} <#if severity == 'ERROR'>🔴<#elseif severity == 'WARNING'>⚠️<#else>ℹ️</#if>: ${serverDisplayName} - ${alarmClassAbriviated} - ${extraInfo}</#if>` | What should be the subject (Note: this is a template)<br>*since 2017-10-30* |
+| `AlarmWriterToMail.smpt.password`<br>**ADVANCED** |  | The old (misspelled) name of `AlarmWriterToMail.smtp.password`, still read when that one is not set.<br>*deprecated, use `AlarmWriterToMail.smtp.password`, secret, since 2017-10-30* |
+| `AlarmWriterToMail.smpt.port`<br>**ADVANCED** |  | The old (misspelled) name of `AlarmWriterToMail.smtp.port`, still read when that one is not set.<br>*deprecated, use `AlarmWriterToMail.smtp.port`, since 2017-10-30* |
 | `AlarmWriterToMail.smtp.connect.timeout` | `-1` | Set the socket connection timeout value in milliseconds. (-1 = use the default)<br>*since 2017-10-30* |
 | `AlarmWriterToMail.smtp.hostname` |  | Name of the host that holds the smtp server<br>*since 2017-10-30* |
 | `AlarmWriterToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*secret, since 2023-01-20* |
@@ -784,6 +786,7 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.report.classname`<br>**ADVANCED** |  | Daily Summary Report: the class that creates the report (one per tool, the default is right for the tool).<br>*since 2018-11-01* |
 | `DailySummaryReport.report.entry.enabled.<ENTRY-NAME>` | `true` | Enable or disable one report section: `<ENTRY-NAME>` is the section's class name, for example `DailySummaryReport.report.entry.enabled.AseTopCmStmntCacheDetails=false`.<br>*since 2026-11-29* |
 | `DailySummaryReport.report.html.headFile`<br>**ADVANCED** |  | File with a custom HTML `<head>` section (CSS etc) used instead of the built-in one in the report; `${DBMS_SERVER_NAME}` in it is replaced with the server name. Empty = built-in head.<br>*since 2019-07-04* |
+| `DailySummaryReport.ReportChartAbstract.writeAsHtmlInlineImage.imgType`<br>**ADVANCED** | `jpeg` | Daily Summary Report: image format of the charts embedded in the report (mail): `jpeg` (smaller) or `png` (sharper).<br>*since 2026-03-14* |
 | `DailySummaryReport.save` | `true` | Save the report as a file (DbxCentral lists the saved reports).<br>*since 2019-06-19* |
 | `DailySummaryReport.save.dir` |  | Where the report files are saved.<br>*since 2019-06-19* |
 | `DailySummaryReport.sender.classname` | `com.dbxtune.pcs.report.senders.ReportSenderToMail` | Daily Summary Report: how the report is sent. `com.dbxtune.pcs.report.senders.ReportSenderToMail` = by mail (its settings are `ReportSenderToMail.*`).<br>*since 2018-11-01* |
@@ -795,7 +798,7 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `DbxCentral.internal.base.url`<br>**ADVANCED** |  | Base URL (like `http://dbxtune-vm.acme.internal:8080`) the Daily Summary Report and the LLM client use to call DbxCentral's REST API (skip entries, space forecasts, LLM config). Empty = built from `PersistWriterToHttpJson.url`, or this host and DbxCentral's web port.<br>*since 2026-03-14* |
-| `DbxCentral.public.base.url` |  | Where is the DbxCentral located, if you want your template/messages to include it using ${dbxCentralUrl}<br>*since 2026-03-14* |
+| `DbxCentral.public.base.url` |  | The address users open DbxCentral with (like `https://dbxtune.acme.com`). Set it when DbxCentral runs behind a load balancer or proxy, or when the host name the collectors see is not the one users use. Used for the links in the Daily Summary Report, `${dbxCentralUrl}` in the Alarm Writer templates, the active alarms summary of the Alarm Writers, the OAuth login redirect and the MCP address. Empty = built from the host DbxCentral runs on (or from the web request).<br>*since 2026-03-14* |
 
 ### DbxCentralServerGroup
 
@@ -815,6 +818,9 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
+| `dbxtune.h2.cacheSizeInMb`<br>**ADVANCED** | `-1` MB | H2 database cache size (the `CACHE_SIZE` URL option), for the recording database and DbxCentral's database. Not set (-1) = H2's default. Not used when the JDBC URL already has `CACHE_SIZE`.<br>*restart required, since 2017-10-30* |
+| `dbxtune.h2.url.extra`<br>**ADVANCED** |  | Extra H2 URL options, for the recording database and DbxCentral's database. Format: `KEY1=val; KEY2=val`<br>*restart required, since 2019-11-09* |
+| `dbxtune.h2.WRITE_DELAY`<br>**ADVANCED** | `2000` ms | H2 `WRITE_DELAY` URL option (how long a commit may wait before it is written to disk), for the recording database and DbxCentral's database. -1 = do not set it. Not used when the JDBC URL already has `WRITE_DELAY`.<br>*restart required, since 2019-04-07* |
 | `dbxtune.print.cm.refresh.time`<br>**ADVANCED** | `true` | After each sample: write how long the Counter Model refreshes took to the log (total, the slowest and a list sorted by time).<br>*since 2024-10-08* |
 
 ### DictCompression
@@ -845,6 +851,18 @@ ${activeAlarmsSummaryHtml}
 | `DiskForecast.staleThresholdHours`<br>**ADVANCED** |  | Space forecast: a disk or database with no samples in this many hours is left out.<br>*unit: hours, restart required, since 2026-03-14* |
 | `DiskForecast.warningThresholdDays`<br>**ADVANCED** |  | Space forecast engine: a time until full below this is classified WARNING.<br>*unit: days, restart required, since 2026-03-14* |
 | `DiskForecast.zeroValueThresholdMb`<br>**ADVANCED** |  | Space forecast: samples with free space at or below this (offline or invalid readings) are left out.<br>*unit: MB, restart required, since 2026-03-14* |
+
+### hostmon
+
+| Property | Default | Description |
+|---|---|---|
+| `hostmon.MonitorDiskSpace.skip.efivarfs.devices` | `true` | Host monitor, disk space (`df`): leave out the `efivarfs` file system (the UEFI variables).<br>*since 2026-03-14* |
+| `hostmon.MonitorDiskSpace.skip.loop.devices` | `true` | Host monitor, disk space (`df`): leave out the loop devices (`/dev/loop*`).<br>*since 2023-10-20* |
+| `hostmon.MonitorDiskSpace.skip.mountedOn.boot` | `true` | Host monitor, disk space (`df`): leave out the file systems mounted below `/boot/`.<br>*since 2026-03-14* |
+| `hostmon.MonitorDiskSpace.skip.mountedOn.sys` | `true` | Host monitor, disk space (`df`): leave out the file systems mounted below `/sys/`.<br>*since 2026-03-14* |
+| `hostmon.MonitorDiskSpace.skip.sizeMb.lt` | `500` MB | Host monitor, disk space (`df`): leave out the file systems smaller than this. 0 = list all.<br>*since 2026-03-14* |
+| `hostmon.MonitorDiskSpace.skip.tmpfs.devices` | `true` | Host monitor, disk space (`df`): leave out the `tmpfs` and `devtmpfs` file systems.<br>*since 2023-10-20* |
+| `hostmon.MonitorIo.skipLoopDevices` | `true` | Host monitor, disk IO on Linux (`iostat`): leave out the loop devices (`loop*`).<br>*since 2021-10-08* |
 
 ### HostMonitor
 
@@ -983,6 +1001,8 @@ ${activeAlarmsSummaryHtml}
 | `ReportSenderToMail.send.fyi` | `true` | Send email when the report is FYI (For Your Information).<br>*since 2026-11-20* |
 | `ReportSenderToMail.send.nothingToReport` | `true` | Send email even when there is Nothing To Report (NTR).<br>*since 2018-11-01* |
 | `ReportSenderToMail.send.warning` | `true` | Send email when the report is WARNING.<br>*since 2026-11-26* |
+| `ReportSenderToMail.smpt.password`<br>**ADVANCED** |  | The old (misspelled) name of `ReportSenderToMail.smtp.password`, still read when that one is not set.<br>*deprecated, use `ReportSenderToMail.smtp.password`, secret, since 2018-11-01* |
+| `ReportSenderToMail.smpt.port`<br>**ADVANCED** |  | The old (misspelled) name of `ReportSenderToMail.smtp.port`, still read when that one is not set.<br>*deprecated, use `ReportSenderToMail.smtp.port`, since 2018-11-01* |
 | `ReportSenderToMail.smtp.connect.timeout` | `-1` | Set the socket connection timeout value in milliseconds. (-1 = use the default)<br>*since 2018-11-01* |
 | `ReportSenderToMail.smtp.hostname` |  | Name of the host that holds the smtp server<br>*since 2018-11-01* |
 | `ReportSenderToMail.smtp.password` |  | If the SMTP server reuires you to login (default: is not to logon)<br>*secret, since 2023-01-20* |
@@ -1024,6 +1044,7 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
+| `SparklineHelper.doNotShowZeroValues`<br>**ADVANCED** | `false` | Daily Summary Report sparklines (mini charts): do not draw the zero values (they are left out of the line).<br>*since 2021-01-15* |
 | `SparklineHelper.getSparclineData.timeout`<br>**ADVANCED** | `600` seconds | Query timeout for the query that fetches the sparkline (mini chart) data from the recording database.<br>*since 2023-10-06* |
 
 ### SqlServer
@@ -1039,6 +1060,12 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `SqlServerConnection.getTableExtraInfo.getIndexTypeInfo`<br>**ADVANCED** | `true` | Extra table information (the table tooltip in the SQL code completion): get index details (usage, operational stats and sizes from the DMVs).<br>*since 2020-02-09* |
 
+### StatementFixerManager
+
+| Property | Default | Description |
+|---|---|---|
+| `StatementFixerManager.remove.list`<br>**ADVANCED** |  | SQL text normalization: the built-in statement fixers (applied before a statement is parsed) to turn off, by name (comma separated). `all` = turn them all off.<br>*since 2021-01-15* |
+
 ### UserDefinedAlarmHandler
 
 | Property | Default | Description |
@@ -1047,6 +1074,12 @@ ${activeAlarmsSummaryHtml}
 | `UserDefinedAlarmHandler.packet.base.name`<br>**ADVANCED** |  | Java package of the User Defined Alarm classes: the class for a Counter Model is `<package>.<CmName>`, found in the matching subdirectory of `UserDefinedAlarmHandler.source.dir`. Default is the application name in lower case.<br>*restart required, since 2017-10-30* |
 | `UserDefinedAlarmHandler.source.dir`<br>**ADVANCED** | `${DBXTUNE_UD_ALARM_SOURCE_DIR:-}/resources/alarm-handler-src` | Directory with the Java source files of the User Defined Alarms (compiled at runtime). Environment variables are resolved; `DBXTUNE_UD_ALARM_SOURCE_DIR` defaults to the DbxTune user home directory.<br>*restart required, since 2017-10-30* |
 
+### UserDefinedNormalizerManager
+
+| Property | Default | Description |
+|---|---|---|
+| `UserDefinedNormalizerManager.remove.list`<br>**ADVANCED** |  | SQL text normalization: the built-in normalizers (for statements the parser can't handle) to turn off, by name (comma separated). `all` = turn them all off.<br>*since 2021-01-15* |
+
 ## Java system properties (-Dkey=value)
 
 ### CONFIG_FILE_NAME
@@ -1054,6 +1087,14 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `CONFIG_FILE_NAME`<br>**ADVANCED** |  | Use this file name instead of the tool's normal configuration file (conf/dbxtune.properties).<br>*restart required, since 2011-08-25* |
+
+### dbxtune
+
+| Property | Default | Description |
+|---|---|---|
+| `dbxtune.sql.pretty.print.cmd`<br>**ADVANCED** | `SqlFormatter` | The external SQL pretty print program (in `dbxtune.sql.pretty.print.dir`).<br>*since 2017-10-30* |
+| `dbxtune.sql.pretty.print.dir`<br>**ADVANCED** |  | The directory of the external SQL pretty print program. Default: `${DBXTUNE_HOME}/resources/bin`<br>*since 2017-10-30* |
+| `dbxtune.sql.pretty.print.switches`<br>**ADVANCED** | `/ae` | Command line switches for the external SQL pretty print program.<br>*since 2017-10-30* |
 
 ### DBXTUNE_INFO_DIR
 

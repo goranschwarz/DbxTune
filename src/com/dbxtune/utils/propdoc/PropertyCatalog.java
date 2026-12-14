@@ -92,6 +92,9 @@ public class PropertyCatalog
 		public String       since;
 		public boolean      restartRequired;
 		public List<String> related = new ArrayList<>();
+		/** An old key, still read (replacedBy: the key to use instead, null = none) */
+		public boolean      deprecated;
+		public String       replacedBy;
 		public String       src;
 		public String       validator;   // the class that checks a value (CmSettingsHelper.RegExpInputValidator, ...), null = only the type
 		/** A PROPKEY_ constant without a @PropDoc (listed by the processor: INTERNAL, but its default is known) */
@@ -127,6 +130,8 @@ public class PropertyCatalog
 			if (since        != null) m.put("since", since);
 			if (restartRequired)      m.put("restartRequired", true);
 			if ( ! related.isEmpty() ) m.put("related", related);
+			if (deprecated)           m.put("deprecated", true);
+			if (replacedBy   != null) m.put("replacedBy", replacedBy);
 			return m;
 		}
 	}
@@ -236,6 +241,8 @@ public class PropertyCatalog
 			e.unit            = text(n, "unit");
 			e.since           = text(n, "since");
 			e.restartRequired = n.path("restartRequired").asBoolean(false);
+			e.deprecated      = n.path("deprecated").asBoolean(false);
+			e.replacedBy      = text(n, "replacedBy");
 			e.src             = text(n, "src");
 			e.undocumented    = n.path("undocumented").asBoolean(false);
 			for (JsonNode t : n.path("tools"))   e.tools  .add(t.asText());

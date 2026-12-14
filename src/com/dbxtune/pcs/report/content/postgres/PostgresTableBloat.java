@@ -27,6 +27,7 @@ import java.util.Set;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
+import com.dbxtune.cm.postgres.CmPgTableBloat;
 import com.dbxtune.utils.Configuration;
 
 /**
@@ -222,7 +223,7 @@ extends PostgresAbstract
 		_shortRstm.setDescription(
 				"The tables with the most <b>bloat</b>: space in the table that holds no live rows (from the table <code>CmPgTableBloat_abs</code>, each table at its last sample).<br>" +
 				"<code>bloat_source</code> tells how it was found: <b>pgstattuple_approx</b> = <i>measured</i> (the extension pgstattuple in the database; tables of " +
-				Configuration.getCombinedConfiguration().getLongProperty("CmPgTableBloat.approx.minTableMb", 100) + " MB or more), " +
+				Configuration.getCombinedConfiguration().getLongProperty(CmPgTableBloat.PROPKEY_approx_minTableMb, CmPgTableBloat.DEFAULT_approx_minTableMb) + " MB or more), " +
 				"<b>pg_stats</b> = <i>estimated</i> from the planner statistics (row width and row count: run ANALYZE first if they are old).<br>" +
 				"Bloat comes from updates and deletes that vacuum did not clean up in time. Vacuum makes the space reusable, but does not give it back to the OS.<br>" +
 				"<b>What to do</b>:" +

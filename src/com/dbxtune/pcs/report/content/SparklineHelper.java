@@ -54,6 +54,10 @@ public class SparklineHelper
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report sparklines (mini charts): do not draw the zero values (they are left out of the line).")
+	public static final String  PROPKEY_doNotShowZeroValues = "SparklineHelper.doNotShowZeroValues";
+	public static final boolean DEFAULT_doNotShowZeroValues = false;
+
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Query timeout for the query that fetches the sparkline (mini chart) data from the recording database.")
 	public static final String PROPKEY_getSparclineData_timeout = "SparklineHelper.getSparclineData.timeout";
 	public static final int    DEFAULT_getSparclineData_timeout = 600;
@@ -425,7 +429,7 @@ public class SparklineHelper
 				noBrowserText = jfreeChartInlinePng;
 
 				// If we want to replace ZERO values with NULL (not showing on the chart)
-				boolean doNotShowZeroValues = Configuration.getCombinedConfiguration().getBooleanProperty("SparklineHelper.doNotShowZeroValues", false);
+				boolean doNotShowZeroValues = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_doNotShowZeroValues, DEFAULT_doNotShowZeroValues);
 				if (doNotShowZeroValues)
 				{
 					double zeroValue = Double.valueOf(params.getNoDataInGroupDefaultValue());

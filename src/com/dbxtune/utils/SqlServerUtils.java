@@ -59,6 +59,10 @@ public class SqlServerUtils
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(tools = "sqlserver", level = PropDoc.Level.ADVANCED, unit = "seconds", desc = "Query timeout for the lock summary of a session (the locks it holds and the sessions waiting for it), used by the blocking details.")
+	public static final String PROPKEY_lockSummaryForSpidTimeout = "SqlServerUtils.getLockSummaryForSpid.timeout.seconds";
+	public static final int    DEFAULT_lockSummaryForSpidTimeout = 3;
+
 
 	/**
 	 * Get XML Showplan 
@@ -600,7 +604,7 @@ public class SqlServerUtils
 //		int stmntTimeout = Configuration.getCombinedConfiguration().getIntProperty("SqlServerUtils.getLockSummaryForSpid.timeout.seconds", 1);
 		
 		// This can be a bit higher if we in caller gives up after FIRST timeout (consequent calls WILL probably timeout) 
-		int stmntTimeout = Configuration.getCombinedConfiguration().getIntProperty("SqlServerUtils.getLockSummaryForSpid.timeout.seconds", 3);
+		int stmntTimeout = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_lockSummaryForSpidTimeout, DEFAULT_lockSummaryForSpidTimeout);
 		long execStartTime = System.currentTimeMillis();
 
 		try (PreparedStatement pstmnt = conn.prepareStatement(sql)) // Auto CLOSE

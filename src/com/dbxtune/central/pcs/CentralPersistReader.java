@@ -90,6 +90,10 @@ public class CentralPersistReader
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Graphs: leave out a series (line) whose values are all NULL in the period.")
+	public static final String  PROPKEY_removeSeriesWhenAllRowsAreNull = "CentralPersistReader.getGraphData.removeSeriesWhenAllRowsAreNull";
+	public static final boolean DEFAULT_removeSeriesWhenAllRowsAreNull = true;
+
 	@PropDoc(level = Level.ADVANCED, desc = "List the servers in the order of the `SERVER_LIST` file (servers not in the file come last). false = the order they are found in DbxCentral's database.")
 	public static final String  PROPKEY_SERVER_LIST_SORT = "CentralPersistReader.server.list.sort";
 	public static final boolean DEFAULT_SERVER_LIST_SORT = true;
@@ -3800,7 +3804,7 @@ public class CentralPersistReader
 
 			// A Map that will indicate that ONLY NULL values was fetched from the database
 			LinkedHashMap<String, Boolean> labelAndAllNullMap = null;
-			if (Configuration.getCombinedConfiguration().getBooleanProperty("CentralPersistReader.getGraphData.removeSeriesWhenAllRowsAreNull", true));
+			if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_removeSeriesWhenAllRowsAreNull, DEFAULT_removeSeriesWhenAllRowsAreNull))
 				labelAndAllNullMap = new LinkedHashMap<>();
 
 			List<DbxGraphData> list = new ArrayList<>();

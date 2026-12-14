@@ -5,11 +5,11 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 
 | Tool | Properties |
 |---|---:|
-| [All tools (common)](PROPERTIES_all.md) | 548 |
-| [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 204 |
-| [DbxCentral](PROPERTIES_central.md) | 172 |
-| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 230 |
-| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 300 |
+| [All tools (common)](PROPERTIES_all.md) | 569 |
+| [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 212 |
+| [DbxCentral](PROPERTIES_central.md) | 187 |
+| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 232 |
+| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 304 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 117 |
 | [OracleTune (Oracle)](PROPERTIES_oracle.md) | 106 |
 | [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 54 |

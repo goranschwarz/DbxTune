@@ -91,6 +91,10 @@ public abstract class ReportChartAbstract implements IReportChart
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	@PropDoc(level = Level.ADVANCED, desc = "Daily Summary Report: image format of the charts embedded in the report (mail): `jpeg` (smaller) or `png` (sharper).")
+	public static final String PROPKEY_inlineImageType = "DailySummaryReport.ReportChartAbstract.writeAsHtmlInlineImage.imgType";
+	public static final String DEFAULT_inlineImageType = "jpeg";
+
 	public enum ChartType
 	{
 		LINE, 
@@ -1788,11 +1792,11 @@ public abstract class ReportChartAbstract implements IReportChart
 
 			// Choose only one of the below... it will use the FIRST that is true
 //			String imgType = "png";
-			String imgType = "jpeg";
+			String imgType = DEFAULT_inlineImageType;
 //			String imgType = "webp"; // This did't really work at least using TwelveMonkeys_ImageIO version: 3.13.1
 
 			// If we want to change from a configuration...
-			imgType = Configuration.getCombinedConfiguration().getProperty("DailySummaryReport.ReportChartAbstract.writeAsHtmlInlineImage.imgType", imgType);
+			imgType = Configuration.getCombinedConfiguration().getProperty(PROPKEY_inlineImageType, imgType);
 			
 			if ("png".equalsIgnoreCase(imgType))
 			{

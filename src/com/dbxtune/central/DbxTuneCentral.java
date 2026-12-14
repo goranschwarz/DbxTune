@@ -111,6 +111,7 @@ import com.dbxtune.cm.os.CmOsVmstat;
 import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.Log4jTableModel;
 import com.dbxtune.pcs.PersistReader;
+import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
 import com.dbxtune.utils.Configuration;
@@ -134,6 +135,30 @@ import it.sauronsoftware.cron4j.Scheduler;
 public class DbxTuneCentral
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's TCP server for DbxCentral's database (so other programs can read it while DbxCentral runs).")
+	public static final String  PROPKEY_h2TcpStartServer = "h2.tcp.startServer";
+	public static final boolean DEFAULT_h2TcpStartServer = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's web console for DbxCentral's database.")
+	public static final String  PROPKEY_h2WebStartServer = "h2.web.startServer";
+	public static final boolean DEFAULT_h2WebStartServer = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's PostgreSQL protocol server for DbxCentral's database.")
+	public static final String  PROPKEY_h2PgStartServer  = "h2.pg.startServer";
+	public static final boolean DEFAULT_h2PgStartServer  = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's TCP server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2TcpPort = "h2.tcp.port";
+	public static final int     DEFAULT_h2TcpPort = 9092;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's web console; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2WebPort = "h2.web.port";
+	public static final int     DEFAULT_h2WebPort = 8082;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2PgPort  = "h2.pg.port";
+	public static final int     DEFAULT_h2PgPort  = 5435;
 
 	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port (HTTP) on Linux/Unix. The collectors send their samples to this port too.")
 	public static final String  PROPKEY_WEB_PORT = "DbxTuneCentral.web.http.port";
@@ -574,6 +599,14 @@ public class DbxTuneCentral
 			Configuration.setInstance(Configuration.SYSTEM_CONF, appProps);
 		}
 
+		// Deprecated property name: 'DbxCentral.baseUrl' --> 'DbxCentral.public.base.url'
+		String deprecatedBaseUrl = Configuration.getCombinedConfiguration().getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated, "");
+		if (StringUtil.hasValue(deprecatedBaseUrl))
+		{
+			boolean publicIsSet = StringUtil.hasValue(Configuration.getCombinedConfiguration().getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, ""));
+			_logger.warn("The property '" + DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated + "' is deprecated, use '" + DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl + "' instead."
+					+ (publicIsSet ? " Both are set, so '" + DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated + "' is ignored." : ""));
+		}
 
 		_logger.info("getHomeDir(): " + getAppHomeDir());
 		_logger.info("getDataDir(): " + getAppDataDir());
@@ -1308,13 +1341,13 @@ public class DbxTuneCentral
 				List<String> webSwitches = new ArrayList<>();
 				List<String> pgSwitches  = new ArrayList<>();
 
-				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.tcp.startServer", true);
-				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.web.startServer", true);
-				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty("h2.pg.startServer",  true);
+				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2TcpStartServer, DEFAULT_h2TcpStartServer);
+				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2WebStartServer, DEFAULT_h2WebStartServer);
+				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2PgStartServer,  DEFAULT_h2PgStartServer);
 
-				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.tcp.port", 9092);
-				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.web.port", 8082);
-				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty("h2.pg.port",  5435);
+				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2TcpPort, DEFAULT_h2TcpPort);
+				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2WebPort, DEFAULT_h2WebPort);
+				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2PgPort,  DEFAULT_h2PgPort);
 
 				tcpBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(tcpBasePortNumber);
 				webBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(webBasePortNumber);

@@ -42,6 +42,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.DbxTuneCentral;
+import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
@@ -904,7 +905,7 @@ extends HttpServlet
 	/**
 	 * DbxCentral's address as the clients see it (MCP resource, OAuth issuer and endpoints).
 	 * <p>
-	 * 'DbxCentral.public.base.url' (or 'DbxCentral.baseUrl', like the web login) when set: behind a load balancer
+	 * 'DbxCentral.public.base.url' (or the deprecated 'DbxCentral.baseUrl', like the web login) when set: behind a load balancer
 	 * that ends TLS and sends no X-Forwarded-Proto, the request itself says "http" while the clients use "https",
 	 * and MCP clients refuse an OAuth resource that doesn't match the URL they connected to.
 	 * Else from the request (X-Forwarded-Proto/Host when a proxy sends them).
@@ -912,8 +913,9 @@ extends HttpServlet
 	public static String buildBaseUrl(HttpServletRequest req)
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
-		String baseUrl = conf.getProperty("DbxCentral.public.base.url", "");
-		baseUrl        = conf.getProperty("DbxCentral.baseUrl",         baseUrl);
+		String baseUrl = conf.getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, "");
+		if (StringUtil.isNullOrBlank(baseUrl))
+			baseUrl = conf.getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated, "");
 		if (StringUtil.hasValue(baseUrl))
 			return baseUrl.trim().replaceAll("/+$", "");
 

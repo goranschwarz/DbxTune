@@ -123,6 +123,12 @@ implements Memory.MemoryListener
 	@PropDoc(unit = "seconds", desc = "Seconds between each sample (the sample interval). Same as the command line switch `-i, --interval`.")
 	public static final String    PROPKEY_offline_sampleTime   = "offline.sampleTime";
 
+	@PropDoc(desc = "Run the host monitor commands on this machine, not over SSH (the collector runs on the DBMS host). Normally the command line switch `--localHostMon`.")
+	public static final String    PROPKEY_conn_hostmonLocal           = "conn.hostmon.local";
+
+	@PropDoc(desc = "With `conn.hostmon.local`: a command that wraps the local host monitor commands (like `sudo -u user` or a container exec). Normally the command line switch `--localHostMonWrapperCmd`.")
+	public static final String    PROPKEY_conn_hostmonLocalWrapperCmd = "conn.hostmon.local.wrapper.cmd";
+
 	@PropDoc(desc = "The DBMS user the collector logs in with. Normally the command line switch `-U, --user`.")
 	public static final String    PROPKEY_conn_dbmsUsername    = "conn.dbmsUsername";
 
@@ -368,8 +374,8 @@ implements Memory.MemoryListener
 		if (_sshPortStr != null && ! _sshPortStr.equals(""))
 			_sshPort = Integer.parseInt(_sshPortStr);
 
-		_localHostMon           = _storeProps.getProperty("conn.hostmon.local", "false").trim().equalsIgnoreCase("true");
-		_localHostMonWrapperCmd = _storeProps.getProperty("conn.hostmon.local.wrapper.cmd", null);
+		_localHostMon           = _storeProps.getProperty(PROPKEY_conn_hostmonLocal, "false").trim().equalsIgnoreCase("true");
+		_localHostMonWrapperCmd = _storeProps.getProperty(PROPKEY_conn_hostmonLocalWrapperCmd, null);
 		_cloudConfig            = CloudConfig.fromConfiguration(_storeProps, _sshHostname, _sshUsername, _sshKeyFile);
 		
 		// typically faulty initialized may be: "null:-1", then unset the value

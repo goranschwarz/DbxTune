@@ -362,14 +362,51 @@ var dbxConfUpdateAdmin = (function()
 		if (row.since)           meta.push('since ' + esc(row.since));
 		if (row.restartRequired) meta.push('<span class="text-warning-emphasis">read at start: a restart is needed</span>');
 		return '<div class="dbx-pa-key">' + esc(row.key)
+			+ (row.deprecated ? ' <span class="badge text-bg-secondary">deprecated</span>' : '')
 			+ (row.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
 			+ (internal ? ' <span class="badge text-bg-warning">internal</span>' : '')
 			+ (row.sensitive ? ' <span class="badge text-bg-light border">secret</span>' : '') + '</div>'
 			+ (internal ? '<div class="dbx-pa-internal">' + esc(INTERNAL_NOTE) + '</div>' : '')
+			+ (row.deprecated ? '<div class="dbx-pa-internal">' + esc(deprecatedPlain(row)) + '</div>' : '')
 			+ (HAS_PLACEHOLDER.test(row.key) ? '<div class="dbx-pa-meta"><i>A pattern: the part in brackets is a name (a Counter Model, a provider, ...).</i></div>' : '')
 			+ '<div class="dbx-pa-desc">' + (words && words.length ? markRanges(desc, wordRanges(desc, words), 'mark') : propDocText(desc)) + '</div>'
 			+ (meta.length ? '<div class="dbx-pa-meta">' + meta.join(' &middot; ') + '</div>' : '')
 			+ (extra || '');
+	}
+
+	/** Word wrap of a key's comment: at COMMENT_WIDTH, but no break when the rest of the paragraph ends within COMMENT_SLACK after it (as DbxCentralConfTemplateWriter) */
+	var COMMENT_WIDTH = 120, COMMENT_SLACK = 30;
+
+	/** The description of a key as '## ' lines (a newline in the text is kept), the default on a line of its own */
+	function descCommentLines(row, indent)
+	{
+		var out = [];
+		String(row.desc).replace(/\r/g, '').split('\n').forEach(function(p)
+		{
+			var words = $.trim(p).split(/ +/), line = indent + '##', empty = line.length;
+			words.forEach(function(word, w)
+			{
+				if (!word)
+					return;
+				if (line.length > empty && line.length + 1 + word.length > COMMENT_WIDTH
+					&& line.length + 1 + words.slice(w).join(' ').length > COMMENT_WIDTH + COMMENT_SLACK)
+				{
+					out.push(line);
+					line = indent + '##';
+				}
+				line += ' ' + word;
+			});
+			out.push(line);
+		});
+		if (row['default'] !== undefined && row['default'] !== '' && !row.sensitive)
+			out.push(indent + '## [default: ' + row['default'] + (row.unit ? ' ' + row.unit : '') + ']');
+		return out;
+	}
+
+	/** Why a deprecated key is struck through (plain text) */
+	function deprecatedPlain(row)
+	{
+		return 'Deprecated: still read, but ' + (row.replacedBy ? 'use \'' + row.replacedBy + '\' instead.' : 'it should not be used any more.');
 	}
 
 	/** A floating box (one per name) for the completion info and the hover */
@@ -616,8 +653,8 @@ var dbxConfUpdateAdmin = (function()
 				if (m)
 					hits.push({ row: r, m: m, line: inFile[r.key] });
 			});
-			// not yet in the file first, the internal keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
-			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+			// not yet in the file first, the internal and deprecated keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
+			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL' || !!a.row.deprecated) - (b.row.level === 'INTERNAL' || !!b.row.deprecated)) || (b.m.score - a.m.score); });
 			var shown = hits.slice(0, MAX_HINTS);
 			var data = {
 				from: from,
@@ -634,6 +671,7 @@ var dbxConfUpdateAdmin = (function()
 							el.innerHTML = '<span class="dbx-pa-hk">' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
 								+ (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
 								+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="Internal: not one of the documented settings">int</span>' : '')
+								+ (h.row.deprecated ? '<span class="dbx-pa-adv" title="' + esc(deprecatedPlain(h.row)) + '">old</span>' : '')
 								+ (h.line !== undefined ? '<span class="dbx-pa-in" title="Already set in this file (line ' + (h.line + 1) + ')">&#10003;</span>' : '')
 								+ '<span class="dbx-pa-def">' + esc(def) + '</span>';
 							if (h.line !== undefined)
@@ -706,11 +744,7 @@ var dbxConfUpdateAdmin = (function()
 			var indent = cm2.getLine(lineNo).substring(0, data.from.ch);
 			if (!hasValue && /^\s*$/.test(indent) && row.desc)
 			{
-				var comment = String(row.desc).replace(/\r/g, '').split('\n').map(function(p)
-				{
-					p = $.trim(p);
-					return indent + (p ? '## ' + p : '##');
-				});
+				var comment = descCommentLines(row, indent);
 				if (lineNo === 0 || cm2.getLine(lineNo - 1) !== comment[comment.length - 1])   // not twice
 				{
 					cm2.replaceRange(comment.join('\n') + '\n', { line: lineNo, ch: 0 }, null, 'complete');
@@ -944,6 +978,13 @@ var dbxConfUpdateAdmin = (function()
 					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
 						{ className: 'dbx-pa-unknown', title: unknownPlain() }));
 					keyIssues.push({ line: ln, type: 'unknownKey', text: m[2] + ': ' + unknownPlain() });
+					return;
+				}
+				if (row.deprecated)
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
+						{ className: 'dbx-pa-deprecated', title: deprecatedPlain(row) }));
+					keyIssues.push({ line: ln, type: 'deprecated', text: m[2] + ': ' + deprecatedPlain(row) });
 					return;
 				}
 				var uc = unknownCmName(m[2], row, udcs);   // CmSummaryy.postponeTime: the CM name
@@ -1291,7 +1332,7 @@ var dbxConfUpdateAdmin = (function()
 			lookup:      function(key) { return cat ? cat.lookup(key) : null; },
 			/** The values the collector would not accept (the last check): [{ line, key, value, error }] */
 			problems:    function() { return Object.keys(valueProblems).map(function(k) { return valueProblems[k]; }); },
-			/** The issues the editor marks: [{ line (0 based), type: unknownKey | udcName | badValue | secret | badEncrypted, text }], sorted by line */
+			/** The issues the editor marks: [{ line (0 based), type: unknownKey | deprecated | udcName | badValue | secret | badEncrypted, text }], sorted by line */
 			issues:      function()
 			{
 				var list = keyIssues.slice();
@@ -2142,6 +2183,7 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
 			+ 'html[data-theme="dark"] .dbx-pa-box mark { background: #806600; }'
 			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }'
+			+ '.dbx-pa-deprecated { text-decoration: line-through #6c757d; }'
 			+ '.dbx-pa-secret { text-decoration: underline dashed #fd7e14; text-underline-offset: 3px; }'
 			+ '.dbx-pa-secret-gutter .CodeMirror-linenumber { background: rgba(253, 126, 20, 0.30); }'
 			+ '.dbx-pa-secret-gutter-bad .CodeMirror-linenumber { background: rgba(220, 53, 69, 0.35); }';
@@ -2396,6 +2438,7 @@ var dbxConfUpdateAdmin = (function()
 			saveError:    { label: 'Save error',        icon: 'fa-times-circle',       danger: true },
 			secret:       { label: 'Plain-text secret', icon: 'fa-unlock' },
 			unknownKey:   { label: 'Unknown key',       icon: 'fa-question-circle' },
+			deprecated:   { label: 'Deprecated key',    icon: 'fa-history' },
 			udcName:      { label: 'UDC name',          icon: 'fa-cube' },
 			saveWarning:  { label: 'Save warning',      icon: 'fa-exclamation-triangle' }
 		};

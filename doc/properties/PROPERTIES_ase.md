@@ -26,6 +26,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `AseDbSize.dbxCentral.DaysToFull.days`<br>**ADVANCED** | `30` days | Daily Summary Report, database space forecast: days of history DbxCentral uses for the prediction. If DbxCentral can't be reached, the local recording (about 24 hours) is used.<br>*since 2026-03-14* |
 | `AseDbSize.dbxCentral.DaysToFull.sampleMinutes`<br>**ADVANCED** | `60` minutes | Daily Summary Report, database space forecast: DbxCentral downsamples the history into buckets of this many minutes for the prediction.<br>*since 2026-03-14* |
 
+### AseErrorInfo
+
+| Property | Default | Description |
+|---|---|---|
+| `AseErrorInfo.skip.ErrorCountAbove` | `100` | Daily Summary Report, SQL Errors: do not list the SQL Text of an error number that happened more times than this.<br>*since 2019-07-01* |
+| `AseErrorInfo.skip.errors` |  | Daily Summary Report, SQL Errors: error numbers to leave out (comma separated, like `2601, 2627`).<br>*since 2019-06-19* |
+
 ### AseTopSlowNormalizedSql
 
 | Property | Default | Description |

@@ -44,6 +44,15 @@ import com.github.vertical_blank.sqlformatter.languages.Dialect;
 
 public class SqlUtils
 {
+	@PropDoc(kind = PropDoc.Kind.SYSTEM_PROPERTY, level = PropDoc.Level.ADVANCED, desc = "The directory of the external SQL pretty print program. Default: `${DBXTUNE_HOME}/resources/bin`")
+	public static final String PROPKEY_prettyPrintDir      = "dbxtune.sql.pretty.print.dir";
+	@PropDoc(kind = PropDoc.Kind.SYSTEM_PROPERTY, level = PropDoc.Level.ADVANCED, desc = "The external SQL pretty print program (in `dbxtune.sql.pretty.print.dir`).")
+	public static final String PROPKEY_prettyPrintCmd      = "dbxtune.sql.pretty.print.cmd";
+	public static final String DEFAULT_prettyPrintCmd      = "SqlFormatter";
+	@PropDoc(kind = PropDoc.Kind.SYSTEM_PROPERTY, level = PropDoc.Level.ADVANCED, desc = "Command line switches for the external SQL pretty print program.")
+	public static final String PROPKEY_prettyPrintSwitches = "dbxtune.sql.pretty.print.switches";
+	public static final String DEFAULT_prettyPrintSwitches = "/ae";
+
 //	/**
 //	 * Pretty print a SQL Statement<br>
 //	 * Uses a "generic" SQL, if you want a specific SQL Vendor to be used, use: format(String sql, String productName)
@@ -187,9 +196,9 @@ public class SqlUtils
 		if (dbxTuneHome == null) dbxTuneHome = System.getenv(DbxEnvironment.APPL_HOME);
 		if (dbxTuneHome == null) dbxTuneHome = System.getProperties().getProperty(DbxEnvironment.APPL_HOME);
 		
-		String progDir      = System.getProperties().getProperty("dbxtune.sql.pretty.print.dir",      new File(dbxTuneHome + "/resources/bin").toString());
-		String progCmd      = System.getProperties().getProperty("dbxtune.sql.pretty.print.cmd",      "SqlFormatter");
-		String progSwitches = System.getProperties().getProperty("dbxtune.sql.pretty.print.switches", "/ae");
+		String progDir      = System.getProperties().getProperty(PROPKEY_prettyPrintDir,      new File(dbxTuneHome + "/resources/bin").toString());
+		String progCmd      = System.getProperties().getProperty(PROPKEY_prettyPrintCmd,      DEFAULT_prettyPrintCmd);
+		String progSwitches = System.getProperties().getProperty(PROPKEY_prettyPrintSwitches, DEFAULT_prettyPrintSwitches);
 
 		String progExec = progDir + File.separator + progCmd;
 //		progExec = "C:\\projects\\AseTune\\resources\\bin\\SqlFormatter.exe";

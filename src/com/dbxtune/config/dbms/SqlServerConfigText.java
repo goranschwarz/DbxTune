@@ -49,6 +49,7 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -79,6 +80,13 @@ public abstract class SqlServerConfigText
 
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DBMS Config, sp_Blitz: the `@CheckUserDatabaseObjects` parameter (1 = also check the objects in the user databases: slower).")
+	public static final String PROPKEY_spBlitzCheckUserDatabaseObjects = "DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects";
+	public static final int    DEFAULT_spBlitzCheckUserDatabaseObjects = 0;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DBMS Config, sp_Blitz: the `@CheckServerInfo` parameter (1 = also list server information).")
+	public static final String PROPKEY_spBlitzCheckServerInfo          = "DbmsConfig.SpBlitz.param.checkServerInfo";
+	public static final int    DEFAULT_spBlitzCheckServerInfo          = 1;
 
 	public static void createAndRegisterAllInstances()
 	{
@@ -1575,8 +1583,8 @@ public abstract class SqlServerConfigText
 
 		@Override protected String     getSqlCurrentConfig(DbmsVersionInfo versionInfo) 
 		{
-			int    checkUserDatabaseObjects = Configuration.getCombinedConfiguration().getIntProperty("DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects", 0);
-			int    checkServerInfo          = Configuration.getCombinedConfiguration().getIntProperty("DbmsConfig.SpBlitz.param.checkServerInfo"         , 1);
+			int    checkUserDatabaseObjects = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_spBlitzCheckUserDatabaseObjects, DEFAULT_spBlitzCheckUserDatabaseObjects);
+			int    checkServerInfo          = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_spBlitzCheckServerInfo         , DEFAULT_spBlitzCheckServerInfo);
 
 			String procName = "sp_blitz";
 			

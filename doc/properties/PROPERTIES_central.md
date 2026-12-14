@@ -85,6 +85,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `CentralPersistReader.getGraphData.removeSeriesWhenAllRowsAreNull`<br>**ADVANCED** | `true` | Graphs: leave out a series (line) whose values are all NULL in the period.<br>*since 2022-11-26* |
 | `CentralPersistReader.server.list.sort`<br>**ADVANCED** | `true` | List the servers in the order of the `SERVER_LIST` file (servers not in the file come last). false = the order they are found in DbxCentral's database.<br>*since 2019-02-08* |
 
 ### CentralPersistWriterJdbc
@@ -99,6 +100,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CentralPersistWriterJdbc.save.SESSION_SAMPLE_DETAILS`<br>**ADVANCED** | `true` | Save details about each received sample (Counter Model, number of rows and graphs) in DbxCentral's database.<br>*since 2018-11-01* |
 | `CentralPersistWriterJdbc.url` | `jdbc:h2:file:${DBXTUNE_SAVE_DIR}/DBXTUNE_CENTRAL_DB` | DbxCentral's database: JDBC URL. `${DBXTUNE_SAVE_DIR}` can be used.<br>*restart required, since 2018-07-05* |
 | `CentralPersistWriterJdbc.username` | `sa` | DbxCentral's database: user name.<br>*restart required, since 2018-07-05* |
+
+### collector
+
+| Property | Default | Description |
+|---|---|---|
+| `collector.stop.timeout`<br>**ADVANCED** | `65000` ms | Restart/stop of a collector from the server admin page: how long to wait for the collector to stop.<br>*since 2021-03-02* |
 
 ### DailySummaryReport
 
@@ -141,6 +148,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `DbxCentral.baseUrl`<br>**ADVANCED** |  | The old name of `DbxCentral.public.base.url`, still read by the OAuth login redirect and the MCP address when `DbxCentral.public.base.url` is not set. DbxCentral logs a warning at start when it is set.<br>*deprecated, use `DbxCentral.public.base.url`, since 2026-04-09* |
 | `DbxCentral.h2.hostname` |  | Host name or IP that H2 clients use to reach this machine, in the JDBC URLs on the Overview page (the H2 port, default 9092, must be reachable). Use it when the machine's own name can't be reached, for example a cloud VM's internal name. Empty = the host name the collector reports.<br>*since 2026-11-04* |
 | `DbxCentral.llm.<PROVIDER>.<MODEL>.extraBody` |  | LLM Optimization Advice: JSON merged into the request body for this model (after the provider's `extraBody`), for example `{"output_config":{"effort":"high"}}`.<br>*since 2026-07-12* |
 | `DbxCentral.llm.<PROVIDER>.<MODEL>.extraHeaders` |  | LLM Optimization Advice: extra HTTP headers (a JSON object) for this model.<br>*secret, since 2026-07-12* |
@@ -250,6 +258,28 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `download.recordings.enabled` | `true` | Allow downloading recording database files from the Overview page.<br>*since 2023-05-17* |
+
+### dsr
+
+| Property | Default | Description |
+|---|---|---|
+| `dsr.reporting.period.days`<br>**ADVANCED** | `0` days | DbxCentral's own Daily Summary Report: how many days before today the period starts (0 = today).<br>*since 2023-05-17* |
+| `dsr.reporting.period.end.hour`<br>**ADVANCED** | `23` | DbxCentral's own Daily Summary Report: the hour (0-23) the period ends (today).<br>*since 2023-05-17* |
+| `dsr.reporting.period.end.minute`<br>**ADVANCED** | `59` | DbxCentral's own Daily Summary Report: the minute (0-59) the period ends.<br>*since 2023-05-17* |
+| `dsr.reporting.period.set`<br>**ADVANCED** | `true` | DbxCentral's own Daily Summary Report (of the DbxCentral machine): set the report period with the `dsr.reporting.period.*` settings. false = the report's own default period.<br>*since 2023-05-17* |
+| `dsr.reporting.period.start.hour`<br>**ADVANCED** | `0` | DbxCentral's own Daily Summary Report: the hour (0-23) the period starts.<br>*since 2023-05-17* |
+| `dsr.reporting.period.start.minute`<br>**ADVANCED** | `0` | DbxCentral's own Daily Summary Report: the minute (0-59) the period starts.<br>*since 2023-05-17* |
+
+### h2
+
+| Property | Default | Description |
+|---|---|---|
+| `h2.pg.port`<br>**ADVANCED** | `5435` | First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.pg.startServer`<br>**ADVANCED** | `true` | Start H2's PostgreSQL protocol server for DbxCentral's database.<br>*restart required, since 2017-10-30* |
+| `h2.tcp.port`<br>**ADVANCED** | `9092` | First port tried for H2's TCP server; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.tcp.startServer`<br>**ADVANCED** | `true` | Start H2's TCP server for DbxCentral's database (so other programs can read it while DbxCentral runs).<br>*restart required, since 2017-10-30* |
+| `h2.web.port`<br>**ADVANCED** | `8082` | First port tried for H2's web console; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.web.startServer`<br>**ADVANCED** | `true` | Start H2's web console for DbxCentral's database.<br>*restart required, since 2017-10-30* |
 
 ### H2WriterStat
 

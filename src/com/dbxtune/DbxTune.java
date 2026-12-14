@@ -1142,8 +1142,8 @@ public abstract class DbxTune
 
 			//-------------------------------------------------
 			// HOST MONITORING
-			if (cmd.hasOption("localHostMon"))	         storeConfigProps.setProperty("conn.hostmon.local", "true");
-			if (cmd.hasOption("localHostMonWrapperCmd")) storeConfigProps.setProperty("conn.hostmon.local.wrapper.cmd", cmd.getOptionValue("localHostMonWrapperCmd"));
+			if (cmd.hasOption("localHostMon"))	         storeConfigProps.setProperty(CounterCollectorThreadNoGui.PROPKEY_conn_hostmonLocal, "true");
+			if (cmd.hasOption("localHostMonWrapperCmd")) storeConfigProps.setProperty(CounterCollectorThreadNoGui.PROPKEY_conn_hostmonLocalWrapperCmd, cmd.getOptionValue("localHostMonWrapperCmd"));
 
 			//-------------------------------------------------
 			// SSH CONNECTION
@@ -1536,7 +1536,7 @@ if (_gui && startEvenIfGui_justToTestTheService)
 				conf.setProperty("dbxtune.ssh.user",     storeConfigProps.getProperty("conn.sshUsername", ""));
 				conf.setProperty("dbxtune.ssh.host",     storeConfigProps.getProperty("conn.sshHostname", ""));
 				conf.setProperty("dbxtune.ssh.keyFile",  storeConfigProps.getProperty("conn.sshKeyFile",  ""));
-				conf.setProperty("dbxtune.hostmon.local", storeConfigProps.getProperty("conn.hostmon.local", "false"));
+				conf.setProperty("dbxtune.hostmon.local", storeConfigProps.getProperty(CounterCollectorThreadNoGui.PROPKEY_conn_hostmonLocal, "false"));
 
 				// The command line this collector runs with (passwords masked): DbxCentral compares it with what the start script would run now
 				RuntimeMXBean rtBean = ManagementFactory.getRuntimeMXBean();

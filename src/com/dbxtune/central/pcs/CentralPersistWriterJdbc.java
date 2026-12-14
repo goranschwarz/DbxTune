@@ -83,6 +83,7 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
 
@@ -430,7 +431,7 @@ extends CentralPersistWriterBase
 				// If we want to bump up the cache... Default is 64M per GB the JVM has
 				if ( ! urlMap.containsKey("CACHE_SIZE") )
 				{
-					int h2CacheInMb = getConfig().getIntProperty("dbxtune.h2.cacheSizeInMb", -1);
+					int h2CacheInMb = getConfig().getIntProperty(PersistWriterJdbc.PROPKEY_h2CacheSizeInMb, PersistWriterJdbc.DEFAULT_h2CacheSizeInMb);
 					if (h2CacheInMb > 0)
 					{
     					int h2CacheInKb = h2CacheInMb * 1024;
@@ -469,7 +470,7 @@ extends CentralPersistWriterBase
 				if ( ! urlMap.containsKey("WRITE_DELAY") )
 				{
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", -1);
-					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 2_000);
+					int h2WriteDelay = getConfig().getIntProperty(PersistWriterJdbc.PROPKEY_h2WriteDelay, PersistWriterJdbc.DEFAULT_h2WriteDelay);
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 30_000);
 					if (h2WriteDelay > -1) // set to -1 to disable this option
 					{
@@ -480,7 +481,7 @@ extends CentralPersistWriterBase
 				}
 
 				// Check 'dbxtune.h2.url.extra'... and get values in the format: KEY1=val; KEY2=val
-				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty("dbxtune.h2.url.extra", null), "=", ";");
+				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty(PersistWriterJdbc.PROPKEY_h2UrlExtra, PersistWriterJdbc.DEFAULT_h2UrlExtra), "=", ";");
 				if ( ! h2UrlExtraMap.isEmpty() )
 				{
 					for (Entry<String, String> entry : h2UrlExtraMap.entrySet())

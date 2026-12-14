@@ -28,11 +28,16 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.cm.os.CmOsIostat;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.VersionShort;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class MonitorIoLinux 
 extends MonitorIo
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(desc = "Host monitor, disk IO on Linux (`iostat`): leave out the loop devices (`loop*`).")
+	public static final String  PROPKEY_skipLoopDevices = "hostmon.MonitorIo.skipLoopDevices";
+	public static final boolean DEFAULT_skipLoopDevices = true;
 
 	public static String getUtilExtraInfoCommand()
 	{
@@ -482,7 +487,7 @@ extends MonitorIo
 		md.addSkipRows("device", "^[Dd]evice.*"); // later versions (11,5,7 ???) of iostat do NOT have the ':' in the string...
 
 		// Skip "loop" devices
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorIo.skipLoopDevices", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipLoopDevices, DEFAULT_skipLoopDevices))
 		{
 			md.addSkipRows("device", "^loop[0-9]+");
 //			md.setSkipRows("device", "^/dev/loop[0-9]+"); // I probably mixed this one up with 'df -kP', where we have '/dev/loop...'

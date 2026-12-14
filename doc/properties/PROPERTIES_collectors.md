@@ -30,6 +30,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `conn.hostmon.cloud.project` |  | Cloud project id of the monitored database instance (GCP). Blank = taken from the credentials file, an IAM user name (`sa@project.iam`) or the environment.<br>*restart required, since 2026-11-20* |
 | `conn.hostmon.cloud.provider` | `GCP` | Cloud provider for cloud host monitoring and the cloud error log: `GCP` (Google Cloud SQL), `AWS` (Amazon RDS / Aurora) or `AZURE` (Azure Database).<br>*restart required, since 2026-11-20* |
 | `conn.hostmon.cloud.region` |  | Cloud region of the monitored database instance, for example `europe-north1`. Optional.<br>*restart required, since 2026-11-20* |
+| `conn.hostmon.local` |  | Run the host monitor commands on this machine, not over SSH (the collector runs on the DBMS host). Normally the command line switch `--localHostMon`.<br>*since 2023-02-04* |
+| `conn.hostmon.local.wrapper.cmd` |  | With `conn.hostmon.local`: a command that wraps the local host monitor commands (like `sudo -u user` or a container exec). Normally the command line switch `--localHostMonWrapperCmd`.<br>*since 2023-02-04* |
 | `conn.jdbcUrlOptions`<br>**ADVANCED** |  | Extra options added to the JDBC URL of the DBMS connection.<br>*since 2018-07-05* |
 | `conn.sshHostname` |  | Host Monitoring (SSH): the host to connect to. Normally the command line switch `-s, --sshServer`. Not set, but a user is: the DBMS host is used.<br>*since 2011-08-25* |
 | `conn.sshKeyFile` |  | Host Monitoring (SSH): a private key file to log in with, instead of a password. Same as the command line switch `-k, --sshKeyFile`.<br>*since 2018-11-01* |
@@ -69,6 +71,17 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `ExecPlanCache.lowOnMememory.removeAgeInMinutes`<br>**ADVANCED** | `60` minutes | When the JVM is low on memory: remove the execution plans in the plan cache that have not been used for this many minutes.<br>*since 2021-12-14* |
+
+### h2
+
+| Property | Default | Description |
+|---|---|---|
+| `h2.pg.port`<br>**ADVANCED** | `15435` | First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.pg.startServer`<br>**ADVANCED** | `true` | Start H2's PostgreSQL protocol server for the recording database.<br>*restart required, since 2017-10-30* |
+| `h2.tcp.port`<br>**ADVANCED** | `19092` | First port tried for H2's TCP server; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.tcp.startServer`<br>**ADVANCED** | `true` | Start H2's TCP server for the recording database (so other programs can read it while it is recorded).<br>*restart required, since 2017-10-30* |
+| `h2.web.port`<br>**ADVANCED** | `18082` | First port tried for H2's web console; the next free port is used if it is taken.<br>*restart required, since 2017-10-30* |
+| `h2.web.startServer`<br>**ADVANCED** | `true` | Start H2's web console for the recording database.<br>*restart required, since 2017-10-30* |
 
 ### hostmon
 
