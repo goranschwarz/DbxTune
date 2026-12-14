@@ -1484,6 +1484,10 @@ implements Memory.MemoryListener
 				}
 			} // end: not connected
 
+			// ObjectId cache: if the bulk load at connect failed (server still starting?), retry it now that we are connected
+			if (DbmsObjectIdCache.hasInstance())
+				DbmsObjectIdCache.getInstance().retryDeferredBulkLoad();
+
 			// HOST Monitoring connection
 			if ( ! getCounterController().isHostMonConnected() )
 			{

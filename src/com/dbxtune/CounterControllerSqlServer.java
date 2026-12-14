@@ -1986,7 +1986,19 @@ extends CounterControllerAbstract
 		
 		// Populate Object ID Cache
 		if (DbmsObjectIdCache.hasInstance() && DbmsObjectIdCache.getInstance().isBulkLoadOnStartEnabled())
-			DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+		{
+			// The bulk load uses a second connection, which can fail while the server is still starting (the first connection worked).
+			// Do not let that stop the collector: the collector loop retries it later (until then objects are looked up one by one).
+			try
+			{
+				DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+			}
+			catch (RuntimeException ex)
+			{
+				DbmsObjectIdCache.getInstance().setBulkLoadDeferred();
+				_logger.warn("BULK load of ObjectId's at noGuiConnect() failed, it will be retried in 60 seconds. Caught: " + ex);
+			}
+		}
 		else
 			_logger.info("Skipping BULK load of ObjectId's at noGuiConnect(), isBulkLoadOnStartEnabled() was NOT enabled. Property '" + DbmsObjectIdCacheSqlServer.PROPKEY_BulkLoadOnStart + "=true|false'.");
 		

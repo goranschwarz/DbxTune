@@ -1016,9 +1016,45 @@ public abstract class DbmsObjectIdCache
 		_logger.info("Begin: getBulk() in DbmsObjectIdCache. Populating local caching for looking up objectId->names for databases: " + (dbnameSet == null ? "-all-dbs-" : dbnameSet) );
 		
 		getBulk(getConnection(), dbnameSet);
-		
+
 		long execTimeMs = TimeUtils.msDiffNow(startTime);
 		_logger.info("DONE: getBulk() in DbmsObjectIdCache. execTimeMs=" + execTimeMs + ", execTimeStr=" + TimeUtils.msToTimeStrShort(execTimeMs) + " ([HH:]%MM:%SS.%ms), TotalEntries=" + size() + ", EntriesPerDb=" + sizePerDb());
+	}
+
+	/** The bulk load at connect failed (for example the server was still starting): retry it later, see retryDeferredBulkLoad() */
+	private boolean _bulkLoadDeferred        = false;
+	private long    _bulkLoadDeferredLastTry = 0;
+
+	/** Mark that the bulk load (of all databases) failed, so retryDeferredBulkLoad() does it later */
+	public void setBulkLoadDeferred()
+	{
+		_bulkLoadDeferred        = true;
+		_bulkLoadDeferredLastTry = System.currentTimeMillis();
+	}
+
+	/**
+	 * If the bulk load at connect failed, try it again (at most once a minute) until it works.
+	 * Called by the collector loop when it has a working connection.
+	 */
+	public void retryDeferredBulkLoad()
+	{
+		if ( ! _bulkLoadDeferred )
+			return;
+
+		if (TimeUtils.msDiffNow(_bulkLoadDeferredLastTry) < 60_000)
+			return;
+
+		_bulkLoadDeferredLastTry = System.currentTimeMillis();
+		_logger.info("Retrying the deferred BULK load of ObjectId's (it failed at connect).");
+		try
+		{
+			getBulk(null); // null == ALL Databases
+			_bulkLoadDeferred = false;
+		}
+		catch (RuntimeException ex)
+		{
+			_logger.warn("The deferred BULK load of ObjectId's failed again, it will be retried in 60 seconds. Caught: " + ex);
+		}
 	}
 
 //	/**
