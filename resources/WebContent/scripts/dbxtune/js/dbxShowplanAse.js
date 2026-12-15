@@ -210,7 +210,18 @@ window.AseShowplan = (function () {
 			postamble = body.slice(endIdx).trim();
 			body = body.slice(0, endIdx);
 		}
-		return { xml: body.trim(), preamble: preamble, postamble: postamble };
+		return { xml: repairXml(body.trim()), preamble: preamble, postamble: postamble };
+	}
+
+	// ASE cuts long <value>/<sqlText> strings at a fixed byte length without caring about XML
+	// escaping, so a cut-off "&lt;" leaves a bare '&' (seen: "...&lt;/mottà&Pj</value>") and the
+	// browser rejects the whole plan ("EntityRef: expecting ';'"). Escape every '&' that doesn't
+	// start one of the 5 XML entities or a character reference, and drop control characters that
+	// aren't allowed in XML. A valid plan passes through unchanged.
+	function repairXml(s) {
+		return s
+			.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
+			.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
 	}
 
 	// ASE can cache several distinct compiled plans for the very same statement (e.g. one compiled
@@ -226,7 +237,7 @@ window.AseShowplan = (function () {
 		lastParseError = null;
 		if (!xmlString || !xmlString.trim()) { lastParseError = 'Plan text is empty'; return null; }
 		var extracted = extractXml(xmlString);
-		var cleanXml  = extracted ? extracted.xml : xmlString.trim();
+		var cleanXml  = extracted ? extracted.xml : repairXml(xmlString.trim());
 		try {
 			var xmlDoc = $.parseXML(cleanXml);
 			var $doc   = $(xmlDoc);
@@ -1203,9 +1214,13 @@ window.AseShowplan = (function () {
 		return (Math.round(n * 100) / 100).toString();
 	}
 
+	// A negative Est (ASE writes -1) means the optimizer made no estimate for this operator - nothing to compare.
+	// Below 100 rows on both sides a big ratio is noise (ASE rounds tiny estimates down to 0: Est 0 / Act 1) -
+	// same limit as the other vendors' renderers.
 	function isEstActWarn(m) {
-		if (m.estRows === undefined || m.actRows === undefined) return false;
-		if (m.estRows <= 0) return m.actRows > 0;
+		if (m.estRows === undefined || m.actRows === undefined || m.estRows < 0) return false;
+		if (Math.max(m.estRows, m.actRows) < 100) return false;
+		if (m.estRows === 0) return m.actRows > 0;
 		var ratio = m.actRows / m.estRows;
 		return ratio > 10 || ratio < 0.1;
 	}
@@ -1213,8 +1228,8 @@ window.AseShowplan = (function () {
 	// Act as a percentage of Est - undefined when either side is missing (nothing to compare),
 	// Infinity when Est is 0 but Act isn't (no meaningful ratio, but still clearly "way off").
 	function estActPercent(m) {
-		if (m.estRows === undefined || m.actRows === undefined) return undefined;
-		if (m.estRows <= 0) return m.actRows > 0 ? Infinity : undefined;
+		if (m.estRows === undefined || m.actRows === undefined || m.estRows < 0) return undefined;
+		if (m.estRows === 0) return m.actRows > 0 ? Infinity : undefined;
 		return (m.actRows / m.estRows) * 100;
 	}
 

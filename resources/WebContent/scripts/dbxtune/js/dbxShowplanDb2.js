@@ -1296,8 +1296,8 @@ window.Db2Showplan = (function () {
 				}
 				if (m.actRows !== undefined && m.estRows !== undefined) {
 					var est = m.estRows, act = m.actRows;
-					var ratio = (est > 0 && act > 0) ? Math.max(act / est, est / act) : (Math.max(est, act) >= 100 ? 1e9 : 1);
-					if (ratio >= 10) {
+					var ratio = (est > 0 && act > 0) ? Math.max(act / est, est / act) : 1e9;
+					if (ratio >= 10 && Math.max(est, act) >= 100) {   // a big ratio on a handful of rows is noise
 						var dir = act > est ? Math.round(ratio) + 'x more' : Math.round(ratio) + 'x fewer';
 						var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
 						var ed = isFinite(ratio) ? dir : 'mismatch';
