@@ -2138,6 +2138,15 @@
 		return text.replace(DYNAMIC_SQL_WRAPPER_RE, '');
 	}
 
+	// No SQL text given, or only comments (e.g. "-- SQL text not sampled ..." from Top SQL Explorer):
+	// use the statement in the XML plan (<text><![CDATA[SQL Text: ...]]></text>) instead
+	function _aseSqlTextOrPlanSql(sqlText, planText, isXml) {
+		var given = (_aseStripHtmlWrapper(sqlText) || '').trim();
+		var onlyComments = given.split('\n').every(function (l) { return !l.trim() || l.trim().indexOf('--') === 0; });
+		if (!isXml || !onlyComments || typeof AseShowplan === 'undefined' || !AseShowplan.extractSqlText) return sqlText;
+		return AseShowplan.extractSqlText(planText) || sqlText;
+	}
+
 	var _aseShowplanZoom = undefined;
 	var _aseShowplanLastPlanText = undefined;
 	var _aseShowplanLastIsXml = undefined;
@@ -2749,6 +2758,7 @@
 				? Boolean(AseShowplan.extractXml(planText))
 				: /(?:<\?xml\b|<query(?:\s|>))/i.test(planText);
 		}
+		sqlText = _aseSqlTextOrPlanSql(sqlText, planText, isXml);
 
 		$('#dbx-view-aseShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-aseShowplan-plan-summary', $dlg).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
@@ -4002,6 +4012,7 @@ function _initGlobalEscClose() {
 			if (!e.relatedTarget) return;
 			var data = $(e.relatedTarget).data();
 			var isXml = data.planisxml === true || data.planisxml === 'true';
+			var aseSqlText = _aseSqlTextOrPlanSql(data.sqltext, data.plan, isXml);
 
 			$('#dbx-view-aseShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-aseShowplan-plan-summary', this).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
@@ -4011,7 +4022,7 @@ function _initGlobalEscClose() {
 			$planEl.text(displayedPlanText);
 			$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
 			_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
-			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(data.sqltext) || '');
+			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(aseSqlText) || '');
 			_autoFormatSql(aseShowplanFormatSql);
 			// NOT rendered here - show.bs.modal fires before the modal is actually visible (still
 			// display:none / mid-transition), so #dbx-view-aseShowplan-graphContent measures as
@@ -4034,7 +4045,7 @@ function _initGlobalEscClose() {
 				var tiDb  = data.dbname || '';
 				tiBody.setAttribute('data-srv',     tiSrv);
 				tiBody.setAttribute('data-dbname',  tiDb);
-				tiBody.setAttribute('data-sqltext', data.sqltext || '');
+				tiBody.setAttribute('data-sqltext', aseSqlText || '');
 				// Not supplied on this path - clear what a previous programmatic open may have left behind,
 				// so the LLM sections never pick up another statement's (or server's) values
 				tiBody.setAttribute('data-workloaddata', '');

@@ -1895,6 +1895,7 @@ var DbxTopSql = (function () {
 			detailCache:       {},
 			detailPromises:    {},
 			detailAttempted:   {},
+			unsampledFetchRunning: false, // fetchPlansForUnsampledSql()
 			detailLoading:     false,
 			cloudPlansCache:   {},                                       // Postgres on GCP: Query Insights plan samples per statement and window
 			cloudPlansAttempted: {},
@@ -4256,6 +4257,32 @@ var DbxTopSql = (function () {
 			} else {
 				renderMatrix(rows);
 			}
+			fetchPlansForUnsampledSql(rows);
+		}
+
+		/**
+		 * ASE: rows with "-- SQL text not sampled ...": load their plans in the background, one at a time,
+		 * so applySqlTextFromPlan() (in fetchDetail) can show the SQL text from the plan without a click.
+		 * The details are cached, so clicking such a row later needs no new request.
+		 */
+		function fetchPlansForUnsampledSql(rows) {
+			if (state.unsampledFetchRunning) return;
+			var srv = state.srv;
+			var todo = rows.filter(function (r) {
+				var k = srv + '|' + (r.dbname || '') + '|' + r.statementId;
+				return String(r.sqlText || '').indexOf('-- SQL text not sampled') === 0
+					&& !state.detailCache[k] && !state.detailPromises[k] && !state.detailAttempted[k];
+			});
+			if (!todo.length) return;
+			state.unsampledFetchRunning = true;
+			(function next() {
+				var r = todo.shift();
+				if (!r || state.srv !== srv) { state.unsampledFetchRunning = false; return; }
+				var k = srv + '|' + (r.dbname || '') + '|' + r.statementId;
+				if (state.detailCache[k] || state.detailPromises[k]) { next(); return; }
+				state.detailAttempted[k] = true;
+				fetchDetail(r, k, true).then(next, next);
+			})();
 		}
 
 		/**
@@ -5102,6 +5129,7 @@ var DbxTopSql = (function () {
 				state.detailAttempted[detailKey] = true;
 				fetchDetail(sel, detailKey);
 			}
+			if (applySqlTextFromPlan(sel, detail)) renderWorkbenchTable(rows);
 
 			var vendorKey   = state.data ? (state.data.vendor || '') : '';
 			var selectedSrc = state.data ? (state.data.selectedSource || '') : '';
@@ -6358,8 +6386,35 @@ var DbxTopSql = (function () {
 				});
 		}
 
-		function fetchDetail(sel, cacheKey) {
+		/**
+		 * ASE: "-- SQL text not sampled ..." - take the SQL text from the first loaded XML plan that has one
+		 * (<text><![CDATA[SQL Text: ...]]></text>), so the table and the inspector show the statement.
+		 * Returns true when sel was changed.
+		 */
+		function applySqlTextFromPlan(sel, detail) {
+			if (!sel || !detail || !Array.isArray(detail.plans)) return false;
+			if (String(sel.sqlText || '').indexOf('-- SQL text not sampled') !== 0) return false;
+			if (typeof AseShowplan === 'undefined' || !AseShowplan.extractSqlText) return false;
+			for (var i = 0; i < detail.plans.length; i++) {
+				var sql = detail.plans[i] ? AseShowplan.extractSqlText(detail.plans[i].planText) : '';
+				if (!sql) continue;
+				var preview = sql.replace(/\s+/g, ' ').trim();
+				sel.sqlText        = sql;
+				sel.sqlTextPreview = preview.length > 400 ? preview.slice(0, 400) + '...' : preview; // as TopSqlServlet's SQL_PREVIEW_MAX_LEN
+				return true;
+			}
+			return false;
+		}
+
+		/** @param background true: loaded for another row than the selected one (fetchPlansForUnsampledSql) */
+		function fetchDetail(sel, cacheKey, background) {
 			if (state.detailPromises[cacheKey]) return state.detailPromises[cacheKey];
+			// background: redraw the inspector only when the selected row still waits for its detail (it is not fetched while another is loading)
+			function renderAfterLoad() {
+				var cur = background ? getVisibleRows().find(function (r) { return r.key === state.selectedKey; }) : null;
+				if (!background || !cur || cur === sel || !state.detailCache[state.srv + '|' + (cur.dbname || '') + '|' + cur.statementId])
+					renderActiveInspector();
+			}
 			state.detailLoading = true;
 			var meta = activeMeta();
 			var bodyParams = new URLSearchParams();
@@ -6455,12 +6510,16 @@ var DbxTopSql = (function () {
 							if (json && json.error) {
 								var errRes = { plans: [], tables: [], error: json.error, message: json.message || json.error };
 								state.detailCache[cacheKey] = errRes;
-								renderActiveInspector();
+								renderAfterLoad();
 								return errRes;
 							}
 							var res = json || { plans: [], tables: [] };
 							state.detailCache[cacheKey] = res;
-							renderActiveInspector();
+							if (applySqlTextFromPlan(sel, res) && state.rankBy !== 'chatty' && state.rankBy !== 'gone') {
+								if (state.viewMode === 'workbench') renderWorkbenchTable(getVisibleRows());
+								else renderMatrix(getVisibleRows());
+							}
+							renderAfterLoad();
 							return res;
 						});
 					})
@@ -6469,7 +6528,7 @@ var DbxTopSql = (function () {
 						state.detailLoading = Object.keys(state.detailPromises).length > 0;
 						var fallback = { plans: [], tables: [], error: 'network-error', message: (err && err.message) ? err.message : 'Network error' };
 						state.detailCache[cacheKey] = fallback;
-						renderActiveInspector();
+						renderAfterLoad();
 						return fallback;
 					});
 			}

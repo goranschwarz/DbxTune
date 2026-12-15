@@ -224,6 +224,18 @@ window.AseShowplan = (function () {
 			.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
 	}
 
+	// The SQL statement of an XML plan: <query><text><![CDATA[SQL Text: select ...]]></text>.
+	// Returns '' when the text isn't an XML plan or has no <text>.
+	function extractSqlText(rawText) {
+		var extracted = extractXml(rawText);
+		if (!extracted) return '';
+		var xmlDoc;
+		try { xmlDoc = $.parseXML(extracted.xml); } catch (ex) { return ''; }
+		var textEl = $(xmlDoc).find('query > text').first();
+		if (!textEl.length) textEl = $(xmlDoc).find('text').first();
+		return (textEl.text() || '').replace(/^\s*SQL Text:\s*/i, '').trim();
+	}
+
 	// ASE can cache several distinct compiled plans for the very same statement (e.g. one compiled
 	// per differing literal/parameter values, or after auto-recompiles) - show_cached_plan_in_xml
 	// then emits several sibling <plan> elements under one <query>, each with its own <planId>,
@@ -2709,6 +2721,7 @@ window.AseShowplan = (function () {
 
 	return {
 		extractXml: extractXml,
+		extractSqlText: extractSqlText,
 		parseXml: parseXml,
 		parseText: parseText,
 		render: render,
