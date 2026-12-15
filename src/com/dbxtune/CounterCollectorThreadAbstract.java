@@ -170,7 +170,10 @@ extends Thread
 				{
 					try
 					{
-						serverName = conn.getDbmsServerName();							
+						// The alias (-A) first: the name from the DBMS may be an IP (for example GCP Cloud SQL), which is of no help in an Alarm mail
+						serverName = getCounterController().getServerAliasName();
+						if (StringUtil.isNullOrBlank(serverName))
+							serverName = conn.getDbmsServerName();
 						jdbcUrl    = conn.getMetaData().getURL();
 						
 						// If it's a long URL, simply strip off all the various options, and just keep the BASE url

@@ -94,11 +94,13 @@ import com.dbxtune.gui.MainFrame;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
+import com.dbxtune.sql.JdbcUrlParser;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoPostgres;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
@@ -371,7 +373,10 @@ extends CounterControllerAbstract
 
 //		String sql = "select current_timestamp, sys_context('USERENV','INSTANCE_NAME') as Instance, sys_context('USERENV','SERVER_HOST') as onHost from dual";
 //		String sql = "select current_timestamp, 'DUMMY_INSTANCE' as Instance, 'DUMMY_HOSTNAME' as onHost";
-		String sql = "select current_timestamp, inet_server_addr() as onIp, inet_server_port() as portNum";
+		// 'cluster_name': current_setting(name, missing_ok) exists from 9.6 (current_setting('cluster_name') throws below 9.5, where the parameter is unknown)
+		DbxConnection monConn = getMonConnection();
+		String clusterNameSql = (monConn != null && monConn.getDbmsVersionNumber() >= Ver.ver(9,6)) ? "current_setting('cluster_name', true)" : "null";
+		String sql = "select current_timestamp, inet_server_addr() as onIp, inet_server_port() as portNum, " + clusterNameSql + " as clusterName";
 
 		try
 		{
@@ -385,6 +390,7 @@ extends CounterControllerAbstract
 				Timestamp ts   = rs.getTimestamp(1);
 				String    ip   = rs.getString(2).trim();
 				String    port = rs.getString(3).trim();
+				String    clusterName = StringUtil.trim(rs.getString(4));
 //				counterClearTime = rs.getTimestamp(4);
 
 				String hostname = ip;
@@ -427,9 +433,40 @@ extends CounterControllerAbstract
 					}
 				}
 
+				// No name from reverse DNS (getHostName() returns the IP itself, or the lookup failed), for example
+				// GCP Cloud SQL where inet_server_addr() is a link-local 169.254.x.x address. An IP is of no help in an
+				// Alarm mail, so use (in order): cluster_name, the server alias (-A), the host from the JDBC URL, the IP
+				// NOTE: A name from DNS is kept, since without an alias it's the DbxCentral schema name
+				String urlHost = null;
+				String urlPort = port;
+				if (hostname.equals(ip))
+				{
+					try
+					{
+						JdbcUrlParser url = JdbcUrlParser.parse(getMonConnection().getMetaData().getURL());
+						String  host = url.getHost();
+						boolean isIpOrLocal = host == null || host.matches("[0-9.]+") || host.contains(":") || host.equalsIgnoreCase("localhost");
+						if (StringUtil.hasValue(host) && ! isIpOrLocal)
+						{
+							urlHost = host;
+							if (url.getPort() > 0)
+								urlPort = Integer.toString(url.getPort()); // The port we connected to (may differ from inet_server_port(), for example a Docker port mapping)
+						}
+					}
+					catch (Exception ex)
+					{
+						_logger.debug("createPcsHeaderInfo(): Problems getting the host from the JDBC URL. Caught: " + ex);
+					}
+				}
+				String aliasName = getServerAliasName();
+
 				mainSampleTime   = ts;
-				dbmsServerName   = DbxTune.stripSrvName(hostname + ":" + port);
-				dbmsHostname     = hostname;
+				if      ( ! hostname.equals(ip)           ) dbmsServerName = DbxTune.stripSrvName(hostname + ":" + port);
+				else if (StringUtil.hasValue(clusterName) ) dbmsServerName = clusterName;
+				else if (StringUtil.hasValue(aliasName)   ) dbmsServerName = aliasName;
+				else if (urlHost != null                  ) dbmsServerName = DbxTune.stripSrvName(urlHost + ":" + urlPort);
+				else                                        dbmsServerName = DbxTune.stripSrvName(ip + ":" + port);
+				dbmsHostname     = urlHost != null ? urlHost : hostname;
 				
 				_logger.debug("createPcsHeaderInfo(): dbmsServerName='" + dbmsServerName + "', dbmsHostname='" + dbmsHostname + "', mainSampleTime='" + mainSampleTime + "'.");
 			}

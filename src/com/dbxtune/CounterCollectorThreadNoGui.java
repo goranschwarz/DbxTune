@@ -1399,7 +1399,11 @@ implements Memory.MemoryListener
 					// Set the connection to be used
 					//getCounterController().setMonConnection( DbxConnection.createDbxConnection(conn) );
 					getCounterController().setMonConnection(conn);
-					
+
+					// The alias must be known before the first createPcsHeaderInfo(), which may use it as the DBMS server name (Postgres, when the IP has no DNS name)
+					if (StringUtil.hasValue(_dbmsServerAlias))
+						getCounterController().setServerAliasName(_dbmsServerAlias);
+
 					madeNewMonConnection = true;
 
 					// Check "stuff"
