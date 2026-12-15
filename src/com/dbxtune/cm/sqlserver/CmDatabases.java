@@ -232,6 +232,10 @@ extends CountersModel
 	public static final String  PROPKEY_sample_locks                 = PROP_PREFIX + ".sample.locks";
 	public static final boolean DEFAULT_sample_locks                 = true;
 
+	@PropDoc(desc = "When composing SQL for 'database_query_store_options' use OPTION (RECOMPILE)")
+	public static final String  PROPKEY_sql_useRecompile_databaseQueryStoreOptions = PROP_PREFIX + ".sql.use.recompile.database_query_store_options";
+	public static final boolean DEFAULT_sql_useRecompile_databaseQueryStoreOptions = false;
+
 //	public static final String  PROPKEY_spaceusageInMb               = PROP_PREFIX + ".sample.spaceusageInMb";
 //	public static final boolean DEFAULT_spaceusageInMb               = false;
 	
@@ -1828,6 +1832,12 @@ extends CountersModel
 		String sql_queryStore = "";
 		if (srvVersion >= Ver.ver(2016))
 		{
+			String optionRecompile = "";
+			if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sql_useRecompile_databaseQueryStoreOptions, DEFAULT_sql_useRecompile_databaseQueryStoreOptions))
+			{
+				optionRecompile = "OPTION (RECOMPILE) \n";
+			}
+
 			sql_queryStore = ""
 			    + "\n"
 			    + "\n"
@@ -1848,7 +1858,7 @@ extends CountersModel
 			    + "    ,cast(((current_storage_size_mb*1.0)/(max_storage_size_mb*1.0))*100.0 as numeric(10,1)) as usedPct \n"
 			    + "    ,readonly_reason \n"
 			    + "FROM sys.database_query_store_options \n"
-			    + "OPTION(RECOMPILE);  \n"
+			    + optionRecompile
 			    + "' \n"
 			    + "-- Note: Sometimes: 'actual_state' shows WRONG value WITHOUT OPTION(RECOMPILE) \n"
 			    + "";
