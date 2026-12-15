@@ -564,7 +564,7 @@ extends Throwable
 	 * If {@link #setFullDurationAdjustmentInSec()} has NOT been set it will simply call {@link #getDuration()}<br>
 	 * Otherwise it will add the "Full Duration Adjustment In Seconds" to the Duration Time.
 	 * <p>
-	 * it will be displayed as "[HH:]MM:SS" where hours only will be displayed if the alarm has been active for over an hour 
+	 * Displayed as "[#d] [#h] #m #s", for example "33d 15h 21m 4s" or "4m 7s" (see {@link TimeUtils#msToDurationStr(long)})
 	 */ 
 	public String getFullDuration()
 	{
@@ -575,9 +575,9 @@ extends Throwable
 	 * If {@link #setFullDurationAdjustmentInSec()} has NOT been set it will simply call {@link #getDuration()}<br>
 	 * Otherwise it will add the "Full Duration Adjustment In Seconds" to the Duration Time.
 	 * <p>
-	 * it will be displayed as "[HH:]MM:SS" where hours only will be displayed if the alarm has been active for over an hour
+	 * Displayed as "[#d] [#h] #m #s", for example "33d 15h 21m 4s" or "4m 7s" (see {@link TimeUtils#msToDurationStr(long)})
 	 * 
-	 * @param addExtraInfo    Adds some extra information to the output: (MM:SS)  and the Number of seconds it was adjusted with  
+	 * @param addExtraInfo    Adds the Number of seconds it was adjusted with: " -- Added/Adjusted ## Seconds to the Alarm Raise Time"
 	 */ 
 	public String getFullDuration(boolean addExtraInfo)
 	{
@@ -588,12 +588,7 @@ extends Throwable
 		if ( hasFullDurationAdjustment() )
 			ageInMs += getFullDurationAdjustmentInSec() * 1000;
 
-		// Format the MS to a more readable
-		String retStr = TimeUtils.msToTimeStr("%?HH[:]%MM:%SS", ageInMs);
-
-		// Add a 'HH:MM:SS' or 'MM:SS' description
-		String timeDesc = (ageInMs > 3600 * 1000) ? "HH:MM:SS" : "MM:SS";
-		retStr += " (" + timeDesc + ")"; 
+		String retStr = TimeUtils.msToDurationStr(ageInMs);
 
 		// Add some more info
 		if (addExtraInfo && hasFullDurationAdjustment())
@@ -613,20 +608,11 @@ extends Throwable
 //	}
 
 	/** 
-	 * For how long has this Alarm been active. it will be displayed as "[HH:]MM:SS" where hours only will be displayed if the alarm has been active for over an hour 
+	 * For how long has this Alarm been active, as "[#d] [#h] #m #s", for example "33d 15h 21m 4s" or "4m 7s" (see {@link TimeUtils#msToDurationStr(long)})
 	 */ 
 	public String getAlarmDuration()
 	{
-		long ageInMs = getCrAgeInMs();
-
-		// Format the MS to a more readable
-		String retStr = TimeUtils.msToTimeStr("%?HH[:]%MM:%SS", ageInMs);
-
-		// Add a 'HH:MM:SS' or 'MM:SS' description
-		String timeDesc = (ageInMs > 3600 * 1000) ? "HH:MM:SS" : "MM:SS";
-		retStr += " (" + timeDesc + ")"; 
-
-		return retStr;
+		return TimeUtils.msToDurationStr(getCrAgeInMs());
 	}
 
 	

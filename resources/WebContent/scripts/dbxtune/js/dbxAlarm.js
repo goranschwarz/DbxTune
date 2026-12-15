@@ -251,8 +251,8 @@ function alarmDetailShowModal(rowJson)
 // ── Alarm table row/cell callbacks ──────────────────────────────────────────
 
 /**
- * TR callback for alarm tables — severity row-class + muted dimming + click-to-detail.
- * Shared between index.html (active alarms bar) and graph.html (alarm panel).
+ * TR callback for alarm tables made by jsonToTable() — severity row-class + muted dimming + click-to-detail.
+ * Used by the old (hidden) #active-alarms bar in graph.html; the Alarm Panel has its own table (_alarmRenderTable).
  */
 var alarmTrCallback = function(tr, row)
 {
@@ -276,9 +276,8 @@ var alarmTrCallback = function(tr, row)
 };
 
 /**
- * TD callback for alarm tables — mute button, severity/action badges,
- * string truncation, timestamp formatting.
- * Shared between index.html and graph.html.
+ * TD callback for alarm tables made by jsonToTable() — mute button, severity/action badges,
+ * string truncation, timestamp formatting. See alarmTrCallback.
  */
 var alarmTdCallback = function(td, metaData, cellContent, rowData)
 {
@@ -440,87 +439,52 @@ function alarmMuteSubmit(action)
 }
 
 // ── Shared Alarm Panel ────────────────────────────────────────────────────────
-// Injected on DOMReady if #alarm-panel is not already in the page HTML.
-// graph.html has it statically; index.html (and future pages) get it injected.
+// Injected on DOMReady: the same panel on index.html and graph.html (CSS in dbxAlarm.css).
+// graph.html adds: the 'Alarms...' button (dbxAlarmOverview.js) and the history window (dbxcentral.graph.js).
 
 $(function() {
 	if ($('#alarm-panel').length === 0) {
-		// Inject panel CSS (graph.html has it statically; other pages need it here)
-		$('head').append([
-			"<style id='alarm-panel-injected-css'>",
-			"#alarm-panel {",
-			"  position: fixed; bottom: 0; left: 0; width: 100%; height: 20%; min-height: 120px;",
-			"  background: var(--bs-body-bg, #fff); color: var(--bs-body-color, #212529); border-top: 2px solid rgba(200,110,0,0.6);", // follows the page light/dark theme (dbxTheme.js)
-			"  box-shadow: 0 -4px 12px rgba(0,0,0,0.15); z-index: 910;",
-			"  display: flex; flex-direction: column; overflow: hidden;",
-			"}",
-			"#alarm-panel-header {",
-			"  display: flex; align-items: center; cursor: move; padding: 4px 8px;",
-			"  background: rgba(255,148,20,0.85); color: #fff;",
-			"  border-bottom: 2px solid rgba(200,110,0,0.9); flex-shrink: 0; gap: 6px;",
-			"}",
-			"#alarm-panel-header label { color: #fff !important; }",
-			"#alarm-panel-header .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }",
-			"#alarm-panel-body { flex: 1; overflow: auto; padding: 4px 8px; font-size: 0.82em; }",
-			"#alarm-panel.alarm-dark { background:#1e1e1e; border-top-color:rgba(200,110,0,0.9); }",
-			"#alarm-panel.alarm-dark #alarm-history-range { background:rgba(180,90,0,0.6) !important; color:#fff; }",
-			"#alarm-panel.alarm-dark #alarm-history-range input { background:#2a1a00; color:#ffe0b0; border-color:#a06000; }",
-			"#alarm-panel.alarm-dark #alarm-panel-body { background:#1e1e1e; color:#e0e0e0; }",
-			"#alarm-panel.alarm-dark #alarm-panel-body .table { color:#e0e0e0; }",
-			"#alarm-panel.alarm-dark #alarm-panel-body .table th { background:#2d2d2d !important; color:#ddd; border-color:#444; }",
-			"#alarm-panel.alarm-dark #alarm-panel-body .table td { border-color:#3a3a3a; color:#e0e0e0; background-color:#1e1e1e; }",
-			"#alarm-panel.alarm-dark #alarm-panel-body .table-hover tbody tr:hover td { background:#2a2a2a; color:#fff; }",
-			"</style>"
-		].join('\n'));
-
+		var hasOverview = (typeof cmAlarmOverviewOpen === 'function');
 		$('body').append([
 			"<div id='alarm-panel' class='alarm-panel-class' style='display:none;'>",
 			"  <div id='alarm-panel-header' class='alarm-panel-hdr-class'>",
-			"    <strong><i class='fa fa-bell'></i> <span id='alarm-panel-title'>Active Alarms</span></strong>",
-			"    &nbsp;",
-			"    <label style='font-size:0.8em;font-weight:normal;margin:0 8px 0 0;cursor:pointer;' title='Include muted alarms'>",
-			"      <input type='checkbox' id='alarm-show-muted-chk' onclick='alarmPanelShowMutedToggle(this);'>",
-			"      &nbsp;Show muted",
-			"    </label>",
-			"    <span style='font-size:0.8em;display:flex;align-items:center;gap:3px;'>",
-			"      <button style='font-size:0.85em;height:20px;padding:0 4px;cursor:pointer;' title='Clear filter'",
-			"              onclick=\"document.getElementById('alarm-filter-input').value='';alarmPanelFilterInput('');\">&#x2715;</button>",
-			"      <span id='alarm-filter-count' style='color:#fff;white-space:nowrap;flex-shrink:0;'></span>",
-			"      <span style='white-space:nowrap;'>Filter:</span>",
-			"      <input type='text' id='alarm-filter-input' placeholder='regex  or  where col = val'",
-			"             style='font-size:0.85em;height:20px;padding:0 4px;width:400px;font-family:monospace;'",
-			"             oninput='alarmPanelFilterInput(this.value);'>",
+			"    <span class='al-title'><i class='fa fa-bell'></i> <span id='alarm-panel-title'>Active Alarms</span></span>",
+			"    <span id='alarm-panel-count' class='badge rounded-pill text-bg-danger' title='Active alarms (not muted)'>0</span>",
+			"    <span id='alarm-panel-muted' class='badge rounded-pill text-bg-secondary' style='display:none;' title='Muted alarms'></span>",
+			"    <span class='al-grp'>",
+			"      <label title='Include the muted alarms in the list'><input type='checkbox' id='alarm-show-muted-chk' onclick='alarmPanelShowMutedToggle(this);'> Show muted</label>",
+			"      <label title='Auto: Open when there are Active Alarms, Close when no alarms'><input type='checkbox' id='alarm-auto-open-chk' name='alarm-auto-open-chk' onclick='alarmAutoOpenChkClick(this);' value='auto-open' checked> Auto Open</label>",
+			"    </span>",
+			"    <span class='al-grp'>",
+			"      <span class='al-grp-lbl'>Filter</span>",
+			"      <input type='text' id='alarm-filter-input' class='al-filter' placeholder='regex  or  where col = val  (Ctrl+Space for columns)'",
+			"             oninput='alarmPanelFilterInput(this.value);' onkeydown='alarmFilterKeydown(event);'>",
+			"      <button type='button' class='al-clear' title='Clear filter' onclick=\"document.getElementById('alarm-filter-input').value='';alarmPanelFilterInput('');\">&#x2715;</button>",
+			"      <span id='alarm-filter-count' class='al-grp-lbl'></span>",
 			"    </span>",
 			"    <span style='margin-left:auto;'></span>",
-			"    <label style='font-size:0.8em;font-weight:normal;margin:0 8px 0 0;cursor:pointer;'",
-			"           title='Auto: Open when there are Active Alarms, Close when no alarms'>",
-			"      <input type='checkbox' id='alarm-auto-open-chk' name='alarm-auto-open-chk'",
-			"             onclick='alarmAutoOpenChkClick(this);' value='auto-open' checked>",
-			"      &nbsp;Auto Open",
-			"    </label>",
-			"    <span id='alarm-theme' style='font-size:0.8em;'></span>",   // Auto/Light/Dark: _alarmThemeCtrl()
-			"    &nbsp;",
-			"    <button type='button' class='btn-close' aria-label='Close' onclick='alarmPanelToggle();'></button>",
+			(hasOverview
+				? "    <button type='button' class='btn btn-sm btn-outline-secondary al-hdr-btn' onclick='cmAlarmOverviewOpen();' title='List/Search all alarms in all Counters'><i class='fa fa-bell'></i> Alarms...</button>"
+				: ""),
+			"    <span id='alarm-theme'></span>",   // Auto/Light/Dark: _alarmThemeCtrl()
+			"    <button type='button' class='btn-close' aria-label='Close' title='Close' onclick='alarmPanelToggle();'></button>",
 			"  </div>",
-			"  <div id='alarm-history-range' style='display:none;padding:2px 8px;background:rgba(255,148,20,0.55);font-size:0.8em;color:#fff;flex-shrink:0;'>",
-			"    Window: &minus;<input type='number' id='alarm-panel-before' min='1' max='1440' value='30'",
-			"            style='width:46px;font-size:0.85em;padding:0 2px;height:18px;' onchange='alarmHistoryWindowChanged();'>&nbsp;min",
+			"  <div id='alarm-history-range'>",
+			"    Window: &minus;<input type='number' id='alarm-panel-before' min='1' max='1440' value='30' onchange='alarmHistoryWindowChanged();'>&nbsp;min",
 			"    &nbsp;/&nbsp;",
-			"    +<input type='number' id='alarm-panel-after' min='0' max='1440' value='5'",
-			"            style='width:46px;font-size:0.85em;padding:0 2px;height:18px;' onchange='alarmHistoryWindowChanged();'>&nbsp;min",
+			"    +<input type='number' id='alarm-panel-after' min='0' max='1440' value='5' onchange='alarmHistoryWindowChanged();'>&nbsp;min",
 			"  </div>",
 			"  <div id='alarm-panel-body'>",
 			"    <div id='alarm-panel-content'></div>",
 			"  </div>",
 			"</div>"
 		].join('\n'));
+		// graph.html (dbxGraphPage.js) sets these again later, with its own geometry save/restore
 		if ($.fn.draggable) $('#alarm-panel').draggable({ handle: '#alarm-panel-header', containment: 'window' });
 		if ($.fn.resizable) $('#alarm-panel').resizable({ handles: 'n,e,s,w,ne,nw,se,sw' });
 	}
 
 	// Seed in-memory scroll pos from localStorage (persists across page reloads).
-	// Runs unconditionally — graph.html has a static panel so the inject block above is skipped,
-	// but the scroll listener must still be attached.
 	try {
 		var _saved = JSON.parse(localStorage.getItem(_alarmPageKey('alarmPanel-scroll')) || 'null');
 		if (_saved) { _alarmScrollPos.top = _saved.top || 0; _alarmScrollPos.left = _saved.left || 0; }
@@ -608,17 +572,21 @@ function alarmPanelUpdateBtn(activeCount, mutedCount)
 		$('#alarm-btn-icon').removeClass('fa-bell-slash').addClass('fa-bell');
 		$('#alarm-panel-btn').addClass('alarm-active');
 		$('#alarm-btn-count').text(activeCount).css('display', 'inline-block');
+		$('#alarm-panel-count').text(activeCount).removeClass('text-bg-secondary').addClass('text-bg-danger');
 		$('#active-alarms-top').show();
 	} else {
 		$('#alarm-btn-icon').removeClass('fa-bell').addClass('fa-bell-slash');
 		$('#alarm-panel-btn').removeClass('alarm-active');
 		$('#alarm-btn-count').css('display', 'none');
+		$('#alarm-panel-count').text('0').removeClass('text-bg-danger').addClass('text-bg-secondary');
 		$('#active-alarms-top').hide();
 	}
 	if (mutedCount > 0) {
 		$('#alarm-btn-muted').text(mutedCount).css('display', 'inline-block');
+		$('#alarm-panel-muted').text(mutedCount + ' muted').css('display', 'inline-block');
 	} else {
 		$('#alarm-btn-muted').css('display', 'none');
+		$('#alarm-panel-muted').css('display', 'none');
 	}
 }
 
@@ -688,14 +656,14 @@ function alarmPanelApplyFilter()
 		var msg = (_alarmPanelAllData.filter(function(e) { return !e.isMuted; }).length === 0)
 			? '<div class="alert alert-success mt-1 mb-0 py-1 px-2" style="font-size:0.9em;">&#10003; No active alarms.</div>'
 			: '<div class="alert alert-info mt-1 mb-0 py-1 px-2" style="font-size:0.9em;">No alarms match the filter.</div>';
+		$('#alarm-panel-content').find('th[data-bs-toggle="tooltip"]').tooltip('dispose');
 		$('#alarm-panel-content').html(msg);
+		_alarmTab = null;
 		_alarmScrollFrozen = false;  // unfreeze even when no rows
 		return;
 	}
 
-	var entry = reWriteAlarmEntry(data);
-	var tab = jsonToTable(entry, false, alarmTrCallback, alarmTdCallback);
-	$('#alarm-panel-content').empty().append(tab);
+	_alarmRenderTable(data);
 
 	// Restore scroll position after browser finishes layout/paint.
 	// setTimeout(50) is unreliable for large tables — use double-rAF instead,
@@ -711,6 +679,658 @@ function alarmPanelApplyFilter()
 		});
 	});
 }
+
+// ── Alarm Panel table ─────────────────────────────────────────────────────────
+// Same behaviour as Active Statements / Counter Details: friendly column names with a tooltip, click a header
+// to sort (desc, asc, original), drag a header to move the column, drag its right edge to resize it
+// (double-click the edge: fit to content), pinned (sticky) columns, and a right-click menu.
+// The column layout is saved per browser and page: localStorage '<graph|index>_alarmPanel-cols'.
+
+/**
+ * The columns, in the default order: f = the JSON field, n = the header, d = the header tooltip,
+ * show = shown by default, num = right aligned, dur = a '[HH:]MM:SS' duration (sorted as one).
+ * A field that is not listed here (a new server field) is hidden by default.
+ * '_ext' / '_lastExt' are icons that open the (last) extended description.
+ */
+var ALARM_COLS = [
+	{ f:'eventTime',         n:'Event time',       show:true, d:'History: when this event was recorded' },
+	{ f:'action',            n:'Action',           show:true, d:'History: RAISE = the alarm was raised, RE-RAISE = still true at a later check, CANCEL = the condition is gone' },
+	{ f:'srvName',           n:'Server',           show:true, d:'The monitored server' },
+	{ f:'severity',          n:'Severity',         show:true, d:'INFO, WARNING or ERROR. Change it per alarm class with the property <code>&lt;AlarmEventClass&gt;.severity</code>' },
+	{ f:'alarmClass',        n:'Alarm',            show:true, d:'The kind of alarm (the AlarmEvent class)' },
+	{ f:'serviceInfo',       n:'Source',           show:true, d:'Where the alarm comes from, usually the Counter Model (CM) that checked it' },
+	{ f:'extraInfo',         n:'Extra info',       show:true, d:'What the alarm is about within the source, for example a database, a table or a session (one alarm per value)' },
+	{ f:'state',             n:'State',            show:true, d:'UP = the server works, AFFECTED = some users may be affected (for example blocking locks), DOWN = the server is down' },
+	{ f:'repeatCnt',         n:'Repeat',           show:true, num:true, d:'How many times the alarm was re-raised: the condition was still true at the next checks' },
+	{ f:'duration',          n:'Duration',         show:true, num:true, dur:true, d:'For how long the alarm has been active, as [#d] [#h] #m #s' },
+	{ f:'createTime',        n:'Created',          show:true, d:'When the alarm was raised' },
+	{ f:'_ext',              n:'Ext',              show:true, d:'Extended description (tables, SQL text, ...) from when the alarm was raised. Click the icon to open it.' },
+	{ f:'_lastExt',          n:'Last ext',         show:true, d:'Extended description from the latest re-raise. Click the icon to open it.' },
+	{ f:'description',       n:'Description',      show:true, d:'The alarm message when the alarm was raised' },
+	{ f:'lastDescription',   n:'Last description', show:true, d:'The alarm message at the latest re-raise (the values may have changed)' },
+	{ f:'data',              n:'Data',             show:true, d:'The values the alarm was raised on' },
+	{ f:'lastData',          n:'Last data',        show:true, d:'The values at the latest re-raise' },
+	{ f:'threshold',         n:'Threshold',        show:true, d:'The threshold that was crossed' },
+	{ f:'timeToLive',        n:'TTL (ms)',         show:true, num:true, d:'Time to live, in milliseconds: the alarm is cancelled if it is not re-raised within this time' },
+	{ f:'category',          n:'Category',         d:'OTHER, INTERNAL, CPU, DOWN, SPACE, SRV_CONFIG, LOCK, HADR or RPO. Alarm writers can keep or skip alarms per category.' },
+	{ f:'serviceType',       n:'Service type',     d:'The collector type, for example AseTune or SqlServerTune' },
+	{ f:'serviceName',       n:'Service name',     d:'The server name as the collector knows it' },
+	{ f:'alarmId',           n:'Alarm id',         d:'The unique id of the alarm (used when it is muted)' },
+	{ f:'alarmDuration',     n:'Alarm duration',   num:true, dur:true, d:'For how long the alarm has been active, as [#d] [#h] #m #s' },
+	{ f:'fullDuration',      n:'Full duration',    num:true, dur:true, d:'The duration plus the adjustment (Full dur. adj.): how long the problem has really existed, for example since a transaction started' },
+	{ f:'fullDurationAdjustmentInSec', n:'Full dur. adj. (s)', num:true, d:'Seconds added to the raise time to get the full duration' },
+	{ f:'cancelTime',        n:'Cancelled',        d:'When the alarm was cancelled' },
+	{ f:'cancelDescription', n:'Cancel description', d:'Why the alarm was cancelled' },
+	{ f:'alarmAction',       n:'Alarm action',     d:'ALARM = sent to the alarm writers; REPORT / ACCEPTED = only recorded (property <code>&lt;AlarmEventClass&gt;.action</code>)' },
+	{ f:'alarmOptions',      n:'Alarm options',    d:'The properties that control this alarm (in full in the alarm detail)' },
+	{ f:'group',             n:'Group',            d:'The server group (SERVER_LIST file)' },
+	{ f:'isMuted',           n:'Muted',            d:'The alarm is muted: shown dimmed and not counted' },
+	{ f:'mutedByUser',       n:'Muted by',         d:'Who muted the alarm' },
+	{ f:'mutedTime',         n:'Muted at',         d:'When the alarm was muted' },
+	{ f:'muteExpiresAt',     n:'Mute expires',     d:'When the mute ends (empty = never)' },
+	{ f:'muteReason',        n:'Mute reason',      d:'Why the alarm was muted' },
+	{ f:'sessionStartTime',  n:'Session start',    d:'History: the start of the collector session' },
+	{ f:'sessionSampleTime', n:'Session sample',   d:'History: the sample the event belongs to' },
+	{ f:'extendedDescription',        n:'Ext (text)',      d:'The extended description, as text' },
+	{ f:'lastExtendedDescription',    n:'Last ext (text)', d:'The extended description from the latest re-raise, as text' },
+	{ f:'reRaiseExtendedDescription', n:'Last ext (text)', d:'The extended description from the latest re-raise, as text' }
+];
+var ALARM_STICKY_DEFAULT = ['eventTime', 'action', 'srvName', 'severity']; // Event time + Action: History only
+
+var _alarmTab                = null;  // last render: { rows (sorted), cols (visible fields), allFields, present (fields in the data), isHistory }
+var _alarmMarkedId           = null;  // alarmId of the row last clicked: stays marked over refreshes
+var _alarmSuppressClickUntil = 0;     // the click that ends a resize/move is not a sort click
+
+function _alarmColDef(f)
+{
+	for (var i = 0; i < ALARM_COLS.length; i++)
+		if (ALARM_COLS[i].f === f) return ALARM_COLS[i];
+	return { f: f, n: f, d: '' };
+}
+function _alarmLayout()
+{
+	try { return JSON.parse(localStorage.getItem(_alarmPageKey('alarmPanel-cols')) || 'null') || {}; } catch(e) { return {}; }
+}
+function _alarmSaveLayout(lay)
+{
+	try { localStorage.setItem(_alarmPageKey('alarmPanel-cols'), JSON.stringify(lay)); } catch(e) {}
+}
+function _alarmIsVisible(lay, f)
+{
+	return (lay.vis && lay.vis.hasOwnProperty(f)) ? lay.vis[f] : !!_alarmColDef(f).show;
+}
+function _alarmIsTimeCol(f)
+{
+	return /Time$/.test(f) || f === 'muteExpiresAt';
+}
+function _alarmLastExt(row)
+{
+	return row.lastExtendedDescription || row.reRaiseExtendedDescription || '';
+}
+
+/** The cell as plain text: for the copy menu */
+function _alarmCellText(row, f)
+{
+	if (f === '_ext')     return row.extendedDescription ? 'yes' : '';
+	if (f === '_lastExt') return _alarmLastExt(row)      ? 'yes' : '';
+	var v = row[f];
+	if (v === null || v === undefined) return '';
+	if (_alarmIsTimeCol(f) && typeof moment !== 'undefined') {
+		var m = moment(v);
+		if (m.isValid()) return m.format('YYYY-MM-DD HH:mm:ss');
+	}
+	var s = String(v);
+	if (_alarmColDef(f).dur) return _alarmFmtDuration(s);
+	if (/<[a-z\/][^>]*>/i.test(s)) s = stripHtml(s);
+	return s.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Duration as "33d 15h 15m 0s" or "4m 45s": what new servers send, and also made from the old "807:15:00 (HH:MM:SS)" / "04:45 (MM:SS)".
+ * Only the time: the note after it (" -- Added/Adjusted 180 Seconds ...") is shown in the row popup, see _alarmDurationNote()
+ */
+function _alarmFmtDuration(s)
+{
+	var sec = _alarmDurationSec(s);
+	if (sec === null) return s;
+	var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+	return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + m + 'm ' + (sec % 60) + 's';
+}
+
+/** The note after a duration: "4m 7s -- Added/Adjusted 180 Seconds to the Alarm Raise Time" gives "Added/Adjusted 180 Seconds to the Alarm Raise Time" ('' if none) */
+function _alarmDurationNote(s)
+{
+	var pos = String(s || '').indexOf(' -- ');
+	return pos < 0 ? '' : String(s).substring(pos + 4).trim();
+}
+
+/** Seconds of a duration text: "[Dd ][HH:]MM:SS ..." (also "[#d] [#h] #m #s"); null if it is neither */
+function _alarmDurationSec(s)
+{
+	s = String(s);
+	var p = /^(?:(\d+)d\s*)?(\d+):(\d+)(?::(\d+))?/.exec(s);
+	if (p) return (+(p[1] || 0)) * 86400 + (p[4] !== undefined ? (+p[2]) * 3600 + (+p[3]) * 60 + (+p[4]) : (+p[2]) * 60 + (+p[3]));
+	p = /^(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(\d+)s\b/.exec(s);
+	if (p) return (+(p[1] || 0)) * 86400 + (+(p[2] || 0)) * 3600 + (+(p[3] || 0)) * 60 + (+p[4]);
+	return null;
+}
+
+/** The value a column sorts on: times and durations as numbers, empty values last */
+function _alarmSortVal(row, f)
+{
+	var def = _alarmColDef(f);
+	if (f === '_ext' || f === '_lastExt') return _alarmCellText(row, f) ? 1 : null;
+	var v = row[f];
+	if (v === null || v === undefined || v === '') return null;
+	if (typeof v === 'number' || typeof v === 'boolean') return Number(v);
+	if (def.dur) {
+		var sec = _alarmDurationSec(v);
+		if (sec !== null) return sec;
+	}
+	if (_alarmIsTimeCol(f) && typeof moment !== 'undefined') {
+		var m = moment(v);
+		if (m.isValid()) return m.valueOf();
+	}
+	if (def.num && !isNaN(parseFloat(v))) return parseFloat(v);
+	return _alarmCellText(row, f).toLowerCase();
+}
+
+function _alarmCellHtml(row, f)
+{
+	if (f === '_ext' || f === '_lastExt') {
+		var has = (f === '_ext') ? row.extendedDescription : _alarmLastExt(row);
+		return has ? '<i class="fa fa-file-text-o al-icon" data-al-ext="' + f + '" title="Open the ' + (f === '_ext' ? '' : 'last ') + 'extended description"></i>' : '';
+	}
+	var v = row[f];
+	if (v === null || v === undefined || v === '') return '';
+	if (f === 'severity') return '<span class="al-sev al-sev-' + escHtml(String(v).toUpperCase()) + '">' + escHtml(String(v)) + '</span>';
+	if (f === 'action')   return '<span class="al-sev al-act-' + escHtml(String(v).toUpperCase()) + '">' + escHtml(String(v)) + '</span>';
+	if (typeof v === 'boolean') return v ? '&#10003;' : '';
+	var s = _alarmCellText(row, f);
+	if (s.length > 120) return '<span title="' + escHtml(s.substring(0, 1000)) + '">' + escHtml(s.substring(0, 120)) + '&hellip;</span>';
+	return escHtml(s);
+}
+
+/** All fields in the user's order (hidden and absent ones included, so the order survives Active <-> History) */
+function _alarmAllFields(lay, present)
+{
+	var all = ALARM_COLS.map(function(c) { return c.f; });
+	Object.keys(present).forEach(function(f) { if (all.indexOf(f) < 0) all.push(f); });
+	if (!Array.isArray(lay.order)) return all;
+	var out = lay.order.filter(function(f) { return all.indexOf(f) >= 0; });
+	all.forEach(function(f) { if (out.indexOf(f) < 0) out.push(f); });
+	return out;
+}
+
+/** Render the rows (already filtered) as the alarm table in #alarm-panel-content */
+function _alarmRenderTable(rows)
+{
+	var lay     = _alarmLayout();
+	var present = {};
+	rows.forEach(function(r) { for (var k in r) if (r.hasOwnProperty(k)) present[k] = true; });
+	if (present.extendedDescription) present._ext = true;
+	if (present.lastExtendedDescription || present.reRaiseExtendedDescription) present._lastExt = true;
+
+	var isHistory = !!present.eventTime;
+	var allFields = _alarmAllFields(lay, present);
+	var cols      = allFields.filter(function(f) { return present[f] && _alarmIsVisible(lay, f); });
+
+	// Sort: a stable sort on the (filtered) server order; empty values last
+	var srt    = lay.sort && cols.indexOf(lay.sort.f) >= 0 ? lay.sort : null;
+	var sorted = rows.slice();
+	if (srt) {
+		var keyed = sorted.map(function(r, i) { return { r: r, i: i, v: _alarmSortVal(r, srt.f) }; });
+		keyed.sort(function(a, b) {
+			if (a.v === b.v) return a.i - b.i;
+			if (a.v === null) return 1;
+			if (b.v === null) return -1;
+			if (typeof a.v !== typeof b.v) { a.v = String(a.v); b.v = String(b.v); }
+			return (a.v < b.v ? -1 : 1) * srt.dir;
+		});
+		sorted = keyed.map(function(k) { return k.r; });
+	}
+	_alarmTab = { rows: sorted, cols: cols, allFields: allFields, present: present, isHistory: isHistory };
+
+	var widths = lay.widths || {};
+	var wAttr  = function(f) { return widths[f] ? ' style="width:' + widths[f] + 'px;min-width:' + widths[f] + 'px;max-width:' + widths[f] + 'px;"' : ''; };
+
+	var h = '<table class="al-tab"><thead><tr>';
+	if (!isHistory) h += '<th class="al-mute-col" title="Mute / Unmute"><i class="fa fa-bell-slash-o"></i></th>';
+	cols.forEach(function(f) {
+		var def  = _alarmColDef(f);
+		var tt   = '<b>' + escHtml(def.n) + '</b> &nbsp;<code>' + escHtml(f.charAt(0) === '_' ? (f === '_ext' ? 'extendedDescription' : 'lastExtendedDescription') : f) + '</code>'
+		         + (def.d ? '<br>' + def.d : '')
+		         + '<br><small>Click: sort &middot; Drag: move &middot; Right-click: menu</small>';
+		var sIco = (srt && srt.f === f) ? '<i class="fa fa-caret-' + (srt.dir < 0 ? 'down' : 'up') + ' al-sort"></i>' : '';
+		h += '<th data-f="' + escHtml(f) + '"' + (widths[f] ? ' class="al-cut"' : '') + wAttr(f)
+		   + ' data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-custom-class="al-col-tt" title="' + escHtml(tt) + '">'
+		   + escHtml(def.n) + sIco
+		   + '<span class="al-grip" title="Drag to resize the column &middot; Double-click: fit to content"></span></th>';
+	});
+	h += '</tr></thead><tbody>';
+
+	sorted.forEach(function(row, ri) {
+		var sev = String(row.severity || '').toUpperCase();
+		var cls = 'al-row-' + escHtml(sev) + (row.isMuted ? ' al-muted' : '') + (_alarmMarkedId && row.alarmId === _alarmMarkedId ? ' al-marked' : '');
+		h += '<tr data-ri="' + ri + '" class="' + cls + '">';  // hover: _alarmRowPopupShow()
+		if (!isHistory)
+			h += '<td class="al-mute-col"><button type="button" class="al-mute-btn" title="' + (row.isMuted ? 'Unmute alarm' : 'Mute alarm') + '">'
+			   + '<i class="fa ' + (row.isMuted ? 'fa-bell' : 'fa-bell-slash') + '"></i></button></td>';
+		cols.forEach(function(f) {
+			var def  = _alarmColDef(f);
+			var tdc  = (def.num ? 'al-num' : '') + (widths[f] ? ' al-cut' : '');
+			var full = widths[f] ? _alarmCellText(row, f) : '';
+			h += '<td' + (tdc ? ' class="' + tdc + '"' : '') + wAttr(f) + (full ? ' title="' + escHtml(full.substring(0, 1000)) + '"' : '') + '>' + _alarmCellHtml(row, f) + '</td>';
+		});
+		h += '</tr>';
+	});
+	h += '</tbody></table>';
+
+	var $content = $('#alarm-panel-content');
+	// The tooltips live on <body>: never leave one behind. No animation: a 'hide' (drag, resize, menu) is then done at once,
+	// else its fade could end after the dispose of a re-render (Bootstrap error in _isWithActiveTrigger)
+	$content.find('th[data-bs-toggle="tooltip"]').tooltip('dispose');
+	$('.tooltip.al-col-tt').remove();
+	_alarmRowPopupHide();  // its row is about to go
+	$content.html(h);
+	$content.find('th[data-bs-toggle="tooltip"]').tooltip({ container: 'body', trigger: 'hover', animation: false });
+	_alarmApplySticky();
+}
+
+/** Pin the sticky columns to the left edge (like _asApplySticky): the mute column, then the user's (default: ALARM_STICKY_DEFAULT) */
+function _alarmApplySticky()
+{
+	var tab  = document.querySelector('#alarm-panel-content table.al-tab');
+	var body = document.getElementById('alarm-panel-body');
+	if (!tab || !body) return;
+	Array.prototype.forEach.call(tab.querySelectorAll('.al-sticky'), function(el) {
+		el.classList.remove('al-sticky', 'al-sticky-last');
+		el.style.left = '';
+	});
+	var lay     = _alarmLayout();
+	var sticky  = Array.isArray(lay.sticky) ? lay.sticky : ALARM_STICKY_DEFAULT;
+	var head    = tab.tHead.rows[0].cells;
+	var maxLeft = body.clientWidth * 0.6;  // never let the pinned columns take the whole width
+	var idx = [], lefts = [], left = 0;
+	for (var ci = 0; ci < head.length; ci++) {
+		var f = head[ci].getAttribute('data-f');
+		if (f !== null && sticky.indexOf(f) < 0) continue;
+		var w = head[ci].getBoundingClientRect().width;
+		if (w === 0 || left + w > maxLeft) break;  // not visible (yet), or too wide
+		idx.push(ci); lefts.push(left); left += w;
+	}
+	if (idx.length === 1 && head[0].getAttribute('data-f') === null) return; // only the mute column: nothing to pin
+	Array.prototype.forEach.call(tab.rows, function(tr) {
+		idx.forEach(function(ci, k) {
+			var cell = tr.cells[ci];
+			if (!cell) return;
+			cell.classList.add('al-sticky');
+			if (k === idx.length - 1) cell.classList.add('al-sticky-last');
+			cell.style.left = lefts[k] + 'px';
+		});
+	});
+}
+
+/** Change the saved column layout and render again */
+function _alarmLayoutChange(fn)
+{
+	var lay = _alarmLayout();
+	fn(lay);
+	_alarmSaveLayout(lay);
+	alarmPanelApplyFilter();
+}
+
+/** Context menu 'Reset Columns': back to the default columns */
+function alarmPanelResetColumns()
+{
+	try { localStorage.removeItem(_alarmPageKey('alarmPanel-cols')); } catch(e) {}
+	alarmPanelApplyFilter();
+}
+
+/** Drag the grip at the right edge of a header: resize the column */
+function _alarmColResizeStart(e, th)
+{
+	e.preventDefault();
+	e.stopPropagation();
+	var f      = th.getAttribute('data-f');
+	var ci     = th.cellIndex;
+	var tab    = th.closest('table');
+	var grip   = e.target;
+	var startX = e.clientX;
+	var startW = th.getBoundingClientRect().width;
+	var w      = startW;
+	$(th).tooltip('hide');
+	grip.classList.add('al-active');
+	_alarmSuppressClickUntil = Infinity;
+	document.body.style.cursor = 'col-resize';
+
+	var onMove = function(ev) {
+		w = Math.max(30, Math.round(startW + ev.clientX - startX));
+		Array.prototype.forEach.call(tab.rows, function(tr) {
+			var c = tr.cells[ci];
+			if (!c) return;
+			c.style.width = c.style.minWidth = c.style.maxWidth = w + 'px';
+			c.classList.add('al-cut');
+		});
+	};
+	var onUp = function() {
+		document.removeEventListener('pointermove',   onMove);
+		document.removeEventListener('pointerup',     onUp);
+		document.removeEventListener('pointercancel', onUp);
+		grip.classList.remove('al-active');
+		document.body.style.cursor = '';
+		_alarmSuppressClickUntil = Date.now() + 300;
+		if (Math.abs(w - startW) < 2) return;
+		_alarmLayoutChange(function(lay) { lay.widths = lay.widths || {}; lay.widths[f] = w; });
+	};
+	document.addEventListener('pointermove',   onMove);
+	document.addEventListener('pointerup',     onUp);
+	document.addEventListener('pointercancel', onUp);
+}
+
+/** Drag a header: move the column (a marker shows where it lands, like Counter Details) */
+function _alarmColMoveStart(e, th)
+{
+	var f      = th.getAttribute('data-f');
+	var wrap   = document.getElementById('alarm-panel-body');
+	var startX = e.clientX, lastX = e.clientX;
+	var dragging = false, marker = null, dropAt = -1, scrollTimer = null;
+	if (!f) return;
+
+	var ths = function() { return Array.prototype.slice.call(th.parentNode.querySelectorAll('th[data-f]')); };
+	var placeMarker = function() {
+		var list = ths();
+		if (!list.length || !th.isConnected) return;
+		dropAt = list.length;
+		for (var k = 0; k < list.length; k++) {
+			var rc = list[k].getBoundingClientRect();
+			if (lastX < rc.left + rc.width / 2) { dropAt = k; break; }
+		}
+		var edge   = dropAt < list.length ? list[dropAt].getBoundingClientRect() : list[list.length - 1].getBoundingClientRect();
+		var wrapRc = wrap.getBoundingClientRect();
+		var x      = Math.max(wrapRc.left, Math.min(wrapRc.right - 2, dropAt < list.length ? edge.left : edge.right));
+		var top    = th.getBoundingClientRect().top;
+		marker.style.left   = x + 'px';
+		marker.style.top    = top + 'px';
+		marker.style.height = Math.max(20, wrapRc.bottom - top) + 'px';
+	};
+	var autoScroll = function() {  // scroll sideways while the pointer is near the left/right edge
+		var rc = wrap.getBoundingClientRect();
+		var dx = lastX > rc.right - 40 ? 25 : lastX < rc.left + 40 ? -25 : 0;
+		if (dx) { wrap.scrollLeft += dx; placeMarker(); }
+	};
+	var onMove = function(ev) {
+		lastX = ev.clientX;
+		if (!dragging) {
+			if (Math.abs(ev.clientX - startX) < 6) return;
+			dragging = true;
+			_alarmSuppressClickUntil = Infinity;
+			$(th).tooltip('hide');
+			th.classList.add('al-dragging');
+			document.body.style.userSelect = 'none';
+			document.body.style.cursor     = 'grabbing';
+			marker = document.createElement('div');
+			marker.className = 'al-col-drop-marker';
+			document.body.appendChild(marker);
+			scrollTimer = setInterval(autoScroll, 60);
+		}
+		placeMarker();
+	};
+	var onUp = function() {
+		document.removeEventListener('pointermove',   onMove);
+		document.removeEventListener('pointerup',     onUp);
+		document.removeEventListener('pointercancel', onUp);
+		if (!dragging) return;
+		clearInterval(scrollTimer);
+		if (marker && marker.parentNode) marker.parentNode.removeChild(marker);
+		th.classList.remove('al-dragging');
+		document.body.style.userSelect = '';
+		document.body.style.cursor     = '';
+		_alarmSuppressClickUntil = Date.now() + 300;
+		if (!th.isConnected || !_alarmTab) return;  // re-rendered meanwhile (a refresh): skip the move
+
+		var list    = ths().map(function(t) { return t.getAttribute('data-f'); });
+		var fromIdx = list.indexOf(f);
+		if (dropAt < 0 || dropAt === fromIdx || dropAt === fromIdx + 1) return;
+		var before = dropAt < list.length ? list[dropAt] : null;
+		_alarmLayoutChange(function(lay) {
+			var order = _alarmTab.allFields.filter(function(x) { return x !== f; });
+			var at    = before ? order.indexOf(before) : order.length;
+			order.splice(at, 0, f);
+			lay.order = order;
+		});
+	};
+	document.addEventListener('pointermove',   onMove);
+	document.addEventListener('pointerup',     onUp);
+	document.addEventListener('pointercancel', onUp);
+}
+
+/**
+ * Hover popup of a row: the important fields of the alarm, so you don't have to scroll sideways.
+ * Shown after a short pause on a row; gone when the pointer leaves the row, at a click, a scroll or a refresh.
+ */
+var _alarmPopTimer = null;
+function _alarmRowPopupHide()
+{
+	clearTimeout(_alarmPopTimer);
+	$('#al-row-pop').remove();
+}
+function _alarmRowPopupShow(row, clientX, clientY)
+{
+	_alarmRowPopupHide();
+	var lines = [];
+	var add = function(f, label) {
+		var v = _alarmCellText(row, f);
+		if (v !== '') lines.push('<tr><th>' + escHtml(label || _alarmColDef(f).n) + '</th><td>' + escHtml(v) + '</td></tr>');
+	};
+	add('eventTime'); add('action');
+	add('serviceInfo'); add('extraInfo'); add('state'); add('category');
+	add('createTime'); add('duration');
+	var durNote = _alarmDurationNote(row.duration);
+	if (durNote) lines.push('<tr><th></th><td class="al-pop-note">' + escHtml(durNote) + ' (the time threshold of the alarm, so the duration is the full time the problem lasted)</td></tr>');
+	add('repeatCnt'); add('threshold');
+	add('data'); add('lastData');
+	add('description'); add('lastDescription');
+	add('cancelTime'); add('cancelDescription');
+	if (row.isMuted) {
+		add('mutedByUser'); add('mutedTime');
+		lines.push('<tr><th>Mute expires</th><td>' + escHtml(_alarmCellText(row, 'muteExpiresAt') || 'Never') + '</td></tr>');
+		add('muteReason');
+	}
+	var sev = String(row.severity || '').toUpperCase();
+	var pop = document.createElement('div');
+	pop.id        = 'al-row-pop';
+	pop.className = $('#alarm-panel').hasClass('alarm-dark') ? 'al-pop-dark' : '';
+	pop.innerHTML = '<div class="al-pop-hdr">'
+		+ (sev ? '<span class="al-sev al-sev-' + escHtml(sev) + '">' + escHtml(String(row.severity)) + '</span> ' : '')
+		+ '<b>' + escHtml(row.alarmClass || '') + '</b>'
+		+ (row.srvName ? ' <span class="al-pop-srv">on ' + escHtml(row.srvName) + '</span>' : '')
+		+ (row.isMuted ? ' <span class="badge text-bg-secondary">muted</span>' : '')
+		+ '</div>'
+		+ '<table>' + lines.join('') + '</table>'
+		+ '<div class="al-pop-ftr">Click: alarm detail &middot; Right-click: menu</div>';
+	document.body.appendChild(pop);
+
+	// Below-right of the pointer; flipped when it does not fit
+	var r = pop.getBoundingClientRect();
+	var x = clientX + 14, y = clientY + 16;
+	if (x + r.width  > window.innerWidth  - 6) x = Math.max(6, clientX - r.width - 14);
+	if (y + r.height > window.innerHeight - 6) y = Math.max(6, clientY - r.height - 12);
+	pop.style.left = x + 'px';
+	pop.style.top  = y + 'px';
+}
+
+/** Open the (last) extended description of a row in #dbx-view-extDescTable-dialog */
+function _alarmShowExtDesc(row, which)
+{
+	var $modal = $('#dbx-view-extDescTable-dialog');
+	var topZ   = (window._dbxTopZ || 910) + 200;
+	$modal.css('z-index', topZ);
+	setTimeout(function() { $('.modal-backdrop').css('z-index', topZ - 1); }, 30);
+	_dbxModalApplyDark($modal);
+	$('#dbx-view-extDescTable-label').text(which === '_ext' ? 'Extended Description' : 'Last Extended Description');
+	$('#dbx-view-extDescTable-objectName').text(' ' + (row.srvName || '') + ' - ' + (row.alarmClass || ''));
+	$('#dbx-view-extDescTable-content').html(which === '_ext' ? row.extendedDescription : _alarmLastExt(row));
+	$modal.modal('show');
+}
+
+/** Right-click menu on a row or a header: the same menu (and copy formats) as Counter Details / Active Statements */
+function _alarmShowContextMenu(clientX, clientY, ri, f)
+{
+	var t = _alarmTab;
+	if (!t) return;
+	var menu = _cmEnsureTableContextMenu();
+	$(menu).toggleClass('cm-ctx-dark', $('#alarm-panel').hasClass('alarm-dark'));
+
+	var lay       = _alarmLayout();
+	var names     = t.cols.map(function(c) { return _alarmColDef(c).n; });
+	var isNumeric = t.cols.map(function(c) { var d = _alarmColDef(c); return !!d.num && !d.dur; });
+	var rowVals   = function(r) { return t.cols.map(function(c) { return _alarmCellText(r, c); }); };
+	var row       = ri >= 0 ? t.rows[ri] : null;
+	var colName   = f ? _alarmColDef(f).n : '';
+	var sticky    = Array.isArray(lay.sticky) ? lay.sticky : ALARM_STICKY_DEFAULT;
+	var copy      = function(txt, what) { _cmCopyToClipboard(txt, what + ' copied to clipboard', '#alarm-panel-body'); };
+
+	var actions = [];
+	var item = function(icon, labelHtml, hint, fn) {
+		actions.push(fn || null);
+		return '<div class="cm-ctx-item' + (fn ? '' : ' cm-ctx-disabled') + '" data-act="' + (actions.length - 1) + '">'
+			+ '<span class="cm-ctx-lbl"><i class="fa ' + icon + '"></i><span>' + labelHtml + '</span></span>'
+			+ (hint ? '<span class="cm-ctx-hint">' + escHtml(hint) + '</span>' : '') + '</div>';
+	};
+	var subMenu = function(icon, labelHtml, subHtml, enabled) {
+		return '<div class="cm-ctx-item cm-ctx-has-sub' + (enabled ? '' : ' cm-ctx-disabled') + '">'
+			+ '<span class="cm-ctx-lbl"><i class="fa ' + icon + '"></i><span>' + labelHtml + '</span></span><span class="cm-ctx-hint">&#9656;</span>'
+			+ (enabled ? '<div class="cm-ctx-sub">' + subHtml + '</div>' : '') + '</div>';
+	};
+	var sep = '<div class="cm-ctx-sep"></div>';
+
+	var html = item('fa-list-alt', 'Alarm Detail&hellip;', 'Click', row ? function() { alarmDetailShowModal(JSON.stringify(row)); } : null);
+	html += sep;
+	html += item('fa-clone', 'Copy Cell to clipboard' + (row && f ? ' <small style="opacity:0.8;">(' + escHtml(colName) + ')</small>' : ''), '',
+		row && f ? function() { copy(_alarmCellText(row, f), 'Cell'); } : null);
+	html += subMenu('fa-bars', 'Copy Row to clipboard', row ? ''
+		+ item('fa-table',       'ASCII Table',                            '',      function() { copy(_cmFormatAsciiTable(names, [rowVals(row)], isNumeric, {}), 'Row'); })
+		+ item('fa-columns',     'Tab separator (\\t), With Column Names', 'Excel', function() { copy(_cmFormatDelimited(names, [rowVals(row)], '\t', { withColNames: true }), 'Row'); })
+		+ item('fa-file-text-o', 'Comma separator (,), With Column Names', 'CSV',   function() { copy(_cmFormatDelimited(names, [rowVals(row)], ',',  { withColNames: true }), 'Row'); })
+		+ item('fa-align-left',  'Column = Value list (vertical)',         '',      function() { copy(t.cols.map(function(c, i) { return names[i] + ' = ' + _alarmCellText(row, c); }).join('\n'), 'Row'); })
+		: '', !!row);
+	html += subMenu('fa-clipboard', 'Copy Table to clipboard', ''
+		+ item('fa-table',       'ASCII Table',                            '',      function() { copy(_cmFormatAsciiTable(names, t.rows.map(rowVals), isNumeric, {}), 'Table'); })
+		+ item('fa-columns',     'Tab separator (\\t), With Column Names', 'Excel', function() { copy(_cmFormatDelimited(names, t.rows.map(rowVals), '\t', { withColNames: true }), 'Table'); })
+		+ item('fa-file-text-o', 'Comma separator (,), With Column Names', 'CSV',   function() { copy(_cmFormatDelimited(names, t.rows.map(rowVals), ',',  { withColNames: true }), 'Table'); }),
+		t.rows.length > 0);
+
+	if (row && !t.isHistory) {
+		html += sep;
+		html += item(row.isMuted ? 'fa-bell' : 'fa-bell-slash', row.isMuted ? 'Unmute Alarm&hellip;' : 'Mute Alarm&hellip;', '', function() { alarmShowMuteDialog(row); });
+	}
+
+	// Columns: saved per page in the browser
+	html += sep;
+	if (f) {
+		html += sticky.indexOf(f) >= 0
+			? item('fa-thumb-tack', "Unpin column '" + escHtml(colName) + "'", '', function() { _alarmLayoutChange(function(l) { l.sticky = sticky.filter(function(c) { return c !== f; }); }); })
+			: item('fa-thumb-tack', "Pin column '"   + escHtml(colName) + "' (sticky)", '', function() { _alarmLayoutChange(function(l) { l.sticky = sticky.concat([f]); }); });
+		if (t.cols.length > 1)
+			html += item('fa-eye-slash', "Hide column '" + escHtml(colName) + "'", '', function() { _alarmLayoutChange(function(l) { l.vis = l.vis || {}; l.vis[f] = false; }); });
+	}
+	var hiddenCols = t.allFields.filter(function(c) { return t.present[c] && t.cols.indexOf(c) < 0; });
+	html += subMenu('fa-eye', 'Show column', hiddenCols.map(function(c) {
+		var d = _alarmColDef(c);
+		return item('fa-columns', escHtml(d.n), c, function() { _alarmLayoutChange(function(l) { l.vis = l.vis || {}; l.vis[c] = true; }); });
+	}).join(''), hiddenCols.length > 0);
+	html += item('fa-undo', 'Reset Columns', 'order, widths, sort, pinned, hidden', (lay.order || lay.widths || lay.sort || lay.vis || lay.sticky) ? alarmPanelResetColumns : null);
+
+	menu.innerHTML = html;
+	$(menu).find('.cm-ctx-sub').addClass('cm-ctx-sub-scroll');
+	$(menu).off('click.cmAct').on('click.cmAct', '.cm-ctx-item[data-act]', function(ev) {
+		ev.preventDefault();
+		ev.stopPropagation();
+		var fn = actions[parseInt($(this).attr('data-act'), 10)];
+		_cmHideTableContextMenu();
+		if (typeof fn === 'function') fn();
+	});
+
+	menu.style.left = '0px'; menu.style.top = '0px'; menu.style.display = 'block';
+	var r = menu.getBoundingClientRect();
+	menu.style.left = Math.max(6, Math.min(clientX, window.innerWidth  - r.width  - 6)) + 'px';
+	menu.style.top  = Math.max(6, Math.min(clientY, window.innerHeight - r.height - 6)) + 'px';
+}
+
+// Mouse actions on the table (bound once on the document: the panel and its content are (re)built later)
+$(function()
+{
+	var TBL = '#alarm-panel-content table.al-tab';
+
+	// Row click: the mute button, an extended description icon, or else the alarm detail
+	$(document).on('click', TBL + ' tbody tr[data-ri]', function(e) {
+		var row = _alarmTab && _alarmTab.rows[parseInt(this.getAttribute('data-ri'), 10)];
+		if (!row) return;
+		_alarmMarkedId = row.alarmId || null;
+		$(this).closest('tbody').find('tr.al-marked').removeClass('al-marked');
+		$(this).addClass('al-marked');
+		if ($(e.target).closest('.al-mute-btn').length) { alarmShowMuteDialog(row); return; }
+		var $ext = $(e.target).closest('[data-al-ext]');
+		if ($ext.length) { _alarmShowExtDesc(row, $ext.attr('data-al-ext')); return; }
+		alarmDetailShowModal(JSON.stringify(row));
+	});
+
+	// Header click: sort desc -> asc -> original (like Counter Details)
+	$(document).on('click', TBL + ' thead th[data-f]', function(e) {
+		if (Date.now() < _alarmSuppressClickUntil || $(e.target).hasClass('al-grip')) return;
+		var f = this.getAttribute('data-f');
+		_alarmLayoutChange(function(lay) {
+			if (!lay.sort || lay.sort.f !== f) lay.sort = { f: f, dir: -1 };
+			else if (lay.sort.dir < 0)         lay.sort.dir = 1;
+			else                               delete lay.sort;
+		});
+	});
+
+	// Header: drag the grip = resize, drag the header = move, double-click the grip = fit to content
+	$(document).on('pointerdown', TBL + ' thead th[data-f]', function(e) {
+		if (e.button !== 0) return;
+		if ($(e.target).hasClass('al-grip')) _alarmColResizeStart(e, this);
+		else                                 _alarmColMoveStart(e, this);
+	});
+	$(document).on('dblclick', TBL + ' thead .al-grip', function(e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var f = $(this).closest('th[data-f]').attr('data-f');
+		_alarmLayoutChange(function(lay) { if (lay.widths) delete lay.widths[f]; });
+	});
+
+	// Right-click on a row or a header: the menu
+	$(document).on('contextmenu', TBL + ' tbody tr[data-ri], ' + TBL + ' thead th', function(e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var $tr   = $(this).closest('tbody tr[data-ri]');
+		var ri    = $tr.length ? parseInt($tr.attr('data-ri'), 10) : -1;
+		var $cell = $(e.target).closest('td, th');
+		var th    = $cell.length ? $cell.closest('table')[0].tHead.rows[0].cells[$cell[0].cellIndex] : null;
+		$(th).tooltip('hide');
+		_alarmShowContextMenu(e.clientX, e.clientY, ri, th ? th.getAttribute('data-f') : null);
+	});
+	$('#alarm-panel-body').on('scroll', function() { _alarmRowPopupHide(); if (typeof _cmHideTableContextMenu === 'function') _cmHideTableContextMenu(); });
+
+	// Hover a row: the popup with the important fields (after a short pause; not while a button is held = drag/resize)
+	var popX = 0, popY = 0;
+	$(document).on('mouseenter', TBL + ' tbody tr[data-ri]', function(e) {
+		var ri = parseInt(this.getAttribute('data-ri'), 10);
+		popX = e.clientX; popY = e.clientY;
+		_alarmRowPopupHide();
+		_alarmPopTimer = setTimeout(function() {
+			var row = _alarmTab && _alarmTab.rows[ri];
+			var menu = document.getElementById('cm-table-context-menu');
+			if (row && !(menu && menu.style.display === 'block')) _alarmRowPopupShow(row, popX, popY);
+		}, 450);
+	});
+	$(document).on('mousemove', TBL + ' tbody tr[data-ri]', function(e) {
+		if (!document.getElementById('al-row-pop')) { popX = e.clientX; popY = e.clientY; }
+	});
+	$(document).on('mouseleave', TBL + ' tbody tr[data-ri]', _alarmRowPopupHide);
+	$(document).on('mousedown contextmenu wheel', TBL, _alarmRowPopupHide);
+});
 
 function alarmPanelFilterInput(val)     { alarmPanelApplyFilter(); }
 function alarmPanelShowMutedToggle(chk) { alarmPanelApplyFilter(); }

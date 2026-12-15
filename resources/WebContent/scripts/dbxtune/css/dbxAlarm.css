@@ -9,10 +9,130 @@ tr.alarm-row-error   td:first-child { border-left: 3px solid #dc3545; }
 tr.alarm-row-warning td:first-child { border-left: 3px solid #ffc107; }
 tr.alarm-row-info    td:first-child { border-left: 3px solid #17a2b8; }
 
-/* ── Dark mode — alarm rows inside the graph.html alarm panel ───────────── */
-#alarm-panel.alarm-dark #alarm-panel-body tr.alarm-row-error   td { background: #2a1010 !important; }
-#alarm-panel.alarm-dark #alarm-panel-body tr.alarm-row-warning td { background: #2a2000 !important; }
-#alarm-panel.alarm-dark #alarm-panel-body tr.alarm-row-info    td { background: #0d1e2a !important; }
+/* ── Alarm Panel (index.html + graph.html; markup injected by dbxAlarm.js) ──────────────────────────────────
+   Same look as Active Statements / Counter Details: grey header with grouped controls (thin orange top line
+   = alarms), a table with a sticky header, sticky (pinned) columns, a severity strip and resizable columns. */
+#alarm-panel {
+	position: fixed; bottom: 0; left: 0; width: 100%; height: 20%; min-height: 120px;
+	background: #fff; color: #212529; border: 1px solid #ced4da; border-top: 3px solid #ef9f27;
+	box-shadow: 0 -4px 12px rgba(0,0,0,0.15); z-index: 910;
+	display: flex; flex-direction: column; overflow: hidden;
+}
+#alarm-panel-header {
+	display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex-shrink: 0; cursor: move;
+	padding: 4px 10px; background: #f8f9fa; border-bottom: 1px solid #dee2e6; font-size: 0.8em;
+}
+#alarm-panel-header .al-title     { font-size: 1.15em; font-weight: 700; white-space: nowrap; }
+#alarm-panel-header .al-title .fa { color: #d4880f; }
+#alarm-panel-header .badge        { font-size: 0.85em; }
+#alarm-panel-header .al-grp       { display: inline-flex; align-items: center; gap: 6px; padding: 1px 6px; border: 1px solid #ced4da; border-radius: 6px; background: #fff; cursor: default; white-space: nowrap; }
+#alarm-panel-header .al-grp label { display: inline-flex; align-items: center; gap: 3px; margin: 0; cursor: pointer; font-weight: normal; }
+#alarm-panel-header .al-grp-lbl   { color: #6c757d; }
+#alarm-panel-header .al-filter    { font-size: 0.95em; height: 20px; padding: 0 4px; width: 320px; font-family: monospace; border: 1px solid #ced4da; border-radius: 3px; }
+#alarm-panel-header .al-clear     { border: 0; background: none; padding: 0 2px; color: #6c757d; cursor: pointer; line-height: 1; }
+#alarm-panel-header .al-clear:hover { color: #000; }
+#alarm-panel-header .al-hdr-btn   { font-size: 0.95em; padding: 0 6px; line-height: 1.5; }
+#alarm-history-range              { display: none; padding: 2px 10px; background: #fff3cd; border-bottom: 1px solid #f0d58a; font-size: 0.8em; flex-shrink: 0; }
+#alarm-history-range input        { width: 50px; font-size: 0.95em; padding: 0 2px; height: 18px; }
+#alarm-panel-body                 { flex: 1; overflow: auto; padding: 0; font-size: 0.82em; }
+#alarm-panel-body .alert          { margin: 6px 8px !important; }
+
+/* the table (z-index: sticky th 3 > th 2 > sticky td 1) */
+#alarm-panel table.al-tab               { border-collapse: separate; border-spacing: 0; font-size: 0.95em; white-space: nowrap; width: max-content; min-width: 100%; }
+#alarm-panel .al-tab th,
+#alarm-panel .al-tab td                 { padding: 1px 6px; border-right: 1px solid #e3e6e9; border-bottom: 1px solid #e3e6e9; }
+#alarm-panel .al-tab thead th           { position: sticky; top: 0; z-index: 2; background: #f1f3f5; color: #343a40; font-weight: 600; border-bottom: 1px solid #adb5bd; cursor: pointer; user-select: none; }
+#alarm-panel .al-tab thead th .al-sort  { color: #0d6efd; margin-left: 3px; }
+#alarm-panel .al-tab thead th .al-grip  { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; }
+#alarm-panel .al-tab thead th .al-grip:hover,
+#alarm-panel .al-tab thead th .al-grip.al-active { background: rgba(13,110,253,0.45); }
+#alarm-panel .al-tab thead th.al-dragging { opacity: 0.45; }
+#alarm-panel .al-tab .al-cut            { overflow: hidden; text-overflow: ellipsis; }   /* a column with a user width */
+#alarm-panel .al-tab tbody tr           { --al-row-bg: #fff; cursor: pointer; }
+#alarm-panel .al-tab tbody tr:nth-child(even) { --al-row-bg: #fafbfc; }
+#alarm-panel .al-tab tbody td           { background-color: var(--al-row-bg); }
+#alarm-panel .al-tab tbody tr:hover td  { filter: brightness(0.94); }
+#alarm-panel .al-tab tbody tr.al-marked { --al-row-bg: #d6e8ff; }
+#alarm-panel .al-tab tbody tr.al-muted td:not(.al-mute-col) { opacity: 0.5; }
+#alarm-panel .al-tab td.al-num          { text-align: right; font-variant-numeric: tabular-nums; }
+#alarm-panel .al-tab .al-mute-col       { width: 26px; text-align: center; padding: 1px 3px; }
+#alarm-panel .al-tab .al-mute-btn       { border: 0; background: none; padding: 0 2px; color: #6c757d; cursor: pointer; }
+#alarm-panel .al-tab .al-mute-btn:hover { color: #000; }
+#alarm-panel .al-tab .al-icon           { color: #185fa5; cursor: pointer; }
+#alarm-panel .al-tab .al-sev            { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 0.92em; font-weight: 600; }
+#alarm-panel .al-sev-ERROR,  #alarm-panel .al-sev-CRITICAL { background: #fcebeb; color: #791f1f; }
+#alarm-panel .al-sev-WARNING                               { background: #faeeda; color: #633806; }
+#alarm-panel .al-sev-INFO,   #alarm-panel .al-sev-NOTICE   { background: #e6f1fb; color: #0c447c; }
+#alarm-panel .al-act-RAISE    { background: #fcebeb; color: #791f1f; }
+#alarm-panel .al-act-RE-RAISE { background: #faeeda; color: #633806; }
+#alarm-panel .al-act-CANCEL   { background: #eaf3de; color: #27500a; }
+/* severity strip on the first cell */
+#alarm-panel .al-tab tr.al-row-ERROR   > td:first-child,
+#alarm-panel .al-tab tr.al-row-CRITICAL > td:first-child { box-shadow: inset 4px 0 0 #e24b4a; }
+#alarm-panel .al-tab tr.al-row-WARNING > td:first-child  { box-shadow: inset 4px 0 0 #ef9f27; }
+#alarm-panel .al-tab tr.al-row-INFO    > td:first-child,
+#alarm-panel .al-tab tr.al-row-NOTICE  > td:first-child  { box-shadow: inset 4px 0 0 #378add; }
+/* sticky (pinned) columns: 'left' is set per cell by _alarmApplySticky() */
+#alarm-panel .al-tab .al-sticky         { position: sticky; z-index: 1; }
+#alarm-panel .al-tab thead th.al-sticky { z-index: 3; background: #e7eaee; }
+#alarm-panel .al-tab .al-sticky-last    { box-shadow: inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+#alarm-panel .al-tab tr.al-row-ERROR   > td:first-child.al-sticky-last,
+#alarm-panel .al-tab tr.al-row-CRITICAL > td:first-child.al-sticky-last { box-shadow: inset 4px 0 0 #e24b4a, inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+#alarm-panel .al-tab tr.al-row-WARNING > td:first-child.al-sticky-last  { box-shadow: inset 4px 0 0 #ef9f27, inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+#alarm-panel .al-tab tr.al-row-INFO    > td:first-child.al-sticky-last,
+#alarm-panel .al-tab tr.al-row-NOTICE  > td:first-child.al-sticky-last  { box-shadow: inset 4px 0 0 #378add, inset -2px 0 0 #adb5bd, 4px 0 6px -2px rgba(0,0,0,.15); }
+/* row hover popup (on <body>, so the panel does not clip it) */
+#al-row-pop                { position: fixed; z-index: 100002; max-width: 640px; min-width: 280px; padding: 6px 9px; pointer-events: none;
+                             background: #fff; color: #212529; border: 1px solid #cbd5e1; border-left: 4px solid #ef9f27; border-radius: 5px;
+                             box-shadow: 0 4px 16px rgba(0,0,0,0.22); font-size: 0.8rem; }
+#al-row-pop .al-pop-hdr    { margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid #e2e8f0; }
+#al-row-pop .al-pop-srv    { color: #6c757d; }
+#al-row-pop .al-sev        { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 0.92em; font-weight: 600; }
+#al-row-pop .al-sev-ERROR, #al-row-pop .al-sev-CRITICAL { background: #fcebeb; color: #791f1f; }
+#al-row-pop .al-sev-WARNING                             { background: #faeeda; color: #633806; }
+#al-row-pop .al-sev-INFO,  #al-row-pop .al-sev-NOTICE   { background: #e6f1fb; color: #0c447c; }
+#al-row-pop table          { border-collapse: collapse; background: transparent; }
+#al-row-pop th, #al-row-pop td { border: 0 !important; background: transparent !important; }  /* not the page's table rules */
+#al-row-pop th             { padding: 1px 10px 1px 0; color: #6c757d; font-weight: 600; white-space: nowrap; vertical-align: top; }
+#al-row-pop td             { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+#al-row-pop .al-pop-note   { color: #6c757d; font-style: italic; font-size: 0.92em; }
+#al-row-pop.al-pop-dark .al-pop-note { color: #9aa4b2; }
+#al-row-pop .al-pop-ftr    { margin-top: 4px; padding-top: 3px; border-top: 1px solid #e2e8f0; color: #6c757d; font-size: 0.9em; }
+#al-row-pop.al-pop-dark    { background: #2b3035; color: #dee2e6; border-color: #495057; border-left-color: #c47a12; box-shadow: 0 4px 18px rgba(0,0,0,0.65); }
+#al-row-pop.al-pop-dark .al-pop-hdr, #al-row-pop.al-pop-dark .al-pop-ftr { border-color: #495057; }
+#al-row-pop.al-pop-dark th, #al-row-pop.al-pop-dark .al-pop-srv, #al-row-pop.al-pop-dark .al-pop-ftr { color: #9aa4b2; }
+#al-row-pop.al-pop-dark .al-sev-ERROR, #al-row-pop.al-pop-dark .al-sev-CRITICAL { background: #791f1f; color: #fcebeb; }
+#al-row-pop.al-pop-dark .al-sev-WARNING                                         { background: #633806; color: #faeeda; }
+#al-row-pop.al-pop-dark .al-sev-INFO,  #al-row-pop.al-pop-dark .al-sev-NOTICE   { background: #0c447c; color: #e6f1fb; }
+.al-col-drop-marker { position: fixed; width: 3px; margin-left: -1px; background: #0d6efd; z-index: 100001; pointer-events: none; }
+.al-col-tt .tooltip-inner { max-width: 420px; text-align: left; }
+.al-col-tt .tooltip-inner code { color: #ffc9a6; }
+
+/* ── Dark ── */
+#alarm-panel.alarm-dark                       { background: #1e1e1e; color: #e0e0e0; border-color: #444; border-top-color: #c47a12; }
+#alarm-panel.alarm-dark #alarm-panel-header   { background: #2d2d2d; border-bottom-color: #444; color: #e0e0e0; }
+#alarm-panel.alarm-dark #alarm-panel-header .al-grp    { background: #2d2d2d; border-color: #555; }
+#alarm-panel.alarm-dark #alarm-panel-header .al-grp-lbl,
+#alarm-panel.alarm-dark #alarm-panel-header .al-clear  { color: #adb5bd; }
+#alarm-panel.alarm-dark #alarm-panel-header .al-filter { background: #1e1e1e; color: #e0e0e0; border-color: #555; }
+#alarm-panel.alarm-dark #alarm-panel-header .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }
+#alarm-panel.alarm-dark #alarm-history-range           { background: #3a2c00; border-bottom-color: #5a4400; color: #ffe0b0; }
+#alarm-panel.alarm-dark #alarm-history-range input     { background: #2a1a00; color: #ffe0b0; border-color: #a06000; }
+#alarm-panel.alarm-dark #alarm-panel-body              { background: #1e1e1e; color: #e0e0e0; }
+#alarm-panel.alarm-dark .al-tab th,
+#alarm-panel.alarm-dark .al-tab td                     { border-color: #3a3a3a; }
+#alarm-panel.alarm-dark .al-tab thead th               { background: #2d2d2d; color: #ddd; border-bottom-color: #555; }
+#alarm-panel.alarm-dark .al-tab thead th.al-sticky     { background: #343a40; }
+#alarm-panel.alarm-dark .al-tab tbody tr               { --al-row-bg: #1e1e1e; }
+#alarm-panel.alarm-dark .al-tab tbody tr:nth-child(even) { --al-row-bg: #232425; }
+#alarm-panel.alarm-dark .al-tab tbody tr.al-marked     { --al-row-bg: #1d3557; }
+#alarm-panel.alarm-dark .al-tab tbody tr:hover td      { filter: brightness(1.25); }
+#alarm-panel.alarm-dark .al-tab .al-mute-btn           { color: #adb5bd; }
+#alarm-panel.alarm-dark .al-tab .al-icon               { color: #6ea8fe; }
+#alarm-panel.alarm-dark .al-sev-ERROR,  #alarm-panel.alarm-dark .al-sev-CRITICAL, #alarm-panel.alarm-dark .al-act-RAISE    { background: #791f1f; color: #fcebeb; }
+#alarm-panel.alarm-dark .al-sev-WARNING,                                          #alarm-panel.alarm-dark .al-act-RE-RAISE { background: #633806; color: #faeeda; }
+#alarm-panel.alarm-dark .al-sev-INFO,   #alarm-panel.alarm-dark .al-sev-NOTICE                                              { background: #0c447c; color: #e6f1fb; }
+#alarm-panel.alarm-dark .al-act-CANCEL                                                                                      { background: #27500a; color: #eaf3de; }
 
 /* ── Dark modal theme (applied via JS _dbxModalApplyDark) ───────────────── */
 .dbx-modal-dark                      { background-color: #1e1e1e !important; color: #e0e0e0 !important; }

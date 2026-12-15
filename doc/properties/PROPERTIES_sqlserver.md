@@ -134,6 +134,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmDatabases.sample.locks` | `true` | For the SPID with the oldest open transaction in a database: also get a summary of the locks it holds.<br>*since 2020-03-06* |
 | `CmDatabases.sample.monSqltext` | `true` | Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction<br>*since 2022-11-28* |
 | `CmDatabases.sample.showplan` | `true` | Get sp_showplan on on SPID's that has an open transaction.<br>*since 2022-11-28* |
+| `CmDatabases.sql.use.recompile.database_query_store_options` | `false` | When composing SQL for 'database_query_store_options' use OPTION (RECOMPILE)<br>*since 2026-12-15* |
 
 ### CmDeadlocks
 

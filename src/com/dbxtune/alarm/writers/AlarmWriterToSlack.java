@@ -549,7 +549,7 @@ extends AlarmWriterAbstract
 			+ "\n"
 			+ "`Type:      ` *${type}*\n"
 			+ "<#if type == 'CANCEL' || type == 'RE-RAISE'>"
-			+ "`Duration:  ` ${duration} (MM:SS)\n" 
+			+ "`Duration:  ` ${duration}\n" 
 			+ "</#if>\n"
 			+ "`Active Cnt:` *${activeAlarmCount}*\n"
 			

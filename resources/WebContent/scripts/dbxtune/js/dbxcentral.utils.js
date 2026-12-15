@@ -712,3 +712,376 @@ if (document.readyState === 'loading')
 	document.addEventListener('DOMContentLoaded', dbxInitNavbarSubmenus);
 else
 	dbxInitNavbarSubmenus();
+
+//-----------------------------------------------------------
+// TABLE HELPERS shared by Counter Details, Active Statements and the Active Alarms panel
+// (number format, clipboard copy + formats, the right-click table menu). Moved here from dbxGraphCounterDetails.js
+// so that pages without Counter Details (index.html) can use them too.
+//-----------------------------------------------------------
+
+// Persisted number format: 'locale' or 'spaces' (default 'spaces')
+var _cmNumFmtMode = (function() {
+	try { return localStorage.getItem('cmDetail-numFmt') || 'spaces'; } catch(e) { return 'spaces'; }
+}());
+
+// Lazily created formatters
+var _cmNumFmtLocale = null;  // Intl.NumberFormat for 'locale' mode
+var _cmNumFmtDecSep = null;  // locale decimal separator (for 'spaces' mode)
+
+/**
+ * Format a numeric value with thousands separators for readability.
+ * Returns the formatted string, or null if the value is not numeric
+ * or doesn't benefit from formatting (integer part < 1000).
+ *
+ * Mode 'locale' : uses Intl.NumberFormat with the browser locale for everything
+ *                 e.g. US → "1,234,567.89"  SE/DE → "1 234 567,89"
+ * Mode 'spaces' : forces a space as thousands separator; decimal from the locale
+ *                 e.g. US → "1 234 567.89"  SE/DE → "1 234 567,89"
+ */
+function _cmFmtNum(v)
+{
+	if (v === null || v === undefined) return null;
+	var n = (typeof v === 'number') ? v : parseFloat(v);
+	if (isNaN(n)) return null;
+
+	// Count decimal places in original string
+	var srcStr  = String(v);
+	var dotPos  = srcStr.indexOf('.');
+	var decDigs = (dotPos >= 0) ? srcStr.length - dotPos - 1 : 0;
+
+	if (decDigs > 0) {
+		// Fractional-only values (0 < |n| < 1, e.g. 0.0000365) are left untouched.
+		if (Math.abs(n) < 1) return null;
+		// Cap to 1 decimal for all values with an integer part >= 1.
+		decDigs = 1;
+		// Fall through to format even when |n| < 1000.
+	} else if (Math.abs(n) < 1000) {
+		return null; // small integer – no formatting needed
+	}
+
+	try {
+		if (_cmNumFmtMode === 'locale') {
+			// Full locale formatting
+			if (!_cmNumFmtLocale) {
+				_cmNumFmtLocale = new Intl.NumberFormat(undefined, {
+					minimumFractionDigits: 0,
+					maximumFractionDigits: 6
+				});
+			}
+			return _cmNumFmtLocale.format(n);
+
+		} else {
+			// 'spaces' mode: space thousands separator + locale decimal
+			if (_cmNumFmtDecSep === null) {
+				// Detect locale decimal separator using Intl
+				var sample = new Intl.NumberFormat(undefined).format(1.1);
+				_cmNumFmtDecSep = sample.charAt(1); // character between the two 1s
+			}
+
+			// Format integer part with space thousands separator
+			var intPart  = Math.trunc(Math.abs(n));
+			var intStr   = String(intPart).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); // non-breaking space
+			var sign     = n < 0 ? '-' : '';
+
+			if (decDigs === 0) {
+				return sign + intStr;
+			} else {
+				// Decimal part: round to original precision
+				var factor  = Math.pow(10, decDigs);
+				var decPart = Math.round(Math.abs(n) * factor) % factor;
+				var decStr  = String(decPart).padStart(decDigs, '0');
+				return sign + intStr + _cmNumFmtDecSep + decStr;
+			}
+		}
+	} catch(e) {
+		// Safe fallback
+		return null;
+	}
+}
+
+/**
+ * Returns true if the string value appears to be an HTML fragment —
+ * i.e. it starts with '<' (after leading whitespace) and contains '>'.
+ * Used by the row-detail modals to decide whether to render a value as
+ * HTML or escape it as plain text.
+ */
+function looksLikeHtml(s) {
+	var t = s.replace(/^\s+/, '');
+	return t.charAt(0) === '<' && t.indexOf('>') >= 0;
+}
+
+/**
+ * Show a transient message overlay in the data table area.
+ * Fades out and removes itself after 3 seconds.
+ * wrapSel (optional): where to show it (default: the Counter Details table)
+ */
+function _cmNavShowToast(msg, wrapSel)
+{
+	var $toast = $('<div>')
+		.text(msg)
+		.css({
+			position:       'absolute',
+			top:            '50%',
+			left:           '50%',
+			transform:      'translate(-50%, -50%)',
+			background:     'rgba(0,0,0,0.75)',
+			color:          '#fff',
+			padding:        '10px 20px',
+			borderRadius:   '6px',
+			fontSize:       '0.9em',
+			zIndex:         9999,
+			pointerEvents:  'none',
+			whiteSpace:     'nowrap'
+		});
+
+	// Insert into the table wrap (which is position:relative via Split.js)
+	var $wrap = wrapSel ? $(wrapSel) : $('#cm-detail-table-wrap');
+	if (!$wrap.length) $wrap = $('#cm-detail-body');
+	if ($wrap.css('position') === 'static') $wrap.css('position', 'relative'); // a fixed/absolute panel already positions the toast
+	$wrap.append($toast);
+
+	setTimeout(function() {
+		$toast.fadeOut(600, function() { $toast.remove(); });
+	}, 3000);
+}
+
+function _cmCopyToClipboard(text, toastMsg, toastWrapSel)
+{
+	var str = (text === null || text === undefined) ? '' : String(text);
+	var done = function(ok) {
+		if (ok) _cmNavShowToast(toastMsg || 'Copied to clipboard', toastWrapSel);
+		else    _cmNavShowToast('Clipboard copy failed',           toastWrapSel);
+	};
+
+	if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
+		navigator.clipboard.writeText(str).then(function() { done(true); }, function() {
+			done(_cmCopyExecCommandFallback(str));
+		});
+	} else {
+		done(_cmCopyExecCommandFallback(str));
+	}
+}
+
+function _cmCopyExecCommandFallback(str)
+{
+	var ta = document.createElement('textarea');
+	ta.value = str;
+	ta.setAttribute('readonly', '');
+	ta.style.position = 'fixed';
+	ta.style.top      = '-9999px';
+	ta.style.left     = '-9999px';
+	ta.style.opacity  = '0';
+	document.body.appendChild(ta);
+	ta.focus();
+	ta.select();
+	var ok = false;
+	try { ok = document.execCommand('copy'); } catch(e) {}
+	document.body.removeChild(ta);
+	return ok;
+}
+
+/** Convert a cell value to clean plain text (stripping HTML fragments like Swing's stripHtml=true). */
+function _cmCleanCellStr(v, nullToken)
+{
+	if (v === null || v === undefined) return (nullToken !== undefined) ? nullToken : '';
+	var s = String(v);
+	if (looksLikeHtml(s)) {
+		s = stripHtml(s);
+	}
+	while (s.endsWith('\r') || s.endsWith('\n')) {
+		s = s.substring(0, s.length - 1);
+	}
+	return s;
+}
+
+function _cmDelimCell(v, sep, nullToken)
+{
+	var s = _cmCleanCellStr(v, nullToken);
+	if (sep === ',') {
+		if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
+			return '"' + s.replace(/"/g, '""') + '"';
+		}
+		return s;
+	}
+	// Tab-separated: replace embedded tabs/newlines so column alignment in spreadsheets stays intact
+	return s.replace(/\t/g, '    ').replace(/\r?\n/g, ' ');
+}
+
+/**
+ * Format rows as Tab-separated or Comma-separated text (mirrors TabularCntrPanel.copyRow / copyTable formatType=1).
+ * opts: { withColNames, copyHeaderInfo, copySamplePrefix }
+ */
+function _cmFormatDelimited(cols, rows, sep, opts)
+{
+	opts = opts || {};
+	var m   = (opts.copyHeaderInfo || opts.copySamplePrefix) ? _cmGetSampleMetaForCopy() : {}; // Counter Details only
+	var out = '';
+
+	if (opts.copyHeaderInfo) {
+		out += _cmBuildCopyHeaderLines(sep);
+	}
+
+	var pfxCols = opts.copySamplePrefix ? ['ServerName', 'SampleTime', 'SampleIntervall'] : [];
+	var pfxVals = opts.copySamplePrefix ? [m.srvName, m.sampleTime, m.sampleMs]            : [];
+	var allCols = pfxCols.concat(cols);
+
+	if (opts.withColNames) {
+		out += allCols.map(function(c) { return _cmDelimCell(c, sep, ''); }).join(sep) + '\n';
+	}
+
+	rows.forEach(function(row) {
+		var full = pfxVals.concat(row);
+		out += full.map(function(v) { return _cmDelimCell(v, sep, ''); }).join(sep) + '\n';
+	});
+
+	return out.replace(/\n$/, '');
+}
+
+/**
+ * Format rows as an aligned +---+---+ ASCII box table (mirrors SwingUtils.tableToString).
+ * opts: { copyHeaderInfo, copySamplePrefix, printRowCount }
+ */
+function _cmFormatAsciiTable(cols, rows, isNumeric, opts)
+{
+	opts = opts || {};
+	var m        = (opts.copyHeaderInfo || opts.copySamplePrefix) ? _cmGetSampleMetaForCopy() : {}; // Counter Details only
+	var pfxCols  = opts.copySamplePrefix ? ['ServerName', 'SampleTime', 'SampleIntervall'] : [];
+	var pfxVals  = opts.copySamplePrefix ? [m.srvName, m.sampleTime, m.sampleMs]            : [];
+	var pfxIsNum = opts.copySamplePrefix ? [false, false, true]                             : [];
+
+	var head  = pfxCols.concat(cols);
+	var isNum = pfxIsNum.concat(isNumeric || []);
+	var colCnt = head.length;
+	if (colCnt === 0) return '';
+
+	var hasMultiLine = false;
+	var grid = rows.map(function(row) {
+		var full = pfxVals.concat(row);
+		return full.map(function(v, ci) {
+			if (v === null || v === undefined) return [''];
+			var s;
+			if (isNum[ci]) {
+				var fmt = _cmFmtNum(v);
+				s = fmt !== null ? fmt.replace(/\u00a0/g, ' ') : String(v);
+			} else {
+				s = _cmCleanCellStr(v, '').replace(/\t/g, '        ');
+			}
+			if (s.length > 20480) s = s.substring(0, 20480) + '... [truncated]';
+			if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
+				var lines = s.split(/\r?\n/).map(function(l) { return l.replace(/\s+$/, ''); });
+				if (lines.length > 1) hasMultiLine = true;
+				return lines;
+			}
+			return [s];
+		});
+	});
+
+	var colW = head.map(function(h, ci) {
+		var maxL = String(h).length;
+		grid.forEach(function(rCells) {
+			rCells[ci].forEach(function(line) {
+				if (line.length > maxL) maxL = line.length;
+			});
+		});
+		return maxL;
+	});
+
+	var sepLine = '+' + colW.map(function(w) { return '-'.repeat(w); }).join('+') + '+\n';
+	var sb = '';
+	if (opts.copyHeaderInfo) {
+		sb += _cmBuildCopyHeaderLines(': ');
+	}
+
+	sb += sepLine;
+	sb += '|' + head.map(function(h, ci) { return String(h).padEnd(colW[ci], ' '); }).join('|') + '|\n';
+	sb += sepLine;
+
+	grid.forEach(function(rCells, ri) {
+		if (hasMultiLine && ri > 0) sb += sepLine;
+		var maxLines = 1;
+		rCells.forEach(function(lines) { if (lines.length > maxLines) maxLines = lines.length; });
+		for (var li = 0; li < maxLines; li++) {
+			sb += '|' + rCells.map(function(lines, ci) {
+				var txt = li < lines.length ? lines[li] : '';
+				return isNum[ci] ? txt.padStart(colW[ci], ' ') : txt.padEnd(colW[ci], ' ');
+			}).join('|') + '|\n';
+		}
+	});
+
+	sb += sepLine;
+	if (opts.printRowCount !== false) {
+		sb += '(' + rows.length + (rows.length === 1 ? ' row' : ' rows') + ' affected)';
+	}
+	return sb;
+}
+
+function _cmEnsureTableContextMenu()
+{
+	var existing = document.getElementById('cm-table-context-menu');
+	if (existing) return existing;
+
+	var st = document.createElement('style');
+	st.id = 'cm-table-ctx-css';
+	st.textContent = [
+		'#cm-table-context-menu { display:none; position:fixed; z-index:99999; min-width:220px; background:#fff; color:#212529;',
+		'  border:1px solid #cbd5e1; border-radius:5px; box-shadow:0 4px 16px rgba(0,0,0,0.22); padding:4px 0; font-size:0.84em; user-select:none; }',
+		'#cm-table-context-menu.cm-ctx-dark { background:#2b3035; color:#dee2e6; border-color:#495057; box-shadow:0 4px 18px rgba(0,0,0,0.65); }',
+		'#cm-table-context-menu .cm-ctx-sep { height:1px; margin:4px 0; background:#e2e8f0; }',
+		'#cm-table-context-menu.cm-ctx-dark .cm-ctx-sep { background:#495057; }',
+		'#cm-table-context-menu .cm-ctx-item { position:relative; display:flex; align-items:center; justify-content:space-between; gap:14px;',
+		'  padding:5px 12px; cursor:pointer; white-space:nowrap; color:inherit; text-decoration:none; }',
+		'#cm-table-context-menu .cm-ctx-item:hover:not(.cm-ctx-disabled) { background:#0d6efd; color:#fff; }',
+		'#cm-table-context-menu .cm-ctx-item:hover:not(.cm-ctx-disabled) > .cm-ctx-hint { color:rgba(255,255,255,0.82); }',
+		'#cm-table-context-menu .cm-ctx-item:hover:not(.cm-ctx-disabled) > .cm-ctx-lbl code { color:#fff; }',
+		'#cm-table-context-menu .cm-ctx-item.cm-ctx-disabled { opacity:0.45; cursor:default; }',
+		'#cm-table-context-menu .cm-ctx-lbl { display:inline-flex; align-items:center; gap:7px; overflow:hidden; text-overflow:ellipsis; max-width:300px; }',
+		'#cm-table-context-menu .cm-ctx-lbl i.fa { width:14px; text-align:center; opacity:0.85; }',
+		'#cm-table-context-menu .cm-ctx-hint { font-size:0.86em; color:#6c757d; margin-left:auto; }',
+		'#cm-table-context-menu.cm-ctx-dark .cm-ctx-hint { color:#9aa4b2; }',
+		'#cm-table-context-menu .cm-ctx-sub { display:none; position:absolute; top:-4px; left:100%; min-width:245px; background:#fff; color:#212529;',
+		'  border:1px solid #cbd5e1; border-radius:5px; box-shadow:0 4px 16px rgba(0,0,0,0.22); padding:4px 0; z-index:100000; }',
+		'#cm-table-context-menu.cm-ctx-dark .cm-ctx-sub { background:#2b3035; color:#dee2e6; border-color:#495057; box-shadow:0 4px 18px rgba(0,0,0,0.65); }',
+		'#cm-table-context-menu .cm-ctx-sub.cm-ctx-sub-left { left:auto; right:100%; }',
+		'#cm-table-context-menu .cm-ctx-has-sub:hover:not(.cm-ctx-disabled) > .cm-ctx-sub { display:block; }',
+		'#cm-table-context-menu .cm-ctx-sub-scroll { max-height:60vh; overflow-y:auto; }'
+	].join('\n');
+	document.head.appendChild(st);
+
+	var menu = document.createElement('div');
+	menu.id = 'cm-table-context-menu';
+	document.body.appendChild(menu);
+
+	// Position flyout submenus so they flip left/up when near viewport edges
+	$(menu).on('mouseenter', '.cm-ctx-has-sub', function() {
+		var $sub = $(this).children('.cm-ctx-sub');
+		if (!$sub.length || $(this).hasClass('cm-ctx-disabled')) return;
+		$sub.removeClass('cm-ctx-sub-left').css({ top: '-4px' });
+		var rect = $sub[0].getBoundingClientRect();
+		if (rect.right > window.innerWidth - 6) {
+			$sub.addClass('cm-ctx-sub-left');
+		}
+		var rect2 = $sub[0].getBoundingClientRect();
+		if (rect2.bottom > window.innerHeight - 6) {
+			var shift = rect2.bottom - (window.innerHeight - 8);
+			$sub.css({ top: (-4 - shift) + 'px' });
+		}
+	});
+
+	// Dismiss on outside click / scroll
+	$(document).on('mousedown.cmTblCtx', function(ev) {
+		if (menu.style.display !== 'none' && !menu.contains(ev.target)) {
+			_cmHideTableContextMenu();
+		}
+	});
+	$('#cm-detail-table-wrap').on('scroll.cmTblCtx', function() {
+		_cmHideTableContextMenu();
+	});
+
+	return menu;
+}
+
+function _cmHideTableContextMenu()
+{
+	var m = document.getElementById('cm-table-context-menu');
+	if (m) m.style.display = 'none';
+}
