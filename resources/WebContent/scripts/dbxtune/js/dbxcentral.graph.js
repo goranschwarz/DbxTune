@@ -4982,6 +4982,7 @@ class DbxGraph
 						pointRadius: 0,             // The radius of the point shape. If set to 0, the point is not rendered.
 						pointHitRadius: 5,          // The pixel size of the non-displayed point that reacts to mouse events.
 						fill: false,                // How to fill the area under the line.
+						hidden: DbxGraphSettings.isHiddenByDefault(dpLabel), // CPU idle lines start hidden (Graph Settings)
 						data: []
 					};
 
