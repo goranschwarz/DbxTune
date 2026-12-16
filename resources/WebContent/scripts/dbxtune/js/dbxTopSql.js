@@ -2062,8 +2062,18 @@ var DbxTopSql = (function () {
 			+     '<div class="tsq-card" style="padding:0;overflow:hidden;">'
 			+       '<div class="tsq-toolbar-row" style="padding:8px 10px;border-bottom:1px solid var(--tsq-border);">'
 			+         '<strong id="' + uid + '_tblTitle">Top SQL Statements</strong>'
+			+         '<span id="' + uid + '_listSrc" class="tsq-list-src" style="display:none;"></span>'
 			+         '<div class="tsq-ctrl-group">'
-			+           '<input type="text" id="' + uid + '_search" class="tsq-input" style="width:210px;" placeholder="Filter SQL, table, ID, user..." title="Instant client-side filter matching SQL text, statement hash/ID, database, procedure/object name, or schema/user">'
+			+           '<input type="text" id="' + uid + '_search" class="tsq-input" style="width:210px;" placeholder="Filter SQL, table, ID... (! = NOT)" title="' + esc('Instant client-side filter matching SQL text, statement hash/ID, database, procedure/object name, or schema/user (case-insensitive \'contains\').\n\n'
+				+ '  a|b      a OR b\n'
+				+ '  ^a       starts with a (the SQL text after leading blanks, comments and \'(\')\n'
+				+ '  !...     NOT: hide what matches the rest\n\n'
+				+ 'Examples:\n'
+				+ '  !^select                              hide SELECTs\n'
+				+ '  !^insert|^update|^delete|^merge       hide INSERT / UPDATE / DELETE / MERGE\n'
+				+ '  ^select|^with                         only SELECTs (also the ones that start with a CTE: WITH)\n'
+				+ '  orders|customer                       either word anywhere\n'
+				+ '  !sys.                                 hide what contains \'sys.\' (catalog queries)') + '">'
 			+           '<select id="' + uid + '_topn" class="tsq-select" title="Maximum number of top statements to return from the collector">'
 			+             '<option value="10"'  + (state.topN === 10  ? ' selected' : '') + '>Top 10</option>'
 			+             '<option value="25"'  + (state.topN === 25  ? ' selected' : '') + '>Top 25</option>'
@@ -3588,6 +3598,40 @@ var DbxTopSql = (function () {
 			if (tip) tip.style.display = 'none';
 		}
 
+		/** The Source in the list header: the Source dropdown's label (also with one source only), "Plan Cache (CmExecQueryStats_diff)" -> short "Plan Cache" */
+		function listSourceLabel() {
+			var d = activeMeta();
+			if (!d) return '';
+			var srcs = Array.isArray(d.availableSources) ? d.availableSources : [];
+			var cur  = srcs.find(function (s) { return s.id === d.selectedSource; }) || srcs[0];
+			return (cur && cur.label) || d.sourceTable || '';
+		}
+
+		/** Show (Workbench list) or hide (Chatty, Gone) "Source: <short name>" in the list header */
+		function renderListSource(show) {
+			var span = el('listSrc');
+			if (!span) return;
+			var full = show ? listSourceLabel() : '';
+			if (!full) { span.style.display = 'none'; return; }
+			var cut = full.indexOf(' (');
+			span.innerHTML = 'Source: <b>' + esc(cut > 0 ? full.slice(0, cut) : full) + '</b> <i class="fa fa-info-circle" aria-hidden="true"></i>';
+			span.style.display = '';
+		}
+
+		/** The list header's Source tip: the Source dropdown's tip + where the ranking metric is read from */
+		function showListSourceTip(anchorEl) {
+			var d = activeMeta();
+			if (!d) return;
+			var full = listSourceLabel();
+			var meta = getSourceMeta(d.vendor, d.selectedSource, full);
+			var cols = d.angleSources && d.angleSources[state.rankBy];
+			placeTip(anchorEl, ''
+				+ '<div class="tsq-src-tip-title">' + esc(full) + '</div>'
+				+ (meta ? '<div class="tsq-src-tip-from"><strong>From:</strong> ' + esc(meta.from) + '</div>' : '')
+				+ (cols ? '<div class="tsq-src-tip-metric"><strong>' + esc(getAngleLabel(state.rankBy)) + ':</strong> ' + esc(cols) + '</div>' : '')
+				+ (meta ? '<div class="tsq-src-tip-desc">' + esc(meta.desc) + '</div>' : ''), null);
+		}
+
 		function isSourceMenuOpen() {
 			var menu = el('srcMenu');
 			return !!(menu && menu.style.display !== 'none');
@@ -3623,9 +3667,38 @@ var DbxTopSql = (function () {
 			hideSourceTip();
 		}
 
+		/**
+		 * The list's filter box: case-insensitive "contains"; 'a|b' = a OR b; '^a' = starts with a (SQL text: after leading
+		 * blanks, comments and '('); a leading '!' = NOT the whole, e.g. '!^insert|^update|^delete'. null: no filter
+		 */
+		function parseSearch(text) {
+			var s = String(text || '').trim().toLowerCase();
+			var not = s.charAt(0) === '!';
+			if (not) s = s.slice(1).trim();
+			var terms = s.split('|').map(function (t) {
+				t = t.trim();
+				return (t.charAt(0) === '^') ? { start: true, t: t.slice(1).trim() } : { start: false, t: t };
+			}).filter(function (x) { return x.t; });
+			return terms.length ? { not: not, terms: terms } : null;
+		}
+
+		/** true: the row passes the parseSearch() filter; fields: its texts, exact: values that must match a term exactly (Query Store query_ids) */
+		function searchHit(ps, fields, exact) {
+			if (!ps) return true;
+			var hit = ps.terms.some(function (x) {
+				var inField = fields.some(function (f) {
+					if (!f) return false;
+					var v = String(f).toLowerCase();
+					return x.start ? v.replace(/^(\s+|\/\*[\s\S]*?\*\/|--[^\n]*\n?|\()+/, '').indexOf(x.t) === 0 : v.indexOf(x.t) >= 0;
+				});
+				return inField || (!x.start && Array.isArray(exact) && exact.map(String).indexOf(x.t) >= 0);
+			});
+			return hit !== ps.not;
+		}
+
 		function getVisibleRows() {
 			if (!state.data || !Array.isArray(state.data.statements)) return [];
-			var q = (state.search || '').trim().toLowerCase();
+			var ps = parseSearch(state.search);
 			var f = state.filt, fObj = f.obj.trim().toLowerCase(), objUsed = state.data.objectFilterSupported !== false;
 			var rows = state.data.statements.filter(function (r) {
 				// the Filter popover's row filters (users and min executions are done by the collector)
@@ -3633,13 +3706,8 @@ var DbxTopSql = (function () {
 				if (f.only.indexOf('planchg')  >= 0 && !r.hasMultiplePlans) return false;
 				if (f.only.indexOf('literal')  >= 0 && !r.literalSql)       return false;
 				if (f.inflight === 'only' && !r.inFlight)                    return false;
-				if (!q) return true;
-				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
-					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
-					|| (r.objectName && r.objectName.toLowerCase().indexOf(q) >= 0)
-					|| (r.schemaOrUser && r.schemaOrUser.toLowerCase().indexOf(q) >= 0)
-					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0)
-					|| (Array.isArray(r.queryIds) && r.queryIds.indexOf(q) >= 0); // a query_id of a query_hash group (literal SQL)
+				// a query_id of a query_hash group (literal SQL): exact
+				return searchHit(ps, [r.statementId, r.dbname, r.objectName, r.schemaOrUser, r.sqlText], r.queryIds);
 			});
 			rows.sort(function (a, b) {
 				var diff = rawSortMetric(b, state.rankBy, state.aggMode) - rawSortMetric(a, state.rankBy, state.aggMode);
@@ -4454,6 +4522,7 @@ var DbxTopSql = (function () {
 			setTableHeaders(['#', 'Statement', 'Est. Round Trips', 'Execs', 'Avg / Exec', 'Rows / Exec']);
 			el('tblTitle').textContent = 'Chatty Statements (' + (c && c.statements ? c.statements.length : 0) + ')'
 				+ (c && c.nPlusOneCount ? ' \u00b7 ' + c.nPlusOneCount + ' N+1' : '');
+			renderListSource(false);
 			if (state.error || !c) {
 				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || (state.loading ? 'Reading chatty statements...' : 'No data')) + '</td></tr>';
 				applyTableWrapMaxHeight(el('tbody'));
@@ -4466,14 +4535,10 @@ var DbxTopSql = (function () {
 				el('inspector').innerHTML = '';
 				return;
 			}
-			var q = (state.search || '').trim().toLowerCase();
+			var ps = parseSearch(state.search), q = !!ps;
 			var rows = (c.statements || []).filter(function (r) {
-				if (!q) return true;
-				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
-					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
-					|| (r.sqlText && r.sqlText.toLowerCase().indexOf(q) >= 0)
-					|| (r.nPlusOne && r.nPlusOne.parentStatementId && r.nPlusOne.parentStatementId.toLowerCase().indexOf(q) >= 0)
-					|| (r.nPlusOne && r.nPlusOne.parentSqlText && r.nPlusOne.parentSqlText.toLowerCase().indexOf(q) >= 0);
+				var np = r.nPlusOne || {};
+				return searchHit(ps, [r.statementId, r.dbname, r.sqlText, np.parentStatementId, np.parentSqlText]);
 			});
 			if (!rows.length) {
 				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(q ? 'No chatty statements matched the filter.' : 'No chatty statements in this period.') + '</td></tr>';
@@ -4628,15 +4693,13 @@ var DbxTopSql = (function () {
 		/** The Gone tab: the compare period's top statements that did not run in this period */
 		function renderGoneTable() {
 			var d = state.data;
-			var q = (state.search || '').trim().toLowerCase();
+			var ps = parseSearch(state.search), q = !!ps;
 			var rows = ((d && Array.isArray(d.gone)) ? d.gone : []).filter(function (r) {
-				if (!q) return true;
-				return (r.statementId && r.statementId.toLowerCase().indexOf(q) >= 0)
-					|| (r.dbname && r.dbname.toLowerCase().indexOf(q) >= 0)
-					|| ((r.sqlText || r.sqlTextPreview || '').toLowerCase().indexOf(q) >= 0);
+				return searchHit(ps, [r.statementId, r.dbname, r.sqlText || r.sqlTextPreview]);
 			});
 			setTableHeaders(['#', 'Statement', 'Elapsed (then)', 'Execs (then)', 'Avg / Exec', 'Last Seen']);
 			el('tblTitle').textContent = 'Gone: in the Compare period, not now (' + rows.length + ')';
+			renderListSource(false);
 			if (!rows.length) {
 				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error || (q ? 'No gone statements matched the filter.' : 'No statement of the Compare period is missing now.')) + '</td></tr>';
 				applyTableWrapMaxHeight(el('tbody'));
@@ -4700,6 +4763,7 @@ var DbxTopSql = (function () {
 			var angleObj = ANGLES.find(function (a) { return a.id === state.rankBy; });
 			el('colMetric').title = angleObj ? getAngleTip(angleObj) : '';
 			el('tblTitle').textContent  = 'Top SQL Ranked by ' + angleLbl + ' (' + rows.length + ')';
+			renderListSource(true);
 
 			if (state.error) {
 				el('tbody').innerHTML = '<tr><td colspan="6" class="tsq-empty">' + esc(state.error) + '</td></tr>';
@@ -7943,6 +8007,9 @@ var DbxTopSql = (function () {
 			state.search = el('search').value;
 			renderBody();
 		});
+
+		el('listSrc').addEventListener('mouseenter', function () { if (!isSourceMenuOpen()) showListSourceTip(el('listSrc')); });
+		el('listSrc').addEventListener('mouseleave', function () { if (!isSourceMenuOpen()) hideSourceTip(); });
 
 		el('refresh').addEventListener('click', function () { fetchTopSql(); });
 		el('export').addEventListener('click',  function () { exportStandaloneHtml(); });
