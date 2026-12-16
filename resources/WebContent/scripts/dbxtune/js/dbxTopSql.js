@@ -221,6 +221,14 @@ var DbxTopSql = (function () {
 		return n + 'x';
 	}
 
+	/**
+	 * A SQL Server temporary object's name with the middle of the padding SQL Server adds cut out (the suffix tells the sessions apart):
+	 * "#sqlserver_memory_utilization_____ ... _____0000CFDD" -> "#sqlserver_memory_utilization___...___0000CFDD" (other names as they are)
+	 */
+	function shortObjName(s) {
+		return String(s === null || s === undefined ? '' : s).replace(/^(#.+?)_{10,}([0-9A-Fa-f]{6,16})$/, '$1___...___$2');
+	}
+
 	function esc(s) {
 		if (s === null || s === undefined) return '';
 		return String(s)
@@ -4268,7 +4276,7 @@ var DbxTopSql = (function () {
 			var cls = 'tsq-sel-pill' + (state.highlightSelected ? '' : ' tsq-sel-pill-off');
 			markEl.innerHTML = '<span class="' + cls + '" id="' + uid + '_selPillBtn" title="Click to toggle timeline execution markers for the selected SQL statement (' + esc(sel.statementId) + ')">'
 				+ '<span class="tsq-legend-dot tsq-dot-sel"></span>'
-				+ '<span class="tsq-mono">' + esc(sel.statementId) + '</span>'
+				+ '<span class="tsq-mono">' + esc(shortObjName(sel.statementId)) + '</span>'
 				+ '<span style="font-weight:400;">(' + fmtCount(sel.execs || 0) + ' execs in ' + activeBuckets + '/' + buckets.length + ' buckets'
 				+ (state.highlightSelected ? '' : ' - markers off') + ')</span>'
 				+ '</span>';
@@ -4810,9 +4818,9 @@ var DbxTopSql = (function () {
 					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
 					+ '<td>'
 					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
-					+     '<span class="tsq-mono" style="font-weight:600;" title="Statement ID / Hash">' + esc(r.statementId) + '</span>'
+					+     '<span class="tsq-mono tsq-name-wrap" style="font-weight:600;" title="Statement ID / Hash: ' + esc(r.statementId) + '">' + esc(shortObjName(r.statementId)) + '</span>'
 					+     (r.dbname ? '<span class="tsq-badge" title="Database / Container / Schema">' + esc(r.dbname) + '</span>' : '')
-					+     (r.objectName ? '<span class="tsq-badge tsq-mono" title="Procedure / Package / Cached Object Name">' + esc(r.objectName) + '</span>' : '')
+					+     (r.objectName ? '<span class="tsq-badge tsq-mono tsq-name-wrap" title="Procedure / Package / Cached Object Name: ' + esc(r.objectName) + '">' + esc(shortObjName(r.objectName)) + '</span>' : '')
 					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
 					+     (Number(r.variantCount) > 1
@@ -5894,7 +5902,7 @@ var DbxTopSql = (function () {
 			box.innerHTML = ''
 				+ '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--tsq-border);">'
 				+   '<div>'
-				+     '<div class="tsq-mono" style="font-weight:700;font-size:13.5px;" title="Statement identifier (' + esc(state.data ? state.data.idLabel : 'ID') + ')">' + esc(sel.statementId) + '</div>'
+				+     '<div class="tsq-mono tsq-name-wrap" style="font-weight:700;font-size:13.5px;" title="Statement identifier (' + esc(state.data ? state.data.idLabel : 'ID') + '): ' + esc(sel.statementId) + '">' + esc(shortObjName(sel.statementId)) + '</div>'
 				+     '<div style="color:var(--tsq-muted);font-size:11.5px;">'
 				+       (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
 				+       (sel.schemaOrUser ? 'User/Schema: <code>' + esc(sel.schemaOrUser) + '</code> &middot; ' : '')
@@ -6743,7 +6751,7 @@ var DbxTopSql = (function () {
 			el('matBody').innerHTML = rows.map(function (r) {
 				return '<tr data-mkey="' + esc(r.key) + '" class="tsq-tabular" style="cursor:pointer;" title="Click to inspect this statement in Workbench view">'
 					+ '<td>'
-					+   '<div class="tsq-mono" style="font-weight:600;">' + esc(r.statementId)
+					+   '<div class="tsq-mono tsq-name-wrap" style="font-weight:600;">' + esc(shortObjName(r.statementId))
 					+     (r.dbname ? ' <span class="tsq-badge">' + esc(r.dbname) + '</span>' : '')
 					+   '</div>'
 					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview) + '</div>'
@@ -7142,7 +7150,7 @@ var DbxTopSql = (function () {
 				}
 				var exShare = (totStmtEx > 0 && sEx > 0) ? (' (' + ((sEx / totStmtEx) * 100).toFixed(1) + '% of SQL\'s ' + Math.round(totStmtEx).toLocaleString() + ' execs)') : '';
 				selHtml = '<div style="' + (hoveringExecStrip ? 'margin-bottom:5px;padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,0.18);' : 'margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.18);') + '">'
-					+ '<div style="color:#c4b5fd;font-weight:700;"><span class="tsq-legend-dot tsq-dot-sel"></span>Selected SQL: ' + esc(selRow.statementId) + '</div>'
+					+ '<div style="color:#c4b5fd;font-weight:700;"><span class="tsq-legend-dot tsq-dot-sel"></span>Selected SQL: ' + esc(shortObjName(selRow.statementId)) + '</div>'
 					+ ((sEx > 0 || sEl > 0)
 						? ('<div>Executions: <b>' + esc(Math.round(sEx).toLocaleString()) + '</b>' + esc(exShare) + '</div>'
 						   + '<div>Elapsed: <b>' + esc(fmtDurationMs(sEl)) + '</b> (' + bShare + '% of bucket &middot; Avg ' + esc(fmtDurationMs(sAvg)) + ')</div>')

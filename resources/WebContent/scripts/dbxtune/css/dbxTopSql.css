@@ -288,6 +288,12 @@
 	word-break: break-word;
 }
 
+/* Statement ID / object names: a long name without spaces wraps instead of widening the list or the inspector */
+.tsq-name-wrap {
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
 /* "Source: Plan Cache" in the list header, right-aligned up to the filter box (details on hover) */
 .tsq-list-src {
 	margin-left: auto;
