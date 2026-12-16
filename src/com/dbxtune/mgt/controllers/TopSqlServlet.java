@@ -1988,9 +1988,10 @@ extends HttpServlet
 				v.angleLabels.put("wait",    "Wait Time (QS)");
 				v.angleLabels.put("sort",    "Tempdb / Mem (8KB)");
 				v.angleLabels.put("compile", "Compiles");
+				v.angleLabels.put("write",   "Logical Writes"); // avg_logical_io_writes only; the log (WAL) has a card of its own: Log Bytes (WAL)
 				v.unitNotes.put("lio",   "8 KB pages");
 				v.unitNotes.put("pio",   "8 KB pages");
-				v.unitNotes.put("write", "8 KB pages");
+				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes and not the transaction log");
 				String qsRs = "Query Store (query_store_runtime_stats): ";
 				v.angleSources.put("execs",   qsRs + "count_executions");
 				v.angleSources.put("elapsed", qsRs + "avg_duration x count_executions / 1000");
@@ -2651,8 +2652,11 @@ extends HttpServlet
 						sa.addExtraSum("tempdbMb", tempdbPgs / 128.0);
 					if (memPgs > 0d)
 						sa.addExtraSum("grantMb", memPgs / 128.0);
-					if (logBytes > 0d)
+					if (hasLogBytes) // also 0 (addExtraSum skips 0), so the Log Bytes (WAL) card is shown for read-only statements too (2017+ only)
+					{
+						sa.extraSums.putIfAbsent("logMb", 0d);
 						sa.addExtraSum("logMb", logBytes / 1048576.0);
+					}
 					if (abortExecs > 0d)
 						sa.addExtraSum("abortedExecs", abortExecs);
 					if (sumDop > 0d && execs > 0L)
