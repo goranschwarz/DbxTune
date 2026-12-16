@@ -382,7 +382,7 @@ extends CountersModel
 	@Override
 	public String[] getDdlDetailsColNames()
 	{
-		String[] sa = {"DBName", "ObjectName"};
+		String[] sa = {"DbName", "ObjectName"};
 		return sa;
 	}
 	/**
