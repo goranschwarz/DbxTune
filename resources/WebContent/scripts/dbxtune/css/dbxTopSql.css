@@ -764,7 +764,8 @@
 .tsq-wb-table th:nth-child(1), .tsq-wb-table td:nth-child(1) { width: 32px;  min-width: 32px; }
 .tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 210px; min-width: 210px; }
 .tsq-wb-table th:nth-child(4), .tsq-wb-table td:nth-child(4) { width: 78px;  min-width: 78px; }
-.tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 130px; min-width: 130px; } /* room for the compare period's "then 3.71 ms · 1.1x" */
+.tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 96px;  min-width: 96px; }
+.tsq-wb-table:has(.tsq-then) th:nth-child(5), .tsq-wb-table:has(.tsq-then) td:nth-child(5) { width: 136px; min-width: 136px; } /* only with a Compare period: room for "then 6m 28.7s · 1.1x" */
 .tsq-wb-table th:nth-child(6), .tsq-wb-table td:nth-child(6) { width: 104px; min-width: 104px; }
 .tsq-wb-table td:nth-child(3) > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

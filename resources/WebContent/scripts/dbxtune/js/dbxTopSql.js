@@ -4813,9 +4813,7 @@ var DbxTopSql = (function () {
 			var valStr = withMb(fmtCount(sel.writes), sel.writes, 'write', pg);
 			var avgStr = withMb(fmtCount(sel.avgWrites), sel.avgWrites, 'write', pg);
 			var unit   = state.data.unitNotes    && state.data.unitNotes.write;
-			var srcCol = state.data.angleSources && state.data.angleSources.write;
-			var tip    = 'Total ' + getAngleLabel('write') + ' (' + avgStr + ' / exec)' + (unit ? '. Unit: ' + unit : '') + (pg && pg.note ? '. ' + pg.note : '')
-				+ (srcCol ? '\nSource: ' + srcCol : '');
+			var tip    = 'Total ' + getAngleLabel('write') + ' (' + avgStr + ' / exec)' + (unit ? '. Unit: ' + unit : '') + (pg && pg.note ? '. ' + pg.note : '');
 			return kvCardHtml(getAngleLabel('write'), valStr, tip, 'write', 'count', seriesMap.write, null, avgStr + ' / exec');
 		}
 
@@ -4825,6 +4823,15 @@ var DbxTopSql = (function () {
 		 */
 		function kvCardHtml(label, valStr, tip, sparkKey, sparkFmt, seriesVals, byteMult, subStr) {
 			var isSel = !!sparkKey && (sparkKey === state.rankBy || (sparkKey === 'avgElapsed' && state.rankBy === 'elapsed'));
+
+			// "Source:" line: where the collector reads the metric from (CM table, DBMS view, column(s))
+			var srcs  = (state.data && state.data.angleSources) || {};
+			var xsrcs = (state.data && state.data.extraSources) || {};
+			var src   = !sparkKey ? ''
+				: sparkKey.indexOf('extra:') === 0 ? (xsrcs[sparkKey.slice(6)] || '')
+				: sparkKey === 'avgElapsed' ? (srcs.elapsed ? srcs.elapsed + ', divided by ' + String(srcs.execs || 'the executions').replace(/^[^:]*: /, '') : '')
+				: (srcs[sparkKey] || '');
+			tip = (tip || label) + (src && String(tip || '').indexOf('\nSource:') < 0 ? '\nSource: ' + src : '');
 			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
 			var fmtMode = (sparkFmt === true) ? 'dur' : (sparkFmt === false || !sparkFmt ? 'count' : String(sparkFmt));
 			var sparkHtml = '';
@@ -5230,6 +5237,12 @@ var DbxTopSql = (function () {
 					'pio', 'count', seriesMap.pio, null, withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec');
 			}
 			cardsHtml += writeCardHtml(sel, seriesMap);
+			if (selectedSrc === 'querystore' && Number(ex.logMb) > 0) {
+				// Writes are pages dirtied in the buffer pool; the transaction log volume is a card (and sparkline) of its own
+				var logMeta = getExtraMeta('logMb');
+				cardsHtml += kvCardHtml(logMeta.label, fmtExtraVal('logMb', Number(ex.logMb)), logMeta.tip, 'extra:logMb', logMeta.fmt, seriesMap['extra:logMb'], logMeta.mult,
+					Number(sel.execs) > 0 ? fmtExtraVal('logMb', Number(ex.logMb) / Number(sel.execs)) + ' / exec' : '');
+			}
 			if (hasAngle('sort')) {
 				cardsHtml += kvCardHtml(getAngleLabel('sort'), withMb(fmtCount(sel.sortSpill), sel.sortSpill, 'sort', pg),
 					'Total ' + getAngleLabel('sort') + ' (' + withMb(fmtCount(sel.avgSortSpill), sel.avgSortSpill, 'sort', pg) + ' / exec)',
@@ -5253,13 +5266,19 @@ var DbxTopSql = (function () {
 				cardsHtml += kvCardHtml(rLbl, fmtCount(sel.rows), 'Total ' + rLbl + ' (' + fmtCount(sel.avgRows) + ' / exec)', 'rows', 'count', seriesMap.rows, null, fmtCount(sel.avgRows) + ' / exec');
 			}
 
-			// Derived DSR ratio KPIs per vendor / source
+			// Derived DSR ratio KPIs per vendor / source. srcOf: the column(s) of a metric, for their "Source: computed: ..." line
+			var srcOf = function (k) {
+				var t = ((state.data && state.data.angleSources) || {})[k] || ((state.data && state.data.extraSources) || {})[k];
+				return t ? t.replace(/^[^:]*: /, '') : k;
+			};
+			var srcTable = String(((state.data && state.data.angleSources) || {}).lio || ((state.data && state.data.angleSources) || {}).elapsed || '').replace(/: .*$/, '');
 			if (vendorKey === 'sqlserver' && (selectedSrc === 'cache' || selectedSrc === 'querystore')) {
 				if (sel.elapsedMs > 0 && sel.cpuMs > 0) {
 					var effDop = Math.max(1, Number(ex.avgDop) || 1);
 					var effPct = Math.min(100, (100.0 * sel.cpuMs) / (effDop * sel.elapsedMs));
 					cardsHtml += kvCardHtml('CPU Efficiency', effPct.toFixed(1) + '%',
-						'DSR CPU efficiency = CPU / (AvgDOP * Elapsed). Near 100% = CPU-bound; low % = waiting on I/O, locks, or parallel thread skew (Avg DOP: ' + effDop.toFixed(2) + ').');
+						'DSR CPU efficiency = CPU / (AvgDOP * Elapsed). Near 100% = CPU-bound; low % = waiting on I/O, locks, or parallel thread skew (Avg DOP: ' + effDop.toFixed(2) + ').'
+						+ '\nSource: computed from ' + srcTable + ': (' + srcOf('cpu') + ') / ((' + srcOf(selectedSrc === 'querystore' ? 'dopWeighted' : 'dopSum') + ') / executions x (' + srcOf('elapsed') + '))');
 				}
 				if (Number(ex.grantKb) > 0) {
 					var gKb = Number(ex.grantKb), uKb = Number(ex.usedGrantKb) || 0, iKb = Number(ex.idealGrantKb) || 0;
@@ -5267,34 +5286,38 @@ var DbxTopSql = (function () {
 					var wastedKb = Math.max(0, gKb - uKb);
 					cardsHtml += kvCardHtml('Grant Used %', usedPct + '%',
 						'Used ' + fmtBytes(uKb * 1024) + ' of ' + fmtBytes(gKb * 1024) + ' granted (wasted: ' + fmtBytes(wastedKb * 1024)
-						+ (iKb > 0 ? ', ideal: ' + fmtBytes(iKb * 1024) : '') + ')');
+						+ (iKb > 0 ? ', ideal: ' + fmtBytes(iKb * 1024) : '') + ')'
+						+ '\nSource: computed from ' + srcTable + ': ' + srcOf('usedGrantKb') + ' / ' + srcOf('grantKb'));
 				}
 				if (Number(sel.rows) > 0 && Number(sel.lio) > 0) {
 					cardsHtml += kvCardHtml('LIO / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
 						'Logical reads (8 KB pages) per row returned. SQL Server has no "rows read" counter per statement, so pages per returned row is the closest to how much is filtered out:'
 						+ ' a high value means many pages are read for each row returned (a scan, or an index that is not selective). Actual execution plans show it per operator ("Actual Rows Read" vs "Actual Rows").'
-						+ '\nSource: ' + (selectedSrc === 'querystore'
-							? 'query_store_runtime_stats.avg_logical_io_reads / avg_rowcount'
-							: 'sys.dm_exec_query_stats.total_logical_reads / total_rows (CmExecQueryStats)'));
+						+ '\nSource: computed from ' + srcTable + ': (' + srcOf('lio') + ') / (' + srcOf('rows') + ')');
 				}
 			} else if (vendorKey === 'postgres') {
 				var totPgReads = (Number(sel.lio) || 0) + (Number(sel.pio) || 0);
 				if (totPgReads > 0) {
 					var hitPct = (100.0 * (Number(sel.lio) || 0)) / totPgReads;
 					cardsHtml += kvCardHtml('Cache Hit %', hitPct.toFixed(1) + '%',
-						'PostgreSQL shared_buffers hit ratio = shared_blks_hit / (shared_blks_hit + shared_blks_read) (same as PostgresTopSql DSR).');
+						'PostgreSQL shared_buffers hit ratio = shared_blks_hit / (shared_blks_hit + shared_blks_read) (same as PostgresTopSql DSR).'
+						+ '\nSource: computed from ' + srcTable + ': shared_blks_hit / (shared_blks_hit + shared_blks_read)');
 					cardsHtml += kvCardHtml('Total Reads', withMb(fmtCount(totPgReads), totPgReads, 'lio', pg),
-						'shared_blks_hit + shared_blks_read (' + withMb(fmtCount(totPgReads / Math.max(1, sel.execs)), totPgReads / Math.max(1, sel.execs), 'lio', pg) + ' / exec)');
+						'shared_blks_hit + shared_blks_read (' + withMb(fmtCount(totPgReads / Math.max(1, sel.execs)), totPgReads / Math.max(1, sel.execs), 'lio', pg) + ' / exec)'
+						+ '\nSource: computed from ' + srcTable + ': shared_blks_hit + shared_blks_read',
+						null, null, null, null, withMb(fmtCount(totPgReads / Math.max(1, sel.execs)), totPgReads / Math.max(1, sel.execs), 'lio', pg) + ' / exec');
 					if (Number(sel.rows) > 0) {
 						cardsHtml += kvCardHtml('Reads / Row', withMb((totPgReads / sel.rows).toFixed(1), totPgReads / sel.rows, 'lio', pg),
 							'Blocks read (shared_blks_hit + shared_blks_read) per row returned (rows), the DSR index efficiency indicator.'
 							+ ' pg_stat_statements has no "rows read" counter, so blocks per returned row is the closest to how much is filtered out:'
-							+ ' a high value means many blocks are read for each row returned (a scan, or an index that is not selective).');
+							+ ' a high value means many blocks are read for each row returned (a scan, or an index that is not selective).'
+							+ '\nSource: computed from ' + srcTable + ': (shared_blks_hit + shared_blks_read) / ' + srcOf('rows'));
 					}
 				}
 			} else if (vendorKey === 'ase' && selectedSrc === 'sqlcap' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
 				cardsHtml += kvCardHtml('LIO / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
-					'Logical reads per row affected (LogicalReadsPerRowsAffected in AseTopSlowNormalizedSql DSR).');
+					'Logical reads per row affected (LogicalReadsPerRowsAffected in AseTopSlowNormalizedSql DSR).'
+					+ '\nSource: computed from ' + srcTable + ': ' + srcOf('lio') + ' / ' + srcOf('rows'));
 			} else if (vendorKey === 'ase' && selectedSrc === 'cache' && Number(ex.scanRows) > 0 && Number(sel.execs) > 0) {
 				// How much is filtered out: rows scanned vs rows that qualified (WHERE clause), per execution
 				var aseQual  = Math.max(Number(ex.qualReadRows) || 0, Number(ex.qualWriteRows) || 0); // not +: an UPDATE counts the same rows as read and write rows
@@ -5310,13 +5333,16 @@ var DbxTopSql = (function () {
 					null, null, null, null, aseFmt(Number(ex.scanRows) / aseExecs) + ' scanned / exec');
 			} else if (vendorKey === 'oracle' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
 				cardsHtml += kvCardHtml('Buffer Gets / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
-					'Buffer gets per row processed (high ratio indicates missing or non-selective indexes).');
+					'Buffer gets per row processed (high ratio indicates missing or non-selective indexes).'
+					+ '\nSource: computed from ' + srcTable + ': ' + srcOf('lio') + ' / ' + srcOf('rows'));
 			} else if (vendorKey === 'mysql' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
 				cardsHtml += kvCardHtml('Examined / Sent', (sel.lio / sel.rows).toFixed(1),
-					'Rows examined per row sent (high ratio indicates full scans or weak index selectivity).');
+					'Rows examined per row sent (high ratio indicates full scans or weak index selectivity).'
+					+ '\nSource: computed from ' + srcTable + ': ' + srcOf('lio') + ' / ' + srcOf('rows'));
 			} else if (vendorKey === 'db2' && Number(sel.rows) > 0 && Number(ex.rowsRead) > 0) {
 				cardsHtml += kvCardHtml('Rows Read / Ret', (Number(ex.rowsRead) / sel.rows).toFixed(1),
-					'Rows read per row returned (high ratio indicates table/index scans filtering out most rows).');
+					'Rows read per row returned (high ratio indicates table/index scans filtering out most rows).'
+					+ '\nSource: computed from ' + srcTable + ': ' + srcOf('rowsRead') + ' / ' + srcOf('rows'));
 			}
 
 			// Formatted vendor extra cards (no truncation, hide internal helpers & wait breakdown columns shown in Wait Statistics)
@@ -5327,16 +5353,21 @@ var DbxTopSql = (function () {
 				var meta = getExtraMeta(k);
 				if (meta.hideInGrid) return;
 				if (meta.waitDetail && hasWaitBreakdown) return;
+				if (k === 'logMb' && selectedSrc === 'querystore') return; // a core card, right after Writes / WAL
 				var v = ex[k];
 				if (v === 0 || v === '' || v === null || typeof v === 'undefined') return;
 				var isNum = typeof v === 'number';
 				var sKey  = isNum ? ('extra:' + k) : '';
 				var valDisp = isNum ? withMb(fmtExtraVal(k, v), v, sKey, pg) : fmtExtraVal(k, v); // blocks (Postgres) show MB too
 				var tip = meta.tip || ('Vendor metric: ' + meta.label);
+				var strSrc = !isNum && state.data && state.data.extraSources && state.data.extraSources[k]; // text extras have no spark key, so kvCardHtml cannot find their source
+				if (strSrc) tip += '\nSource: ' + strSrc;
+				var perExec = '';
 				if (isNum && !meta.noPerExec && Number(sel.execs) > 0) {
-					tip += ' (' + withMb(fmtExtraVal(k, v / Number(sel.execs)), v / Number(sel.execs), sKey, pg) + ' / exec)';
+					perExec = withMb(fmtExtraVal(k, v / Number(sel.execs)), v / Number(sel.execs), sKey, pg) + ' / exec';
+					tip += ' (' + perExec + ')';
 				}
-				extrasHtml += kvCardHtml(meta.label, valDisp, tip, sKey, meta.fmt, seriesMap[sKey], meta.mult);
+				extrasHtml += kvCardHtml(meta.label, valDisp, tip, sKey, meta.fmt, seriesMap[sKey], meta.mult, perExec);
 			});
 
 			var storedPlans  = (detail && Array.isArray(detail.plans)) ? detail.plans : [];

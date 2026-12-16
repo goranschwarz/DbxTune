@@ -1818,6 +1818,7 @@ extends HttpServlet
 		resp.put("angleLabels",              spec.angleLabels);
 		resp.put("unitNotes",                spec.unitNotes);
 		resp.put("angleSources",             spec.angleSources);
+		resp.put("extraSources",             spec.extraSources);
 		resp.put("angleNotes",               spec.angleNotes);
 		resp.put("planLabel",                spec.planLabel);
 		resp.put("planChangeSupported",      spec.planChangeSupported);
@@ -1951,7 +1952,9 @@ extends HttpServlet
 		Map<String, String> angleLabels      = new LinkedHashMap<>();
 		Map<String, String> unitNotes        = new LinkedHashMap<>();
 		Map<String, String> angleNotes       = new LinkedHashMap<>(); // angle -> why it is not available (shown as the tab's tooltip)
-		Map<String, String> angleSources     = new LinkedHashMap<>(); // angle -> the source column(s) it is read from (shown in the tooltips)
+		Map<String, String> angleSources     = new LinkedHashMap<>(); // angle (and "rows") -> where it is read from: "<CM table> (<DBMS view>): <column(s)>" (shown in the tooltips)
+		Map<String, String> extraSources     = new LinkedHashMap<>(); // extra name -> where it is read from (same form)
+		String              sourceView;                               // the DBMS view behind the CM table, e.g. "sys.dm_exec_query_stats" (the "Source:" tooltips)
 		String              planLabel        = "plans";               // ASE statement cache: "cached copies" (SSQLID is not a plan hash)
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
 		boolean             userFilterSupported = false;              // the table has a user column of its own (not the database/schema): users / excludeUsers
@@ -1988,13 +1991,34 @@ extends HttpServlet
 				v.unitNotes.put("lio",   "8 KB pages");
 				v.unitNotes.put("pio",   "8 KB pages");
 				v.unitNotes.put("write", "8 KB pages");
-				v.angleSources.put("write", "query_store_runtime_stats.avg_logical_io_writes x count_executions (8 KB pages dirtied in the buffer pool, not disk writes)");
+				String qsRs = "Query Store (query_store_runtime_stats): ";
+				v.angleSources.put("execs",   qsRs + "count_executions");
+				v.angleSources.put("elapsed", qsRs + "avg_duration x count_executions / 1000");
+				v.angleSources.put("cpu",     qsRs + "avg_cpu_time x count_executions / 1000");
+				v.angleSources.put("wait",    "Query Store (query_store_wait_stats): total_query_wait_time_ms of the plan and interval; without wait stats: Elapsed - CPU");
+				v.angleSources.put("lio",     qsRs + "avg_logical_io_reads x count_executions");
+				v.angleSources.put("pio",     qsRs + "avg_physical_io_reads x count_executions");
+				v.angleSources.put("write",   qsRs + "avg_logical_io_writes x count_executions (8 KB pages dirtied in the buffer pool, not disk writes)");
+				v.angleSources.put("sort",    qsRs + "avg_tempdb_space_used x count_executions (2017+), else avg_query_max_used_memory x count_executions");
+				v.angleSources.put("compile", "Query Store (query_store_query): count_compiles, avg_compile_duration x count_compiles / 1000 (totals of the query, counted once)");
+				v.angleSources.put("rows",    qsRs + "avg_rowcount x count_executions");
+				v.extraSources.put("tempdbMb",     qsRs + "avg_tempdb_space_used x count_executions / 128 (8 KB pages to MB)");
+				v.extraSources.put("grantMb",      qsRs + "avg_query_max_used_memory x count_executions / 128 (8 KB pages to MB)");
+				v.extraSources.put("logMb",        qsRs + "avg_log_bytes_used x count_executions / 1048576 (bytes to MB)");
+				v.extraSources.put("abortedExecs", qsRs + "count_executions where execution_type <> 0 (aborted or exception)");
+				v.extraSources.put("dopWeighted",  qsRs + "avg_dop x count_executions");
+				v.extraSources.put("avgDop",       qsRs + "avg_dop x count_executions, divided by the executions");
+				v.extraSources.put("clrMs",        qsRs + "avg_clr_time x count_executions / 1000");
+				v.extraSources.put("physIoOps",    qsRs + "avg_num_physical_io_reads x count_executions");
+				v.extraSources.put("queryHash",    "Query Store (query_store_query): query_hash");
+				v.extraSources.put("forcedPlan",   "Query Store (query_store_plan): is_forced_plan");
 				v.unitNotes.put("sort",  "8 KB pages");
 			}
 			else if ("procs".equals(requestedSource))
 			{
 				v.selectedSource = "procs";
 				v.tableName      = "CmExecProcedureStats_diff";
+				v.sourceView     = "sys.dm_exec_procedure_stats";
 				v.dccBaseTable   = "CmExecProcedureStats";
 				v.idLabel        = "object_name";
 				v.angleLabels.put("wait", "Est. Wait Time");
@@ -2003,12 +2027,12 @@ extends HttpServlet
 				v.unitNotes.put("pio",   "8 KB pages read from disk");
 				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
 				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
-				v.angleSources.put("write", "sys.dm_exec_procedure_stats.total_logical_writes (CmExecProcedureStats)");
 			}
 			else
 			{
 				v.selectedSource = "cache";
 				v.tableName      = "CmExecQueryStats_diff";
+				v.sourceView     = "sys.dm_exec_query_stats";
 				v.dccBaseTable   = "CmExecQueryStats";
 				v.angleLabels.put("wait", "Est. Wait Time");
 				v.angleLabels.put("sort", "Tempdb Spills");
@@ -2016,7 +2040,6 @@ extends HttpServlet
 				v.unitNotes.put("pio",   "8 KB pages read from disk");
 				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
 				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
-				v.angleSources.put("write", "sys.dm_exec_query_stats.total_logical_writes (CmExecQueryStats)");
 			}
 		}
 		else if ("PostgresTune".equalsIgnoreCase(app))
@@ -2026,6 +2049,7 @@ extends HttpServlet
 			v.idLabel        = "queryid";
 			v.selectedSource = "pgss";
 			v.tableName      = "CmPgStatements_diff";
+			v.sourceView     = "pg_stat_statements";
 			v.dccBaseTable   = "CmPgStatements";
 			v.availableSources.add(srcItem("pgss", "pg_stat_statements (CmPgStatements_diff)"));
 			v.angleLabels.put("wait",    "Block I/O Wait");
@@ -2035,7 +2059,7 @@ extends HttpServlet
 			v.unitNotes.put("lio",   "shared blocks hit in shared_buffers; a block read again counts again");
 			v.unitNotes.put("pio",   "blocks read from outside shared_buffers: from disk or from the OS cache");
 			v.unitNotes.put("write", "shared blocks dirtied (changed) by the statement");
-			v.angleSources.put("write", "pg_stat_statements.shared_blks_dirtied (CmPgStatements). shared_blks_written is not added (a block dirtied and then written would count twice), it has a card of its own");
+			v.angleSources.put("write", "CmPgStatements_diff (pg_stat_statements): shared_blks_dirtied. shared_blks_written is not added (a block dirtied and then written would count twice), it has a card of its own");
 			v.unitNotes.put("sort",  "temp blocks written (spilled to disk)");
 		}
 		else if ("AseTune".equalsIgnoreCase(app))
@@ -2051,6 +2075,7 @@ extends HttpServlet
 			{
 				v.selectedSource = "sqlcap";
 				v.tableName      = "MonSqlCapStatements";
+				v.sourceView     = "monSysStatement";
 				v.dccBaseTable   = "MonSqlCapStatements";
 				v.timeCol        = "StartTime";
 				v.idLabel        = "NormJavaSqlHashCode";
@@ -2059,6 +2084,7 @@ extends HttpServlet
 			{
 				v.selectedSource = "cache";
 				v.tableName      = "CmStmntCacheDetails_diff";
+				v.sourceView     = "monCachedStatement";
 				v.dccBaseTable   = "CmStmntCacheDetails";
 				v.idLabel        = "Hashkey";
 			}
@@ -2068,7 +2094,6 @@ extends HttpServlet
 			if ("sqlcap".equals(v.selectedSource))
 			{
 				v.unitNotes.put("write", "pages modified");
-				v.angleSources.put("write", "monSysStatement.PagesModified (MonSqlCapStatements)");
 			}
 		}
 		else if ("OracleTune".equalsIgnoreCase(app))
@@ -2078,6 +2103,7 @@ extends HttpServlet
 			v.idLabel        = "SQL_ID";
 			v.selectedSource = "sqlstats";
 			v.tableName      = "CmSqlStats_diff";
+			v.sourceView     = "V$SQLSTATS";
 			v.dccBaseTable   = "CmSqlStats";
 			v.availableSources.add(srcItem("sqlstats", "V$SQLSTATS (CmSqlStats_diff)"));
 			v.angleLabels.put("lio",     "Buffer Gets");
@@ -2085,7 +2111,6 @@ extends HttpServlet
 			v.unitNotes.put("lio",   "blocks read in the buffer cache; a block read again counts again");
 			v.unitNotes.put("pio",   "blocks read from disk");
 			v.unitNotes.put("write", "blocks written by direct path writes");
-			v.angleSources.put("write", "V$SQLSTATS.DIRECT_WRITES (CmSqlStats): direct path writes, not blocks changed in the buffer cache");
 			v.angleLabels.put("compile", "Parse Calls");
 		}
 		else if ("MySqlTune".equalsIgnoreCase(app) || "MariaDbTune".equalsIgnoreCase(app))
@@ -2095,13 +2120,13 @@ extends HttpServlet
 			v.idLabel        = "Digest";
 			v.selectedSource = "digest";
 			v.tableName      = "CmStatements_diff";
+			v.sourceView     = "performance_schema.events_statements_summary_by_digest";
 			v.dccBaseTable   = "CmStatements";
 			v.availableSources.add(srcItem("digest", "Statement Digests (CmStatements_diff)"));
 			v.supportedAngles = Arrays.asList("share", "elapsed", "cpu", "wait", "lio", "write", "sort", "execs");
 			v.angleLabels.put("wait",  "Lock Wait");
 			v.angleLabels.put("lio",   "Rows Examined");
 			v.angleLabels.put("write", "Rows Affected");
-			v.angleSources.put("write", "events_statements_summary_by_digest.SUM_ROWS_AFFECTED (CmStatements.RowsAffected): rows, not pages");
 			v.angleLabels.put("sort",  "Sort Rows / Tmp Disk");
 		}
 		else if ("Db2Tune".equalsIgnoreCase(app))
@@ -2111,10 +2136,10 @@ extends HttpServlet
 			v.idLabel        = "EXECUTABLE_ID";
 			v.selectedSource = "pkgcache";
 			v.tableName      = "CmStatements_diff";
+			v.sourceView     = "MON_GET_PKG_CACHE_STMT";
 			v.dccBaseTable   = "CmStatements";
 			v.availableSources.add(srcItem("pkgcache", "Package Cache (CmStatements_diff)"));
 			v.angleLabels.put("sort", "Sorts / Overflows");
-			v.angleSources.put("write", "MON_GET_PKG_CACHE_STMT.ROWS_MODIFIED (CmStatements): rows inserted, updated or deleted, not pages");
 		}
 		else if ("HanaTune".equalsIgnoreCase(app))
 		{
@@ -2123,6 +2148,7 @@ extends HttpServlet
 			v.idLabel        = "STATEMENT_HASH";
 			v.selectedSource = "plancache";
 			v.tableName      = "CmPlanCacheDetails_diff";
+			v.sourceView     = "M_SQL_PLAN_CACHE";
 			v.dccBaseTable   = "CmPlanCacheDetails";
 			v.availableSources.add(srcItem("plancache", "SQL Plan Cache (CmPlanCacheDetails_diff)"));
 			v.supportedAngles = Arrays.asList("share", "elapsed", "wait", "compile", "execs");
@@ -2138,6 +2164,9 @@ extends HttpServlet
 			v.tableName       = null;
 			v.supportedAngles = Arrays.asList("share", "elapsed", "cpu", "wait", "lio", "pio", "execs");
 			v.availableSources.add(srcItem("active", "Sampled Active Statements (CmActiveStatements)"));
+			for (String a : v.supportedAngles)
+				if (!"share".equals(a))
+					v.angleSources.put(a, "CmActiveStatements_abs: the statements running when a sample was taken (their own elapsed / CPU / reads so far), not a statement cache");
 		}
 
 		return v;
@@ -2800,6 +2829,44 @@ extends HttpServlet
 	}
 
 	/**
+	 * A measure's SQL expression as text for the "Source:" tooltips: the column names and how they are combined,
+	 * without the SQL around them. "GREATEST(([a] / 1000.0) - ([b] / 1000.0), 0)" -> "a / 1000 - b / 1000"; null for null.
+	 */
+	private static String sourceText(String expr)
+	{
+		if (expr == null)
+			return null;
+		String s = expr.replace("[", "").replace("]", "");
+		String prev;
+		do
+		{
+			prev = s;
+			s = s.replaceAll("COALESCE\\(([^(),]+), 0\\)",          "$1");
+			s = s.replaceAll("COALESCE\\((\\([^()]*\\)), 0\\)",     "$1");
+			s = s.replaceAll("CAST\\(([^()]+) AS DOUBLE\\)",         "$1");
+			s = s.replaceAll("\\(([^()]+) / (\\d+)\\.0\\)",          "$1 / $2");
+			s = s.replaceAll("GREATEST\\(([^()]+), 0\\)",            "$1");
+			s = s.replaceAll("\\((\\([^()]*\\)) / (\\d+)\\.0\\)",     "$1 / $2");
+		}
+		while (!s.equals(prev));
+		// leave out brackets around the whole text
+		while (s.startsWith("(") && s.endsWith(")"))
+		{
+			int depth = 0;
+			boolean wraps = true;
+			for (int i = 0; i < s.length() - 1 && wraps; i++)
+			{
+				depth += s.charAt(i) == '(' ? 1 : s.charAt(i) == ')' ? -1 : 0;
+				wraps = depth > 0;
+			}
+			if (!wraps)
+				break;
+			s = s.substring(1, s.length() - 1);
+		}
+		return s.replace(" * ", " x ");
+	}
+
+	/**
 	 * Builds the SQL of the vendor table for one day file, from the columns the table has in that file.
 	 * Also records in the spec which angles are recorded (an angle that no day records is not offered).
 	 * @return null if the table has no such columns
@@ -3167,6 +3234,40 @@ extends HttpServlet
 		             : null;
 		if ("sqlserver".equals(spec.vendorKey) && d.newRowFlag != null)
 			d.m[M_COMPCNT] = "CASE WHEN " + d.newRowFlag + " THEN 1 ELSE 0 END";
+
+		// "Source:" of each metric (tooltips): written by hand where the expression is a CASE, else made from the expression itself
+		String srcPrefix = spec.tableName + (spec.sourceView != null ? " (" + spec.sourceView + ")" : "") + ": ";
+		if ("sqlserver".equals(spec.vendorKey) && d.newRowFlag != null)
+			spec.angleSources.putIfAbsent("compile", srcPrefix + "plans compiled in the period: a plan_handle / plan_generation_num that was not in the previous sample (a new row)");
+		if ("sqlcap".equals(spec.selectedSource))
+		{
+			spec.angleSources.putIfAbsent("execs",   srcPrefix + "one row per captured execution");
+			spec.angleSources.putIfAbsent("compile", srcPrefix + "executions with QueryOptimizationTime > 0, and the sum of QueryOptimizationTime");
+		}
+		if ("oracle".equals(spec.vendorKey) && d.m[M_WAIT] != null && d.m[M_WAIT].startsWith("CASE"))
+			spec.angleSources.putIfAbsent("wait", srcPrefix + "(user_io_wait_time + application_wait_time + concurrency_wait_time + cluster_wait_time) / 1000; elapsed_time - cpu_time when those are 0");
+		String[][] angleOfMeasure = { {"execs","execs"}, {"elapsed","elapsed"}, {"cpu","cpu"}, {"wait","wait"}, {"lio","lio"}, {"pio","pio"},
+				{"write","write"}, {"sort","sort"}, {"compCnt","compile"}, {"rows","rows"} };
+		for (String[] am : angleOfMeasure)
+		{
+			int i = Arrays.asList(MEASURES).indexOf(am[0]);
+			String txt = sourceText(d.m[i]);
+			if (txt != null)
+				spec.angleSources.putIfAbsent(am[1], srcPrefix + txt);
+		}
+		if (d.m[M_COMPCNT] == null && d.m[M_COMPMS] != null)
+			spec.angleSources.putIfAbsent("compile", srcPrefix + sourceText(d.m[M_COMPMS]));
+		for (Map.Entry<String, String> e : d.extraSum.entrySet())
+			if (e.getValue() != null)
+				spec.extraSources.putIfAbsent(e.getKey(), srcPrefix + sourceText(e.getValue()));
+		for (Map.Entry<String, String> e : d.extraMax.entrySet())
+			if (e.getValue() != null)
+				spec.extraSources.putIfAbsent(e.getKey(), srcPrefix + "the largest " + sourceText(e.getValue()) + " in the window");
+		for (Map.Entry<String, String> e : d.extraStr.entrySet())
+			if (e.getValue() != null)
+				spec.extraSources.putIfAbsent(e.getKey(), srcPrefix + sourceText(e.getValue()));
+		if (spec.extraSources.containsKey("dopSum"))
+			spec.extraSources.putIfAbsent("avgDop", spec.extraSources.get("dopSum") + ", divided by the executions");
 		if (creation != null)
 		{
 			d.compiledInWinExpr  = "CASE WHEN " + creation + " >= ? THEN 1 ELSE 0 END";
@@ -4823,6 +4924,7 @@ extends HttpServlet
 		resp.put("angleLabels",      spec.angleLabels);
 		resp.put("angleNotes",       spec.angleNotes);
 		resp.put("angleSources",     spec.angleSources);
+		resp.put("extraSources",     spec.extraSources);
 		resp.put("startTime",        tsFmt.format(req.startTs));
 		resp.put("endTime",          tsFmt.format(req.endTs));
 		resp.put("requestedDays",    dayRes.requestedDays);
