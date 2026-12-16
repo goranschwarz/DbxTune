@@ -581,6 +581,9 @@ var DbxTopSql = (function () {
 		maxScanRows:      { label: 'Max Scan Rows',      fmt: 'count', noPerExec: true, tip: 'Peak rows scanned in a single execution (ASE Statement Cache)' },
 		maxQualReadRows:  { label: 'Max Qual Read Rows', fmt: 'count', noPerExec: true, tip: 'Peak qualifying read rows in a single execution (ASE Statement Cache)' },
 		maxQualWriteRows: { label: 'Max Qual Write Rows',fmt: 'count', noPerExec: true, tip: 'Peak qualifying write rows in a single execution (ASE Statement Cache)' },
+		scanRows:         { label: 'Scan Rows',          fmt: 'count', hideInGrid: true }, // shown via the 'Scan Rows / Qual Row' card
+		qualReadRows:     { label: 'Qual Read Rows',     fmt: 'count', hideInGrid: true },
+		qualWriteRows:    { label: 'Qual Write Rows',    fmt: 'count', hideInGrid: true },
 
 		// Oracle (V$SQLSTATS)
 		userIoWaitMs:     { label: 'User I/O Wait',      fmt: 'dur',   waitDetail: true, tip: 'Oracle User I/O wait class time' },
@@ -5266,6 +5269,14 @@ var DbxTopSql = (function () {
 						'Used ' + fmtBytes(uKb * 1024) + ' of ' + fmtBytes(gKb * 1024) + ' granted (wasted: ' + fmtBytes(wastedKb * 1024)
 						+ (iKb > 0 ? ', ideal: ' + fmtBytes(iKb * 1024) : '') + ')');
 				}
+				if (Number(sel.rows) > 0 && Number(sel.lio) > 0) {
+					cardsHtml += kvCardHtml('LIO / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
+						'Logical reads (8 KB pages) per row returned. SQL Server has no "rows read" counter per statement, so pages per returned row is the closest to how much is filtered out:'
+						+ ' a high value means many pages are read for each row returned (a scan, or an index that is not selective). Actual execution plans show it per operator ("Actual Rows Read" vs "Actual Rows").'
+						+ '\nSource: ' + (selectedSrc === 'querystore'
+							? 'query_store_runtime_stats.avg_logical_io_reads / avg_rowcount'
+							: 'sys.dm_exec_query_stats.total_logical_reads / total_rows (CmExecQueryStats)'));
+				}
 			} else if (vendorKey === 'postgres') {
 				var totPgReads = (Number(sel.lio) || 0) + (Number(sel.pio) || 0);
 				if (totPgReads > 0) {
@@ -5275,15 +5286,30 @@ var DbxTopSql = (function () {
 					cardsHtml += kvCardHtml('Total Reads', withMb(fmtCount(totPgReads), totPgReads, 'lio', pg),
 						'shared_blks_hit + shared_blks_read (' + withMb(fmtCount(totPgReads / Math.max(1, sel.execs)), totPgReads / Math.max(1, sel.execs), 'lio', pg) + ' / exec)');
 					if (Number(sel.rows) > 0) {
-						cardsHtml += kvCardHtml('Reads / Row', (totPgReads / sel.rows).toFixed(1),
-							'Total logical blocks read (hit + read) per returned row (DSR index efficiency indicator).');
+						cardsHtml += kvCardHtml('Reads / Row', withMb((totPgReads / sel.rows).toFixed(1), totPgReads / sel.rows, 'lio', pg),
+							'Blocks read (shared_blks_hit + shared_blks_read) per row returned (rows), the DSR index efficiency indicator.'
+							+ ' pg_stat_statements has no "rows read" counter, so blocks per returned row is the closest to how much is filtered out:'
+							+ ' a high value means many blocks are read for each row returned (a scan, or an index that is not selective).');
 					}
 				}
 			} else if (vendorKey === 'ase' && selectedSrc === 'sqlcap' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
-				cardsHtml += kvCardHtml('LIO / Row', (sel.lio / sel.rows).toFixed(1),
+				cardsHtml += kvCardHtml('LIO / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
 					'Logical reads per row affected (LogicalReadsPerRowsAffected in AseTopSlowNormalizedSql DSR).');
+			} else if (vendorKey === 'ase' && selectedSrc === 'cache' && Number(ex.scanRows) > 0 && Number(sel.execs) > 0) {
+				// How much is filtered out: rows scanned vs rows that qualified (WHERE clause), per execution
+				var aseQual  = Math.max(Number(ex.qualReadRows) || 0, Number(ex.qualWriteRows) || 0); // not +: an UPDATE counts the same rows as read and write rows
+				var aseExecs = Number(sel.execs);
+				var aseFmt   = function (v) { return v >= 100 ? fmtCount(Math.round(v)) : v.toFixed(1); };
+				cardsHtml += kvCardHtml('Scan Rows / Qual Row', aseQual > 0 ? aseFmt(Number(ex.scanRows) / aseQual) : 'none qualified',
+					'Rows scanned for each row that qualified (passed the WHERE clause). The higher, the more rows are read and thrown away (missing or non-selective index).'
+					+ '\nPer execution: ' + aseFmt(Number(ex.scanRows) / aseExecs) + ' rows scanned, '
+					+ aseFmt((Number(ex.qualReadRows) || 0) / aseExecs) + ' qualifying read rows, ' + aseFmt((Number(ex.qualWriteRows) || 0) / aseExecs) + ' qualifying write rows'
+					+ (aseQual > 0 ? ' (' + Math.min(100, 100 * aseQual / Number(ex.scanRows)).toFixed(1) + '% of the scanned rows qualified)' : '')
+					+ '\nSource: monCachedStatement.AvgScanRows / max(AvgQualifyingReadRows, AvgQualifyingWriteRows) (CmStmntCacheDetails).'
+					+ ' These are averages since the statement was cached; they are weighted by the executions in this window, so the figures are estimates.',
+					null, null, null, null, aseFmt(Number(ex.scanRows) / aseExecs) + ' scanned / exec');
 			} else if (vendorKey === 'oracle' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
-				cardsHtml += kvCardHtml('Buffer Gets / Row', (sel.lio / sel.rows).toFixed(1),
+				cardsHtml += kvCardHtml('Buffer Gets / Row', withMb((sel.lio / sel.rows).toFixed(1), sel.lio / sel.rows, 'lio', pg),
 					'Buffer gets per row processed (high ratio indicates missing or non-selective indexes).');
 			} else if (vendorKey === 'mysql' && Number(sel.rows) > 0 && Number(sel.lio) > 0) {
 				cardsHtml += kvCardHtml('Examined / Sent', (sel.lio / sel.rows).toFixed(1),

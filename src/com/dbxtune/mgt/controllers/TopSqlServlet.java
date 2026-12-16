@@ -2985,6 +2985,19 @@ extends HttpServlet
 					d.extraMax.put("maxScanRows",      col(cols, "maxscanrows"));
 					d.extraMax.put("maxQualReadRows",  col(cols, "maxqualifyingreadrows"));
 					d.extraMax.put("maxQualWriteRows", col(cols, "maxqualifyingwriterows"));
+
+					// Rows scanned vs rows that qualified (how much is filtered out): the Avg columns are averages since the statement
+					// was cached (no Diff), weighted here by the executions of the sample, so the sums are estimates for the window (ASE 15.7+)
+					String useDiff = col(cols, "usecountdiff");
+					String avgScan = col(cols, "avgscanrows");
+					String avgQRd  = col(cols, "avgqualifyingreadrows");
+					String avgQWr  = col(cols, "avgqualifyingwriterows");
+					if (useDiff != null && avgScan != null)
+					{
+						d.extraSum.put("scanRows", "CAST(" + avgScan + " AS DOUBLE) * " + useDiff);
+						if (avgQRd != null) d.extraSum.put("qualReadRows",  "CAST(" + avgQRd + " AS DOUBLE) * " + useDiff);
+						if (avgQWr != null) d.extraSum.put("qualWriteRows", "CAST(" + avgQWr + " AS DOUBLE) * " + useDiff);
+					}
 					creation = col(cols, "cacheddate");
 					activity = gt0(d.m[M_EXECS]);
 					spec.angleNotes.put("write", "The statement cache (monCachedStatement) has no write counters");
