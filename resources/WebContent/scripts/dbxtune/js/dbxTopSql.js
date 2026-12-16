@@ -558,6 +558,7 @@ var DbxTopSql = (function () {
 		colstoreSkips:    { label: 'Colstore Seg Skips', fmt: 'count',                tip: 'Columnstore segments skipped by rowgroup elimination' },
 		forcedPlan:       { label: 'Forced Plan',        fmt: 'str',   noPerExec: true, tip: 'Query Store has a forced execution plan for this query' },
 		queryHash:        { label: 'Query Hash',         fmt: 'str',   noPerExec: true, tip: 'SQL Server query_hash linking Query Store to Plan Cache' },
+		objtype:          { label: 'Plan Cache Type',    fmt: 'str',   noPerExec: true, hideInGrid: true, tip: 'SQL Server sys.dm_exec_cached_plans.objtype (shown in the header and the object badge)' },
 		dopSum:           { label: 'DOP Sum',            fmt: 'count', hideInGrid: true },
 		dopWeighted:      { label: 'DOP Weighted',       fmt: 'count', hideInGrid: true },
 		waitOtherMs:      { label: 'Wait (Other)',       fmt: 'dur',   hideInGrid: true },
@@ -4841,7 +4842,7 @@ var DbxTopSql = (function () {
 					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
 					+     '<span class="tsq-mono tsq-name-wrap" style="font-weight:600;" title="Statement ID / Hash: ' + esc(r.statementId) + '">' + esc(shortObjName(r.statementId)) + '</span>'
 					+     (r.dbname ? '<span class="tsq-badge" title="Database / Container / Schema">' + esc(r.dbname) + '</span>' : '')
-					+     (r.objectName ? '<span class="tsq-badge tsq-mono tsq-name-wrap tsq-obj-src" data-rk="' + esc(r.key) + '" style="cursor:pointer;" title="Procedure / Package / Cached Object Name: ' + esc(r.objectName) + '\n(click: show its source)">' + esc(shortObjName(r.objectName)) + '</span>' : '')
+					+     (r.objectName ? '<span class="tsq-badge tsq-mono tsq-name-wrap tsq-obj-src" data-rk="' + esc(r.key) + '" style="cursor:pointer;" title="' + (r.extras && r.extras.objtype ? esc(r.extras.objtype) + ' (plan cache type)' : 'Procedure / Package / Cached Object Name') + ': ' + esc(r.objectName) + '\n(click: show its source)">' + esc(shortObjName(r.objectName)) + '</span>' : '')
 					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
 					+     (Number(r.variantCount) > 1
@@ -5966,6 +5967,7 @@ var DbxTopSql = (function () {
 				+     '<div style="color:var(--tsq-muted);font-size:11.5px;">'
 				+       (sel.dbname ? 'DB: <strong>' + esc(sel.dbname) + '</strong> &middot; ' : '')
 				+       (sel.schemaOrUser ? 'User/Schema: <code>' + esc(sel.schemaOrUser) + '</code> &middot; ' : '')
+				+       (sel.extras && sel.extras.objtype ? '<span title="Plan cache type (sys.dm_exec_cached_plans.objtype): Proc, Trigger, ... = a statement in that object. Prepared = parameterized: sp_executesql, a client prepared statement, a statement SQL Server parameterized itself, and dynamic SQL from a procedure (it can\'t be told apart). Adhoc = not parameterized">Type: <code>' + esc(sel.extras.objtype) + '</code></span> &middot; ' : '')
 				+       'Seen: <span class="tsq-mono">' + esc((sel.firstSeen || '').slice(11)) + ' - ' + esc((sel.lastSeen || '').slice(11)) + '</span>'
 				+     '</div>'
 				+   '</div>'

@@ -2930,6 +2930,7 @@ extends HttpServlet
 				d.m[M_SORT]    = col(cols, "total_spills");
 				d.m[M_ROWS]    = col(cols, "total_rows");
 				// M_COMPCNT: the new rows (a plan that was compiled in the period), set below when the new-row flag is known
+				d.extraStr.put("objtype",       procs ? null : col(cols, "objtype")); // sys.dm_exec_cached_plans: Proc, Trigger, Prepared, Adhoc, ... (shown in the page, no badge)
 				d.extraSum.put("grantKb",       col(cols, "total_grant_kb"));
 				d.extraSum.put("usedGrantKb",   col(cols, "total_used_grant_kb"));
 				d.extraSum.put("idealGrantKb",  col(cols, "total_ideal_grant_kb"));
