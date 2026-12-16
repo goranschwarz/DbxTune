@@ -297,7 +297,7 @@ extends CountersModel
 		Configuration conf = Configuration.getCombinedConfiguration();
 		List<CmSettingsHelper> list = new ArrayList<>();
 
-		list.add(new CmSettingsHelper("Get Execution Plan"             , PROPKEY_sample_execPlan                 , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_execPlan                 , DEFAULT_sample_execPlan                 ), DEFAULT_sample_execPlan                 , "Get the execution plan for active statements, using DBMS_XPLAN.DISPLAY_CURSOR. A plan is only fetched once (they are cached), and max " + EXEC_PLAN_MAX_FETCH_PER_SAMPLE + " new plans per sample." ));
+		list.add(new CmSettingsHelper("Get Execution Plan"             , PROPKEY_sample_execPlan                 , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_execPlan                 , DEFAULT_sample_execPlan                 ), DEFAULT_sample_execPlan                 , "Get the execution plan for active statements, using DBMS_XPLAN.DISPLAY_CURSOR (with run-time statistics, Peeked Binds, and the bind values in V$SQL_BIND_CAPTURE). A plan is only fetched once (they are cached), and max " + EXEC_PLAN_MAX_FETCH_PER_SAMPLE + " new plans per sample." ));
 		list.add(new CmSettingsHelper("Get Execution Plan, Min ExecTime", PROPKEY_sample_execPlan_minExecTimeInSec, Integer.class, conf.getIntProperty    (PROPKEY_sample_execPlan_minExecTimeInSec, DEFAULT_sample_execPlan_minExecTimeInSec), DEFAULT_sample_execPlan_minExecTimeInSec, "Only get the execution plan for statements that has been executing for at least this number of seconds." ));
 		list.add(new CmSettingsHelper("Get SID Locks"                  , PROPKEY_sample_sidLocks                 , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_sidLocks                 , DEFAULT_sample_sidLocks                 ), DEFAULT_sample_sidLocks                 , "Get the locks of every session in the table, from V$LOCK (one statement per sample, for all of them, and only when some session has an open transaction or is blocked). This fills 'SidLocks', 'SidLockCount' and the locks in 'BlockedSidsInfo'." ));
 		list.add(new CmSettingsHelper("Get SID Waits"                  , PROPKEY_sample_sidWaits                 , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_sidWaits                 , DEFAULT_sample_sidWaits                 ), DEFAULT_sample_sidWaits                 , "Get what every session in the table has waited for, from V$SESSION_EVENT, V$SESSION_WAIT_HISTORY and V$SESS_TIME_MODEL (three statements per sample). This fills 'SidWaitInfo'." ));
@@ -791,18 +791,9 @@ extends CountersModel
 			{
 				fetchCount++;
 
-				StringBuilder sb = new StringBuilder();
-				try (PreparedStatement pstmnt = conn.prepareStatement("select PLAN_TABLE_OUTPUT from table(DBMS_XPLAN.DISPLAY_CURSOR(?, ?, 'TYPICAL'))"))
+				try
 				{
-					pstmnt.setQueryTimeout(2);
-					pstmnt.setString(1, sqlId);
-					pstmnt.setLong  (2, childNumber);
-
-					try (ResultSet rs = pstmnt.executeQuery())
-					{
-						while (rs.next())
-							sb.append(rs.getString(1)).append("\n");
-					}
+					execPlan = OracleCmUtils.getExecutionPlanText(conn, sqlId, childNumber, 2);
 				}
 				catch (SQLException ex)
 				{
@@ -811,7 +802,6 @@ extends CountersModel
 					continue;
 				}
 
-				execPlan = sb.toString();
 				_execPlanCache.put(cacheKey, execPlan);
 			}
 
@@ -2063,7 +2053,7 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("SidWaitInfo",          "<html>What the session has spent its time on:<br>"
 		                                                             + "<b>First table</b>: 'DB time' (the time it has been working), how much of that was CPU, and the wait events it has waited most for. Both since the previous sample and since it logged on. From V$SESS_TIME_MODEL and V$SESSION_EVENT.<br>"
 		                                                             + "<b>Second table</b>: the last 10 waits (1 is the latest), from V$SESSION_WAIT_HISTORY.</html>");
-		setLocalToolTipTextOnTableColumnHeader("ExecPlan",             "<html>Execution plan from DBMS_XPLAN.DISPLAY_CURSOR. Only for statements that has been executing for some seconds (see the options).</html>");
+		setLocalToolTipTextOnTableColumnHeader("ExecPlan",             "<html>Execution plan from DBMS_XPLAN.DISPLAY_CURSOR (with run-time statistics, Peeked Binds, and the bind values in V$SQL_BIND_CAPTURE). Only for statements that has been executing for some seconds (see the options).</html>");
 		setLocalToolTipTextOnTableColumnHeader("HasSqlMonitorReport",  "<html>Checked if the row has a SQL Monitor report (column 'SqlMonitorReport'). Hover over the checkbox to see it.<br>"
 		                                                             + "<b>Always empty unless you have said that the Oracle Tuning Pack is licensed</b>: see the tooltip of 'SqlMonitorReport'.</html>");
 		setLocalToolTipTextOnTableColumnHeader("SqlMonitorReport",     "<html>The SQL Monitor report of the statement (DBMS_SQLTUNE.REPORT_SQL_MONITOR, as text): the plan of THIS execution with what it has done so far.<br>"

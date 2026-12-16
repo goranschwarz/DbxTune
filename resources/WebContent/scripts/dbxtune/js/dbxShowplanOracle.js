@@ -26,6 +26,7 @@
  *     metrics:  { estRows, estBytes, cost, cpuPct, estTimeSec, tempSpc, ownCost, ownCostPct,        // the optimizer's estimate
  *                 starts, actRows, estRowsTotal (= estRows x starts), actTimeSec, ownActTimeSec, ownActTimePct,
  *                 buffers, ownBuffers, ownBuffersPct, reads, writes, usedMem, usedTmp, stoppedEarly,    // only with ALLSTATS
+ *                 optMem, onePassMem, optOneMulti,                                                       // ALLSTATS / MEMSTATS: the work area
  *                 activityPct, activityDetail[], activitySamples, activeSec, startActive, progress, stillRunning },  // only in a SQL Monitor report
  *     props:    { va (= the operation Id), objName, access[], filter[], storage[], projection, qblock, alias,
  *                 pstart, pstop, tq, inOut, pqDistrib, cells{} (every column of the plan line, as printed),
@@ -35,7 +36,7 @@
  * Top-level result:
  *   { format: 'text', rawText, statements: [ { label, meta, steps: [ { label, root: node } ] } ] }
  * One statement per plan table in the text (DISPLAY_CURSOR prints one per child cursor).
- * The root node of each also has: _planInfo { sqlId, childNumber, planHash, sqlText, notes[], sections{},
+ * The root node of each also has: _planInfo { sqlId, childNumber, planHash, sqlText, notes[], sections{}, binds[ { pos, name, type, compile, runtime } ],
  *                                             hasActuals, operations, inactive,
  *                                             monitor { status, executing, duration, global[], stats[], samples } }
  *
@@ -187,6 +188,10 @@ window.OracleShowplan = (function () {
 					writes:     parseNum(cell('Writes')),
 					usedMem:    cell('Used-Mem') || cell('Mem (Max)') || cell('Mem') || undefined,
 					usedTmp:    cell('Used-Tmp') || cell('Temp (Max)') || cell('Temp') || undefined,
+					// The work area of a sort / hash join / group by (ALLSTATS, MEMSTATS: there also without row source statistics):
+					// the memory it needs to run in memory (OMem), and to run with one pass over temp (1Mem). In bytes.
+					optMem:     parseNum(cell('OMem')),
+					onePassMem: parseNum(cell('1Mem')),
 					optOneMulti: cell('O/1/M') || undefined   // format ALLSTATS ALL: how many of the executions ran in memory / with one pass / with several passes over temp
 				},
 				props: {
@@ -429,6 +434,31 @@ window.OracleShowplan = (function () {
 		var sectionText = {};
 		Object.keys(sections).forEach(function (t) { sectionText[t] = sections[t].join('\n').replace(/^\s*\n+|\s+$/g, ''); });
 
+		// The bind values, by position: 'Peeked Binds' (+PEEKED_BINDS) = what the plan was compiled for, 'Captured Binds' (V$SQL_BIND_CAPTURE,
+		// added below the plan by the collector: OracleCmUtils.getExecutionPlanText) and the 'Binds' of a SQL Monitor report = of an execution.
+		// "   1 - :N (NUMBER): 42", "   2 - (VARCHAR2(30), CSID=873): 'S3'" (Peeked Binds often has no name: it then comes from the Captured Binds)
+		var bindsByPos = {};
+		function bindAt(pos) { return bindsByPos[pos] = bindsByPos[pos] || { pos: pos }; }
+		Object.keys(sections).forEach(function (t) {
+			var kind = /^Peeked Binds/i.test(t) ? 'compile' : /^Captured Binds/i.test(t) ? 'runtime' : null;
+			if (!kind) return;
+			sections[t].forEach(function (bl) {
+				var bm = /^\s*(\d+)\s*-\s*(?:(:\S+)\s+)?\((.+)\)\s*:\s*(.*?)\s*$/.exec(bl);
+				if (!bm) return;
+				var b = bindAt(parseInt(bm[1], 10));
+				if (bm[2] && !b.name) b.name = bm[2];
+				if (!b.type) b.type = bm[3];
+				b[kind] = bm[4];
+			});
+		});
+		(info.binds || []).forEach(function (mb) {   // a SQL Monitor report: see parseMonitorReport()
+			var b = bindAt(mb.pos);
+			if (mb.name && !b.name) b.name = mb.name;
+			if (!b.type) b.type = mb.type;
+			b.runtime = mb.value;
+		});
+		var binds = Object.keys(bindsByPos).map(function (k) { return bindsByPos[k]; }).sort(function (a, b) { return a.pos - b.pos; });
+
 		// A SQL Monitor report: the number of samples of each operation ("Cpu (26)" + "direct path read (9)" = 35), and of the plan
 		if (monitor) {
 			monitor.samples = 0;
@@ -446,6 +476,7 @@ window.OracleShowplan = (function () {
 			sqlText:     info.sqlText,
 			notes:       notes,
 			sections:    sectionText,
+			binds:       binds,   // [ { pos, name, type, compile, runtime } ]: name, compile and runtime can be missing
 			hasActuals:  hasActuals,
 			operations:  used.length,
 			inactive:    inactiveCount,
@@ -534,6 +565,18 @@ window.OracleShowplan = (function () {
 					if (/^Duration$/i.test(kv[0])) info.monitor.duration = kv[1];
 				});
 				info.monitor.executing = /^(EXECUTING|QUEUED)/i.test(info.monitor.status || '');
+			} else if (/^\s*Binds\s*$/i.test(line) && i + 1 < lines.length && isEqualsLine(lines[i + 1])) {
+				// | Name | Position |  Type  | Value |: the bind values of THIS execution
+				var bt = readMonitorTable(lines, i + 1);
+				var bc = {};
+				bt.headers.forEach(function (h, hi) { bc[h.toLowerCase()] = hi; });
+				info.binds = [];
+				bt.rows.forEach(function (r) {
+					var c = splitCells(r).map(function (s) { return s.trim(); });
+					var pos = parseInt(c[bc.position], 10);
+					if (!isNaN(pos)) info.binds.push({ pos: pos, name: c[bc.name] || undefined, type: c[bc.type], value: c[bc.value] });
+				});
+				i = bt.nextLine - 1;
 			} else if ((m = /^\s*Parallel Execution Details\s*\((.*)\)\s*$/i.exec(line))) {
 				info.monitor.global.push([ 'Parallel execution', m[1].replace(/\s+,/g, ',') ]);   // "DOP=4 , Servers Allocated=8"
 			} else if (/^\s*Global Stats\s*$/i.test(line) && i + 1 < lines.length && isEqualsLine(lines[i + 1])) {
@@ -1049,6 +1092,12 @@ window.OracleShowplan = (function () {
 			propRow($s, 'Buffers (own)',        m.ownBuffers === undefined ? undefined : fmtNum(m.ownBuffers) + (m.ownBuffersPct === undefined ? '' : ' = ' + fmtPct(m.ownBuffersPct) + ' of the plan'));
 			propRow($s, 'Physical reads',       fmtNum(m.reads));
 			propRow($s, 'Physical writes',      fmtNum(m.writes));
+		});
+
+		// A sort, hash join, group by...: its memory (the columns of MEMSTATS / ALLSTATS)
+		propSectionIfAny($c, 'Work area (memory)', function ($s) {
+			propRow($s, 'Needed in memory (OMem)',  fmtBytes(m.optMem));
+			propRow($s, 'Needed for 1 pass (1Mem)', fmtBytes(m.onePassMem));
 			propRow($s, 'Memory used',          m.usedMem);
 			propRow($s, 'Temp used',            m.usedTmp);
 			propRow($s, 'Optimal / 1-pass / multi-pass', m.optOneMulti);
@@ -1153,6 +1202,7 @@ window.OracleShowplan = (function () {
 		} else {
 			row('Est. rows',     fmtNum(m.estRows));
 		}
+		row('Work area',  m.optMem === undefined ? undefined : fmtBytes(m.optMem) + ' in memory' + (m.onePassMem !== undefined ? ', ' + fmtBytes(m.onePassMem) + ' for 1 pass' : '') + (m.optOneMulti ? '  (O/1/M ' + m.optOneMulti + ')' : ''));
 		// A SQL Monitor report
 		row('State',      p.executing ? 'executing right now' : undefined);
 		row('Activity',   m.activityPct === undefined ? undefined : fmtPct(m.activityPct) + '  (' + m.activityDetail.join(', ') + ')', m.activityPct >= 50 ? 'ora-plan-detail-pct-warn' : undefined);
@@ -1648,17 +1698,19 @@ window.OracleShowplan = (function () {
 				// and Used-Tmp, 'ALLSTATS ALL' in O/1/M: how many executions were optimal / one pass / multi pass ("2/0/0").
 				var pass = /\((\d+|M)\)\s*$/.exec(m.usedMem || '');
 				var o1m  = /^(\d+)\/(\d+)\/(\d+)$/.exec(m.optOneMulti || '');
+				// How much memory it would have needed (OMem / 1Mem): what the work area must get to not spill
+				var needed = m.optMem === undefined ? '' : ' To run in memory it needs ' + fmtBytes(m.optMem) + (m.onePassMem !== undefined ? ', with one pass ' + fmtBytes(m.onePassMem) : '') + '.';
 				if (o1m && (o1m[2] !== '0' || o1m[3] !== '0')) {
 					add(node, 'warning', 'Temp Space',
 						node.op + ' did not fit in memory in ' + (parseInt(o1m[2], 10) + parseInt(o1m[3], 10)) + ' of ' + (parseInt(o1m[1], 10) + parseInt(o1m[2], 10) + parseInt(o1m[3], 10)) + ' executions',
-						'O/1/M = ' + m.optOneMulti + ': ' + o1m[1] + ' executions had enough memory (optimal), ' + o1m[2] + ' needed one pass over the temporary tablespace and ' + o1m[3] + ' needed several. '
+						'O/1/M = ' + m.optOneMulti + ': ' + o1m[1] + ' executions had enough memory (optimal), ' + o1m[2] + ' needed one pass over the temporary tablespace and ' + o1m[3] + ' needed several.' + needed + ' '
 						+ 'Fewer rows or narrower rows into the operation is the first thing to look for; after that PGA_AGGREGATE_TARGET.',
 						'Used temp');
 				} else if (m.usedTmp || (pass && pass[1] !== '0')) {
 					add(node, 'warning', 'Temp Space',
 						node.op + ' did not fit in memory' + (m.usedTmp ? ': used temp ' + m.usedTmp : '') + (pass && pass[1] !== '0' ? ' (' + (pass[1] === '1' ? 'one pass' : 'several passes') + ' over temp)' : ''),
-						'The work area for this operation (PGA) was too small for its rows, so they were written to the temporary tablespace and read back. Memory used: ' + (m.usedMem || '?')
-						+ '. Fewer rows or narrower rows into the operation is the first thing to look for; after that PGA_AGGREGATE_TARGET.',
+						'The work area for this operation (PGA) was too small for its rows, so they were written to the temporary tablespace and read back. Memory used: ' + (m.usedMem || '?') + '.' + needed
+						+ ' Fewer rows or narrower rows into the operation is the first thing to look for; after that PGA_AGGREGATE_TARGET.',
 						'Used temp');
 				} else if (m.tempSpc !== undefined) {
 					add(node, 'info', 'Temp Space', node.op + ' is expected to need ' + fmtBytes(m.tempSpc) + ' of temp space',

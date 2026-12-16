@@ -5942,43 +5942,49 @@ extends HttpServlet
 	{
 		Map<Integer, PlanParamEntry> byPos = new LinkedHashMap<>();
 		String[] lines = planText.split("\\r?\\n");
-		boolean inPeeked = false;
-		boolean inBinds  = false;
+		boolean inPeeked   = false;
+		boolean inCaptured = false;   // "Captured Binds": V$SQL_BIND_CAPTURE, added below the plan by OracleCmUtils.getExecutionPlanText()
+		boolean inBinds    = false;
 
 		for (String rawLine : lines)
 		{
 			String trimmed = rawLine.trim();
-			if (trimmed.startsWith("Peeked Binds"))
+			if (trimmed.startsWith("Peeked Binds") || trimmed.startsWith("Captured Binds"))
 			{
-				inPeeked = true;
-				inBinds  = false;
+				inPeeked   = trimmed.startsWith("Peeked Binds");
+				inCaptured = !inPeeked;
+				inBinds    = false;
 				continue;
 			}
 			if (trimmed.equalsIgnoreCase("Binds"))
 			{
-				inBinds  = true;
-				inPeeked = false;
+				inBinds    = true;
+				inPeeked   = false;
+				inCaptured = false;
 				continue;
 			}
-			if (inPeeked)
+			if (inPeeked || inCaptured)
 			{
 				if (trimmed.isEmpty() || trimmed.startsWith("---"))
 					continue;
 				Matcher m = ORA_PEEKED_BIND_PATTERN.matcher(rawLine);
 				if (m.matches())
 				{
+					// Peeked Binds often has only the position ("1 - (NUMBER): 42"): the name then comes from the Captured Binds, or is ":<pos>" (below)
 					int    pos  = Integer.parseInt(m.group(1));
-					String name = m.group(2) != null ? m.group(2).trim() : (":" + pos);
+					String name = m.group(2) != null ? m.group(2).trim() : null;
 					String type = m.group(3).trim();
 					String val  = m.group(4).trim();
 					PlanParamEntry e = byPos.computeIfAbsent(pos, k -> { PlanParamEntry x = new PlanParamEntry(); x.pos = k; return x; });
 					if (StringUtil.isNullOrBlank(e.name))     e.name     = name;
 					if (StringUtil.isNullOrBlank(e.dataType)) e.dataType = type;
-					if (StringUtil.isNullOrBlank(e.compile))  e.compile  = val;
+					if (inPeeked && StringUtil.isNullOrBlank(e.compile)) e.compile = val;
+					if (inCaptured)                                      e.addRuntime(val);
 				}
 				else if (!Character.isWhitespace(rawLine.charAt(0)))
 				{
-					inPeeked = false;
+					inPeeked   = false;
+					inCaptured = false;
 				}
 			}
 			else if (inBinds)
@@ -6011,6 +6017,9 @@ extends HttpServlet
 
 		List<PlanParamEntry> out = new ArrayList<>(byPos.values());
 		out.sort(Comparator.comparingInt(p -> p.pos));
+		for (PlanParamEntry e : out)
+			if (StringUtil.isNullOrBlank(e.name))
+				e.name = ":" + e.pos;
 		return out;
 	}
 
