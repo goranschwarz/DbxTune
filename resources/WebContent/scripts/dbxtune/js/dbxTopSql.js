@@ -1925,6 +1925,7 @@ var DbxTopSql = (function () {
 			psOpenGcp1:        loadPref('tsq.ps.openGcp1', '0') === '1', // ... Postgres on GCP with one plan shape: folded by default (its own choice)
 			planChangesOpen:   loadPref('tsq.planChangesOpen', ''),      // '' = auto (open for up to 3 changes), '1' / '0' = last toggle
 			formatSql:         true,
+			formatObjectSql:   loadPref('tsq.formatObjectSql', 'false') === 'true', // object source (CREATE PROCEDURE, VIEW, TRIGGER, ...): its own layout, not formatted by default
 			annotateParams:    loadPref('tsq.annotateParams', 'true') !== 'false',
 			waitOverrides:     loadWaitOverrides(),
 			llmEnabled:        false,
@@ -3946,10 +3947,21 @@ var DbxTopSql = (function () {
 			return (d && d.planLabel) || 'plans';
 		}
 
+		/**
+		 * The text is an object's source (CREATE/ALTER PROCEDURE, FUNCTION, TRIGGER, VIEW, PACKAGE, ...), for example a SQL Server
+		 * procedure from the DDL Storage: it has the author's own layout, so it is formatted by its own option (state.formatObjectSql)
+		 */
+		var OBJECT_SOURCE_RE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(?:create|alter)\s+(?:or\s+(?:alter|replace)\s+)?(?:definer\s*=\s*\S+\s+)?(?:proc|procedure|function|trigger|view|package|type|event)\b/i;
+		function isObjectSource(sql) {
+			return !!sql && OBJECT_SOURCE_RE.test(sql.substring(0, 4000)); // the head is enough (leading comments + CREATE ...)
+		}
+
 		function formatSqlForDisplay(rawSql, vendor) {
 			var sql = rawSql || '-- No SQL text recorded --';
 			var warning = '';
-			if (state.formatSql && sql && !sql.startsWith('--') && (window.dbxSqlFormat || window.sqlFormatter)) {
+			var isObject = isObjectSource(sql);
+			var doFormat = isObject ? state.formatObjectSql : (state.formatSql && !sql.startsWith('--'));
+			if (doFormat && (window.dbxSqlFormat || window.sqlFormatter)) {
 				var lang = sqlDialectForVendor(vendor || 'sql');
 				var opts = { paramTypes: { positional: true } };
 				try {
@@ -3960,7 +3972,7 @@ var DbxTopSql = (function () {
 					warning = 'SQL formatter skipped (captured SQL is truncated or contains vendor syntax); showing raw text.';
 				}
 			}
-			return { text: sql, warning: warning };
+			return { text: sql, warning: warning, isObject: isObject };
 		}
 
 		/**
@@ -4014,7 +4026,7 @@ var DbxTopSql = (function () {
 							text:    sql,
 							title:   'SQL Text - ' + r.statementId + (r.dbname ? ' (' + r.dbname + ')' : ''),
 							dialect: sqlDialectForVendor(vendorKey),
-							format:  state.formatSql,
+							format:  isObjectSource(sql) ? state.formatObjectSql : state.formatSql,
 							opener:  btn
 						});
 					});
@@ -4384,7 +4396,11 @@ var DbxTopSql = (function () {
 				+     '<strong style="color:var(--tsq-muted);">' + esc(title) + '</strong>'
 				+     '<div class="tsq-ctrl-group">'
 				+       paramChkHtml
-				+       (withFormat ? '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_' + key + 'Fmt" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>' : '')
+				+       (withFormat && fmt.isObject
+						? '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print the source of a procedure, function, trigger, view, ... with sql-formatter (off by default: the source keeps its own layout)"><input type="checkbox" id="' + uid + '_' + key + 'Fmt" ' + (state.formatObjectSql ? 'checked' : '') + '> Format Object Source</label>'
+						: withFormat
+						? '<label style="cursor:pointer;font-size:11.5px;color:var(--tsq-muted);" title="Pretty-print SQL text with sql-formatter"><input type="checkbox" id="' + uid + '_' + key + 'Fmt" ' + (state.formatSql ? 'checked' : '') + '> Format SQL</label>'
+						: '')
 				+       '<button type="button" id="' + uid + '_' + key + 'Copy" class="tsq-btn" style="height:23px;padding:1px 7px;" title="Copy SQL text to clipboard">Copy</button>'
 				+     '</div>'
 				+   '</div>'
@@ -4411,7 +4427,12 @@ var DbxTopSql = (function () {
 			var chk = el(key + 'Fmt');
 			if (chk) {
 				chk.addEventListener('change', function () {
-					state.formatSql = chk.checked;
+					if (fmt.isObject) {
+						state.formatObjectSql = chk.checked;
+						savePref('tsq.formatObjectSql', String(state.formatObjectSql));
+					} else {
+						state.formatSql = chk.checked;
+					}
 					rerender();
 				});
 			}
@@ -4621,7 +4642,7 @@ var DbxTopSql = (function () {
 			var chattyParams = (detail && Array.isArray(detail.planParams)) ? detail.planParams : [];
 			var chattyParamsInfo = summarizePlanParams(chattyParams);
 			if (state.annotateParams && chattyParams.length > 0 && childFmt.text) {
-				childFmt = { text: annotateSqlWithParams(childFmt.text, chattyParams), warning: childFmt.warning };
+				childFmt = { text: annotateSqlWithParams(childFmt.text, chattyParams), warning: childFmt.warning, isObject: childFmt.isObject };
 			}
 
 			var llmBtnsHtml = ''
@@ -5644,7 +5665,7 @@ var DbxTopSql = (function () {
 				: ((detail && Array.isArray(detail.planParams)) ? detail.planParams : []);
 			var paramsInfo = summarizePlanParams(planParams);
 			if (state.annotateParams && planParams.length > 0 && sqlFmtObj.text && !sqlFmtObj.text.startsWith('--')) {
-				sqlFmtObj = { text: annotateSqlWithParams(sqlFmtObj.text, planParams), warning: sqlFmtObj.warning };
+				sqlFmtObj = { text: annotateSqlWithParams(sqlFmtObj.text, planParams), warning: sqlFmtObj.warning, isObject: sqlFmtObj.isObject };
 			}
 			// MySQL QuerySampleText (real execution with literal parameter values, when digest has '?')
 			var sampleSqlFmt = (vendorKey === 'mysql' && sel.sampleText && sel.sampleText.trim() && sel.sampleText.trim() !== (sel.sqlText || '').trim())
