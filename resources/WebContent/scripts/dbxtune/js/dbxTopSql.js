@@ -1875,6 +1875,7 @@ var DbxTopSql = (function () {
 			newRowsMode:       opts.newRowsMode || 'auto',
 			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
+			ddlExpanded:       loadPref('tsq.ddlExpanded',   'false') === 'true', // Table Information's plain-text DDL shown in full (else 220px, scrollable)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
 			groupVariants:     (opts.groupVariants || loadPref('tsq.groupVariants', 'true')) !== 'false', // SQL Server Query Store: one row per query_hash (literal SQL variants together)
 			filt:              opts.filter || loadFilterPref(opts.srv),   // the Filter popover (see emptyFilter): the URL's, else this server's remembered one
@@ -4381,6 +4382,25 @@ var DbxTopSql = (function () {
 			if (detail && detail.ddlContext)
 				wireCopy(el('copyDdl'), detail.ddlContext);
 
+			// Expand: the whole plain-text DDL instead of 220px with a scroll bar (remembered); checked again when the section is unfolded
+			var ddlBox = el('ddlBox'), ddlSize = el('ddlSize'), ddlDetails = el('ddlDetails');
+			if (ddlBox && ddlSize) {
+				var refreshDdlSize = function () {
+					ddlBox.style.maxHeight = state.ddlExpanded ? 'none' : '220px';
+					ddlSize.textContent = state.ddlExpanded ? 'Collapse' : 'Expand';
+					ddlSize.style.display = (state.ddlExpanded || ddlBox.scrollHeight > ddlBox.clientHeight + 2) ? '' : 'none';
+				};
+				ddlSize.addEventListener('click', function () {
+					state.ddlExpanded = !state.ddlExpanded;
+					savePref('tsq.ddlExpanded', String(state.ddlExpanded));
+					refreshDdlSize();
+				});
+				if (ddlDetails) ddlDetails.addEventListener('toggle', refreshDdlSize);
+				var tiOuter = ddlBox.closest('details.tsq-ti-details');
+				if (tiOuter) tiOuter.addEventListener('toggle', refreshDdlSize);
+				refreshDdlSize();
+			}
+
 			var ti = el('inspector').querySelector('details.tsq-ti-details');
 			if (ti) {
 				ti.addEventListener('toggle', function () {
@@ -6367,12 +6387,13 @@ var DbxTopSql = (function () {
 					bodyHtml += '<div id="' + prefixUid + '_tiWrap" class="tsq-tableinfo-wrap">' + tableInfoHtml + '</div>';
 				}
 				if (ddlContext) {
-					bodyHtml += '<details style="margin-top:6px;"' + (tableInfoHtml ? '' : ' open') + '>'
+					bodyHtml += '<details id="' + prefixUid + '_ddlDetails" style="margin-top:6px;"' + (tableInfoHtml ? '' : ' open') + '>'
 						+ '<summary style="cursor:pointer;font-size:11px;font-weight:600;color:var(--tsq-link);">'
 						+   'Plain-text DDL &amp; Index Context (sent to LLM) '
 						+   '<button type="button" id="' + prefixUid + '_copyDdl" class="tsq-btn" style="height:20px;padding:0 6px;margin-left:6px;font-size:10.5px;">Copy DDL</button>'
 						+ '</summary>'
-						+ '<pre class="tsq-sql-box" style="margin-top:4px;max-height:220px;">' + esc(ddlContext) + '</pre>'
+						+ '<pre id="' + prefixUid + '_ddlBox" class="tsq-sql-box" style="margin-top:4px;max-height:' + (state.ddlExpanded ? 'none' : '220px') + ';">' + esc(ddlContext) + '</pre>'
+						+ '<div class="tsq-size-bar"><button type="button" id="' + prefixUid + '_ddlSize" class="tsq-size-btn" style="display:none;"></button></div>'
 						+ '</details>';
 				}
 			} else if (parsedTables.length > 0) {
