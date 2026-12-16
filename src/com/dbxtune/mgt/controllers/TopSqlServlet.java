@@ -198,6 +198,7 @@ extends HttpServlet
 		public String    statementId   = "";
 		public String    planHandle    = "";
 		public String    objectName    = "";
+		public String    owner         = "";        // action 'objectSource': the object's schema/owner (preferred, not required)
 		public String    sqlTextHint   = "";
 		public boolean   allAvailable  = false;
 		public boolean   confirmLong   = false;  // a period over 7 days is only read when the page confirmed it
@@ -748,8 +749,8 @@ extends HttpServlet
 			return;
 		}
 
-		// Single-statement 'detail' lookups do indexed reads in MonDdlStorage and do not contend for the full-period scan lock
-		if ("detail".equalsIgnoreCase(params.action))
+		// Single-statement 'detail' and 'objectSource' lookups do indexed reads in MonDdlStorage and do not contend for the full-period scan lock
+		if ("detail".equalsIgnoreCase(params.action) || "objectSource".equalsIgnoreCase(params.action))
 		{
 			doGetAcquired(req, resp, om, out, params);
 			return;
@@ -801,7 +802,7 @@ extends HttpServlet
 			applyAllAvailableBounds(params, writer);
 
 		// A long period reads a lot of the recording: only when the page confirmed it (the 'detail' action reads one statement)
-		if ( ! "detail".equalsIgnoreCase(params.action) && ! params.confirmLong && (params.endTs.getTime() - params.startTs.getTime()) > CONFIRM_LONG_MS)
+		if ( ! "detail".equalsIgnoreCase(params.action) && ! "objectSource".equalsIgnoreCase(params.action) && ! params.confirmLong && (params.endTs.getTime() - params.startTs.getTime()) > CONFIRM_LONG_MS)
 		{
 			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 			om.writeValue(out, errMap("confirm-long", "The period is longer than 7 days, it may take a while to read. Send 'confirmLong=true' to read it."));
@@ -833,6 +834,15 @@ extends HttpServlet
 			Map<String, Object> payload;
 			if ("detail".equalsIgnoreCase(params.action))
 				payload = executeStatementDetail(dayRes.dayConns, appName, params);
+			else if ("objectSource".equalsIgnoreCase(params.action))
+			{
+				// The period's days, and the live recording (where a requested DDL lookup is stored), newest last
+				List<DayConnection> conns = new ArrayList<>(dayRes.dayConns);
+				DbxConnection liveConn = writer.getStorageConnection();
+				if (liveConn != null && conns.stream().noneMatch(dc -> dc.live || dc.conn == liveConn))
+					conns.add(new DayConnection("live", liveConn, true));
+				payload = executeObjectSource(conns, params);
+			}
 			else if ("chatty".equalsIgnoreCase(params.action))
 				payload = executeChatty(dayRes, appName, params);
 			else
@@ -867,6 +877,7 @@ extends HttpServlet
 		r.statementId   = Helper.getParameter(req, "statementId",   "").trim();
 		r.planHandle    = Helper.getParameter(req, "planHandle",    "").trim();
 		r.objectName    = Helper.getParameter(req, "objectName",    "").trim();
+		r.owner         = Helper.getParameter(req, "owner",         "").trim();
 		r.sqlTextHint   = Helper.getParameter(req, "sqlText",       "").trim();
 		r.includeActive = !"false".equalsIgnoreCase(Helper.getParameter(req, "includeActive", "true").trim());
 		r.confirmLong   =  "true" .equalsIgnoreCase(Helper.getParameter(req, "confirmLong",   "false").trim());
@@ -890,7 +901,7 @@ extends HttpServlet
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
 		// The list actions: 'dbname' (old links, MCP) = only that database. The detail actions: it is the statement's own database
-		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
+		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "objectSource".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
 		if (!detailAction && StringUtil.hasValue(r.dbname) && r.databases.stream().noneMatch(x -> x.equalsIgnoreCase(r.dbname)))
 			r.databases.add(r.dbname);
 
@@ -5159,6 +5170,163 @@ extends HttpServlet
 		resp.put("samples",       samples.size());
 		resp.put("statements",    out);
 		return resp;
+	}
+
+	// =========================================================================
+	// Object Source Endpoint (the list's object badge: procedure, function, trigger, view, ...)
+	// =========================================================================
+
+	/**
+	 * The source of one object (the Top SQL list's object badge), dayConns newest last:
+	 * <ol>
+	 *   <li>DDL Storage (MonDdlStorage), newest day first, the owner (schema) preferred</li>
+	 *   <li>SQL Server temporary procedure (#name): CmExecProcedureStats.SqlText (the DDL Storage can't look them up)</li>
+	 *   <li>Not found, and a live recording: a DDL lookup is requested (stored within a minute, if the object exists and the lookup is allowed)</li>
+	 * </ol>
+	 * Answer: found, text, from (where it was found), dbname, owner, objectName, type, sampleTime; else reason (+ lookupRequested)
+	 */
+	public static Map<String, Object> executeObjectSource(List<DayConnection> dayConns, TopSqlRequest req)
+	{
+		// "schema.name" or "[schema].[name]": the name, and the schema is the owner when none was sent
+		String objName = req.objectName.trim();
+		String owner   = req.owner;
+		int dot = objName.lastIndexOf('.');
+		if (dot > 0 && dot < objName.length() - 1 && !objName.startsWith("#"))
+		{
+			if (StringUtil.isNullOrBlank(owner))
+				owner = objName.substring(0, dot);
+			objName = objName.substring(dot + 1);
+		}
+		objName = objName.replace("[", "").replace("]", "").replace("\"", "").trim();
+		owner   = owner == null ? "" : owner.replace("[", "").replace("]", "").replace("\"", "").trim();
+		String dbname = req.dbname == null ? "" : req.dbname.trim();
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("found",      false);
+		out.put("objectName", objName);
+		out.put("dbname",     dbname);
+		out.put("owner",      owner);
+
+		if (objName.isEmpty())
+		{
+			out.put("reason", "No object name was given.");
+			return out;
+		}
+		if (objName.startsWith("*") || objName.startsWith("0x"))
+		{
+			out.put("reason", "'" + objName + "' is a statement cache entry, not a stored object: its SQL text is in the SQL Text box.");
+			return out;
+		}
+
+		// 1. DDL Storage, newest day first
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "MonDdlStorage"))
+				continue;
+
+			String sql = conn.quotifySqlString(
+					"SELECT [dbname], [owner], [objectName], [type], [sampleTime], [source], [objectText] FROM [MonDdlStorage]"
+					+ " WHERE [dbname] <> ? AND LOWER([objectName]) = LOWER(?) AND [objectText] IS NOT NULL"
+					+ (dbname.isEmpty() ? "" : " AND LOWER([dbname]) = LOWER(?)")
+					+ " ORDER BY CASE WHEN LOWER([owner]) = LOWER(?) THEN 0 ELSE 1 END, [sampleTime] DESC LIMIT 1");
+			try (PreparedStatement ps = conn.prepareStatement(sql))
+			{
+				int p = 1;
+				ps.setString(p++, PersistentCounterHandler.STATEMENT_CACHE_NAME);
+				ps.setString(p++, objName);
+				if ( ! dbname.isEmpty() )
+					ps.setString(p++, dbname);
+				ps.setString(p++, owner);
+				try (ResultSet rs = ps.executeQuery())
+				{
+					if (rs.next())
+					{
+						String text = readClobOrString(rs, 7);
+						if (StringUtil.hasValue(text))
+						{
+							out.put("found",      true);
+							out.put("from",       "DDL Storage (MonDdlStorage)" + ("live".equals(dayConns.get(i).dateKey) ? "" : ", recording " + dayConns.get(i).dateKey));
+							out.put("dbname",     rs.getString(1));
+							out.put("owner",      rs.getString(2));
+							out.put("objectName", rs.getString(3));
+							out.put("type",       rs.getString(4));
+							out.put("sampleTime", String.valueOf(rs.getTimestamp(5)));
+							out.put("source",     rs.getString(6));
+							out.put("text",       text);
+							return out;
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("executeObjectSource: MonDdlStorage lookup failed for dbname='" + dbname + "', objectName='" + objName + "': " + ex.getMessage());
+			}
+		}
+
+		// 2. SQL Server temporary procedure: the text CmExecProcedureStats got from sys.dm_exec_sql_text() (property CmExecProcedureStats.sample.tempProcSqlText)
+		if (objName.startsWith("#"))
+		{
+			for (int i = dayConns.size() - 1; i >= 0; i--)
+			{
+				DbxConnection conn = dayConns.get(i).conn;
+				if (conn == null || !hasTable(conn, "CmExecProcedureStats_abs"))
+					continue;
+
+				Map<String, String> cols = getTableColumnsCi(conn, "CmExecProcedureStats_abs");
+				String objCol   = cols.get("objectname");
+				String hashCol  = cols.get("sqltext$dcc$");
+				String plainCol = cols.get("sqltext");
+				String dccTable = hashCol == null ? null : resolveDccTable(conn, "CmExecProcedureStats", hashCol);
+				if (objCol == null || (dccTable == null && plainCol == null))
+					continue;
+
+				String sql = dccTable != null
+						? "SELECT d.[colVal] FROM [" + dccTable + "] d WHERE d.[hashId] = (SELECT MAX(a.[" + hashCol + "]) FROM [CmExecProcedureStats_abs] a WHERE a.[" + objCol + "] = ? AND a.[" + hashCol + "] IS NOT NULL)"
+						: "SELECT [" + plainCol + "] FROM [CmExecProcedureStats_abs] WHERE [" + objCol + "] = ? AND [" + plainCol + "] IS NOT NULL ORDER BY [SessionSampleTime] DESC LIMIT 1";
+				try (PreparedStatement ps = conn.prepareStatement(conn.quotifySqlString(sql)))
+				{
+					ps.setString(1, objName);
+					try (ResultSet rs = ps.executeQuery())
+					{
+						if (rs.next())
+						{
+							String text = readClobOrString(rs, 1);
+							if (StringUtil.hasValue(text))
+							{
+								out.put("found", true);
+								out.put("from",  "CmExecProcedureStats (sys.dm_exec_sql_text), a temporary procedure" + ("live".equals(dayConns.get(i).dateKey) ? "" : ", recording " + dayConns.get(i).dateKey));
+								out.put("type",  "P");
+								out.put("text",  text);
+								return out;
+							}
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("executeObjectSource: CmExecProcedureStats SqlText lookup failed for objectName='" + objName + "': " + ex.getMessage());
+				}
+			}
+			out.put("reason", "The text of temporary procedure '" + objName + "' was not recorded."
+					+ " A temporary procedure belongs to a session, so the DDL Storage can't look it up; the text is only recorded by CmExecProcedureStats"
+					+ " (property CmExecProcedureStats.sample.tempProcSqlText=true, from the version that added it).");
+			return out;
+		}
+
+		// 3. Not stored: on a live collector, ask for a DDL lookup (the inspector decides if it's allowed, a queued object is not queued twice)
+		boolean lookupRequested = false;
+		if (PersistentCounterHandler.hasInstance() && StringUtil.hasValue(dbname))
+		{
+			PersistentCounterHandler.getInstance().addDdl(dbname, objName, "TopSqlExplorer"); // the bare name, as the CMs send it
+			lookupRequested = true;
+		}
+		out.put("lookupRequested", lookupRequested);
+		out.put("reason", "'" + (StringUtil.hasValue(owner) ? owner + "." : "") + objName + "'" + (dbname.isEmpty() ? "" : " in database '" + dbname + "'")
+				+ " is not in the DDL Storage for this period."
+				+ (lookupRequested ? " A lookup was requested from the DBMS: if the object exists (and is not excluded from DDL lookups), it is stored within a minute, click the badge again." : ""));
+		return out;
 	}
 
 	// =========================================================================

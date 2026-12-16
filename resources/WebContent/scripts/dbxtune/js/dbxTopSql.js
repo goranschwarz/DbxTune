@@ -4841,7 +4841,7 @@ var DbxTopSql = (function () {
 					+   '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:2px;">'
 					+     '<span class="tsq-mono tsq-name-wrap" style="font-weight:600;" title="Statement ID / Hash: ' + esc(r.statementId) + '">' + esc(shortObjName(r.statementId)) + '</span>'
 					+     (r.dbname ? '<span class="tsq-badge" title="Database / Container / Schema">' + esc(r.dbname) + '</span>' : '')
-					+     (r.objectName ? '<span class="tsq-badge tsq-mono tsq-name-wrap" title="Procedure / Package / Cached Object Name: ' + esc(r.objectName) + '">' + esc(shortObjName(r.objectName)) + '</span>' : '')
+					+     (r.objectName ? '<span class="tsq-badge tsq-mono tsq-name-wrap tsq-obj-src" data-rk="' + esc(r.key) + '" style="cursor:pointer;" title="Procedure / Package / Cached Object Name: ' + esc(r.objectName) + '\n(click: show its source)">' + esc(shortObjName(r.objectName)) + '</span>' : '')
 					+     (r.hasMultiplePlans ? '<span class="tsq-badge tsq-badge-warn" title="' + r.planCount + ' distinct ' + esc(planLabel()) + ' seen in this window' + (r.planRegressed ? ' (2x+ latency regression detected between plans!)' : '') + (Number(r.storedPlanCount) > 1 ? ' (' + r.storedPlanCount + ' cached plans stored in MonDdlStorage)' : '') + '">' + r.planCount + ' ' + esc(planLabel()) + (r.planRegressed ? '!' : '') + '</span>' : '')
 					+     (!r.hasMultiplePlans && Number(r.storedPlanCount) > 1 ? '<span class="tsq-badge tsq-badge-warn" title="' + r.storedPlanCount + ' cached execution plans stored in MonDdlStorage for this statement (click row to pick a plan)">' + r.storedPlanCount + ' cached plans</span>' : '')
 					+     (Number(r.variantCount) > 1
@@ -4873,6 +4873,45 @@ var DbxTopSql = (function () {
 
 			initJquerySparklines(rows);
 			applyTableWrapMaxHeight(el('tbody'));
+
+			// The object badge (procedure, function, ...): its source from the DDL Storage, or why there is none
+			el('tbody').querySelectorAll('.tsq-obj-src').forEach(function (badge) {
+				badge.addEventListener('click', function (ev) {
+					ev.stopPropagation(); // not the row's select
+					var r = rows.find(function (x) { return x.key === badge.getAttribute('data-rk'); });
+					if (!r || !window.dbxSqlText) return;
+					var qs = new URLSearchParams();
+					qs.set('srv', state.srv || '');
+					qs.set('action', 'objectSource');
+					qs.set('objectName', r.objectName);
+					if (r.dbname)       qs.set('dbname', r.dbname);
+					if (r.schemaOrUser) qs.set('owner',  r.schemaOrUser);
+					if (state.customStart) { qs.set('startTime', state.customStart); qs.set('endTime', state.customEnd || 'now'); }
+					else                   { qs.set('hours', String(state.hours || 4)); }
+					var vendorKey = (state.data && state.data.vendor) || '';
+					badge.style.opacity = '0.5';
+					fetch('/api/cc/mgt/top-sql?' + qs.toString(), { credentials: 'same-origin' })
+						.then(function (resp) { return resp.json().catch(function () { return { message: 'HTTP ' + resp.status }; }); })
+						.then(function (j) {
+							var full = j.objectName || r.objectName, shortName = shortObjName(full); // temp procs: '#name___...___0000CFDD'
+							var name = (j.owner ? j.owner + '.' : '') + shortName + (j.dbname ? ' (' + j.dbname + ')' : '');
+							var text = j.found
+								? j.text
+								: '-- No source found for ' + name + '\n--\n-- ' + String(j.reason || j.message || j.error || 'Unknown reason').split(full).join(shortName);
+							window.dbxSqlText.open({
+								text:    text,
+								title:   'Object Source - ' + name + (j.found && j.from ? ' [' + j.from + (j.sampleTime ? ', ' + String(j.sampleTime).substring(0, 19) : '') + ']' : ''),
+								dialect: sqlDialectForVendor(vendorKey),
+								format:  j.found ? state.formatObjectSql : false,
+								opener:  badge
+							});
+						})
+						.catch(function (err) {
+							window.dbxSqlText.open({ text: '-- Could not read the source of ' + r.objectName + ': ' + err, title: 'Object Source - ' + r.objectName, opener: badge });
+						})
+						.then(function () { badge.style.opacity = ''; });
+				});
+			});
 
 			el('tbody').querySelectorAll('tr[data-rk]').forEach(function (tr) {
 				tr.addEventListener('click', function () {
