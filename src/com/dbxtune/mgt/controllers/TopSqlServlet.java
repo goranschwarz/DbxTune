@@ -1817,6 +1817,7 @@ extends HttpServlet
 		resp.put("supportedAngles",          spec.supportedAngles);
 		resp.put("angleLabels",              spec.angleLabels);
 		resp.put("unitNotes",                spec.unitNotes);
+		resp.put("angleSources",             spec.angleSources);
 		resp.put("angleNotes",               spec.angleNotes);
 		resp.put("planLabel",                spec.planLabel);
 		resp.put("planChangeSupported",      spec.planChangeSupported);
@@ -1950,6 +1951,7 @@ extends HttpServlet
 		Map<String, String> angleLabels      = new LinkedHashMap<>();
 		Map<String, String> unitNotes        = new LinkedHashMap<>();
 		Map<String, String> angleNotes       = new LinkedHashMap<>(); // angle -> why it is not available (shown as the tab's tooltip)
+		Map<String, String> angleSources     = new LinkedHashMap<>(); // angle -> the source column(s) it is read from (shown in the tooltips)
 		String              planLabel        = "plans";               // ASE statement cache: "cached copies" (SSQLID is not a plan hash)
 		boolean             planChangeSupported = false;              // the table records a plan id, so plan changes can be seen
 		boolean             userFilterSupported = false;              // the table has a user column of its own (not the database/schema): users / excludeUsers
@@ -1986,6 +1988,7 @@ extends HttpServlet
 				v.unitNotes.put("lio",   "8 KB pages");
 				v.unitNotes.put("pio",   "8 KB pages");
 				v.unitNotes.put("write", "8 KB pages");
+				v.angleSources.put("write", "query_store_runtime_stats.avg_logical_io_writes x count_executions (8 KB pages dirtied in the buffer pool, not disk writes)");
 				v.unitNotes.put("sort",  "8 KB pages");
 			}
 			else if ("procs".equals(requestedSource))
@@ -2000,6 +2003,7 @@ extends HttpServlet
 				v.unitNotes.put("pio",   "8 KB pages read from disk");
 				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
 				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
+				v.angleSources.put("write", "sys.dm_exec_procedure_stats.total_logical_writes (CmExecProcedureStats)");
 			}
 			else
 			{
@@ -2012,6 +2016,7 @@ extends HttpServlet
 				v.unitNotes.put("pio",   "8 KB pages read from disk");
 				v.unitNotes.put("write", "8 KB pages dirtied in the buffer pool (logical writes), not disk writes");
 				v.unitNotes.put("sort",  "8 KB pages spilled to tempdb");
+				v.angleSources.put("write", "sys.dm_exec_query_stats.total_logical_writes (CmExecQueryStats)");
 			}
 		}
 		else if ("PostgresTune".equalsIgnoreCase(app))
@@ -2030,6 +2035,7 @@ extends HttpServlet
 			v.unitNotes.put("lio",   "shared blocks hit in shared_buffers; a block read again counts again");
 			v.unitNotes.put("pio",   "blocks read from outside shared_buffers: from disk or from the OS cache");
 			v.unitNotes.put("write", "shared blocks dirtied (changed) by the statement");
+			v.angleSources.put("write", "pg_stat_statements.shared_blks_dirtied (CmPgStatements). shared_blks_written is not added (a block dirtied and then written would count twice), it has a card of its own");
 			v.unitNotes.put("sort",  "temp blocks written (spilled to disk)");
 		}
 		else if ("AseTune".equalsIgnoreCase(app))
@@ -2060,7 +2066,10 @@ extends HttpServlet
 			v.unitNotes.put("lio", "pages read in the data cache; a page read again counts again");
 			v.unitNotes.put("pio", "physical I/Os, not pages: a large I/O reads up to 8 pages, so the size shown (pages x page size) is the least");
 			if ("sqlcap".equals(v.selectedSource))
+			{
 				v.unitNotes.put("write", "pages modified");
+				v.angleSources.put("write", "monSysStatement.PagesModified (MonSqlCapStatements)");
+			}
 		}
 		else if ("OracleTune".equalsIgnoreCase(app))
 		{
@@ -2076,6 +2085,7 @@ extends HttpServlet
 			v.unitNotes.put("lio",   "blocks read in the buffer cache; a block read again counts again");
 			v.unitNotes.put("pio",   "blocks read from disk");
 			v.unitNotes.put("write", "blocks written by direct path writes");
+			v.angleSources.put("write", "V$SQLSTATS.DIRECT_WRITES (CmSqlStats): direct path writes, not blocks changed in the buffer cache");
 			v.angleLabels.put("compile", "Parse Calls");
 		}
 		else if ("MySqlTune".equalsIgnoreCase(app) || "MariaDbTune".equalsIgnoreCase(app))
@@ -2091,6 +2101,7 @@ extends HttpServlet
 			v.angleLabels.put("wait",  "Lock Wait");
 			v.angleLabels.put("lio",   "Rows Examined");
 			v.angleLabels.put("write", "Rows Affected");
+			v.angleSources.put("write", "events_statements_summary_by_digest.SUM_ROWS_AFFECTED (CmStatements.RowsAffected): rows, not pages");
 			v.angleLabels.put("sort",  "Sort Rows / Tmp Disk");
 		}
 		else if ("Db2Tune".equalsIgnoreCase(app))
@@ -2103,6 +2114,7 @@ extends HttpServlet
 			v.dccBaseTable   = "CmStatements";
 			v.availableSources.add(srcItem("pkgcache", "Package Cache (CmStatements_diff)"));
 			v.angleLabels.put("sort", "Sorts / Overflows");
+			v.angleSources.put("write", "MON_GET_PKG_CACHE_STMT.ROWS_MODIFIED (CmStatements): rows inserted, updated or deleted, not pages");
 		}
 		else if ("HanaTune".equalsIgnoreCase(app))
 		{
@@ -4797,6 +4809,7 @@ extends HttpServlet
 		resp.put("supportedAngles",  spec.supportedAngles);
 		resp.put("angleLabels",      spec.angleLabels);
 		resp.put("angleNotes",       spec.angleNotes);
+		resp.put("angleSources",     spec.angleSources);
 		resp.put("startTime",        tsFmt.format(req.startTs));
 		resp.put("endTime",          tsFmt.format(req.endTs));
 		resp.put("requestedDays",    dayRes.requestedDays);

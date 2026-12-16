@@ -762,7 +762,7 @@
 /* The Workbench / Chatty / Gone table: the number columns keep one width whatever the tab shows
    (the Statement cell takes the rest, so without a min-width they shrink to their text and wrap "31.16M (237.72 GB)") */
 .tsq-wb-table th:nth-child(1), .tsq-wb-table td:nth-child(1) { width: 32px;  min-width: 32px; }
-.tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 180px; min-width: 180px; }
+.tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 210px; min-width: 210px; }
 .tsq-wb-table th:nth-child(4), .tsq-wb-table td:nth-child(4) { width: 78px;  min-width: 78px; }
 .tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 130px; min-width: 130px; } /* room for the compare period's "then 3.71 ms · 1.1x" */
 .tsq-wb-table th:nth-child(6), .tsq-wb-table td:nth-child(6) { width: 104px; min-width: 104px; }
@@ -1066,6 +1066,31 @@
 	white-space: nowrap;
 	flex: 0 0 auto;
 	text-align: right;
+}
+
+/* Per-exec value of a total (or total of an average) under the card's value */
+.tsq-kv-sub {
+	color: var(--tsq-muted);
+	font-size: 11px;
+	white-space: nowrap;
+	text-align: right;
+	margin-top: -4px;
+}
+
+/* The card of the selected Ranking Angle */
+.tsq-kv-box.tsq-kv-sel {
+	border-color: var(--tsq-primary);
+	box-shadow: inset 0 0 0 1px var(--tsq-primary);
+}
+
+/* List, metric cell: the per-exec value (Total mode) or the total (Avg / Exec mode), right in the cell */
+.tsq-cell-note {
+	float: right;
+	margin-left: 10px;
+	color: var(--tsq-muted);
+	font-size: 11px;
+	font-weight: 400;
+	white-space: nowrap;
 }
 
 .tsq-kv-spark {

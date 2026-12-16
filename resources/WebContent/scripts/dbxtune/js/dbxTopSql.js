@@ -2077,8 +2077,8 @@ var DbxTopSql = (function () {
 			+               '<th title="Statement identifier, database, badges (multiple plans, plan regression, in-flight, newly compiled), and SQL text preview">Statement</th>'
 			+               '<th id="' + uid + '_colMetric" title="Value for the currently selected Ranking Angle and Aggregation Mode">Metric</th>'
 			+               '<th style="text-align:right;" title="Total execution / call count in the selected time window">Execs</th>'
-			+               '<th style="text-align:right;" title="Average elapsed duration per single execution (Total Elapsed / Execs)">Avg / Exec</th>'
-			+               '<th title="Average elapsed latency per time bucket across the window (hover sparkline for exact per-bucket timestamp, latency, and execution count)">Trend (Avg)</th>'
+			+               '<th style="text-align:right;" title="Average elapsed duration per single execution (Total Elapsed / Execs), whatever the Ranking Angle">Avg Elapsed</th>'
+			+               '<th title="Average elapsed latency per time bucket across the window (hover sparkline for exact per-bucket timestamp, latency, and execution count)">Trend (Avg Elap)</th>'
 			+             '</tr>'
 			+           '</thead>'
 			+           '<tbody id="' + uid + '_tbody"></tbody>'
@@ -3657,7 +3657,8 @@ var DbxTopSql = (function () {
 			var base = angleObj.tip || '';
 			var meta = activeMeta();
 			var unitNote = meta && meta.unitNotes && meta.unitNotes[angleObj.id];
-			return unitNote ? (base + ' (Unit: ' + unitNote + ')') : base;
+			var srcCols  = meta && meta.angleSources && meta.angleSources[angleObj.id];
+			return base + (unitNote ? ' (Unit: ' + unitNote + ')' : '') + (srcCols ? '\nSource: ' + srcCols : '');
 		}
 
 		function renderProvenance() {
@@ -4249,7 +4250,7 @@ var DbxTopSql = (function () {
 				if (state.rankBy === 'chatty') renderChattyTable(); else renderGoneTable();
 				return;
 			}
-			setTableHeaders(['#', 'Statement', null, 'Execs', 'Avg / Exec', 'Trend (Avg)']);
+			setTableHeaders(['#', 'Statement', null, 'Execs', 'Avg Elapsed', 'Trend (Avg Elap)']);
 
 			if (state.viewMode === 'workbench') {
 				renderWorkbenchTable(rows);
@@ -4673,6 +4674,8 @@ var DbxTopSql = (function () {
 		function renderWorkbenchTable(rows) {
 			var angleLbl = getAngleLabel(state.rankBy);
 			el('colMetric').textContent = angleLbl + (state.aggMode === 'avg' && state.rankBy !== 'share' ? ' / Exec' : '');
+			var angleObj = ANGLES.find(function (a) { return a.id === state.rankBy; });
+			el('colMetric').title = angleObj ? getAngleTip(angleObj) : '';
 			el('tblTitle').textContent  = 'Top SQL Ranked by ' + angleLbl + ' (' + rows.length + ')';
 
 			if (state.error) {
@@ -4705,6 +4708,17 @@ var DbxTopSql = (function () {
 				var isSel = r.key === state.selectedKey;
 				var sparkVals = r.sparkAvgMs || r.sparkElapsedMs || [];
 
+				// Small note right in the metric cell: the per-exec value in Total mode, the total in Avg / Exec mode
+				// (not for Elapsed in Total mode: that is the Avg Elapsed column). The size in MB only in its tooltip, the cell is narrow.
+				var note = '', noteTip = '';
+				var isAvg = state.aggMode === 'avg';
+				if (['elapsed', 'cpu', 'wait', 'lio', 'pio', 'write', 'sort'].indexOf(state.rankBy) >= 0 && Number(r.execs) > 0
+					&& (isAvg || (state.aggMode === 'total' && state.rankBy !== 'elapsed'))) {
+					var other = fmtAngleCell(r, state.rankBy, isAvg ? 'total' : 'avg', pageInfo()); // e.g. "1,253 (9.8 MB)"
+					noteTip = (isAvg ? 'Total: ' : 'Per execution: ') + other;
+					note    = isAvg ? 'total ' + other.replace(/ \(.*\)$/, '') : other.replace(/ \(.*\)$/, '') + ' / exec';
+				}
+
 				return '<tr data-rk="' + esc(r.key) + '" class="' + (isSel ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
 					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
 					+ '<td>'
@@ -4729,7 +4743,7 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular">'
-					+   '<div style="font-weight:600;">' + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
+					+   '<div style="font-weight:600;">' + (note ? '<span class="tsq-cell-note" title="' + esc(noteTip) + '">' + esc(note) + '</span>' : '') + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
 					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
@@ -4795,11 +4809,19 @@ var DbxTopSql = (function () {
 			var pg     = pageInfo();
 			var valStr = withMb(fmtCount(sel.writes), sel.writes, 'write', pg);
 			var avgStr = withMb(fmtCount(sel.avgWrites), sel.avgWrites, 'write', pg);
-			var tip    = 'Total ' + getAngleLabel('write') + ' (' + avgStr + ' / exec)' + (pg && pg.note ? '. ' + pg.note : '');
-			return kvCardHtml(getAngleLabel('write'), valStr, tip, 'write', 'count', seriesMap.write);
+			var unit   = state.data.unitNotes    && state.data.unitNotes.write;
+			var srcCol = state.data.angleSources && state.data.angleSources.write;
+			var tip    = 'Total ' + getAngleLabel('write') + ' (' + avgStr + ' / exec)' + (unit ? '. Unit: ' + unit : '') + (pg && pg.note ? '. ' + pg.note : '')
+				+ (srcCol ? '\nSource: ' + srcCol : '');
+			return kvCardHtml(getAngleLabel('write'), valStr, tip, 'write', 'count', seriesMap.write, null, avgStr + ' / exec');
 		}
 
-		function kvCardHtml(label, valStr, tip, sparkKey, sparkFmt, seriesVals, byteMult) {
+		/**
+		 * One KPI card of the inspector. subStr: small line under the value (the per-exec value of a total, or the total of an average).
+		 * The card of the selected Ranking Angle is highlighted (Elapsed: the Avg Elapsed card).
+		 */
+		function kvCardHtml(label, valStr, tip, sparkKey, sparkFmt, seriesVals, byteMult, subStr) {
+			var isSel = !!sparkKey && (sparkKey === state.rankBy || (sparkKey === 'avgElapsed' && state.rankBy === 'elapsed'));
 			var hasJqSpark = !!(window.jQuery && jQuery.fn && typeof jQuery.fn.sparkline === 'function');
 			var fmtMode = (sparkFmt === true) ? 'dur' : (sparkFmt === false || !sparkFmt ? 'count' : String(sparkFmt));
 			var sparkHtml = '';
@@ -4811,11 +4833,12 @@ var DbxTopSql = (function () {
 					+ (hasJqSpark ? '' : sparkFallbackSvg(seriesVals, true))
 					+ '</span></div>';
 			}
-			return '<div class="tsq-kv-box">'
+			return '<div class="tsq-kv-box' + (isSel ? ' tsq-kv-sel' : '') + '">'
 				+ '<div class="tsq-kv-head" title="' + esc(tip || label) + '">'
 				+   '<div class="tsq-kv-label">' + esc(label) + '</div>'
 				+   '<div class="tsq-kv-val tsq-tabular">' + esc(valStr) + '</div>'
 				+ '</div>'
+				+ (subStr ? '<div class="tsq-kv-sub tsq-tabular" title="' + esc(tip || label) + '">' + esc(subStr) + '</div>' : '')
 				+ sparkHtml
 				+ '</div>';
 		}
@@ -5182,32 +5205,32 @@ var DbxTopSql = (function () {
 			// Source-aware DSR-aligned KPI cards
 			var cardsHtml = '';
 			cardsHtml += kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window (' + Number(sel.pctExecs || 0).toFixed(1) + '% of window)', 'execs', 'count', seriesMap.execs || sel.sparkExecs);
-			cardsHtml += kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution (total: ' + fmtDurationMs(sel.elapsedMs) + ')', 'avgElapsed', 'dur', seriesMap.avgElapsed || sel.sparkAvgMs);
+			cardsHtml += kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution (total: ' + fmtDurationMs(sel.elapsedMs) + ')', 'avgElapsed', 'dur', seriesMap.avgElapsed || sel.sparkAvgMs, null, 'total ' + fmtDurationMs(sel.elapsedMs));
 
 			if (cpuSupported) {
-				cardsHtml += kvCardHtml('CPU Time', fmtDurationMs(sel.cpuMs), 'Total CPU / worker time (' + fmtDurationMs(sel.avgCpuMs) + ' / exec, ' + Number(sel.pctCpu || 0).toFixed(1) + '% of window)', 'cpu', 'dur', seriesMap.cpu);
+				cardsHtml += kvCardHtml('CPU Time', fmtDurationMs(sel.cpuMs), 'Total CPU / worker time (' + fmtDurationMs(sel.avgCpuMs) + ' / exec, ' + Number(sel.pctCpu || 0).toFixed(1) + '% of window)', 'cpu', 'dur', seriesMap.cpu, null, fmtDurationMs(sel.avgCpuMs) + ' / exec');
 			}
 			if (hasAngle('wait')) {
 				var wUnitNote = (state.data && state.data.unitNotes && state.data.unitNotes.wait) ? ('. ' + state.data.unitNotes.wait) : '';
-				cardsHtml += kvCardHtml(getAngleLabel('wait'), fmtDurationMs(sel.waitMs), 'Total ' + getAngleLabel('wait') + ' (' + fmtDurationMs(sel.avgWaitMs) + ' / exec, ' + Number(sel.pctWait || 0).toFixed(1) + '% of window)' + wUnitNote, 'wait', 'dur', seriesMap.wait);
+				cardsHtml += kvCardHtml(getAngleLabel('wait'), fmtDurationMs(sel.waitMs), 'Total ' + getAngleLabel('wait') + ' (' + fmtDurationMs(sel.avgWaitMs) + ' / exec, ' + Number(sel.pctWait || 0).toFixed(1) + '% of window)' + wUnitNote, 'wait', 'dur', seriesMap.wait, null, fmtDurationMs(sel.avgWaitMs) + ' / exec');
 			}
 			if (hasAngle('lio')) {
 				cardsHtml += kvCardHtml(getAngleLabel('lio'), withMb(fmtCount(sel.lio), sel.lio, 'lio', pg),
 					'Total ' + getAngleLabel('lio') + ' (' + withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pg) + ' / exec)'
 					+ (pg && pg.angles.indexOf('lio') >= 0 ? '. A logical read is one page access in the cache: the same page read again counts again, so the size is page accesses * page size (the volume the statement scanned), not the size of its data.' : ''),
-					'lio', 'count', seriesMap.lio);
+					'lio', 'count', seriesMap.lio, null, withMb(fmtCount(sel.avgLio), sel.avgLio, 'lio', pg) + ' / exec');
 			}
 			if (hasAngle('pio')) {
 				cardsHtml += kvCardHtml(getAngleLabel('pio'), withMb(fmtCount(sel.pio), sel.pio, 'pio', pg),
 					'Total ' + getAngleLabel('pio') + ' (' + withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec)'
 					+ (pg && pg.minAngles.indexOf('pio') >= 0 ? '. Physical I/Os, not pages: a large I/O reads up to 8 pages, so the size (I/Os * page size) is the least.' : ''),
-					'pio', 'count', seriesMap.pio);
+					'pio', 'count', seriesMap.pio, null, withMb(fmtCount(sel.avgPio), sel.avgPio, 'pio', pg) + ' / exec');
 			}
 			cardsHtml += writeCardHtml(sel, seriesMap);
 			if (hasAngle('sort')) {
 				cardsHtml += kvCardHtml(getAngleLabel('sort'), withMb(fmtCount(sel.sortSpill), sel.sortSpill, 'sort', pg),
 					'Total ' + getAngleLabel('sort') + ' (' + withMb(fmtCount(sel.avgSortSpill), sel.avgSortSpill, 'sort', pg) + ' / exec)',
-					'sort', 'count', seriesMap.sort);
+					'sort', 'count', seriesMap.sort, null, withMb(fmtCount(sel.avgSortSpill), sel.avgSortSpill, 'sort', pg) + ' / exec');
 			}
 			if (hasAngle('compile')) {
 				var compIsDur = sel.compileCount <= 0 && sel.compileMs > 0;
@@ -5224,7 +5247,7 @@ var DbxTopSql = (function () {
 				&& vendorKey !== 'active';
 			if (supportsRows) {
 				var rLbl = ROWS_LABELS[vendorKey] || 'Rows';
-				cardsHtml += kvCardHtml(rLbl, fmtCount(sel.rows), 'Total ' + rLbl + ' (' + fmtCount(sel.avgRows) + ' / exec)', 'rows', 'count', seriesMap.rows);
+				cardsHtml += kvCardHtml(rLbl, fmtCount(sel.rows), 'Total ' + rLbl + ' (' + fmtCount(sel.avgRows) + ' / exec)', 'rows', 'count', seriesMap.rows, null, fmtCount(sel.avgRows) + ' / exec');
 			}
 
 			// Derived DSR ratio KPIs per vendor / source
