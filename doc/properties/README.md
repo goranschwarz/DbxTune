@@ -9,7 +9,7 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 | [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 212 |
 | [DbxCentral](PROPERTIES_central.md) | 187 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 232 |
-| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 306 |
+| [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 307 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 117 |
 | [OracleTune (Oracle)](PROPERTIES_oracle.md) | 106 |
 | [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 54 |

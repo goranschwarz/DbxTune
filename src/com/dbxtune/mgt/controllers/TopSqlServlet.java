@@ -1708,7 +1708,7 @@ extends HttpServlet
 		timingsMs.put("texts", System.currentTimeMillis() - tText);
 
 		// Final safety pass on topN rows: resolve any remaining raw MD5/SHA dictionary hashes or missing ASE cache SQL texts
-		resolveAnyRemainingSqlHashes(dayConns, topList);
+		resolveAnyRemainingSqlHashes(dayConns, topList, "sqlserver".equals(spec.vendorKey) && "procs".equals(spec.selectedSource));
 		for (StatementAgg sa : topList)
 		{
 			if (!usableText(sa.sqlText) && "sqlcap".equals(spec.selectedSource) && usableText(sa.sampleText)) // ASE SQL Capture: the normalized text when there is no text
@@ -1780,7 +1780,7 @@ extends HttpServlet
 				gone = new ArrayList<>(gone.subList(0, 20));
 			for (Map.Entry<DayConnection, DaySql> e : cmpDaySqls.entrySet())
 				queryTopNTextsForDay(e.getKey().conn, e.getValue(), req.copyForWindow(req.cmpStartTs, req.cmpEndTs), gone);
-			resolveAnyRemainingSqlHashes(cmpDayRes.dayConns, gone);
+			resolveAnyRemainingSqlHashes(cmpDayRes.dayConns, gone, "sqlserver".equals(spec.vendorKey) && "procs".equals(spec.selectedSource));
 			for (StatementAgg c : gone)
 			{
 				Map<String, Object> g = new LinkedHashMap<>();
@@ -7804,8 +7804,10 @@ extends HttpServlet
 	 * Safety net for top-N returned statements: if any row still has an unresolved 32/40/64-char
 	 * digest hash as its SQL text (or empty SQL text on ASE Statement Cache where MonDdlStorage /
 	 * MonSqlCapSQLText holds it), look it up across any *$dcc$* table or MonDdlStorage.
+	 * <p>
+	 * objectTextFromDdl: a row is a whole object (SQL Server procedures source), its text is the object's DDL in MonDdlStorage (dbname + objectName)
 	 */
-	private static void resolveAnyRemainingSqlHashes(List<DayConnection> dayConns, List<StatementAgg> topList)
+	private static void resolveAnyRemainingSqlHashes(List<DayConnection> dayConns, List<StatementAgg> topList, boolean objectTextFromDdl)
 	{
 		List<StatementAgg> needsLookup = new ArrayList<>();
 		for (StatementAgg sa : topList)
@@ -7888,6 +7890,41 @@ extends HttpServlet
 						}
 					}
 					catch (Exception ignored) {}
+				}
+
+				// 3. A whole object (SQL Server procedure, function, trigger): its DDL, stored when it was among the top objects of a sample
+				//    The schema (owner) is preferred when known, a same-named object of another schema otherwise
+				if (objectTextFromDdl
+						&& (sa.sqlText.isEmpty() || isLikelyRawDigestHash(sa.sqlText))
+						&& StringUtil.hasValue(sa.dbname) && StringUtil.hasValue(sa.objectName)
+						&& hasTable(conn, "MonDdlStorage"))
+				{
+					String q = conn.quotifySqlString(""
+							+ "SELECT [objectText] \n"
+							+ "FROM [MonDdlStorage] \n"
+							+ "WHERE [dbname] = ? \n"
+							+ "  AND [objectName] = ? \n" 
+							+ "  AND [objectText] IS NOT NULL \n"
+							+ "ORDER BY CASE WHEN [owner] = ? THEN 0 ELSE 1 END, [sampleTime] DESC LIMIT 1 \n");
+					try (PreparedStatement ps = conn.prepareStatement(q))
+					{
+						ps.setString(1, sa.dbname);
+						ps.setString(2, sa.objectName);
+						ps.setString(3, sa.schemaOrUser);
+						try (ResultSet rs = ps.executeQuery())
+						{
+							if (rs.next())
+							{
+								String objTxt = readClobOrString(rs, 1);
+								if (StringUtil.hasValue(objTxt))
+									sa.sqlText = truncate(objTxt, SQL_FULL_MAX_LEN);
+							}
+						}
+					}
+					catch (Exception ex)
+					{
+						_logger.debug("resolveAnyRemainingSqlHashes: MonDdlStorage object text failed for dbname='" + sa.dbname + "', objectName='" + sa.objectName + "': " + ex.getMessage());
+					}
 				}
 			}
 			needsLookup.removeIf(sa -> !sa.sqlText.isEmpty() && !isLikelyRawDigestHash(sa.sqlText));

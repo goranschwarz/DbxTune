@@ -22,6 +22,7 @@ package com.dbxtune.cm.sqlserver;
 
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,8 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.sqlserver.gui.CmExecProcedureStatsPanel;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.TabularCntrPanel;
+import com.dbxtune.pcs.PcsColumnOptions;
+import com.dbxtune.pcs.PcsColumnOptions.ColumnType;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
@@ -200,7 +203,10 @@ extends CountersModel
 	public static final String  PROPKEY_sample_lastXminutesTime   = PROP_PREFIX + ".sample.lastXminutes.time";
 //	public static final int     DEFAULT_sample_lastXminutesTime   = 30;
 	public static final int     DEFAULT_sample_lastXminutesTime   = 25 * 60; // 25 hours
-	
+
+	public static final String  PROPKEY_sample_tempProcSqlText    = PROP_PREFIX + ".sample.tempProcSqlText";
+	public static final boolean DEFAULT_sample_tempProcSqlText    = true;
+
 	@Override
 	protected void registerDefaultValues()
 	{
@@ -210,6 +216,7 @@ extends CountersModel
 		Configuration.registerDefaultValue(PROPKEY_sample_afterPrevSample,  DEFAULT_sample_afterPrevSample);
 		Configuration.registerDefaultValue(PROPKEY_sample_lastXminutes,     DEFAULT_sample_lastXminutes);
 		Configuration.registerDefaultValue(PROPKEY_sample_lastXminutesTime, DEFAULT_sample_lastXminutesTime);
+		Configuration.registerDefaultValue(PROPKEY_sample_tempProcSqlText,  DEFAULT_sample_tempProcSqlText);
 	}
 
 
@@ -224,6 +231,7 @@ extends CountersModel
 		list.add(new CmSettingsHelper("Show only SQL exected since last sample time", PROPKEY_sample_afterPrevSample  , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_afterPrevSample  , DEFAULT_sample_afterPrevSample  ), DEFAULT_sample_afterPrevSample , CmExecProcedureStatsPanel.TOOLTIP_sample_afterPrevSample  ));
 		list.add(new CmSettingsHelper("Show only SQL exected last 10 minutes",        PROPKEY_sample_lastXminutes     , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_lastXminutes     , DEFAULT_sample_lastXminutes     ), DEFAULT_sample_lastXminutes    , CmExecProcedureStatsPanel.TOOLTIP_sample_lastXminutes     ));
 		list.add(new CmSettingsHelper("Show only SQL exected last ## minutes",        PROPKEY_sample_lastXminutesTime , Integer.class, conf.getIntProperty    (PROPKEY_sample_lastXminutesTime , DEFAULT_sample_lastXminutesTime ), DEFAULT_sample_lastXminutesTime, CmExecProcedureStatsPanel.TOOLTIP_sample_lastXminutesTime ));
+		list.add(new CmSettingsHelper("Get SQL Text for temporary procedures",        PROPKEY_sample_tempProcSqlText  , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_tempProcSqlText  , DEFAULT_sample_tempProcSqlText  ), DEFAULT_sample_tempProcSqlText , CmExecProcedureStatsPanel.TOOLTIP_sample_tempProcSqlText  ));
 
 		return list;
 	}
@@ -255,6 +263,24 @@ extends CountersModel
 		pkCols.add("plan_handle");
 		
 		return pkCols;
+	}
+
+	@Override
+	public Map<String, PcsColumnOptions> getPcsColumnOptions()
+	{
+		Map<String, PcsColumnOptions> map = super.getPcsColumnOptions();
+
+		// No settings in the super, create one, and set it at super
+		if (map == null)
+		{
+			map = new HashMap<>();
+			map.put("SqlText", new PcsColumnOptions(ColumnType.DICTIONARY_COMPRESSION)); // a temp procedure's text: the same text every sample
+
+			// Set the map in the super
+			setPcsColumnOptions(map);
+		}
+
+		return map;
 	}
 
 	@Override
@@ -290,6 +316,7 @@ extends CountersModel
 		String  sample_extraWhereClause = conf.getProperty(       PROPKEY_sample_extraWhereClause, DEFAULT_sample_extraWhereClause);
 		boolean sample_lastXminutes     = conf.getBooleanProperty(PROPKEY_sample_lastXminutes,     DEFAULT_sample_lastXminutes);
 		int     sample_lastXminutesTime = conf.getIntProperty(    PROPKEY_sample_lastXminutesTime, DEFAULT_sample_lastXminutesTime);
+		boolean sample_tempProcSqlText  = conf.getBooleanProperty(PROPKEY_sample_tempProcSqlText,  DEFAULT_sample_tempProcSqlText);
 
 		// Do we have extra where clauses
 		String sql_sample_extraWhereClause = "  -- Extra where clauses will go here. (it will look like: AND the_extra_where_clause) \n";
@@ -320,6 +347,15 @@ extends CountersModel
 //			+ "    * \n"
 //			+ "from sys." + dm_exec_procedure_stats;
 
+		// SqlText: only for temporary procedures (#name in tempdb), the DDL Storage can't look them up (they belong to a session, and may be gone).
+		//          Other procedures get their text from the DDL Storage (getMaxNumOfDdlsToPersist), so NULL here
+		//          Turned off (property sample.tempProcSqlText=false): the column is still there (NULL), so the PCS tables keep their columns
+		String sqlText = ssVersionInfo.isAzureSynapseAnalytics() || !sample_tempProcSqlText
+			    ? "    SqlText    = CAST(NULL AS nvarchar(max)), \n"
+			    : "    SqlText    = CASE WHEN BASE.database_id = 2 AND EXISTS (select 1 from sys.objects WITH (READUNCOMMITTED) where sys.objects.object_id = BASE.object_id and sys.objects.name LIKE '#%') \n"
+			    + "                      THEN (select txt.text from sys.dm_exec_sql_text(BASE.sql_handle) txt) \n"
+			    + "                 END, \n";
+
 		String sql = ""
 			    + "-- Note: Below SQL Statement is executed in every database that is 'online', more or less like: sp_msforeachdb \n"
 			    + "-- Note: object_schema_name() and object_name() can NOT be used for 'dirty-reads', they may block... hence the 'ugly' fullname sub-selects in the select column list \n"
@@ -327,6 +363,7 @@ extends CountersModel
 			    + "    DbName     = db_name(database_id), \n"
 			    + "    SchemaName = (select sys.schemas.name from sys.objects WITH (READUNCOMMITTED) inner join sys.schemas WITH (READUNCOMMITTED) ON sys.schemas.schema_id = sys.objects.schema_id where sys.objects.object_id = BASE.object_id), \n"
 			    + "    ObjectName = (select sys.objects.name from sys.objects WITH (READUNCOMMITTED) where sys.objects.object_id = BASE.object_id), \n"
+			    + sqlText
 			    + "    * \n"
 			    + "from sys." + dm_exec_procedure_stats + " BASE \n"
 			    + "where 1 = 1 /* to make extra where clauses easier */ \n"

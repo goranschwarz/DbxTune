@@ -177,6 +177,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmExecProcedureStats.sample.extraWhereClause` |  | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2026-11-15* |
 | `CmExecProcedureStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 10 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: Number of minutes can be changed using the property: `CmExecProcedureStats.sample.lastXminutes.time`<br>*since 2026-11-15* |
 | `CmExecProcedureStats.sample.lastXminutes.time` | `1500` | Number of minutes to show if this is enabled (default is 30 minutes).<br>*since 2026-11-15* |
+| `CmExecProcedureStats.sample.tempProcSqlText` | `true` | Get the SQL Text of temporary procedures (#name in tempdb), from `sys.dm_exec_sql_text(sql_handle)`.<br>Other procedures get their text from the DDL Storage, which can't look up a temporary procedure (it belongs to a session, and may be gone).<br>Turn it off if it uses too much resources (many temporary procedures). The column SqlText is then always NULL.<br>*since 2026-12-16* |
 
 ### CmExecQueryStatPerDb
 
