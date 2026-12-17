@@ -22,7 +22,6 @@ package com.dbxtune.pcs.report.content.postgres;
 
 import java.io.IOException;
 import java.io.Writer;
-import java.util.Set;
 
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
@@ -36,12 +35,9 @@ public class PostgresTableBloat
 extends PostgresAbstract
 {
 	private ResultSetTableModel _shortRstm; // null = not recorded
-	private int _tableCount = -1;           // objects in the recording
-	private int _naCount    = -1;           // of them without a bloat number (is_na)
-	private boolean _hasSource  = false;    // older recordings (2026-11..12) with bloat_source / pgstattuple_approx
-	private boolean _hasTableMb = false;    // older recordings with approx_table_mb
-	private boolean _hasRelType = false;    // new recordings (tables + B-Tree indexes: relation_type, object_name)
-	private long    _srvVersionNum = 0;     // server_version_num (from the recorded settings), 0 = unknown
+	private int  _tableCount = -1;          // objects in the recording
+	private int  _naCount    = -1;          // of them with missing_stats = true
+	private long _srvVersionNum = 0;        // server_version_num (from the recorded settings), 0 = unknown
 
 	public PostgresTableBloat(DailySummaryReportAbstract reportingInstance)
 	{
@@ -130,29 +126,6 @@ extends PostgresAbstract
 		if ( ! doTableExist(conn, schema, "CmPgTableBloat_abs") )
 			return;
 
-		// Bloat of a row: pg_stats estimate (when not is_na); older recordings may also have pgstattuple_approx (bloat_source / approx_*).
-		Set<String> cols = getRecordedColumns(conn, "CmPgTableBloat_abs");
-		_hasSource  = cols.contains("bloat_source");
-		_hasTableMb = cols.contains("approx_table_mb");
-		_hasRelType = cols.contains("relation_type") && cols.contains("object_name");
-		boolean hasDeadTup = cols.contains("dead_tuples");
-
-		String mbExpr  = _hasSource
-				? "case when [bloat_source] = 'pgstattuple_approx' then [approx_bloat_mb] when [is_na] = false then [bloat_size_mb] end"
-				: "case when [is_na] = false then [bloat_size_mb] end";
-		String pctExpr = _hasSource
-				? "case when t.[bloat_source] = 'pgstattuple_approx' then t.[approx_bloat_pct] when t.[is_na] = false then t.[bloat_pct] end"
-				: "case when t.[is_na] = false then t.[bloat_pct] end";
-		String tMbExpr = mbExpr.replace("[", "t.[");
-
-		String keyCols    = _hasRelType ? "[dbname], [schemaname], [relation_type], [object_name]" : "[dbname], [schemaname], [tablename]";
-		String keyJoin    = _hasRelType
-				? "m.[dbname] = t.[dbname] and m.[schemaname] = t.[schemaname] and m.[relation_type] = t.[relation_type] and m.[object_name] = t.[object_name]"
-				: "m.[dbname] = t.[dbname] and m.[schemaname] = t.[schemaname] and m.[tablename] = t.[tablename]";
-		String keyConcat  = _hasRelType
-				? "[dbname] || '.' || [schemaname] || '.' || [relation_type] || '.' || [object_name]"
-				: "[dbname] || '.' || [schemaname] || '.' || [tablename]";
-
 		// When the table was last cleaned up (pg_stat_user_tables): the latest value in the period. VACUUM FULL is not in the statistics
 		boolean hasVac = doTableExist(conn, schema, "CmPgTables_abs") && getRecordedColumns(conn, "CmPgTables_abs").containsAll(java.util.List.of("last_vacuum", "last_autovacuum"));
 		String vacJoin = ! hasVac ? "" : ""
@@ -172,36 +145,33 @@ extends PostgresAbstract
 			    + "     t.[dbname] \n"
 			    + "    ,t.[schemaname] \n"
 			    + "    ,t.[tablename] \n"
-			    + (_hasRelType ? ""
 			    + "    ,t.[object_name] \n"
-			    + "    ,t.[relation_type] \n" : "")
-			    + "    ," + (_hasTableMb ? "coalesce(t.[approx_table_mb], t.[real_size_mb])" : "t.[real_size_mb]") + " as [size_mb] \n"
-			    + "    ," + tMbExpr  + " as [bloat_mb] \n"
-			    + "    ," + pctExpr  + " as [bloat_pct] \n"
+			    + "    ,t.[relation_type] \n"
+			    + "    ,t.[real_size_mb] as [size_mb] \n"
+			    + "    ,t.[bloat_size_mb] as [bloat_mb] \n"
+			    + "    ,t.[bloat_pct] \n"
 			    + "    ,m.[bloat_mb__max] \n"
-			    + (_hasSource ? ""
-			    + "    ,t.[bloat_source] \n"
-			    + "    ,t.[approx_dead_pct] \n"
-			    + "    ,t.[approx_free_pct] \n"
-			    + "    ,t.[approx_scanned_pct] \n" : "")
 			    + "    ,t.[fillfactor] \n"
-			    + (hasDeadTup ? "    ,t.[dead_tuples] \n" : "")
+			    + "    ,t.[dead_tuples] \n"
+			    + "    ,t.[reloptions] \n"
 			    + vacCols
 			    + "    ,cast('' as varchar(600)) as [fix_sql] \n" // filled below: the command for the server's version
 			    + "    ,t.[SessionSampleTime] as [last_sample] \n"
 			    + "from [CmPgTableBloat_abs] t \n"
-			    + "join (select " + keyCols + ", max([SessionSampleTime]) as [last_ts], max(" + mbExpr + ") as [bloat_mb__max] \n"
+			    + "join (select [dbname], [schemaname], [relation_type], [object_name], max([SessionSampleTime]) as [last_ts], max([bloat_size_mb]) as [bloat_mb__max] \n"
 			    + "      from [CmPgTableBloat_abs] \n"
 			    + "      " + where + " \n"
-			    + "      group by " + keyCols + " \n"
-			    + "     ) m on " + keyJoin + " and m.[last_ts] = t.[SessionSampleTime] \n"
+			    + "      group by [dbname], [schemaname], [relation_type], [object_name] \n"
+			    + "     ) m on m.[dbname] = t.[dbname] and m.[schemaname] = t.[schemaname] and m.[relation_type] = t.[relation_type] and m.[object_name] = t.[object_name] and m.[last_ts] = t.[SessionSampleTime] \n"
 			    + vacJoin
-			    + "where " + tMbExpr + " > " + getMinBloatMb() + " \n"
-			    + "order by " + tMbExpr + " desc \n"
+			    + "where t.[missing_stats] = false \n"
+			    + "  and t.[bloat_size_mb] > " + getMinBloatMb() + " \n"
+			    + "order by t.[bloat_size_mb] desc \n"
 			    + "";
 
-		// How many objects had no bloat estimate
-		String cntSql = conn.quotifySqlString("select count(distinct " + keyConcat + "), count(distinct case when (" + mbExpr + ") is null then " + keyConcat + " end) from [CmPgTableBloat_abs] " + where);
+		// How many objects had missing_stats = true
+		String keyConcat = "[dbname] || '.' || [schemaname] || '.' || [relation_type] || '.' || [object_name]";
+		String cntSql = conn.quotifySqlString("select count(distinct " + keyConcat + "), count(distinct case when [missing_stats] = true then " + keyConcat + " end) from [CmPgTableBloat_abs] " + where);
 		try (java.sql.Statement stmnt = conn.createStatement(); java.sql.ResultSet rs = stmnt.executeQuery(cntSql))
 		{
 			if (rs.next())
@@ -224,8 +194,8 @@ extends PostgresAbstract
 		boolean hasReindexConcurr  = _srvVersionNum == 0 || _srvVersionNum >= 120000;
 		for (int r = 0; r < _shortRstm.getRowCount(); r++)
 		{
-			String relType = _hasRelType ? _shortRstm.getValueAsString(r, "relation_type") : "table";
-			String objName = _hasRelType ? _shortRstm.getValueAsString(r, "object_name")   : _shortRstm.getValueAsString(r, "tablename");
+			String relType = _shortRstm.getValueAsString(r, "relation_type");
+			String objName = _shortRstm.getValueAsString(r, "object_name");
 			String fqObj   = PostgresAutovacuumAdvice.quoteIdent(_shortRstm.getValueAsString(r, "schemaname")) + "." + PostgresAutovacuumAdvice.quoteIdent(objName);
 			String fix;
 			if ("index".equalsIgnoreCase(relType))
@@ -269,6 +239,7 @@ extends PostgresAbstract
 		_shortRstm.setColumnDescription("bloat_mb__max"     , "The most estimated bloat during the period, in MB");
 		_shortRstm.setColumnDescription("fillfactor"        , "The table's or index's fillfactor (free space left on purpose in each page)");
 		_shortRstm.setColumnDescription("dead_tuples"       , "Estimated dead rows in the table (pg_stat_all_tables.n_dead_tup)");
+		_shortRstm.setColumnDescription("reloptions"        , "Table/index level options, e.g. autovacuum_vacuum_scale_factor=0.01, fillfactor=80 (pg_class.reloptions)");
 		_shortRstm.setColumnDescription("last_vacuum"       , "The last manual VACUUM of the table (pg_stat_user_tables.last_vacuum). NOTE: VACUUM FULL is not counted, Postgres does not record when it ran. Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("last_autovacuum"   , "The last autovacuum of the table (pg_stat_user_tables.last_autovacuum). Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("days_since_cleanup", "Days from the latest of last_vacuum and last_autovacuum to the last sample: how long nothing has cleaned up the table. Empty = never vacuumed");

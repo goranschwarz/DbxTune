@@ -24,7 +24,7 @@
 **   track_functions = 'pl'                function calls                                           the tab 'Function Info' is empty
 **   track_activity_query_size            the full SQL text of running statements                  the SQL text of active / long running statements is cut at 1 KB
 **   pg_read_all_data (section 1, PG 14+)  estimated table & B-Tree index bloat (pg_stats,          the tab 'Table Bloat', the TableBloat alarm and the DSR
-**                                        zero heap/index disk I/O)                                'Table & Index Bloat' have no numbers (is_na = true)
+**                                        zero heap/index disk I/O)                                'Table & Index Bloat' have no numbers (missing_stats = true)
 **   pg_buffercache (section 3)            what is in the buffer cache, per table                   the tabs 'Buffer Cache ...'
 **   pg_wait_sampling (section 3)          what the sessions wait for, sampled (third party)         the tabs 'Server Wait' / 'PID Wait', the DSR wait statistics
 **   error log (section 2)                 the tab 'Errorlog', alarms (deadlock, internal errors,    the DSR 'Error Log' and those alarms

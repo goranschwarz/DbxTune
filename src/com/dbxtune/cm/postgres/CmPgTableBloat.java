@@ -164,15 +164,17 @@ extends CountersModel
 			mtd.addColumn(name, "relation_type",    "<html>Object type: <code>table</code> or <code>index</code> (B-Tree)</html>");
 			mtd.addColumn(name, "real_size_mb",     "<html>Current size of the table (heap + TOAST) or B-Tree index in MB (from <code>pg_class.relpages</code>)</html>");
 			mtd.addColumn(name, "fillfactor",       "<html>The fillfactor of the table (default 100) or B-Tree index (default 90)</html>");
-			mtd.addColumn(name, "bloat_size_mb",    "<html>Estimated bloat in MB (excluding space kept on purpose by fillfactor). NULL when <code>is_na</code> is true.</html>");
-			mtd.addColumn(name, "bloat_pct",        "<html>Estimated percentage of <code>real_size_mb</code> that is bloat. NULL when <code>is_na</code> is true.</html>");
+			mtd.addColumn(name, "bloat_size_mb",    "<html>Estimated bloat in MB (excluding space kept on purpose by fillfactor). NULL when <code>missing_stats</code> is true.</html>");
+			mtd.addColumn(name, "bloat_pct",        "<html>Estimated percentage of <code>real_size_mb</code> that is bloat. NULL when <code>missing_stats</code> is true.</html>");
 			mtd.addColumn(name, "dead_tuples",      "<html>Estimated dead rows in the table (<code>pg_stat_all_tables.n_dead_tup</code>)</html>");
 			mtd.addColumn(name, "last_autovacuum",  "<html>Last time the table was vacuumed by autovacuum (<code>pg_stat_all_tables.last_autovacuum</code>)</html>");
 			mtd.addColumn(name, "last_autoanalyze", "<html>Last time the table was analyzed by autovacuum (<code>pg_stat_all_tables.last_autoanalyze</code>)</html>");
-			mtd.addColumn(name, "is_na",            "<html>Is the estimation 'Not Applicable'? If true, <code>bloat_size_mb</code> and <code>bloat_pct</code> are NULL.<br>"
-			                                      + "(Some columns have no statistics in <code>pg_stats</code>. <b>Note</b>: <code>pg_stats</code> only shows columns the login may SELECT: "
-			                                      + "with a <code>pg_monitor</code> login every row is <code>true</code> unless granted <code>pg_read_all_data</code>: "
-			                                      + "<code>GRANT pg_read_all_data TO &lt;user&gt;;</code> on Postgres 14+)</html>");
+			mtd.addColumn(name, "reloptions",       "<html>Table/index level options, e.g. <code>autovacuum_vacuum_scale_factor=0.01</code>, <code>fillfactor=80</code> (<code>pg_class.reloptions</code>)</html>");
+			mtd.addColumn(name, "missing_stats",    "<html>True when one or more columns have no statistics in <code>pg_stats</code> (<code>bloat_size_mb</code> and <code>bloat_pct</code> are then NULL).<br>"
+			                                      + "<b>If every row is <code>true</code>:</b> the monitoring login is missing the <code>pg_read_all_data</code> role "
+			                                      + "(<code>pg_stats</code> only shows columns the login may SELECT, and <code>pg_monitor</code> alone cannot).<br>"
+			                                      + "<b>Fix (Postgres 14+):</b> <code>GRANT pg_read_all_data TO &lt;monitor_user&gt;;</code><br>"
+			                                      + "If only a few rows are <code>true</code>, run <code>ANALYZE</code> on those tables (or a column has a type without statistics, e.g. <code>name</code>).</html>");
 		}
 		catch (NameNotFoundException e) 
 		{
@@ -196,7 +198,7 @@ extends CountersModel
 		// Catalog-only bloat estimation for TABLES and B-Tree INDEXES (zero heap/index disk I/O).
 		// Reads pg_class + pg_attribute + pg_stats + pg_stat_all_tables.
 		// NOTE: pg_stats only shows columns the login may SELECT (on PG 14+: GRANT pg_read_all_data TO <user>;).
-		// When statistics are missing for any column (is_na = true), bloat_size_mb and bloat_pct return NULL.
+		// When statistics are missing for any column (missing_stats = true), bloat_size_mb and bloat_pct return NULL.
 		//-----------------------------------------------------------------------------------------------------
 		Configuration conf = Configuration.getCombinedConfiguration();
 		long minSizeMb    = conf.getLongProperty(PROPKEY_minSizeMb, DEFAULT_minSizeMb);
@@ -228,10 +230,11 @@ extends CountersModel
 			    + "    23 + CASE WHEN MAX(coalesce(s.null_frac, 0)) > 0 THEN (7 + count(att.attname)) / 8 ELSE 0 END AS tpl_hdr_size, \n"
 			    + "    sum((1 - coalesce(s.null_frac, 0)) * coalesce(s.avg_width, 0)) AS tpl_data_size, \n"
 			    + "    bool_or(att.atttypid = 'pg_catalog.name'::regtype) \n"
-			    + "      OR count(att.attname) <> count(s.attname) AS is_na, \n"
+			    + "      OR count(att.attname) <> count(s.attname) AS missing_stats, \n"
 			    + "    st.n_dead_tup AS dead_tuples, \n"
 			    + "    st.last_autovacuum, \n"
-			    + "    st.last_autoanalyze \n"
+			    + "    st.last_autoanalyze, \n"
+			    + "    array_to_string(tbl.reloptions, ', ') AS reloptions \n"
 			    + "  FROM pg_attribute AS att \n"
 			    + "    CROSS JOIN constants AS c \n"
 			    + "    JOIN pg_class AS tbl ON att.attrelid = tbl.oid \n"
@@ -245,7 +248,7 @@ extends CountersModel
 			    + "    AND tbl.relkind IN ('r', 'm') \n"
 			    + "    AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') \n"
 			    + "    AND ns.nspname NOT LIKE 'pg_temp_%' \n"
-			    + "  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19 \n"
+			    + "  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20 \n"
 			    + "), \n"
 			    + "table_bloat AS ( \n"
 			    + "  SELECT \n"
@@ -257,10 +260,11 @@ extends CountersModel
 			    + "    ceil(reltuples / ((bs - page_hdr) * fillfactor / (tpl_size * 100.0))) + ceil(toasttuples / 4.0) AS est_pages_ff, \n"
 			    + "    fillfactor, \n"
 			    + "    bs, \n"
-			    + "    is_na, \n"
+			    + "    missing_stats, \n"
 			    + "    dead_tuples, \n"
 			    + "    last_autovacuum, \n"
-			    + "    last_autoanalyze \n"
+			    + "    last_autoanalyze, \n"
+			    + "    reloptions \n"
 			    + "  FROM ( \n"
 			    + "    SELECT \n"
 			    + "      *, \n"
@@ -292,10 +296,11 @@ extends CountersModel
 			    + "    END AS null_bitmap_size, \n"
 			    + "    sum((1 - coalesce(s_tbl.null_frac, s_idx.null_frac, 0)) * coalesce(s_tbl.avg_width, s_idx.avg_width, 0)) AS data_width, \n"
 			    + "    bool_or(att.atttypid = 'pg_catalog.name'::regtype) \n"
-			    + "      OR count(att.attname) <> count(coalesce(s_tbl.attname, s_idx.attname)) AS is_na, \n"
+			    + "      OR count(att.attname) <> count(coalesce(s_tbl.attname, s_idx.attname)) AS missing_stats, \n"
 			    + "    st.n_dead_tup AS dead_tuples, \n"
 			    + "    st.last_autovacuum, \n"
-			    + "    st.last_autoanalyze \n"
+			    + "    st.last_autoanalyze, \n"
+			    + "    array_to_string(idx.reloptions, ', ') AS reloptions \n"
 			    + "  FROM pg_index AS ix \n"
 			    + "    CROSS JOIN constants AS c \n"
 			    + "    JOIN pg_class AS idx ON idx.oid = ix.indexrelid \n"
@@ -313,7 +318,7 @@ extends CountersModel
 			    + "    AND idx.relpages > 0 \n"
 			    + "    AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') \n"
 			    + "    AND ns.nspname NOT LIKE 'pg_temp_%' \n"
-			    + "  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 17, 18 \n"
+			    + "  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 17, 18, 19 \n"
 			    + "), \n"
 			    + "index_bloat AS ( \n"
 			    + "  SELECT \n"
@@ -325,10 +330,11 @@ extends CountersModel
 			    + "    ceil(reltuples / ((bs - page_hdr - special_size) * fillfactor / (idx_tpl_size * 100.0))) AS est_pages_ff, \n"
 			    + "    fillfactor, \n"
 			    + "    bs, \n"
-			    + "    is_na, \n"
+			    + "    missing_stats, \n"
 			    + "    dead_tuples, \n"
 			    + "    last_autovacuum, \n"
-			    + "    last_autoanalyze \n"
+			    + "    last_autoanalyze, \n"
+			    + "    reloptions \n"
 			    + "  FROM ( \n"
 			    + "    SELECT \n"
 			    + "      *, \n"
@@ -350,17 +356,18 @@ extends CountersModel
 			    + "    ,CAST(tablename          as varchar(256)) AS tablename \n"
 			    + "    ,CAST(object_name        as varchar(256)) AS object_name \n"
 			    + "    ,CAST(relation_type      as varchar(10))  AS relation_type \n"
+			    + "    ,missing_stats \n"
 			    + "    ,CAST(bs * real_pages / 1048576.0 as numeric(15,1)) AS real_size_mb \n"
 			    + "    ,CAST(fillfactor as integer) AS fillfactor \n"
 			    + "    ,CAST( \n"
-			    + "        CASE WHEN is_na THEN NULL \n"
+			    + "        CASE WHEN missing_stats THEN NULL \n"
 			    + "             WHEN real_pages - est_pages_ff > 0 \n"
 			    + "             THEN (real_pages - est_pages_ff) * bs / 1048576.0 \n"
 			    + "             ELSE 0 \n"
 			    + "        END \n"
 			    + "     as numeric(15,1)) AS bloat_size_mb \n"
 			    + "    ,CAST( \n"
-			    + "        CASE WHEN is_na THEN NULL \n"
+			    + "        CASE WHEN missing_stats THEN NULL \n"
 			    + "             WHEN real_pages > 0 AND real_pages - est_pages_ff > 0 \n"
 			    + "             THEN 100.0 * (real_pages - est_pages_ff) / real_pages::float \n"
 			    + "             ELSE 0 \n"
@@ -369,7 +376,7 @@ extends CountersModel
 			    + "    ,dead_tuples \n"
 			    + "    ,last_autovacuum \n"
 			    + "    ,last_autoanalyze \n"
-			    + "    ,is_na \n"
+			    + "    ,CAST(reloptions as varchar(1024)) AS reloptions \n"
 			    + "FROM combined \n"
 			    + (minSizeBytes > 0 ? "WHERE (bs * real_pages) >= " + minSizeBytes + " \n" : "")
 			    + "ORDER BY bloat_size_mb DESC NULLS LAST, real_size_mb DESC, schemaname, tablename, relation_type, object_name \n"
@@ -402,8 +409,8 @@ extends CountersModel
 
 			for (int r = 0; r < getAbsRowCount(); r++)
 			{
-				String isNa = getAbsString(r, "is_na");
-				if ("true".equalsIgnoreCase(isNa) || "t".equalsIgnoreCase(isNa) || "1".equals(isNa))
+				String missingStats = getAbsString(r, "missing_stats");
+				if ("true".equalsIgnoreCase(missingStats) || "t".equalsIgnoreCase(missingStats) || "1".equals(missingStats))
 					continue;
 
 				Double bloatPct   = getAbsValueAsDouble(r, "bloat_pct");
