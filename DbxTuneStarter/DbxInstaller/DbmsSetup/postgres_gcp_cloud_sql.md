@@ -183,18 +183,21 @@ Connect to the Cloud SQL instance as `postgres` (or another login with `cloudsql
 ```sql
 -- =====================================================================
 -- 1. REQUIRED: Grant 'pg_monitor' to the monitoring login
---    (Sees all sessions, SQL text, settings, and stats views,
---     but CANNOT read any user table data or modify anything)
+--    RECOMMENDED (PG 14+): Also grant 'pg_read_all_data' so CmPgTableBloat
+--    can estimate Table & B-Tree Index bloat from pg_stats with ZERO
+--    heap/index disk I/O (pg_stats only shows columns the login may SELECT).
 --    Choose EITHER Way 1A (IAM Service Account) OR Way 1B (SQL Password):
 -- =====================================================================
 
 -- Way 1A (Recommended on Cloud SQL): Use the 'dbxtune-monitor' GCP Service Account (NO SQL password!)
 --   Prerequisite: 'cloudsql.iam_authentication = on' and 'gcloud sql users create ... --type=CLOUD_IAM_SERVICE_ACCOUNT'
-GRANT pg_monitor TO "dbxtune-monitor@<PROJECT_ID>.iam";
+GRANT pg_monitor       TO "dbxtune-monitor@<PROJECT_ID>.iam";
+GRANT pg_read_all_data TO "dbxtune-monitor@<PROJECT_ID>.iam";  -- Recommended (PG 14+): Table & B-Tree Index bloat via pg_stats (zero disk I/O)
 
 -- Way 1B (Alternative): Built-in PostgreSQL login with a password
 -- CREATE ROLE dbxtune LOGIN PASSWORD 'the-long-and-arbitrary-password';
--- GRANT pg_monitor TO dbxtune;
+-- GRANT pg_monitor       TO dbxtune;
+-- GRANT pg_read_all_data TO dbxtune;  -- Recommended (PG 14+): Table & B-Tree Index bloat via pg_stats (zero disk I/O)
 
 -- =====================================================================
 -- 2. RECOMMENDED EXTENSIONS (in the 'postgres' database)
@@ -215,19 +218,7 @@ CREATE EXTENSION IF NOT EXISTS pg_buffercache;
 -- GRANT EXECUTE ON FUNCTION pg_wait_sampling_reset_profile() TO "dbxtune-monitor@<PROJECT_ID>.iam"; -- (or TO dbxtune)
 
 -- =====================================================================
--- 3. RECOMMENDED IN *EVERY* USER DATABASE: 'pgstattuple'
---    Measures actual table bloat ('Table Bloat' tab, TableBloat alarm,
---    and DSR 'Table Bloat'). 'pg_monitor' already includes permission
---    to call pgstattuple_approx(), which only scans non-all-visible pages.
--- =====================================================================
-\c <your_app_database_1>
-CREATE EXTENSION IF NOT EXISTS pgstattuple;
-
-\c <your_app_database_2>
-CREATE EXTENSION IF NOT EXISTS pgstattuple;
-
--- =====================================================================
--- 4. OPTIONAL (Only on a Primary instance that has Read Replicas):
+-- 3. OPTIONAL (Only on a Primary instance that has Read Replicas):
 --    Allows PostgresTune to measure replica replay lag even when the
 --    primary is otherwise idle (updated once every 5 minutes).
 -- =====================================================================
@@ -244,7 +235,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.postgrestune_ha_dummy_update TO "
 > [!NOTE]
 > **What is NOT needed on GCP Cloud SQL:**
 > - You do **not** need `GRANT pg_read_server_files TO dbxtune;` or `CREATE EXTENSION file_fdw;` on Cloud SQL, because `CmErrorLog` reads the server log via the **GCP Cloud Logging API** (`roles/logging.viewer`).
-> - You do **not** need `pg_read_all_data` or `cloudsqlsuperuser` for the `dbxtune` user once the extensions above are created by an admin.
+> - You do **not** need `CREATE EXTENSION pgstattuple;` in every database (bloat is estimated purely from `pg_stats` + `pg_class` with zero heap/index disk I/O once `pg_read_all_data` is granted), and you do **not** need `cloudsqlsuperuser`.
 > - *(Note on On-Premises / Self-Managed Postgres VM: If monitoring a self-managed Postgres server via SQL instead of Cloud Logging, also run `GRANT pg_read_server_files TO dbxtune;` and set `logging_collector = on` and `log_destination = 'stderr,jsonlog'`.)*
 
 ---
@@ -282,15 +273,15 @@ On Cloud SQL, `ALTER SYSTEM` is not allowed; server parameters are configured vi
 
 #### 3. Verify the `dbxtune` SQL Login
 
-Connect as `dbxtune` and run these 5 checks:
+Connect as `dbxtune` and run these checks:
 
 ```sql
 psql --username dbxtune --host <cloudsql-ip> --port 5432 --dbname postgres
 
 SELECT pg_has_role('pg_monitor', 'member');                                      -- Expected: t
+SELECT pg_has_role('pg_read_all_data', 'member');                                -- Expected: t (Recommended: Table & Index bloat via pg_stats)
 SELECT count(*) FROM pg_stat_activity WHERE query = '<insufficient privilege>';  -- Expected: 0 (all SQL text visible)
 SELECT count(*) FROM pg_stat_statements;                                         -- Expected: > 0
-SELECT count(*) FROM pg_extension WHERE extname = 'pgstattuple';                 -- Expected: 1 (check in each database)
 ```
 
 ---
