@@ -192,9 +192,9 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `CmExecQueryStats.sample.afterPrevSample` | `false` | Only show executions that has accured after the previous sample.<br>Note: Diff calculations will only be accurate if a row/record is present in previous samples.<br>If previous record was not present diff counters will be the same as the absolute value, and rate is simply calculated by taking the diff counter divided by sample time<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.extraWhereClause` | `qs.last_logical_reads > 100` | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 10 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: Number of minutes can be changed using the property: `CmExecQueryStats.sample.lastXminutes.time`<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.lastXminutes.time` | `360` | Number of minutes to show if this is enabled (default is 30 minutes).<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.extraWhereClause` | `qs.max_logical_reads > 100` | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 60 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: A statement that was idle for longer than X minutes, and is executed again, is counted as one execution (the 'last_xxx' values).<br>Note: Number of minutes can be changed using the property: `CmExecQueryStats.sample.lastXminutes.time`<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.lastXminutes.time` | `60` | Number of minutes to show if this is enabled (default is 60 minutes).<br>A longer time = more rows in every sample (more memory, and more rows saved).<br>*since 2018-07-05* |
 
 ### CmExecTriggerStats
 
