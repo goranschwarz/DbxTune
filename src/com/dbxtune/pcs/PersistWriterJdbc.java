@@ -3490,18 +3490,19 @@ public class PersistWriterJdbc
 				{
 					String prefix = cm.getName();
 
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                    , cm.getName());
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                 , cm.isActive()        + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"               , cm.getProblemDesc());
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"            , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"              , cm.getPostponeTime() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"              , cm.getQueryTimeout() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero", cm.isNegativeDiffCountersToZero() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters"           , cm.isPersistCountersEnabled()     + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.abs"       , cm.isPersistCountersAbsEnabled()  + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.diff"      , cm.isPersistCountersDiffEnabled() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.rate"      , cm.isPersistCountersRateEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                        , cm.getName());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                     , cm.isActive()        + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"                   , cm.getProblemDesc());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"                , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                    , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"                  , cm.getPostponeTime() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"                  , cm.getQueryTimeout() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero"    , cm.isNegativeDiffCountersToZero() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters"               , cm.isPersistCountersEnabled()     + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.abs"           , cm.isPersistCountersAbsEnabled()  + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.diff"          , cm.isPersistCountersDiffEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.rate"          , cm.isPersistCountersRateEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.save.unchanged", cm.isPersistCountersSaveUnchangedEnabled() + "");
 				}
 			}
 
@@ -4912,10 +4913,21 @@ public class PersistWriterJdbc
 				pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
 			}
 
+			// Skip rows where no diff counter has changed (if 'persistCounters.save.unchanged' is false)
+			// Not for Append CMs: their rows are not the same as the diff rows
+			boolean skipUnchangedRows = ! cm.isPersistCountersSaveUnchangedEnabled() && ! (cm instanceof CountersModelAppend);
+			int     skippedRows       = 0;
+
 			// Loop all rows, and ADD them to the Prepared Statement
 			for (int r=0; r<rowsCount; r++)
 			{
 				onErrorDebugInfo = "";
+
+				if (skipUnchangedRows && cm.isUnchangedRow(r))
+				{
+					skippedRows++;
+					continue;
+				}
 
 				if (isShutdownWithNoWait())
 				{
@@ -5121,7 +5133,7 @@ public class PersistWriterJdbc
 				dcc.storeBatch(conn);
 
 
-			return rowsCount;
+			return rowsCount - skippedRows;
 		}
 		catch (SQLException e)
 		{

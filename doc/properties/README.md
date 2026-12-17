@@ -5,7 +5,7 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 
 | Tool | Properties |
 |---|---:|
-| [All tools (common)](PROPERTIES_all.md) | 569 |
+| [All tools (common)](PROPERTIES_all.md) | 570 |
 | [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 212 |
 | [DbxCentral](PROPERTIES_central.md) | 187 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 232 |

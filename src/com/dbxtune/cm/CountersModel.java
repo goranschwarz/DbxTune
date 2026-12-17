@@ -275,13 +275,14 @@ implements Cloneable, ITableTooltip
 	 *  graph when the off-line data is viewed in a later stage */
 	private Map<String,TrendGraphDataPoint> _trendGraphsData = new LinkedHashMap<String,TrendGraphDataPoint>();
 
-	private boolean            _filterAllZeroDiffCounters = false;
-	private boolean            _sampleDataIsPaused        = false;
-	private boolean            _sampleDataInBackground    = false;
-	private boolean            _persistCounters           = false;
-	private boolean            _persistCountersAbs        = true;
-	private boolean            _persistCountersDiff       = true;
-	private boolean            _persistCountersRate       = true;
+	private boolean            _filterAllZeroDiffCounters    = false;
+	private boolean            _sampleDataIsPaused           = false;
+	private boolean            _sampleDataInBackground       = false;
+	private boolean            _persistCounters              = false;
+	private boolean            _persistCountersAbs           = true;
+	private boolean            _persistCountersDiff          = true;
+	private boolean            _persistCountersRate          = true;
+	private boolean            _persistCountersSaveUnchanged = true;
 
 	// "List" of tables to be dropped if we get Exceptions in refreshGetData()
 	Set<String> _dropTempTableList = new HashSet<String>();
@@ -755,7 +756,7 @@ implements Cloneable, ITableTooltip
 		c._persistCountersAbs         = this._persistCountersAbs;
 		c._persistCountersDiff        = this._persistCountersDiff;
 		c._persistCountersRate        = this._persistCountersRate;
-
+		c._persistCountersSaveUnchanged = this._persistCountersSaveUnchanged;
 
 		// Shouldn't these ones has to be copied/cloned, wont they be overwritten if the PersistHandler takes to long time...
 //		c._prevSample                 = this._prevSample;
@@ -1386,6 +1387,7 @@ implements Cloneable, ITableTooltip
 		list.add(new CmSettingsHelper("Save Counters Abs"                         , base + PROPKEY_persistCounters_abs        , Boolean.class, isPersistCountersAbsEnabled() , getDefaultIsPersistCountersAbsEnabled()  , "Save Absolute Counter Values" ));
 		list.add(new CmSettingsHelper("Save Counters Diff"                        , base + PROPKEY_persistCounters_diff       , Boolean.class, isPersistCountersDiffEnabled(), getDefaultIsPersistCountersDiffEnabled() , "Save Difference Calculation between two samples"));
 		list.add(new CmSettingsHelper("Save Counters Rate"                        , base + PROPKEY_persistCounters_rate       , Boolean.class, isPersistCountersRateEnabled(), getDefaultIsPersistCountersRateEnabled() , "Save the Calculated Number per second (diff values / seconds between two samples)."));
+		list.add(new CmSettingsHelper("Save Unchanged Counter Rows"               , base + PROPKEY_persistCounters_save_unchanged, Boolean.class, isPersistCountersSaveUnchangedEnabled(), getDefaultIsPersistCountersSaveUnchangedEnabled(), "Save rows where all diff counters are zero (nothing happened since the previous sample). false = save storage, but rows that did not change are not in the recording for that sample."));
 
 		return list;
 	}
@@ -1761,6 +1763,53 @@ implements Cloneable, ITableTooltip
 	{
 		return _persistCountersAbs;
 	}
+	public void setPersistCountersSaveUnchanged(boolean b, boolean saveProps)
+	{
+		// No need to continue if we are not changing it
+		if (isPersistCountersSaveUnchangedEnabled() == b)
+			return;
+
+		_persistCountersSaveUnchanged = b;
+		if (saveProps)
+			saveProps();
+	}
+	public boolean isPersistCountersSaveUnchangedEnabled()
+	{
+		return _persistCountersSaveUnchanged;
+	}
+
+	/**
+	 * Is the row "unchanged" since the previous sample: all diff counters are zero (the 'diff diss' columns are not checked)<br>
+	 * New rows and aggregated rows are never "unchanged". Same rule as the GUI filter "Do NOT show unchanged counter rows".<br>
+	 * Used by the PCS writer when {@link #isPersistCountersSaveUnchangedEnabled()} is false. The ABS, DIFF and RATE data has the same row order.
+	 *
+	 * @param row row number in the DIFF data
+	 * @return true if no diff counter has changed (false if there is no diff data)
+	 */
+	public boolean isUnchangedRow(int row)
+	{
+		if (_diffData == null || _isDiffCol == null)
+			return false;
+		if (row < 0 || row >= _diffData.getRowCount())
+			return false;
+		if (isNewDeltaOrRateRow(row) || isAggregateRow(row))
+			return false;
+
+		List<Object> diffRow = _diffData.getRow(row);
+		boolean hasDiffCol = false;
+		for (int c = 0; c < diffRow.size() && c < _isDiffCol.length; c++)
+		{
+			if ( ! _isDiffCol[c] || isDiffDissColumn(c) )
+				continue;
+
+			hasDiffCol = true;
+			Object val = diffRow.get(c);
+			if (val instanceof Number && ((Number)val).doubleValue() != 0)
+				return false;
+		}
+		return hasDiffCol;
+	}
+
 	public boolean isPersistCountersRateEditable()
 	{
 //		return isPersistCountersEnabled();
@@ -9735,6 +9784,7 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 			tempProps.setProperty(base + PROPKEY_persistCounters_abs,            isPersistCountersAbsEnabled());
 			tempProps.setProperty(base + PROPKEY_persistCounters_diff,           isPersistCountersDiffEnabled());
 			tempProps.setProperty(base + PROPKEY_persistCounters_rate,           isPersistCountersRateEnabled());
+			tempProps.setProperty(base + PROPKEY_persistCounters_save_unchanged, isPersistCountersSaveUnchangedEnabled());
 			tempProps.setProperty(base + PROPKEY_nonConfiguredMonitoringAllowed, isNonConfiguredMonitoringAllowed());
 			tempProps.setProperty(base + PROPKEY_highlightNewDateOrRateRows,     isNewDeltaOrRateRowHighlightEnabled());
 
@@ -9763,6 +9813,7 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 		Configuration.registerDefaultValue(base + PROPKEY_persistCounters_abs,            getDefaultIsPersistCountersAbsEnabled());
 		Configuration.registerDefaultValue(base + PROPKEY_persistCounters_diff,           getDefaultIsPersistCountersDiffEnabled());
 		Configuration.registerDefaultValue(base + PROPKEY_persistCounters_rate,           getDefaultIsPersistCountersRateEnabled());
+		Configuration.registerDefaultValue(base + PROPKEY_persistCounters_save_unchanged, getDefaultIsPersistCountersSaveUnchangedEnabled());
 		Configuration.registerDefaultValue(base + PROPKEY_nonConfiguredMonitoringAllowed, getDefaultIsNonConfiguredMonitoringAllowed());
 		Configuration.registerDefaultValue(base + PROPKEY_highlightNewDateOrRateRows,     getDefaultIsNewDeltaOrRateRowHighlightEnabled());
 
@@ -9801,6 +9852,7 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 			setPersistCountersAbs(               tempProps.getBooleanProperty(base + PROPKEY_persistCounters_abs,            getDefaultIsPersistCountersAbsEnabled())        ,false);
 			setPersistCountersDiff(              tempProps.getBooleanProperty(base + PROPKEY_persistCounters_diff,           getDefaultIsPersistCountersDiffEnabled())       ,false);
 			setPersistCountersRate(              tempProps.getBooleanProperty(base + PROPKEY_persistCounters_rate,           getDefaultIsPersistCountersRateEnabled())       ,false);
+			setPersistCountersSaveUnchanged(     tempProps.getBooleanProperty(base + PROPKEY_persistCounters_save_unchanged, getDefaultIsPersistCountersSaveUnchangedEnabled())  ,false);
 			setNonConfiguredMonitoringAllowed(   tempProps.getBooleanProperty(base + PROPKEY_nonConfiguredMonitoringAllowed, getDefaultIsNonConfiguredMonitoringAllowed())   ,false);
 			setNewDeltaOrRateRowHighlightEnabled(tempProps.getBooleanProperty(base + PROPKEY_highlightNewDateOrRateRows,     getDefaultIsNewDeltaOrRateRowHighlightEnabled()),false);
 
@@ -9813,31 +9865,48 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 //	public static final String PROPKEY_isEnabled                      = "isEnabled";
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: which values the tab shows (absolute, difference or rate).")
 	public static final String PROPKEY_currentDataSource              = "currentDataSource";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: hide rows where all difference counters are zero.")
 	public static final String PROPKEY_filterAllZeroDiffCounters      = "filterAllZeroDiffCounters";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Pause the data collection of this Counter Model (it is not sampled until it is set back to false).")
 	public static final String PROPKEY_sampleDataIsPaused             = "sampleDataIsPaused";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: sample this Counter Model also when its tab is not visible.")
 	public static final String PROPKEY_sampleDataInBackground         = "sampleDataInBackground";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "A counter that is lower than in the previous sample (it was reset in the DBMS) gives a negative difference: true = show it as zero instead.")
 	public static final String PROPKEY_negativeDiffCountersToZero     = "negativeDiffCountersToZero";
+
 	@PropDoc(prefix = "<CM_NAME>.", desc = "Save (record) the counters of this Counter Model in the recording database (PCS), so they can be viewed later and sent to DbxCentral. Which values are saved: see `persistCounters.abs`, `.diff` and `.rate`.",
 			related = { "<CM_NAME>.persistCounters.abs", "<CM_NAME>.persistCounters.diff", "<CM_NAME>.persistCounters.rate" })
 	public static final String PROPKEY_persistCounters                = "persistCounters";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the absolute values (the values as the DBMS reports them).")
 	public static final String PROPKEY_persistCounters_abs            = "persistCounters.abs";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the difference values (this sample minus the previous sample).")
 	public static final String PROPKEY_persistCounters_diff           = "persistCounters.diff";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): save the rate values (the difference per second).")
 	public static final String PROPKEY_persistCounters_rate           = "persistCounters.rate";
+
+	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "When the Counter Model is saved (`persistCounters = true`): also save rows where all difference counters are zero (nothing happened since the previous sample). false = less storage (for example `CmExecQueryStats`, where most rows in the plan cache are not executed in every sample), but a row is then only in the recording for the samples where it changed: viewing a sample in a recording does not show the unchanged rows, and 'first/last seen' means first/last active. Sums of the difference values (Daily Summary Report, Top SQL Explorer) are the same. Only the difference counters are compared, not other columns.",
+			related = { "<CM_NAME>.persistCounters.abs", "<CM_NAME>.persistCounters.diff", "<CM_NAME>.persistCounters.rate" })
+	public static final String PROPKEY_persistCounters_save_unchanged = "persistCounters.save.unchanged";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, desc = "Use the postpone time (`postponeTime`) or not: false = sample on every sample interval, without changing the postpone time.")
 	public static final String PROPKEY_postponeIsEnabled              = "postponeIsEnabled";
+
 	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "Sample this Counter Model at most every N seconds (it skips the samples in between). 0 = on every sample. Example: `600` = every 10 minutes, `86400` = once a day (in the GUI field you can also write `10m` or `24h`). Used for heavy queries that do not need to run on every sample.")
 	public static final String PROPKEY_postponeTime                   = "postponeTime";
+
 	@PropDoc(prefix = "<CM_NAME>.", unit = "seconds", desc = "How long to wait for the DBMS to deliver the result of this Counter Model's query before it is cancelled. Empty = the Counter Model's default.")
 	public static final String PROPKEY_queryTimeout                   = "queryTimeout";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.ADVANCED, tools = "ase", desc = "Sample the Counter Model even when the ASE configuration it needs (for example 'enable monitoring') is not set (some columns are then empty or zero).")
 	public static final String PROPKEY_nonConfiguredMonitoringAllowed = "nonConfiguredMonitoringAllowed";
+
 	@PropDoc(prefix = "<CM_NAME>.", level = Level.UI_STATE, desc = "GUI: highlight rows that are new in the difference/rate values.")
 	public static final String PROPKEY_highlightNewDateOrRateRows     = "highlightNewDateOrRateRows";
 
@@ -9910,6 +9979,7 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	public boolean getDefaultIsPersistCountersAbsEnabled()              { return true; }
 	public boolean getDefaultIsPersistCountersDiffEnabled()             { return true; }
 	public boolean getDefaultIsPersistCountersRateEnabled()             { return true; }
+	public boolean getDefaultIsPersistCountersSaveUnchangedEnabled()    { return true; }
 
 	/** Get what template level this CM should be part of. the level can be <code>SMALL, MEDIUM, LARGE, ALL or OFF</code> */
 	public Type    getTemplateLevel()                                   { return Type.ALL; }
