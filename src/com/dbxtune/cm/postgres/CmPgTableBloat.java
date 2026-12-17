@@ -221,8 +221,9 @@ extends CountersModel
 		// pgstattuple_approx() may be executed by pg_stat_scan_tables (a part of pg_monitor) and reads only the pages the visibility map
 		// does not mark all-visible (measured 2026-11-14, a 550 MB table: 6-9 ms after VACUUM, 45-69 ms with 39% of it changed, within 0.1% of pgstattuple()).
 		//
-		// The same SQL runs in every database, and the extension is only in some of them: the function is called through query_to_xml(),
-		// so its name is resolved when it runs, and only when it exists (pg_proc, by oid: has_function_privilege() by name would fail when it is missing).
+		// The same SQL runs in every database, and the extension is only in some of them (and may be installed in any schema, e.g. 'public' or 'dbxtune'):
+		// the function is resolved via pg_proc + pg_namespace (checking both schema USAGE and function EXECUTE) and called schema-qualified through
+		// query_to_xml(), so it does not depend on search_path and degrades gracefully if the extension or schema USAGE is missing.
 		// Limits: tables >= minTableMb, and the pages it would read ((relpages - relallvisible) * block size) <= maxScanMb; not other sessions' temp tables.
 		//-----------------------------------------------------------------------------------------------------
 		Configuration conf = Configuration.getCombinedConfiguration();
@@ -247,9 +248,19 @@ extends CountersModel
 			    + "        ,(xpath('//approx_free_space/text()', q.x))[1]::text::numeric AS a_free \n"
 			    + "        ,(xpath('//scanned_percent/text()',   q.x))[1]::text::numeric AS a_scanned \n"
 			    + "    FROM ( \n"
-			    + "        SELECT query_to_xml('select table_len, dead_tuple_len, approx_free_space, scanned_percent from pgstattuple_approx(' || s3.tblid || ')', false, true, '') AS x \n"
-			    + "        WHERE EXISTS (SELECT 1 FROM pg_proc pr WHERE pr.proname = 'pgstattuple_approx' AND has_function_privilege(pr.oid, 'EXECUTE')) \n"
-			    + "          AND s3.heappages * s3.bs >= " + (minTableMb * 1024 * 1024) + " \n"
+			    + "        SELECT query_to_xml('select table_len, dead_tuple_len, approx_free_space, scanned_percent from ' || fn.fqname || '(' || s3.tblid || ')', false, true, '') AS x \n"
+			    + "        FROM ( \n"
+			    + "            SELECT quote_ident(n.nspname) || '.' || quote_ident(pr.proname) AS fqname \n"
+			    + "            FROM pg_proc pr \n"
+			    + "            JOIN pg_namespace n ON n.oid = pr.pronamespace \n"
+			    + "            WHERE pr.proname = 'pgstattuple_approx' \n"
+			    + "              AND pr.pronargs = 1 \n"
+			    + "              AND has_schema_privilege(n.oid, 'USAGE') \n"
+			    + "              AND has_function_privilege(pr.oid, 'EXECUTE') \n"
+			    + "            ORDER BY (n.nspname = 'public') DESC, n.nspname \n"
+			    + "            LIMIT 1 \n"
+			    + "        ) fn \n"
+			    + "        WHERE s3.heappages * s3.bs >= " + (minTableMb * 1024 * 1024) + " \n"
 			    + "          AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = s3.tblid AND c.relpersistence <> 't' \n"
 			    + "                      AND greatest(c.relpages - c.relallvisible, 0)::numeric * s3.bs <= " + (maxScanMb * 1024 * 1024) + ") \n"
 			    + "    ) q \n"
