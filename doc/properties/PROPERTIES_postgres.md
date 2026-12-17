@@ -198,8 +198,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmPgTableBloat.alarm.system.if.TableBloat.pct.gt`<br>**ADVANCED** | `50.0` | If the estimated bloat ('bloat_pct') of a table is above this percent (and the table is bigger than 'TableBloat TableSizeMb'), send 'AlarmEventPgTableBloat'.<br>*since 2026-11-14* |
 | `CmPgTableBloat.alarm.system.if.TableBloat.tableSizeMb.gt`<br>**ADVANCED** | `1024.0` | Only tables bigger than this (MB, 'real_size_mb') are checked for 'TableBloat'.<br>*since 2026-11-14* |
-| `CmPgTableBloat.approx.maxScanMb`<br>**ADVANCED** | `1024` MB | Measured bloat: skip a table (in this sample) when `pgstattuple_approx()` would have to read more than this (the pages the visibility map does not mark all-visible).<br>*since 2026-11-14* |
-| `CmPgTableBloat.approx.minTableMb`<br>**ADVANCED** | `100` MB | Measured bloat (`pgstattuple_approx()`, extension pgstattuple): only measure tables of at least this size. Smaller tables use the estimate from pg_stats.<br>*since 2026-11-14* |
+| `CmPgTableBloat.minSizeMb`<br>**ADVANCED** | `1` MB | Minimum size (MB) of a table or B-Tree index to include in `CmPgTableBloat` (0 = include all).<br>*since 2026-12-17* |
 
 ### CmPgTables
 
