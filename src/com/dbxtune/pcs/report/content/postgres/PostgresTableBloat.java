@@ -157,7 +157,7 @@ extends PostgresAbstract
 			    + "    ,v.[last_autovacuum] \n"
 			    + "    ,datediff('DAY', greatest(coalesce(v.[last_vacuum], v.[last_autovacuum]), coalesce(v.[last_autovacuum], v.[last_vacuum])), t.[SessionSampleTime]) as [days_since_cleanup] \n";
 
-		// Each table at its last sample in the period (the CM samples every 10 minutes)
+		// Each table at its last sample in the period (the CM samples every hour by default)
 		String sql = ""
 			    + "select top " + getTopRows() + " \n"
 			    + "     t.[dbname] \n"
@@ -254,7 +254,7 @@ extends PostgresAbstract
 		_shortRstm.setColumnDescription("last_vacuum"       , "The last manual VACUUM of the table (pg_stat_user_tables.last_vacuum). NOTE: VACUUM FULL is not counted, Postgres does not record when it ran. Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("last_autovacuum"   , "The last autovacuum of the table (pg_stat_user_tables.last_autovacuum). Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("days_since_cleanup", "Days from the latest of last_vacuum and last_autovacuum to the last sample: how long nothing has cleaned up the table. Empty = never vacuumed");
-		_shortRstm.setColumnDescription("last_sample"       , "When the table was last sampled (CmPgTableBloat samples every 10 minutes)");
+		_shortRstm.setColumnDescription("last_sample"       , "When the table was last sampled (CmPgTableBloat samples every hour by default)");
 		_shortRstm.setColumnDescription("fix_sql"           , "The command that gives the space back, for the server's version (Postgres 19: REPACK (CONCURRENTLY), without blocking; before 19: VACUUM FULL, which locks the table). Fix the cause first (autovacuum).");
 	}
 }
