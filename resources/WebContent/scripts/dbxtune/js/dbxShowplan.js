@@ -2100,8 +2100,10 @@
 			}
 		}
 
-		if (queryPlanHashArr.length > 0 && $('#dbx-view-ssShowplan-objectName').text() === '') {
-			$('#dbx-view-ssShowplan-objectName').text('QueryHash=' + queryHashArr[0] + ', QueryPlanHash=' + queryPlanHashArr[0]);
+		// The first statement WITH a hash: in a batch/procedure plan the first one is often e.g. SET NOCOUNT ON (no hash)
+		var hashIdx = queryHashArr.findIndex(function (h) { return !!h; });
+		if (hashIdx >= 0 && $('#dbx-view-ssShowplan-objectName').text() === '') {
+			$('#dbx-view-ssShowplan-objectName').text('QueryHash=' + queryHashArr[hashIdx] + ', QueryPlanHash=' + queryPlanHashArr[hashIdx]);
 		}
 
 		// When the XML plan carries no StatementText, fall back to the lastKnownSql-derived message
