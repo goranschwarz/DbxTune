@@ -31,8 +31,8 @@
 	--tsq-err-bg:       #f8d7da;
 	--tsq-err-fg:       #842029;
 	--tsq-row-even:     #fafbfc;
-	--tsq-row-hover:    #eef4ff;
-	--tsq-row-sel:      #e0ecff;
+	--tsq-row-hover:    #f1f3f5;
+	--tsq-row-sel:      #cfe2ff;
 	--tsq-code-bg:      #f6f8fa;
 	--tsq-tt-bg:        rgba(24, 28, 34, 0.95);
 	--tsq-tt-fg:        #f0f4f8;
@@ -72,8 +72,8 @@
 	--tsq-err-bg:       #491c21;
 	--tsq-err-fg:       #ff9da4;
 	--tsq-row-even:     #252a30;
-	--tsq-row-hover:    #2d3540;
-	--tsq-row-sel:      #1f3654;
+	--tsq-row-hover:    #2b3036;
+	--tsq-row-sel:      #1d3b66;
 	--tsq-code-bg:      #161b22;
 	--tsq-tt-bg:        rgba(15, 18, 22, 0.96);
 	--tsq-tt-fg:        #f0f4f8;
@@ -771,6 +771,11 @@
 .tsq-table tbody tr.tsq-row-selected td {
 	background-color: var(--tsq-row-sel);
 	color: var(--tsq-fg);
+}
+
+/* A bar on the left of the selected row: easy to find, also next to the (grey) hover row */
+.tsq-table tbody tr.tsq-row-selected td:first-child {
+	box-shadow: inset 4px 0 0 var(--tsq-primary);
 }
 
 .tsq-tabular {

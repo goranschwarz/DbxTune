@@ -4826,11 +4826,11 @@ var DbxTopSql = (function () {
 				var sparkVals = r.sparkAvgMs || r.sparkElapsedMs || [];
 
 				// Small note right in the metric cell: the per-exec value in Total mode, the total in Avg / Exec mode
-				// (not for Elapsed in Total mode: that is the Avg Elapsed column). The size in MB only in its tooltip, the cell is narrow.
+				// The size in MB only in its tooltip, the cell is narrow.
 				var note = '', noteTip = '';
 				var isAvg = state.aggMode === 'avg';
 				if (['elapsed', 'cpu', 'wait', 'lio', 'pio', 'write', 'sort'].indexOf(state.rankBy) >= 0 && Number(r.execs) > 0
-					&& (isAvg || (state.aggMode === 'total' && state.rankBy !== 'elapsed'))) {
+					&& (isAvg || state.aggMode === 'total')) {
 					var other = fmtAngleCell(r, state.rankBy, isAvg ? 'total' : 'avg', pageInfo()); // e.g. "1,253 (9.8 MB)"
 					noteTip = (isAvg ? 'Total: ' : 'Per execution: ') + other;
 					note    = isAvg ? 'total ' + other.replace(/ \(.*\)$/, '') : other.replace(/ \(.*\)$/, '') + ' / exec';
