@@ -453,8 +453,19 @@ implements
 		return _dataTable;
 	}
 
-	/** clickColumn -> {planColumn, sqlColumn, dbColumn, vendor} */
-	private Map<String, String[]> _planClickColumns = null;
+	/** Gets a plan from the DBMS, with the value of the clicked cell (for example a plan handle). Runs outside the Swing thread. */
+	public interface PlanFetcher
+	{
+		String fetchPlan(String cellValue) throws Exception;
+	}
+
+	/** clickColumn -> what to open (planColumn, or fetcher when the row has no plan column) */
+	private static class PlanClick
+	{
+		String planColumn, sqlColumn, dbColumn, vendor;
+		PlanFetcher fetcher;
+	}
+	private Map<String, PlanClick> _planClickColumns = null;
 
 	/**
 	 * Clicking a checked <code>clickColumn</code> box opens the plan in <code>planColumn</code> in the browser plan viewer
@@ -463,6 +474,22 @@ implements
 	 * @param dbColumn   database name (null = none)
 	 */
 	protected void addPlanClickColumn(String clickColumn, String planColumn, String sqlColumn, String dbColumn, String vendor)
+	{
+		addPlanClickColumn(clickColumn, planColumn, null, sqlColumn, dbColumn, vendor);
+	}
+
+	/**
+	 * Double-clicking a <code>clickColumn</code> cell (for example a plan handle) gets the plan with <code>fetcher</code>
+	 * (in the background) and opens it in the browser plan viewer <code>/showplan/&lt;vendor&gt;</code>.
+	 * @param sqlColumn  SQL text shown with the plan (null = none)
+	 * @param dbColumn   database name (null = none)
+	 */
+	protected void addPlanClickColumn(String clickColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
+	{
+		addPlanClickColumn(clickColumn, null, fetcher, sqlColumn, dbColumn, vendor);
+	}
+
+	private void addPlanClickColumn(String clickColumn, String planColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
 	{
 		if (_planClickColumns == null)
 		{
@@ -479,29 +506,67 @@ implements
 						return;
 
 					CountersModel cm = getCm();
-					int      mCol = t.convertColumnIndexToModel(vCol);
-					String[] cols = _planClickColumns.get(cm.getColumnName(mCol));
-					if (cols == null)
+					int       mCol = t.convertColumnIndexToModel(vCol);
+					PlanClick pc   = _planClickColumns.get(cm.getColumnName(mCol));
+					if (pc == null)
 						return;
+
+					int    mRow   = t.convertRowIndexToModel(vRow);
+					Object cell   = cm.getValueAt(mRow, mCol);
+					int    posSql = pc.sqlColumn == null ? -1 : cm.findColumn(pc.sqlColumn);
+					int    posDb  = pc.dbColumn  == null ? -1 : cm.findColumn(pc.dbColumn);
+					Object sqlObj = posSql < 0 ? null : cm.getValueAt(mRow, posSql);
+					Object dbObj  = posDb  < 0 ? null : cm.getValueAt(mRow, posDb);
+					String sql    = sqlObj == null ? null : sqlObj.toString();
+					String dbname = dbObj  == null ? null : dbObj .toString();
+
+					// Fetched plan: a double-click on a cell with a value (a single click just selects the row)
+					if (pc.fetcher != null)
+					{
+						if (e.getClickCount() != 2 || cell == null || StringUtil.isNullOrBlank(cell.toString()))
+							return;
+
+						String cellValue = cell.toString();
+						t.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+						new Thread(() ->
+						{
+							String plan  = null;
+							String error = null;
+							try                { plan = pc.fetcher.fetchPlan(cellValue); }
+							catch (Exception ex) { error = ex.getMessage(); }
+
+							String fPlan  = plan;
+							String fError = StringUtil.isNullOrBlank(plan) && error == null ? "No plan was found for '" + cellValue + "' (it may no longer be in the plan cache)." : error;
+							SwingUtilities.invokeLater(() ->
+							{
+								t.setCursor(Cursor.getDefaultCursor());
+								if (fError != null)
+									SwingUtils.showInfoMessage(t, "Open the plan in the browser", fError);
+								else
+									LocalWebDialog.openPlanInBrowser(t, pc.vendor, fPlan, sql, dbname);
+							});
+						}, "PlanFetch-" + getName()).start();
+						return;
+					}
 
 					// Only a checked box: the plan column can hold a note when there is no plan ("This was disabled", ...)
-					int    mRow = t.convertRowIndexToModel(vRow);
-					Object has  = cm.getValueAt(mRow, mCol);
-					if ( ! (Boolean.TRUE.equals(has) || (has instanceof Number && ((Number) has).intValue() != 0)) )
+					if ( ! (Boolean.TRUE.equals(cell) || (cell instanceof Number && ((Number) cell).intValue() != 0)) )
 						return;
 
-					int    posPlan = cm.findColumn(cols[0]);
-					int    posSql  = cols[1] == null ? -1 : cm.findColumn(cols[1]);
-					int    posDb   = cols[2] == null ? -1 : cm.findColumn(cols[2]);
+					int    posPlan = cm.findColumn(pc.planColumn);
 					Object plan    = posPlan < 0 ? null : cm.getValueAt(mRow, posPlan);
-					Object sql     = posSql  < 0 ? null : cm.getValueAt(mRow, posSql);
-					Object dbname  = posDb   < 0 ? null : cm.getValueAt(mRow, posDb);
 					if (plan != null && StringUtil.hasValue(plan.toString()))
-						LocalWebDialog.openPlanInBrowser(t, cols[3], plan.toString(), sql == null ? null : sql.toString(), dbname == null ? null : dbname.toString());
+						LocalWebDialog.openPlanInBrowser(t, pc.vendor, plan.toString(), sql, dbname);
 				}
 			});
 		}
-		_planClickColumns.put(clickColumn, new String[] {planColumn, sqlColumn, dbColumn, vendor});
+		PlanClick pc = new PlanClick();
+		pc.planColumn = planColumn;
+		pc.fetcher    = fetcher;
+		pc.sqlColumn  = sqlColumn;
+		pc.dbColumn   = dbColumn;
+		pc.vendor     = vendor;
+		_planClickColumns.put(clickColumn, pc);
 	}
 
 	public void setGraphTimeLineMarker(CountersModel cm)

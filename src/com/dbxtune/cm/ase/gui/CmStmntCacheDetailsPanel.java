@@ -59,6 +59,10 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("HasShowplan", "msgAsColValue", "sqltext", "DBName", "ase");
+		addPlanClickColumn("HasXmlPlan",  "xmlPlan",       "sqltext", "DBName", "ase");
+
 //		Configuration conf = Configuration.getCombinedConfiguration();
 //		String colorStr = null;
 

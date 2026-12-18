@@ -31,12 +31,14 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 
+import com.dbxtune.CounterController;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.sqlserver.CmExecQueryStats;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.ui.rsyntaxtextarea.AsetuneSyntaxConstants;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 
@@ -102,6 +104,14 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Double-click plan_handle -> the plan from the plan cache in the browser plan viewer
+		addPlanClickColumn("plan_handle", planHandle ->
+		{
+			if ( ! CounterController.hasInstance() || ! CounterController.getInstance().isMonConnected() )
+				throw new Exception("Getting the plan needs a connection to the server (it is read from the plan cache).");
+			return SqlServerUtils.getXmlQueryPlan(CounterController.getInstance().getMonConnection(), planHandle);
+		}, "SqlText", "dbname", "sqlserver");
+
 //		Configuration conf = Configuration.getCombinedConfiguration();
 //		String colorStr = null;
 //

@@ -20,6 +20,7 @@
  ******************************************************************************/
 package com.dbxtune.cm.sqlserver;
 
+import java.awt.event.MouseEvent;
 import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -573,6 +574,15 @@ extends CountersModel
 	}
 
 	
+	@Override
+	public String getToolTipTextOnTableCell(MouseEvent e, String colName, Object cellValue, int modelRow, int modelCol)
+	{
+		if ("plan_handle".equals(colName) && cellValue != null)
+			return "<html>" + cellValue + "<br><i>Double-click to open the plan (from the plan cache) in the browser plan viewer.</i></html>";
+
+		return super.getToolTipTextOnTableCell(e, colName, cellValue, modelRow, modelCol);
+	}
+
 	/** 
 	 * Get number of rows to save/request ddl information for 
 	 * if 0 is return no lookup will be done.
