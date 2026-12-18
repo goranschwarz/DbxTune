@@ -273,6 +273,69 @@ var DbxTopSql = (function () {
 		return Math.round(n).toLocaleString();
 	}
 
+	/** 2 significant digits, for the small "how much of the server" numbers: 0.0015, 0.080, 1.4, 23 */
+	function fmtSig2(v) {
+		var n = Number(v) || 0;
+		if (n <= 0) return '0';
+		if (n >= 10) return String(Math.round(n));
+		if (n < 0.000001) return '< 0.000001';
+		return n.toFixed(1 - Math.floor(Math.log10(n)));
+	}
+
+	/** A percent with 2 significant digits: 0.080%, 0.15%, 23% */
+	function fmtSmallPct(p) {
+		return Number(p) > 0 && Number(p) < 0.001 ? '< 0.001%' : fmtSig2(p) + '%';
+	}
+
+	/** A time range's length for the texts: "45 min", "1 h", "24 h", "3h 20m" */
+	function fmtWindowLen(ms) {
+		var h = ms / 3600000;
+		if (h < 1) return Math.max(1, Math.round(ms / 60000)) + ' min';
+		if (Math.abs(h - Math.round(h)) < 0.02) return Math.round(h) + ' h';
+		return fmtDurationMs(ms);
+	}
+
+	/**
+	 * The time the top-sql answer's totals are summed over, in ms: the selected range, cut to the recorded samples
+	 * (coverageStartTime .. coverageEndTime) so "last 24 h" with 3 h recorded is 3 h; 0 = not known
+	 */
+	function windowMsOf(d) {
+		function ms(ts) {
+			if (!ts) return 0;
+			if (ts === 'now') return Date.now();
+			var t = new Date(String(ts).trim().replace(' ', 'T')).getTime();
+			return isNaN(t) ? 0 : t;
+		}
+		if (!d) return 0;
+		var s = ms(d.startTime), e = ms(d.endTime), cs = ms(d.coverageStartTime), ce = ms(d.coverageEndTime);
+		if (cs) s = s ? Math.max(s, cs) : cs;
+		if (ce) e = e ? Math.min(e, ce) : ce;
+		return s && e > s ? e - s : 0;
+	}
+
+	/**
+	 * How much of the window a statement's totals used, for a feel of its weight on the server: Elapsed as average active
+	 * sessions (elapsed / window), CPU as CPUs busy on average (cpu / window) and, with a CPU count, as % of the host's CPU
+	 * capacity (cpu / (window x CPUs)). null = the window is not known.
+	 */
+	function windowUsage(d, row, cpuCount) {
+		var w = windowMsOf(d);
+		if (!w || !row) return null;
+		var win  = fmtWindowLen(w);
+		var aas  = (Number(row.elapsedMs) || 0) / w;
+		var busy = (Number(row.cpuMs) || 0) / w;
+		var cpus = Number(cpuCount) > 0 ? Number(cpuCount) : 0;
+		return {
+			win:         win,
+			cpus:        cpus,
+			elapsedText: fmtSmallPct(aas * 100) + ' of the ' + win + ' window = ' + fmtSig2(aas) + ' average active sessions',
+			aasShort:    fmtSmallPct(aas * 100) + ' of the ' + win + ' window, ' + fmtSig2(aas) + ' avg active sessions',
+			cpuCapText:  cpus ? fmtSmallPct(100 * busy / cpus) + ' of the host\'s CPU capacity (' + cpus + ' CPUs x ' + win + ')' : '',
+			cpuCapShort: cpus ? fmtSmallPct(100 * busy / cpus) + ' of ' + cpus + ' CPUs' : '',
+			cpuBusyText: fmtSig2(busy) + ' CPUs busy on average'
+		};
+	}
+
 	/** A size in bytes: "512 KB", "964 MB", "1.24 GB" */
 	function fmtBytes(bytes) {
 		var b = Number(bytes) || 0;
@@ -1433,7 +1496,16 @@ var DbxTopSql = (function () {
 		if (Number(row.pctCompile) > 0) shareParts.push(angleTitle('compile', 'Compiles') + ' ' + Number(row.pctCompile).toFixed(1) + '%');
 		if (Number(row.pctExecs)   > 0) shareParts.push('Executions ' + Number(row.pctExecs).toFixed(1) + '%');
 		shareParts.push('Statement elapsed split: CPU ' + cpuPct + '% vs Wait ' + waitPct + '%');
-		rows.push({ k: 'Workload Share (% of window)', n: shareParts.join(', ') });
+		rows.push({ k: 'Workload Share (% of all SQL)', n: shareParts.join(', ') });
+
+		// 3b. How much of the window / the host's CPUs the statement used (a feel for its weight on the server)
+		var winUse = windowUsage(data, row, viewCtx && viewCtx.cpuCount);
+		if (winUse) {
+			rows.push({ k: 'Share of Window / Host CPU', n: 'Elapsed: ' + winUse.elapsedText
+				+ (supAngles.length === 0 || supAngles.indexOf('cpu') >= 0
+					? '; CPU: ' + (winUse.cpuCapText ? winUse.cpuCapText + ' = ' : '') + winUse.cpuBusyText + (winUse.cpus ? '' : ' (CPU count not known)')
+					: '') });
+		}
 
 		// 4. Overall Server SQL Activity in Window (so LLM sees server-wide CPU vs Wait vs IO pressure)
 		if (tl.length > 0) {
@@ -2457,6 +2529,13 @@ var DbxTopSql = (function () {
 		/** Where serverLoadCores() comes from, for the texts: '' = Host Monitoring (or not known) */
 		function serverLoadCoresFrom() { return state.srvLoad.cores > 0 || !serverLoadCores() ? '' : String(state.data.dbmsCpuCountFrom || 'the DBMS'); }
 
+		/** windowUsage() of a row with this page's window and CPU count, and the tooltip line saying where the CPU count is from */
+		function rowWindowUsage(row) {
+			var u = windowUsage(state.data, row, serverLoadCores());
+			if (u) u.cpuCountNote = u.cpus ? 'CPU count: ' + (serverLoadCoresFrom() || 'Host Monitoring') : '(CPU count not known: no Host Monitoring recorded)';
+			return u;
+		}
+
 		/**
 		 * The Statement CPU lines: with the OS core count = % of the host's CPU capacity, on the host CPU charts only (the DBMS
 		 * CPU graphs are % of its engines/schedulers, not of the host); with the DBMS's own count also on the DBMS CPU chart
@@ -2650,7 +2729,15 @@ var DbxTopSql = (function () {
 							(Array.isArray(list) ? list : []).forEach(function (row) {
 								n = Math.max(n, Object.keys(row.data || {}).filter(function (k) { return /^c-\d+$/.test(k); }).length);
 							});
-							if (state.srvLoad.srv === srv) { state.srvLoad.cores = n; renderServerLoad(); }
+							if (state.srvLoad.srv !== srv) return;
+							var coresBefore = serverLoadCores();
+							state.srvLoad.cores = n;
+							renderServerLoad();
+							// the CPU Time texts in the list and the inspector show "% of the host's CPU capacity" with this count
+							if (serverLoadCores() !== coresBefore && state.viewMode === 'workbench' && state.rankBy !== 'chatty' && state.rankBy !== 'gone') {
+								renderWorkbenchTable(getVisibleRows());
+								renderInspector();
+							}
 						})
 						.catch(function () { if (state.srvLoad.srv === srv) { state.srvLoad.cores = 0; renderServerLoad(); } });
 				}
@@ -4836,6 +4923,24 @@ var DbxTopSql = (function () {
 					note    = isAvg ? 'total ' + other.replace(/ \(.*\)$/, '') : other.replace(/ \(.*\)$/, '') + ' / exec';
 				}
 
+				// Elapsed / CPU: tooltip on the value with how much of the window (and of the host's CPUs) the totals used
+				var valTip = '';
+				var u = (state.rankBy === 'elapsed' || state.rankBy === 'cpu') ? rowWindowUsage(r) : null;
+				if (u) {
+					var isEl  = state.rankBy === 'elapsed';
+					var nEx   = Number(r.execs) || 0;
+					valTip = getAngleLabel(state.rankBy) + ': ' + fmtDurationMs(isEl ? r.elapsedMs : r.cpuMs)
+						+ (nEx > 0 ? ' (' + fmtDurationMs(isEl ? r.avgElapsedMs : r.avgCpuMs) + ' / exec, ' + fmtCount(nEx) + (nEx === 1 ? ' execution)' : ' executions)') : '')
+						+ (isEl
+							? '\n' + u.elapsedText
+								+ '\n' + Number(r.pctElapsed || 0).toFixed(1) + '% of all SQL elapsed time in the window'
+								+ '\n\nAverage active sessions: on average, this many sessions were running this statement.'
+								+ '\n1.0 = one session ran it all the time (can be more than 1 when sessions run it at the same time).'
+							: (u.cpuCapText ? '\n' + u.cpuCapText + '\n= ' : '\n') + u.cpuBusyText
+								+ '\n' + Number(r.pctCpu || 0).toFixed(1) + '% of all SQL CPU time in the window'
+								+ '\n\n' + u.cpuCountNote);
+				}
+
 				return '<tr data-rk="' + esc(r.key) + '" class="' + (isSel ? 'tsq-row-selected' : '') + '" style="cursor:pointer;">'
 					+ '<td class="tsq-mono" style="color:var(--tsq-muted);">' + (i + 1) + '</td>'
 					+ '<td>'
@@ -4860,7 +4965,7 @@ var DbxTopSql = (function () {
 					+   '<div class="tsq-sql-preview" title="' + esc(r.sqlTextPreview) + '">' + esc(r.sqlTextPreview || '-- No SQL Text --') + '</div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular">'
-					+   '<div style="font-weight:600;">' + (note ? '<span class="tsq-cell-note" title="' + esc(noteTip) + '">' + esc(note) + '</span>' : '') + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
+					+   '<div style="font-weight:600;"' + (valTip ? ' title="' + esc(valTip) + '"' : '') + '>' + (note ? '<span class="tsq-cell-note" title="' + esc(noteTip) + '">' + esc(note) + '</span>' : '') + esc(fmtAngleCell(r, state.rankBy, state.aggMode, pageInfo())) + '</div>'
 					+   '<div class="tsq-bar-track"><div class="tsq-bar-fill" style="width:' + wPct + '%;"></div></div>'
 					+ '</td>'
 					+ '<td class="tsq-tabular tsq-mono" style="text-align:right;">' + fmtCount(r.execs) + '</td>'
@@ -5325,6 +5430,10 @@ var DbxTopSql = (function () {
 			var seriesMap   = (sel.sparkSeries && typeof sel.sparkSeries === 'object') ? sel.sparkSeries : {};
 			var ex          = (sel.extras && typeof sel.extras === 'object') ? sel.extras : {};
 
+			// How much of the window (and of the host's CPUs) the statement used, and its share of all SQL
+			var winUse     = rowWindowUsage(sel);
+			var elapPctTxt = '(' + (winUse ? winUse.aasShort + ' &middot; ' : '') + esc(String(sel.pctElapsed)) + '% of all SQL)';
+
 			// Split bar: CPU vs Wait when CPU is recorded; Elapsed vs Wait when CPU is not recorded (Postgres/HANA/older MySQL)
 			var cpuSupported = hasAngle('cpu');
 			var splitBarHtml = '';
@@ -5338,7 +5447,7 @@ var DbxTopSql = (function () {
 				splitBarHtml = ''
 					+ '<div style="margin-top:8px;" title="' + esc(splitTip) + '">'
 					+   '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">'
-					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> (' + sel.pctElapsed + '% of window)</span>'
+					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> ' + elapPctTxt + '</span>'
 					+     '<span class="tsq-tabular" style="color:var(--tsq-muted);">CPU ' + fmtDurationMs(sel.cpuMs) + ' (' + cpuPct + '%) &middot; ' + esc(getAngleLabel('wait')) + ' ' + fmtDurationMs(sel.waitMs) + ' (' + waitPct + '%)'
 					+       (isPar ? ' &middot; DOP ' + avgDopVal.toFixed(1) : '') + '</span>'
 					+   '</div>'
@@ -5354,7 +5463,7 @@ var DbxTopSql = (function () {
 				splitBarHtml = ''
 					+ '<div style="margin-top:8px;" title="' + esc(nonCpuTip) + '">'
 					+   '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">'
-					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> (' + sel.pctElapsed + '% of window)</span>'
+					+     '<span><strong>Elapsed: ' + fmtDurationMs(sel.elapsedMs) + '</strong> ' + elapPctTxt + '</span>'
 					+     '<span class="tsq-tabular" style="color:var(--tsq-muted);">' + esc(wLbl) + ' ' + fmtDurationMs(sel.waitMs)
 					+       (sel.waitMs > 0 ? ' (' + wOfElap + '% of elapsed)' : '') + ' &middot; CPU n/a</span>'
 					+   '</div>'
@@ -5367,15 +5476,19 @@ var DbxTopSql = (function () {
 
 			// Source-aware DSR-aligned KPI cards
 			var cardsHtml = '';
-			cardsHtml += kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window (' + Number(sel.pctExecs || 0).toFixed(1) + '% of window)', 'execs', 'count', seriesMap.execs || sel.sparkExecs);
+			cardsHtml += kvCardHtml('Executions', fmtCount(sel.execs), 'Total executions in window (' + Number(sel.pctExecs || 0).toFixed(1) + '% of all SQL executions)', 'execs', 'count', seriesMap.execs || sel.sparkExecs);
 			cardsHtml += kvCardHtml('Avg Elapsed', fmtDurationMs(sel.avgElapsedMs), 'Average elapsed time per execution (total: ' + fmtDurationMs(sel.elapsedMs) + ')', 'avgElapsed', 'dur', seriesMap.avgElapsed || sel.sparkAvgMs, null, 'total ' + fmtDurationMs(sel.elapsedMs));
 
 			if (cpuSupported) {
-				cardsHtml += kvCardHtml('CPU Time', fmtDurationMs(sel.cpuMs), 'Total CPU / worker time (' + fmtDurationMs(sel.avgCpuMs) + ' / exec, ' + Number(sel.pctCpu || 0).toFixed(1) + '% of window)', 'cpu', 'dur', seriesMap.cpu, null, fmtDurationMs(sel.avgCpuMs) + ' / exec');
+				cardsHtml += kvCardHtml('CPU Time', fmtDurationMs(sel.cpuMs),
+					'Total CPU / worker time (' + fmtDurationMs(sel.avgCpuMs) + ' / exec, ' + Number(sel.pctCpu || 0).toFixed(1) + '% of all SQL)'
+						+ (winUse ? '\n' + (winUse.cpuCapText ? winUse.cpuCapText + ' = ' : '') + winUse.cpuBusyText + '\n' + winUse.cpuCountNote : ''),
+					'cpu', 'dur', seriesMap.cpu, null,
+					fmtDurationMs(sel.avgCpuMs) + ' / exec' + (winUse ? ' \u00b7 ' + (winUse.cpuCapShort || winUse.cpuBusyText.replace(' on average', '')) : ''));
 			}
 			if (hasAngle('wait')) {
 				var wUnitNote = (state.data && state.data.unitNotes && state.data.unitNotes.wait) ? ('. ' + state.data.unitNotes.wait) : '';
-				cardsHtml += kvCardHtml(getAngleLabel('wait'), fmtDurationMs(sel.waitMs), 'Total ' + getAngleLabel('wait') + ' (' + fmtDurationMs(sel.avgWaitMs) + ' / exec, ' + Number(sel.pctWait || 0).toFixed(1) + '% of window)' + wUnitNote, 'wait', 'dur', seriesMap.wait, null, fmtDurationMs(sel.avgWaitMs) + ' / exec');
+				cardsHtml += kvCardHtml(getAngleLabel('wait'), fmtDurationMs(sel.waitMs), 'Total ' + getAngleLabel('wait') + ' (' + fmtDurationMs(sel.avgWaitMs) + ' / exec, ' + Number(sel.pctWait || 0).toFixed(1) + '% of all SQL)' + wUnitNote, 'wait', 'dur', seriesMap.wait, null, fmtDurationMs(sel.avgWaitMs) + ' / exec');
 			}
 			if (hasAngle('lio')) {
 				cardsHtml += kvCardHtml(getAngleLabel('lio'), withMb(fmtCount(sel.lio), sel.lio, 'lio', pg),
@@ -6293,7 +6406,8 @@ var DbxTopSql = (function () {
 					rankAngleLabel:    getAngleLabel(state.rankBy),
 					aggModeLabel:      aggLabels[state.aggMode] || state.aggMode,
 					filterDesc:     filterChips().map(function (c) { return c.label; }).join('; '),
-					waitOverrides:  state.waitOverrides
+					waitOverrides:  state.waitOverrides,
+					cpuCount:       serverLoadCores()
 				};
 			}
 
@@ -6822,7 +6936,7 @@ var DbxTopSql = (function () {
 					+ dimCols.map(function (c) {
 						var p = Number(r[pctField[c.id]] || 0);
 						var isTop = Math.abs(p - Number(r.maxSharePct || 0)) < 0.06 && p > 0;
-						return '<td class="' + heatClass(p) + '" style="text-align:right;' + (isTop ? 'font-weight:700;' : '') + '" title="' + esc(getAngleLabel(c.id)) + ': ' + esc(fmtAngleCell(r, c.id, 'total', pageInfo())) + ' (' + p.toFixed(1) + '% of window total)">'
+						return '<td class="' + heatClass(p) + '" style="text-align:right;' + (isTop ? 'font-weight:700;' : '') + '" title="' + esc(getAngleLabel(c.id)) + ': ' + esc(fmtAngleCell(r, c.id, 'total', pageInfo())) + ' (' + p.toFixed(1) + '% of all SQL)">'
 							+ p.toFixed(1) + '%'
 							+ '</td>';
 					}).join('')
