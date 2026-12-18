@@ -70,6 +70,9 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("HasShowPlan",        "ShowPlanText",    "MonSqlText", "dbname", "ase");
+		addPlanClickColumn("HasCachedPlanInXml", "CachedPlanInXml", "MonSqlText", "dbname", "ase");
 
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;

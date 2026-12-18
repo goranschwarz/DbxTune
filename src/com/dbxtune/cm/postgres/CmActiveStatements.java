@@ -589,18 +589,7 @@ extends CountersModel
 				Object cellVal = getValueAt(modelRow, colPos);
 				if (cellVal instanceof String)
 				{
-					String extraInfo = "<br><br>"
-							+ "To view the plan in a graphical way"
-							+ "<ul>"
-							+ "  <li>Copy the above text, and Paste it in any of the below pages!</li>"
-							+ "  <li><a href='https://explain.dalibo.com/'>https://explain.dalibo.com/</a></li>"
-							+ "  <li><a href='http://dbxtune.your-company-name.com/pev'>http://dbxtune.your-company-name.com/pev</a></li>"
-							+ "</ul>";
-					// NOTE: We could also send a Java Post request with form data to 'dbxtune.gorans.org/pov'
-					//   OR: create a 'tmp.html' file that fires up the registered browser... the file should hold a small javascript that calls 'dbxtune.gorans.org/pov'
-					//   OR: like we do in SqlWindow with tool tip on various content (possibly look at that code)
-
-					return "<html><pre>" + StringEscapeUtils.escapeHtml4((String)cellVal) + "</pre>" + extraInfo + "</html>";
+					return "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<pre>" + StringEscapeUtils.escapeHtml4((String)cellVal) + "</pre></html>";
 				}
 			}
 		}

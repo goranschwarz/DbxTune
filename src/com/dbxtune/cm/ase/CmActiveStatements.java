@@ -53,7 +53,6 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.ase.gui.CmActiveStatementsPanel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
-import com.dbxtune.gui.AsePlanViewer;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.pcs.PcsColumnOptions;
@@ -618,7 +617,7 @@ extends CountersModel
 			{
 				Object cellVal = getValueAt(modelRow, pos_ShowPlanText);
 				if (cellVal instanceof String)
-					return (String) cellVal;
+					return "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<pre>" + StringEscapeUtils.escapeHtml4((String) cellVal) + "</pre></html>";
 			}
 		}
 		if ("ShowPlanText".equals(colName))
@@ -714,9 +713,8 @@ extends CountersModel
 				Object cellVal = getValueAt(modelRow, pos_CachedPlanInXml);
 				if (cellVal instanceof String)
 				{
-//					return toHtmlString( (String) cellVal, false );
-					AsePlanViewer.getInstance().loadXmlDeferred((String) cellVal);
-					return null;
+					// The click opens it in the browser plan viewer (it used to open AsePlanViewer on hover)
+					return "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "</html>";
 				}
 			}
 		}

@@ -57,6 +57,9 @@ extends TabularCntrPanel
 
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("HasExecPlan", "ExecPlan", "SqlText", "CON_NAME", "oracle");
+
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;
 

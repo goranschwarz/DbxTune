@@ -51,6 +51,7 @@ import com.dbxtune.central.controllers.ShowplanOracleServlet;
 import com.dbxtune.central.controllers.ShowplanPostgresServlet;
 import com.dbxtune.central.controllers.ShowplanSqlServerServlet;
 import com.dbxtune.mgt.controllers.LocalModeServlet;
+import com.dbxtune.mgt.controllers.LocalPlanHandoffServlet;
 import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.mgt.controllers.ErrorsServlet;
 import com.dbxtune.mgt.controllers.ExecSqlServlet;
@@ -513,6 +514,8 @@ public class NoGuiManagementServer
 		context.addServlet(localMode, "/api/sessions");
 		context.addServlet(localMode, "/api/graphs");
 		context.addServlet(localMode, "/api/llm/config");
+		context.addServlet(localMode, "/api/login/config");
+		context.addServlet(localMode, "/api/login/providers");
 
 		// The plan viewers (plain page servlets, no DbxCentral state)
 		context.addServlet(new ServletHolder("ShowplanIndex", ShowplanIndexServlet.class), "/showplan");
@@ -522,6 +525,7 @@ public class NoGuiManagementServer
 		context.addServlet(ShowplanOracleServlet   .class, "/showplan/oracle");
 		context.addServlet(ShowplanMySqlServlet    .class, "/showplan/mysql");
 		context.addServlet(ShowplanDb2Servlet      .class, "/showplan/db2");
+		context.addServlet(LocalPlanHandoffServlet .class, "/showplan/open"); // a plan clicked in the GUI
 
 		// Static files (as DbxCentral: no directory listings, browsers revalidate)
 		ServletHolder files = new ServletHolder("default", DefaultServlet.class);

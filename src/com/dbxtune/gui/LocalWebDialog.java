@@ -63,6 +63,7 @@ import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.mgt.LocalWebAccessFilter;
 import com.dbxtune.mgt.NoGuiManagementServer;
+import com.dbxtune.mgt.controllers.LocalPlanHandoffServlet;
 import com.dbxtune.pcs.OfflineRecording;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.PersistWriterJdbc;
@@ -106,6 +107,26 @@ public class LocalWebDialog
 	private static File _scratchDir;
 	/** The CMs the temporary recording turned "Save Counters" on for: turned off again when it stops */
 	private static List<CountersModel> _scratchPersistOn = new ArrayList<>();
+
+	/**
+	 * A plan clicked in a table (for example CmActiveStatements): open it in the browser plan viewer.
+	 * Starts the web server first if needed (the start dialog); it then runs until the GUI exits.
+	 * @param vendor  the viewer: sqlserver, ase, oracle, mysql, db2 or postgres
+	 * @param sql     the statement (can be null)
+	 * @param dbname  the database/schema of the statement (can be null): with the server name, the viewer can look up table info
+	 */
+	public static void openPlanInBrowser(Component owner, String vendor, String plan, String sql, String dbname)
+	{
+		if (StringUtil.isNullOrBlank(plan))
+			return;
+		if ( ! ensureStarted(owner) )
+			return;
+
+		// The server name only when connected: the viewer's table info is read from the live server
+		String srv = CounterController.hasInstance() && CounterController.getInstance().isMonConnected() ? CounterController.getInstance().getServerName() : null;
+		String id  = LocalPlanHandoffServlet.put(vendor, plan, sql, srv, srv == null ? null : dbname);
+		browse(owner, loginLink("/showplan/open?id=" + id));
+	}
 
 	/** <i>Tools &rarr; Top SQL Explorer (in browser)</i>: start the web server if needed, then open the page */
 	public static void openTopSqlExplorer(Component owner)

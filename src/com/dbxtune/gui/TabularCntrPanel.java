@@ -47,6 +47,8 @@ import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
@@ -54,6 +56,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -448,6 +451,57 @@ implements
 	protected GTable getDataTable()
 	{
 		return _dataTable;
+	}
+
+	/** clickColumn -> {planColumn, sqlColumn, dbColumn, vendor} */
+	private Map<String, String[]> _planClickColumns = null;
+
+	/**
+	 * Clicking a checked <code>clickColumn</code> box opens the plan in <code>planColumn</code> in the browser plan viewer
+	 * <code>/showplan/&lt;vendor&gt;</code> (served by the GUI's local web server, started if needed).
+	 * @param sqlColumn  SQL text shown with the plan (null = none)
+	 * @param dbColumn   database name (null = none)
+	 */
+	protected void addPlanClickColumn(String clickColumn, String planColumn, String sqlColumn, String dbColumn, String vendor)
+	{
+		if (_planClickColumns == null)
+		{
+			_planClickColumns = new HashMap<>();
+			_dataTable.addMouseListener(new MouseAdapter()
+			{
+				@Override
+				public void mouseClicked(MouseEvent e)
+				{
+					JTable t = (JTable) e.getSource();
+					int vRow = t.rowAtPoint(e.getPoint());
+					int vCol = t.columnAtPoint(e.getPoint());
+					if ( ! SwingUtilities.isLeftMouseButton(e) || vRow < 0 || vCol < 0 )
+						return;
+
+					CountersModel cm = getCm();
+					int      mCol = t.convertColumnIndexToModel(vCol);
+					String[] cols = _planClickColumns.get(cm.getColumnName(mCol));
+					if (cols == null)
+						return;
+
+					// Only a checked box: the plan column can hold a note when there is no plan ("This was disabled", ...)
+					int    mRow = t.convertRowIndexToModel(vRow);
+					Object has  = cm.getValueAt(mRow, mCol);
+					if ( ! (Boolean.TRUE.equals(has) || (has instanceof Number && ((Number) has).intValue() != 0)) )
+						return;
+
+					int    posPlan = cm.findColumn(cols[0]);
+					int    posSql  = cols[1] == null ? -1 : cm.findColumn(cols[1]);
+					int    posDb   = cols[2] == null ? -1 : cm.findColumn(cols[2]);
+					Object plan    = posPlan < 0 ? null : cm.getValueAt(mRow, posPlan);
+					Object sql     = posSql  < 0 ? null : cm.getValueAt(mRow, posSql);
+					Object dbname  = posDb   < 0 ? null : cm.getValueAt(mRow, posDb);
+					if (plan != null && StringUtil.hasValue(plan.toString()))
+						LocalWebDialog.openPlanInBrowser(t, cols[3], plan.toString(), sql == null ? null : sql.toString(), dbname == null ? null : dbname.toString());
+				}
+			});
+		}
+		_planClickColumns.put(clickColumn, new String[] {planColumn, sqlColumn, dbColumn, vendor});
 	}
 
 	public void setGraphTimeLineMarker(CountersModel cm)

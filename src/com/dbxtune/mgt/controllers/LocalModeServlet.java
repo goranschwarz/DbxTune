@@ -47,6 +47,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *   <li>{@code /api/sessions}: one server, the one this GUI monitors</li>
  *   <li>{@code /api/graphs}: no graphs (the Server Load card needs DbxCentral's graph data)</li>
  *   <li>{@code /api/llm/config}: LLM/AI Advice is off (its settings live in DbxCentral)</li>
+ *   <li>{@code /api/login/config}, {@code /api/login/providers}: no login options (asked by the login modal of the plan viewers)</li>
  * </ul>
  */
 public class LocalModeServlet
@@ -104,6 +105,19 @@ extends HttpServlet
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("enabled", false);
 			result = m;
+		}
+		else if ("/api/login/config".equals(path))
+		{
+			// the login modal (loaded by the plan viewer pages): no login options here, the access token is the login
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("mandatory"      , false);
+			m.put("requireApproval", false);
+			m.put("oauthEnabled"   , false);
+			result = m;
+		}
+		else if ("/api/login/providers".equals(path))
+		{
+			result = new ArrayList<>();
 		}
 		else
 		{

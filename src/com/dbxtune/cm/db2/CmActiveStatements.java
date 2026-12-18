@@ -419,7 +419,7 @@ extends CountersModel
 			{
 				Object execPlan = getValueAt(modelRow, pos_ExecPlan);
 				if (execPlan != null && StringUtil.hasValue(execPlan.toString()))
-					return "<html><pre>" + StringEscapeUtils.escapeHtml4(Db2ExplainUtils.planJsonToText(execPlan.toString())) + "</pre></html>";
+					return "<html>" + ("HAS_EXEC_PLAN".equals(colName) ? "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" : "") + "<pre>" + StringEscapeUtils.escapeHtml4(Db2ExplainUtils.planJsonToText(execPlan.toString())) + "</pre></html>";
 			}
 		}
 

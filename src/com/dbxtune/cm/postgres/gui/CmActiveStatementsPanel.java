@@ -56,6 +56,9 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("has_query_plan", "query_plan", "last_known_sql_statement", "datname", "postgres");
+
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;
 

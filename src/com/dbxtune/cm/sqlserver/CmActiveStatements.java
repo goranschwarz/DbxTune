@@ -956,8 +956,7 @@ extends CountersModel
 				if (o_ShowPlanText instanceof String)
 				{
 					String xmlPlan = (String)o_ShowPlanText;
-					//return (String) cellVal;
-					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan);
+					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan).replaceFirst("<html>", "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<br>");
 				}
 			}
 		}
@@ -973,7 +972,7 @@ extends CountersModel
 				if (o_LiveQueryPlanText instanceof String)
 				{
 					String xmlPlan = (String)o_LiveQueryPlanText;
-					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan);
+					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan).replaceFirst("<html>", "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<br>");
 				}
 			}
 		}
