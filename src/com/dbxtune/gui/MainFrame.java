@@ -619,6 +619,9 @@ public abstract class MainFrame
 
 		// ADD this to the out of memory listener, which is started in AseTune.java
 		Memory.addMemoryListener(this);
+
+		// Temporary recordings left by a crashed DbxTune (Top SQL Explorer in the browser)
+		LocalWebDialog.deleteScratchLeftovers();
 		
 		//--------------------------
 		// Do some post processing... (after initialization is DONE) open the Connection dialog
@@ -3805,6 +3808,9 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 			}
 		};
 		wait.execAndWait(terminateConnectionTask);
+
+		// A temporary recording (Top SQL Explorer in the browser) was stopped above: keep or delete it
+		LocalWebDialog.scratchRecordingStopped(this);
 	}
 	
 
@@ -5458,7 +5464,8 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 			}
 		}
 	});
-	private void startPcsConsumeMonitor()
+	/** package: also used by {@link LocalWebDialog} when it starts a temporary recording */
+	void startPcsConsumeMonitor()
 	{
 		_pcsConsumeInfoTimer.start();
 	}

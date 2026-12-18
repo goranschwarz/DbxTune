@@ -33,8 +33,11 @@ import java.lang.invoke.MethodHandles;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -49,15 +52,22 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
+import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.AppDir;
+import com.dbxtune.CounterController;
+import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
+import com.dbxtune.cm.CountersModel;
 import com.dbxtune.mgt.LocalWebAccessFilter;
 import com.dbxtune.mgt.NoGuiManagementServer;
+import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.SwingUtils;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -85,17 +95,30 @@ public class LocalWebDialog
 	/** The running server, null until the first use */
 	private static NoGuiManagementServer _server;
 
+	/** The CMs Top SQL Explorer reads (each product has some of them) */
+	private static final String[] TOP_SQL_CMS = { "CmSummary", "CmExecQueryStats", "CmExecProcedureStats", "CmActiveStatements",
+			"CmChattyStatements", "CmPgStatements", "CmStmntCacheDetails", "CmSqlStats", "CmStatements", "CmPlanCacheDetails" };
+
+	/** The temporary recording's folder ({@link #startScratchRecording(Component)}), null when there is none */
+	private static File _scratchDir;
+	/** The CMs the temporary recording turned "Save Counters" on for: turned off again when it stops */
+	private static List<CountersModel> _scratchPersistOn = new ArrayList<>();
+
 	/** <i>Tools &rarr; Top SQL Explorer (in browser)</i>: start the web server if needed, then open the page */
 	public static void openTopSqlExplorer(Component owner)
 	{
 		if ( ! PersistentCounterHandler.hasInstance() )
 		{
-			JOptionPane.showMessageDialog(owner,
-					"<html>Top SQL Explorer reads the <b>recorded</b> data, and this session is not recorded.<br>"
-					+ "<br>"
-					+ "Connect again with <i>Record this Session</i> turned on (in the Connect dialog).</html>",
-					"Top SQL Explorer", JOptionPane.INFORMATION_MESSAGE);
-			return;
+			if ( ! CounterController.getInstance().isMonConnected() )
+			{
+				JOptionPane.showMessageDialog(owner,
+						"<html>Top SQL Explorer reads the <b>recorded</b> data.<br>"
+						+ "Connect to a server first (with or without <i>Record this Session</i>).</html>",
+						"Top SQL Explorer", JOptionPane.INFORMATION_MESSAGE);
+				return;
+			}
+			if ( ! startScratchRecording(owner) )
+				return;
 		}
 
 		if ( ! ensureStarted(owner) )
@@ -105,6 +128,169 @@ public class LocalWebDialog
 			showAddressAndToken(owner);
 		else
 			browse(owner, loginLink("/top-sql.html"));
+	}
+
+	/**
+	 * The session is not recorded: offer a temporary recording (an H2 database in the temp folder), started right
+	 * away without reconnecting (the collector picks it up at the next sample). Also turns "Save Counters" on for the
+	 * CMs Top SQL Explorer reads, until the recording stops. On disconnect/exit: {@link #scratchRecordingStopped(Component)}.
+	 * @return true if the recording was started
+	 */
+	private static boolean startScratchRecording(Component owner)
+	{
+		String srvName = DbxTune.stripSrvName(CounterController.getInstance().getServerName());
+		if (StringUtil.isNullOrBlank(srvName))
+			srvName = "unknown";
+		srvName = srvName.replaceAll("[^A-Za-z0-9._-]", "_");
+		File dir = new File(new File(System.getProperty("java.io.tmpdir"), "DbxTune-scratch"), srvName + "_" + ProcessHandle.current().pid());
+
+		// The CMs to save (the ones the user already saves stay as they are)
+		List<CountersModel> turnOn = new ArrayList<>();
+		List<String>        names  = new ArrayList<>();
+		for (String name : TOP_SQL_CMS)
+		{
+			CountersModel cm = CounterController.getInstance().getCmByName(name);
+			if (cm != null && cm.isActive() && ! cm.isPersistCountersEnabled())
+			{
+				turnOn.add(cm);
+				names.add(cm.getDisplayName());
+			}
+		}
+
+		int answer = JOptionPane.showConfirmDialog(owner,
+				"<html>Top SQL Explorer reads the <b>recorded</b> data, and this session is not recorded.<br>"
+				+ "<br>"
+				+ "Start a <b>temporary recording</b> now? No reconnect is needed.<br>"
+				+ "<ul>"
+				+ "<li>Folder: <code>" + StringUtil.toHtmlStringExceptNl(dir.getAbsolutePath()) + "</code></li>"
+				+ "<li>When you disconnect or exit, you choose: keep it (moved to the recordings folder) or delete it.</li>"
+				+ (names.isEmpty() ? "" : "<li>Also saves: " + StringUtil.toHtmlStringExceptNl(String.join(", ", names)) + " (only while it records).</li>")
+				+ "</ul>"
+				+ "The page fills up as the samples come in.</html>",
+				"Top SQL Explorer - Start a Temporary Recording", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
+		if (answer != JOptionPane.OK_OPTION)
+			return false;
+
+		try
+		{
+			Configuration props = new Configuration();
+			props.setProperty(PersistentCounterHandler.PROPKEY_WriterClass, PersistWriterJdbc.class.getName());
+			props.setProperty(PersistWriterJdbc.PROPKEY_jdbcDriver,   "org.h2.Driver");
+			props.setProperty(PersistWriterJdbc.PROPKEY_jdbcUrl,      "jdbc:h2:file:" + dir.getAbsolutePath().replace('\\', '/') + "/${SERVERNAME}_${DATE}");
+			props.setProperty(PersistWriterJdbc.PROPKEY_jdbcUsername, "sa");
+			props.setProperty(PersistWriterJdbc.PROPKEY_jdbcPassword, "");
+
+			// The same as ConnectionDialog.pcsConnect()
+			PersistentCounterHandler pch = new PersistentCounterHandler(DbxTune.getInstance().createPcsObjectLookupInspector(), DbxTune.getInstance().createPcsSqlCaptureBroker());
+			pch.init(props);
+			if ( ! pch.hasWriters() )
+				throw new Exception("No writers installed to the PersistentCounterHandler.");
+
+			for (CountersModel cm : turnOn)
+				cm.setPersistCounters(true, false); // not saved in the user's settings
+			_scratchPersistOn = turnOn;
+			_scratchDir       = dir;
+
+			PersistentCounterHandler.setInstance(pch);
+			pch.start();
+
+			// The same as MainFrame after a connect with recording: status bar + queue info
+			pch.addChangeListener(MainFrame.getInstance());
+			MainFrame.getInstance().startPcsConsumeMonitor();
+
+			_logger.info("Started a temporary recording in '" + dir + "' (Top SQL Explorer in the browser). Save Counters turned on for: " + names);
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_logger.error("Problems starting the temporary recording in '" + dir + "'.", ex);
+			SwingUtils.showErrorMessage(owner, "Temporary Recording", "Problems starting the temporary recording.", ex);
+			return false;
+		}
+	}
+
+	/**
+	 * Called at the end of a disconnect (also on exit), after the recording was stopped: if it was the temporary
+	 * recording, ask whether to keep it (moved to the recordings folder) or delete it.
+	 */
+	public static void scratchRecordingStopped(Component owner)
+	{
+		if (_scratchDir == null)
+			return;
+		File dir = _scratchDir;
+		_scratchDir = null;
+
+		for (CountersModel cm : _scratchPersistOn)
+			cm.setPersistCounters(false, false);
+		_scratchPersistOn = new ArrayList<>();
+
+		if ( ! dir.exists() )
+			return;
+
+		String saveDir = StringUtil.getEnvVariableValue("DBXTUNE_SAVE_DIR");
+		if (StringUtil.isNullOrBlank(saveDir))
+			saveDir = AppDir.getAppDataDir();
+		File keepDir = new File(saveDir, "scratch_" + dir.getName().replaceAll("_[0-9]+$", "") + "_" + new SimpleDateFormat("yyyy-MM-dd_HHmmss").format(new Date()));
+		long sizeMb = FileUtils.sizeOfDirectory(dir) / 1024 / 1024;
+
+		Object[] options = { "Keep", "Delete" };
+		int answer = JOptionPane.showOptionDialog(owner,
+				"<html>Keep the temporary recording (" + sizeMb + " MB)?<br>"
+				+ "<br>"
+				+ "<b>Keep</b>: moved to <code>" + StringUtil.toHtmlStringExceptNl(keepDir.getAbsolutePath()) + "</code><br>"
+				+ "<b>Delete</b>: removes <code>" + StringUtil.toHtmlStringExceptNl(dir.getAbsolutePath()) + "</code></html>",
+				"Temporary Recording", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
+		try
+		{
+			if (answer == 0)
+			{
+				Files.createDirectories(keepDir.getParentFile().toPath());
+				FileUtils.moveDirectory(dir, keepDir);
+				_logger.info("Kept the temporary recording: moved '" + dir + "' to '" + keepDir + "'.");
+			}
+			else
+			{
+				FileUtils.deleteDirectory(dir);
+				_logger.info("Deleted the temporary recording '" + dir + "'.");
+			}
+		}
+		catch (Exception ex)
+		{
+			_logger.error("Problems with the temporary recording '" + dir + "'.", ex);
+			SwingUtils.showErrorMessage(owner, "Temporary Recording", "Problems with the temporary recording '" + dir + "'.", ex);
+		}
+	}
+
+	/**
+	 * At GUI start: delete temporary recordings left by a DbxTune that didn't exit normally (its process is gone)
+	 * and that are older than 1 day (so a crash can still be rescued from the temp folder the same day).
+	 */
+	public static void deleteScratchLeftovers()
+	{
+		File[] dirs = new File(System.getProperty("java.io.tmpdir"), "DbxTune-scratch").listFiles(File::isDirectory);
+		if (dirs == null)
+			return;
+		long dayAgo = System.currentTimeMillis() - 24L * 3600 * 1000;
+		for (File d : dirs)
+		{
+			try
+			{
+				long pid = Long.parseLong(d.getName().replaceAll("^.*_", ""));
+				if (ProcessHandle.of(pid).isPresent())
+					continue;
+				long newest = d.lastModified();
+				for (File f : FileUtils.listFiles(d, null, true))
+					newest = Math.max(newest, f.lastModified());
+				if (newest > dayAgo)
+					continue;
+				FileUtils.deleteDirectory(d);
+				_logger.info("Deleted a temporary recording left by an earlier " + Version.getAppName() + " (process " + pid + " is gone): '" + d + "'.");
+			}
+			catch (Exception ex)
+			{
+				_logger.info("Could not delete the old temporary recording '" + d + "': " + ex);
+			}
+		}
 	}
 
 	/** <i>Tools &rarr; Web Server Address and Token</i>: the address, a one-time link and the access token, with Copy buttons */
