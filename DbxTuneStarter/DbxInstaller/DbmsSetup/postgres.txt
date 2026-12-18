@@ -50,6 +50,11 @@
 **                           pg_ls_waldir(), and the pg_buffercache/pg_stat_statements/pg_wait_sampling functions
 **   pg_read_all_data        RECOMMENDED (Postgres 14+): lets pg_stats show column widths/null_frac so CmPgTableBloat
 **                           estimates Table & B-Tree Index bloat purely from catalogs with zero heap/index disk I/O
+**                           SECURITY: it gives the login SELECT on ALL tables, views and sequences in ALL databases.
+**                           PostgresTune does not use that, but the login COULD read all data. And pg_stats itself holds
+**                           sample data values (most_common_vals, histogram_bounds), which the login then sees too.
+**                           Decide with your security team. Without it ONLY the bloat numbers are missing
+**                           (missing_stats = true); everything else works with pg_monitor alone.
 **   pg_read_server_files    OPTIONAL: only to read the server's error log (section 2)
 **
 ** If a Performance Counter can't read what it needs, it will be DISABLED.
@@ -83,6 +88,7 @@ psql
 CREATE ROLE dbxtune LOGIN PASSWORD 'the-long-and-arbitrary-password';
 GRANT pg_monitor TO dbxtune;
 GRANT pg_read_all_data TO dbxtune;   -- RECOMMENDED (Postgres 14+): Table & B-Tree Index bloat via pg_stats (zero disk I/O)
+                                     -- SECURITY: gives SELECT on ALL data, see 'WHAT THE LOGIN NEEDS' above
 
 ## pg_hba.conf: the login must be allowed to connect from the host where PostgresTune runs, for example:
 ##   host    all    dbxtune    10.1.2.3/32    scram-sha-256

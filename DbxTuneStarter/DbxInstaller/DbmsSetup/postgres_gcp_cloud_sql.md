@@ -186,6 +186,7 @@ Connect to the Cloud SQL instance as `postgres` (or another login with `cloudsql
 --    RECOMMENDED (PG 14+): Also grant 'pg_read_all_data' so CmPgTableBloat
 --    can estimate Table & B-Tree Index bloat from pg_stats with ZERO
 --    heap/index disk I/O (pg_stats only shows columns the login may SELECT).
+--    SECURITY: it gives SELECT on ALL data, see the note below this block.
 --    Choose EITHER Way 1A (IAM Service Account) OR Way 1B (SQL Password):
 -- =====================================================================
 
@@ -231,6 +232,12 @@ CREATE TABLE IF NOT EXISTS public.postgrestune_ha_dummy_update (
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.postgrestune_ha_dummy_update TO "dbxtune-monitor@<PROJECT_ID>.iam"; -- (or TO dbxtune)
 ```
+
+> [!IMPORTANT]
+> **Security: what `pg_read_all_data` gives the login.**
+> - It gives the monitoring login **SELECT on every table, view and sequence in every database** (Postgres 14+). PostgresTune itself never selects from user tables: it only reads `avg_width` and `null_frac` from `pg_stats` to estimate bloat. But the login *could* read all data, so treat its credentials (or the `dbxtune-monitor` service account) accordingly.
+> - `pg_stats` itself holds **sample data values**: the columns `most_common_vals` and `histogram_bounds` contain real values from the tables. They become visible to the login with this grant.
+> - Decide with your security team whether this is acceptable. **Without the grant only the bloat numbers are missing** (the 'Table Bloat' tab, the TableBloat alarm and the DSR section 'Table & Index Bloat' show `missing_stats = true`); everything else works with `pg_monitor` alone.
 
 > [!NOTE]
 > **What is NOT needed on GCP Cloud SQL:**
