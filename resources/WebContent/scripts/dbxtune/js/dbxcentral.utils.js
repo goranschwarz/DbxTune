@@ -109,6 +109,25 @@ function isParameter(key)
 //}
 
 /**
+ * The page is served by a DbxTune GUI's own web server (Tools -> Top SQL Explorer (in browser)), not by DbxCentral.
+ * Adds the class 'dbx-local-mode' to <body>: the CSS (dbxNavbar.css, dbxTopSql.css) hides the DbxCentral-only links
+ * and cards. The brand shows the tool and server instead of "DbxCentral".
+ */
+function dbxApplyLocalMode(info)
+{
+	window.dbxLocalMode = info || true;
+	document.body.classList.add("dbx-local-mode");
+
+	var brand = document.querySelector(".navbar-brand");
+	if (brand)
+	{
+		brand.textContent = (info && info.appName ? info.appName : "DbxTune") + (info && info.serverName ? " - " + info.serverName : "");
+		brand.setAttribute("href", "/top-sql.html");
+		brand.title = "Served by the " + (info && info.appName ? info.appName : "DbxTune") + " GUI (no DbxCentral)";
+	}
+}
+
+/**
  * Utility function: check if a user is logged in, a callback function will be called on completion
  */
 function isLoggedIn(callback)
@@ -132,6 +151,10 @@ function isLoggedIn(callback)
 
 			if (jsonResp.hasOwnProperty("isAdmin"))
 				isAdmin    = jsonResp.isAdmin;
+
+			// Served by a DbxTune GUI (no DbxCentral): hide what only DbxCentral has
+			if (jsonResp.localMode)
+				dbxApplyLocalMode(jsonResp);
 
 			// Set some stuff in the NavigationBar (elements may not exist on all pages)
 			var elIn   = document.getElementById("dbx-nb-isLoggedIn-div");

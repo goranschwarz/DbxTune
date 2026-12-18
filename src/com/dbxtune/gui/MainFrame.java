@@ -480,6 +480,8 @@ public abstract class MainFrame
 	private JMenuItem           _wizardCrUdCm_mi;
 	private JMenuItem           _doGc_mi;
 	private JMenuItem           _pcsAddDdlObject_mi;
+	private JMenuItem           _localWebTopSql_mi;
+	private JMenuItem           _localWebInfo_mi;
 
 	// Help
 	private JMenu               _help_m;
@@ -1585,6 +1587,8 @@ public abstract class MainFrame
 					CounterController.getInstance().shutdown();
 
 				action_disconnect(null, false);
+
+				LocalWebDialog.stopServer();
 				
 //				dispose();
 				System.exit(0);
@@ -1909,6 +1913,17 @@ public abstract class MainFrame
 		menu.add(_wizardCrUdCm_mi);
 		menu.add(_doGc_mi);
 		menu.add(_pcsAddDdlObject_mi);
+
+		// Top SQL Explorer (and the plan viewers) in the browser, served by this GUI (no DbxCentral needed)
+		_localWebTopSql_mi             = new JMenuItem("Top SQL Explorer (in browser)...");
+		_localWebInfo_mi               = new JMenuItem("Web Server Address and Token...");
+		_localWebTopSql_mi            .setToolTipText("<html>Top SQL Explorer for the recorded data of this session, in your web browser.<br>The first time, a small web server is started (you choose where it listens).</html>");
+		_localWebInfo_mi              .setToolTipText("<html>The address and access token of the web server, to open the pages from another browser (or machine).</html>");
+		_localWebTopSql_mi            .addActionListener(e -> LocalWebDialog.openTopSqlExplorer(this));
+		_localWebInfo_mi              .addActionListener(e -> LocalWebDialog.showAddressAndToken(this));
+		menu.addSeparator();
+		menu.add(_localWebTopSql_mi);
+		menu.add(_localWebInfo_mi);
 		
 		return menu;
 	}

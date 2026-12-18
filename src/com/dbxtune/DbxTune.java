@@ -1461,15 +1461,6 @@ public abstract class DbxTune
 			}
 		}
 
-boolean startEvenIfGui_justToTestTheService = "gorans3".equals(StringUtil.getHostname());
-if (_gui && startEvenIfGui_justToTestTheService)
-{
-	(new Exception("REMOVE THIS, we should NOT start a Management Server in GUI Mode...")).printStackTrace();
-
-	NoGuiManagementServer noGuiMngmntSrv = new NoGuiManagementServer();
-	NoGuiManagementServer.setInstance(noGuiMngmntSrv);
-	noGuiMngmntSrv.startServer();
-}
 		// 
 		// Create a file, that will be deleted when the process ends.
 		// This file will hold various configuration about the NO-GUI process

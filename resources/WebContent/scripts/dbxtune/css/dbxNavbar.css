@@ -81,3 +81,22 @@ nav.navbar                                        { font-size:1rem; }
 		display: none;
 	}
 }
+
+/* Served by a DbxTune GUI's own web server (dbxApplyLocalMode() in dbxcentral.utils.js): hide what only DbxCentral has */
+.dbx-local-mode .navbar a[href="/overview"],
+.dbx-local-mode .navbar a[href^="/admin/"],
+.dbx-local-mode .navbar a[href="/llm-ai-advice.html"],
+.dbx-local-mode .navbar a[href="/desktop_app.html"],
+.dbx-local-mode .navbar a[href="/logout"],
+.dbx-local-mode .navbar a[onclick^="dbxOpenSettings"],
+.dbx-local-mode .navbar .dbx-dropdown-submenu:has(a[href^="/deadlock/"]),
+.dbx-local-mode .navbar .dropdown-divider {
+	display: none !important;
+}
+/* ... the user menu has nothing left (Settings / Logout are DbxCentral's): the name is just a label */
+.dbx-local-mode .navbar #navbarDropdownMenuLink {
+	pointer-events: none;
+}
+.dbx-local-mode .navbar #navbarDropdownMenuLink::after {
+	display: none;
+}

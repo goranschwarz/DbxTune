@@ -1890,3 +1890,10 @@
 .tsq-flt-rm, .tsq-flt-add { border: none; background: none; color: var(--tsq-muted); cursor: pointer; font-size: 14px; padding: 0 4px; }
 .tsq-flt-add { color: var(--tsq-primary); font-size: 12px; padding: 2px 0; }
 .tsq-flt-cond + .tsq-flt-row, .tsq-flt-body > .tsq-flt-row:first-child { align-items: baseline; }
+
+/* Served by a DbxTune GUI (no DbxCentral): no Server Load card (DbxCentral's graph data) and no graph.html links */
+.dbx-local-mode .tsq-sl-card,
+.dbx-local-mode .tsq-sl-hidden,
+.dbx-local-mode a[href^="/graph.html"] {
+	display: none !important;
+}
