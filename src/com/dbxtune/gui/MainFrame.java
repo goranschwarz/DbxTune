@@ -147,6 +147,8 @@ import com.dbxtune.pcs.InMemoryCounterHandler;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.PersistWriterStatistics;
+import com.dbxtune.mgt.controllers.CmDataServlet;
+import com.dbxtune.pcs.OfflineRecording;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.pcs.report.DailySummaryReportDialog;
 import com.dbxtune.sql.JdbcUrlParser;
@@ -3759,6 +3761,10 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 					getWaitDialog().setState("Stopping Offline Reader Handler.");
 					PersistReader.getInstance().shutdown();
 					PersistReader.setInstance(null);
+
+					// The web pages' own connections to the recording (Top SQL Explorer in the browser)
+					OfflineRecording.close();
+					CmDataServlet.closeHistoricalConnections();
 				}
 				
 		//FIXME: need much more work

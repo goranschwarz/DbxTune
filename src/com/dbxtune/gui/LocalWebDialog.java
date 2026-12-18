@@ -63,6 +63,8 @@ import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.mgt.LocalWebAccessFilter;
 import com.dbxtune.mgt.NoGuiManagementServer;
+import com.dbxtune.pcs.OfflineRecording;
+import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.utils.Configuration;
@@ -91,6 +93,7 @@ public class LocalWebDialog
 	private static final String LISTEN_LOCAL   = "127.0.0.1";
 	private static final String LISTEN_NETWORK = "0.0.0.0";
 	private static final String PORT_ANY       = "Any free port (from 8900)";
+	private static final int    WRAP_WIDTH     = 480; // px, of the long texts in the start dialog
 
 	/** The running server, null until the first use */
 	private static NoGuiManagementServer _server;
@@ -109,15 +112,20 @@ public class LocalWebDialog
 	{
 		if ( ! PersistentCounterHandler.hasInstance() )
 		{
-			if ( ! CounterController.getInstance().isMonConnected() )
+			if (PersistReader.hasInstance())
+			{
+				if ( ! openOfflineRecording(owner) )
+					return;
+			}
+			else if ( ! CounterController.getInstance().isMonConnected() )
 			{
 				JOptionPane.showMessageDialog(owner,
 						"<html>Top SQL Explorer reads the <b>recorded</b> data.<br>"
-						+ "Connect to a server first (with or without <i>Record this Session</i>).</html>",
+						+ "Connect to a server first (with or without <i>Record this Session</i>), or open a recording.</html>",
 						"Top SQL Explorer", JOptionPane.INFORMATION_MESSAGE);
 				return;
 			}
-			if ( ! startScratchRecording(owner) )
+			else if ( ! startScratchRecording(owner) )
 				return;
 		}
 
@@ -293,10 +301,37 @@ public class LocalWebDialog
 		}
 	}
 
+	/**
+	 * A recording is opened in the GUI (offline): open it for the web pages, with their own read-only connection
+	 * (again if the GUI opened another recording since). Closed by MainFrame on disconnect.
+	 * @return false on errors (shown)
+	 */
+	private static boolean openOfflineRecording(Component owner)
+	{
+		PersistReader reader = PersistReader.getInstance();
+		OfflineRecording rec = OfflineRecording.getInstance();
+		if (rec != null && reader.getJdbcUrl().equals(rec.getRecordingUrl()))
+			return true;
+		try
+		{
+			OfflineRecording.open(reader.getJdbcDriver(), reader.getJdbcUrl(), reader.getJdbcUser(), reader.getJdbcPasswd());
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_logger.error("Problems opening the recording '" + reader.getJdbcUrl() + "' for the web pages.", ex);
+			SwingUtils.showErrorMessage(owner, "Top SQL Explorer", "Problems opening the recording for the web pages.", ex);
+			return false;
+		}
+	}
+
 	/** <i>Tools &rarr; Web Server Address and Token</i>: the address, a one-time link and the access token, with Copy buttons */
 	public static void showAddressAndToken(Component owner)
 	{
 		if ( ! ensureStarted(owner) )
+			return;
+
+		if ( ! PersistentCounterHandler.hasInstance() && PersistReader.hasInstance() && ! openOfflineRecording(owner) )
 			return;
 
 		String pageUrl = baseUrl() + "/top-sql.html";
@@ -367,14 +402,16 @@ public class LocalWebDialog
 
 		JLabel firewall_lbl = new JLabel(" ");
 
-		JPanel p = new JPanel(new MigLayout("insets 0, wrap 1", "[500lp]"));
-		p.add(new JLabel("<html>Top SQL Explorer and the plan viewers run in your web browser, served by "
+		// The long texts: a fixed width in the HTML, so Swing knows the wrapped height (else the dialog is cut off at the bottom)
+		String w = "<html><body style='width:" + WRAP_WIDTH + "px'>";
+		JPanel p = new JPanel(new MigLayout("insets 0, wrap 1", "[]"));
+		p.add(new JLabel(w + "Top SQL Explorer and the plan viewers run in your web browser, served by "
 				+ Version.getAppName() + " itself (no DbxCentral needed).<br>"
 				+ "The web server runs until " + Version.getAppName() + " exits.</html>"), "wrap 10");
 		p.add(new JLabel("<html><b>Listen on</b></html>"));
 		p.add(local_rb, "gapleft 10");
 		p.add(network_rb, "gapleft 10");
-		p.add(new JLabel("<html><font color='gray'>For example when " + Version.getAppName()
+		p.add(new JLabel(w + "<font color='gray'>For example when " + Version.getAppName()
 				+ " runs on a jump host, and the browser on your own PC. Every browser needs the access token.</font></html>"), "gapleft 30, wrap 10");
 		p.add(new JLabel("<html><b>Port</b></html>"));
 		p.add(port_cbx, "gapleft 10, width 220lp!");
@@ -403,7 +440,8 @@ public class LocalWebDialog
 					// stale answer (the choice changed meanwhile)?
 					if ( ! network_rb.isSelected() || parsePort(port_cbx.getSelectedItem()) != port )
 						return;
-					try { firewall_lbl.setText(get()); } catch (Exception ex) { firewall_lbl.setText(" "); }
+					try { String hint = get(); firewall_lbl.setText(hint.startsWith("<html>") ? w + hint.substring("<html>".length()) : hint); }
+					catch (Exception ex) { firewall_lbl.setText(" "); }
 					SwingUtilities.getWindowAncestor(firewall_lbl).pack();
 				}
 			}.execute();

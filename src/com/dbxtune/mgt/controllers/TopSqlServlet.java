@@ -80,6 +80,7 @@ import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.central.controllers.Helper;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.pcs.PersistWriterJdbc;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.pcs.report.content.ase.AseAbstract;
 import com.dbxtune.pcs.report.content.db2.Db2Abstract;
@@ -781,19 +782,12 @@ extends HttpServlet
 	throws IOException
 	{
 
-		if (!PersistentCounterHandler.hasInstance())
-		{
-			resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-			om.writeValue(out, errMap("no-pcs", "PersistentCounterHandler is not running on this collector."));
-			out.flush();
-			return;
-		}
-
-		PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
+		// The live recording, or the recording opened in the GUI (offline)
+		RecordingFileSet writer = RecordingFileSet.getActive();
 		if (writer == null)
 		{
 			resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-			om.writeValue(out, errMap("no-writer", "PersistWriterJdbc is not available on this collector."));
+			om.writeValue(out, errMap("no-pcs", "No recording: the collector does not record (PersistentCounterHandler/PersistWriterJdbc is not running)."));
 			out.flush();
 			return;
 		}
@@ -813,7 +807,7 @@ extends HttpServlet
 		doGetLocked(req, resp, om, out, params, writer);
 	}
 
-	private void doGetLocked(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, PrintWriter out, TopSqlRequest params, PersistWriterJdbc writer)
+	private void doGetLocked(HttpServletRequest req, HttpServletResponse resp, ObjectMapper om, PrintWriter out, TopSqlRequest params, RecordingFileSet writer)
 	throws IOException
 	{
 		DayResolution dayRes = resolveDayResolution(params.startTs, params.endTs, writer);
@@ -1079,7 +1073,7 @@ extends HttpServlet
 		throw new IllegalArgumentException("Cannot parse timestamp expression: '" + expr + "'");
 	}
 
-	static void applyAllAvailableBounds(TopSqlRequest params, PersistWriterJdbc writer)
+	static void applyAllAvailableBounds(TopSqlRequest params, RecordingFileSet writer)
 	{
 		try
 		{
@@ -1162,12 +1156,12 @@ extends HttpServlet
 	 * read-only historical or live PCS connection via CmDataServlet, tracking
 	 * missing days and available recording date keys.
 	 */
-	static List<DayConnection> resolveDayConnections(Timestamp startTs, Timestamp endTs, PersistWriterJdbc writer)
+	static List<DayConnection> resolveDayConnections(Timestamp startTs, Timestamp endTs, RecordingFileSet writer)
 	{
 		return resolveDayResolution(startTs, endTs, writer).dayConns;
 	}
 
-	static DayResolution resolveDayResolution(Timestamp startTs, Timestamp endTs, PersistWriterJdbc writer)
+	static DayResolution resolveDayResolution(Timestamp startTs, Timestamp endTs, RecordingFileSet writer)
 	{
 		DayResolution res = new DayResolution();
 		if (!writer.isH2DateRolling())

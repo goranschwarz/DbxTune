@@ -40,8 +40,7 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.pcs.PersistentCounterHandler;
-import com.dbxtune.pcs.PersistWriterJdbc;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.TimeUtils;
 
@@ -117,12 +116,9 @@ extends HttpServlet
 
 		// --- Get DB connection ---
 		DbxConnection conn = null;
-		if (PersistentCounterHandler.hasInstance())
-		{
-			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
-			if (writer != null)
-				conn = CmDataServlet.getConnectionForTimestamp(ts, writer);
-		}
+		RecordingFileSet writer = RecordingFileSet.getActive();
+		if (writer != null)
+			conn = CmDataServlet.getConnectionForTimestamp(ts, writer);
 
 		if (conn == null)
 		{

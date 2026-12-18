@@ -37,9 +37,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.config.dbms.DbmsConfigTextManager;
 import com.dbxtune.config.dbms.IDbmsConfigText;
-import com.dbxtune.pcs.PersistentCounterHandler;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.pcs.PersistWriterBase;
-import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.sql.conn.DbxConnection;
 
 import com.dbxtune.central.controllers.Helper;
@@ -138,12 +137,9 @@ public class DbmsConfigServlet extends HttpServlet
 
 		// Resolve connection (live or historical H2)
 		DbxConnection conn = null;
-		if (PersistentCounterHandler.hasInstance())
-		{
-			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
-			if (writer != null)
-				conn = CmDataServlet.getConnectionForTimestamp(ts, writer);
-		}
+		RecordingFileSet writer = RecordingFileSet.getActive();
+		if (writer != null)
+			conn = CmDataServlet.getConnectionForTimestamp(ts, writer);
 		if (conn == null)
 		{
 			om.writeValue(out, errMap("no-data", "No storage connection available"));

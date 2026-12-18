@@ -49,7 +49,7 @@ import com.dbxtune.ICounterController;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.CountersModelAppend;
 import com.dbxtune.pcs.PersistentCounterHandler;
-import com.dbxtune.pcs.PersistWriterJdbc;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
@@ -121,16 +121,13 @@ extends HttpServlet
 		DbxConnection conn      = null;
 		boolean       isLive    = true;
 		String        noConnMsg = "No storage connection available";
-		if (PersistentCounterHandler.hasInstance())
+		RecordingFileSet writer = RecordingFileSet.getActive();
+		if (writer != null)
 		{
-			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
-			if (writer != null)
-			{
-				isLive    = CmDataServlet.isLiveRecording(ts, writer);
-				conn      = CmDataServlet.getConnectionForTimestamp(ts, writer);
-				if (conn == null)
-					noConnMsg = CmDataServlet.buildNoConnectionMessage(ts, writer);
-			}
+			isLive    = CmDataServlet.isLiveRecording(ts, writer);
+			conn      = CmDataServlet.getConnectionForTimestamp(ts, writer);
+			if (conn == null)
+				noConnMsg = CmDataServlet.buildNoConnectionMessage(ts, writer);
 		}
 
 		if (conn == null)

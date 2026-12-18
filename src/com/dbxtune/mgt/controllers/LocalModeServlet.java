@@ -34,6 +34,7 @@ import javax.servlet.http.HttpServletResponse;
 
 import com.dbxtune.CounterController;
 import com.dbxtune.Version;
+import com.dbxtune.pcs.OfflineRecording;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -73,7 +74,7 @@ extends HttpServlet
 			m.put("localMode"    , true);
 			m.put("appName"      , Version.getAppName());
 			m.put("serverName"   , getServerName());
-			m.put("recordingMode", PersistentCounterHandler.hasInstance() ? "live" : "none");
+			m.put("recordingMode", PersistentCounterHandler.hasInstance() ? "live" : OfflineRecording.getInstance() != null ? "offline" : "none");
 			result = m;
 
 			// as DbxCentral's LoginCheckServlet: the JavaScript does JSON.parse() on the text
@@ -115,9 +116,11 @@ extends HttpServlet
 		new ObjectMapper().writeValue(response.getOutputStream(), result);
 	}
 
-	/** Name of the server the GUI monitors (null until the first sample) */
+	/** Name of the server the GUI monitors (null until the first sample), or the one in the recording opened offline */
 	private static String getServerName()
 	{
+		if ( ! PersistentCounterHandler.hasInstance() && OfflineRecording.getInstance() != null )
+			return OfflineRecording.getInstance().getServerName();
 		if ( ! CounterController.hasInstance() )
 			return null;
 		return CounterController.getInstance().getServerName();
