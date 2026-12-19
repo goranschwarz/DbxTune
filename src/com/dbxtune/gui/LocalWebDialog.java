@@ -70,6 +70,7 @@ import com.dbxtune.pcs.OfflineRecording;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.pcs.PersistentCounterHandler;
+import com.dbxtune.tools.sqlw.QueryWindow;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
@@ -452,7 +453,9 @@ public class LocalWebDialog
 		// The long texts: a fixed width in the HTML, so Swing knows the wrapped height (else the dialog is cut off at the bottom)
 		String w = "<html><body style='width:" + WRAP_WIDTH + "px'>";
 		JPanel p = new JPanel(new MigLayout("insets 0, wrap 1", "[]"));
-		p.add(new JLabel(w + "Top SQL Explorer and the plan viewers run in your web browser, served by "
+		// SQL Window has no recording (no Top SQL Explorer): only the plan viewers
+		String whatRuns = QueryWindow.APP_NAME.equals(Version.getAppName()) ? "The plan viewers run" : "Top SQL Explorer and the plan viewers run";
+		p.add(new JLabel(w + whatRuns + " in your web browser, served by "
 				+ Version.getAppName() + " itself (no DbxCentral needed).<br>"
 				+ "The web server runs until " + Version.getAppName() + " exits.</html>"), "wrap 10");
 		p.add(new JLabel("<html><b>Listen on</b></html>"));
