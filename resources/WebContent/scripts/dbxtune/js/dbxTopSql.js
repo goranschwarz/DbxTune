@@ -1946,6 +1946,7 @@ var DbxTopSql = (function () {
 			periodKey:         initPKey,
 			customStart:       opts.startTime   || '',
 			customEnd:         opts.endTime     || '',
+			offlineSpanPending: !!opts.offlineSpan, // no period in the URL: an offline recording opens on its own days (applyOfflineSpan)
 			allRefined:        false,
 			viewMode:          opts.viewMode    || 'workbench', // workbench | matrix
 			rankBy:            opts.rankBy      || 'share',
@@ -3347,6 +3348,28 @@ var DbxTopSql = (function () {
 			return false;
 		}
 
+		/**
+		 * A recording opened offline in the GUI and no period in the URL: show the recording's own days instead of
+		 * "the last 4 hours from now" (at most its last 7 days: longer asks for a confirm). Once: the user's choices win after.
+		 * Called after the first response and when /login-check lands ('dbx-local-mode' event): they come in any order.
+		 */
+		function applyOfflineSpan() {
+			var d = state.data;
+			if (!state.offlineSpanPending || !d || !(window.dbxLocalMode && window.dbxLocalMode.recordingMode === 'offline')) return false;
+			state.offlineSpanPending = false;
+			var avail = Array.isArray(d.availableDays) ? d.availableDays.filter(Boolean).slice().sort() : [];
+			if (avail.length === 0) return false;
+			var newest   = avail[avail.length - 1];
+			var weekFrom = fmtLocalTs(new Date(parseTsLocalMs(newest + ' 00:00:00') - 6 * 86400000)).slice(0, 10);
+			state.periodKey   = 'custom';
+			state.customStart = (avail[0] < weekFrom ? weekFrom : avail[0]) + ' 00:00:00';
+			state.customEnd   = newest + ' 23:59:59';
+			if (el('resetZoom')) el('resetZoom').style.display = '';
+			renderPeriodControls();
+			fetchTopSql();
+			return true;
+		}
+
 		function fetchTopSql() {
 			if (!state.srv) {
 				renderBody();
@@ -3418,6 +3441,7 @@ var DbxTopSql = (function () {
 						state.data  = null;
 					} else {
 						state.data = json;
+						if (applyOfflineSpan()) return;
 						populateDynamicDropdowns(json);
 					}
 					renderFilterUi();
@@ -8197,6 +8221,7 @@ var DbxTopSql = (function () {
 		el('listSrc').addEventListener('mouseleave', function () { if (!isSourceMenuOpen()) hideSourceTip(); });
 
 		el('refresh').addEventListener('click', function () { fetchTopSql(); });
+		document.addEventListener('dbx-local-mode', function () { applyOfflineSpan(); }); // /login-check came after the first response
 		el('export').addEventListener('click',  function () { exportStandaloneHtml(); });
 		el('help').addEventListener('click',    function () { showHelpModal(mountEl); });
 
@@ -8317,6 +8342,7 @@ var DbxTopSql = (function () {
 			hours:        hoursVal,
 			useDaysParam: daysNum > 0,
 			periodKey:    isAll ? 'all' : '',
+			offlineSpan:  !rawDays && !rawHours && !rawPer && !sp.get('startTime'),
 			startTime:    sp.get('startTime') || '',
 			endTime:      sp.get('endTime')   || '',
 			rankBy:       sp.get('rankBy')    || 'share',

@@ -122,6 +122,9 @@ function dbxApplyLocalMode(info)
 	if (info && info.recordingMode === "offline")
 		document.body.classList.add("dbx-offline-recording");
 
+	// The Top SQL page may have its first data already (it then opens an offline recording on the recording's own days)
+	document.dispatchEvent(new CustomEvent("dbx-local-mode"));
+
 	var brand = document.querySelector(".navbar-brand");
 	if (brand)
 	{
