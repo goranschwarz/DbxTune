@@ -400,6 +400,8 @@ window.AseShowplan = (function () {
 		{ re: /^Positioning at start of table\.?$/i,               set: { positioning: 'StartOfTable' } },
 		{ re: /^Positioning at end of table\.?$/i,                 set: { positioning: 'EndOfTable' } },
 		{ re: /^Positioning by key\.?$/i,                          set: { positioning: 'ByKey' } },
+		// The text-showplan form of the XML plan's <scanCoverage>Covered</scanCoverage>
+		{ re: /^Index contains all needed columns\.\s*Base table will not be read\.?$/i, set: { scanCoverage: 'Covered' } },
 		{ re: /^Using Clustered Index\.?$/i,                       set: { scanType: 'ClusteredIndexScan' } },
 		{ re: /^Index\s*:\s*(.+)$/i,                                handlerRe: function (node, m) { node.props.indexName = m[1].trim(); } },
 		{ re: /^\(Total Rows:\s*(\d+)\)$/i,                         handlerRe: function (node, m) { node.props.statTotalRows = m[1]; } },
@@ -904,6 +906,7 @@ window.AseShowplan = (function () {
 		+ '.ase-plan-metric-pct-warn { color: var(--sp-err); font-weight: 700; }'
 		+ '.ase-plan-detail-pct-warn { color: var(--sp-err); font-weight: 700; }'
 		+ '.ase-plan-metric-filter { color: var(--sp-blue-2); font-size: 0.85em; white-space: nowrap; }'
+		+ '.ase-plan-metric-covered { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 9px; background: var(--sp-ok-chip-bg); color: var(--sp-ok-chip-text); border: 1px solid var(--sp-ok-chip-border); }'
 		// position:fixed and attached to <body> (see the shared panel system in dbxShowplanGraph.js)
 		// so the panel is never clipped by the diagram's own overflow:auto viewport - JS supplies
 		// left/top. z-index clears Bootstrap's modal (1050) and its backdrop, since this also renders
@@ -1068,7 +1071,7 @@ window.AseShowplan = (function () {
 		var label = node.label;
 		if (scanType) {
 			if (/cluster/i.test(scanType))     label = 'Clustered Index Scan';
-			else if (/index/i.test(scanType))  label = 'Index Scan';
+			else if (/index/i.test(scanType))  label = isCoveringIndexScan(node) ? 'Covering Index Scan' : 'Index Scan';
 			else if (/table/i.test(scanType))  label = 'Table Scan';
 			if (label !== node.label) {
 				var positioning = node.props && node.props.positioning;
@@ -1080,6 +1083,17 @@ window.AseShowplan = (function () {
 		// Plan Analysis section, so it's visible right on the box like the "Large table/index" mark.
 		if (node.props && node.props.reformatWorktable) label += ' (Reformatting)';
 		return label;
+	}
+
+	// A non-clustered index scan where the index holds every column the query needs, so ASE never
+	// reads the base table (XML <scanCoverage>Covered</scanCoverage>, or the text-showplan line
+	// "Index contains all needed columns. Base table will not be read."). Not for a clustered index:
+	// its leaf level IS the data pages, so "covering" means nothing there.
+	function isCoveringIndexScan(node) {
+		var cov = node.props && node.props.scanCoverage;
+		if (!cov || !/^covered$/i.test(cov.trim())) return false;
+		var scanType = effectiveScanType(node);
+		return !!scanType && /index/i.test(scanType) && !/cluster/i.test(scanType);
 	}
 
 	// Plain-English "what does this operator actually do" text for the detail panel, sourced from
@@ -1813,6 +1827,12 @@ window.AseShowplan = (function () {
 				$metric.append($pct);
 			}
 			$box.append($metric);
+		}
+
+		if (isCoveringIndexScan(node)) {
+			$box.append($('<div class="ase-plan-metric ase-plan-metric-covered"></div>')
+				.attr('title', 'Index contains all needed columns. Base table will not be read.')
+				.text('\u2713 Covered: no table read'));
 		}
 
 		// Separate from the Est/Act line above: how much of what flowed INTO this node it discarded,
