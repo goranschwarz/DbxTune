@@ -222,6 +222,7 @@ import com.dbxtune.gui.FavoriteCommandDialog.VendorType;
 import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.JdbcMetaDataInfoDialog;
 import com.dbxtune.gui.JvmMemorySettingsDialog;
+import com.dbxtune.gui.LocalWebDialog;
 import com.dbxtune.gui.Log4jViewer;
 import com.dbxtune.gui.MainFrameAse;
 import com.dbxtune.gui.MainFrameSqlServer;
@@ -11716,6 +11717,10 @@ checkPanelSize(_resPanel, comp);
 			if (originTextObj != null && originTextObj instanceof String )
 			{
 				String originTextStr = (String) originTextObj;
+
+				// The statement that was explained (without "EXPLAIN ..."): the DbxTune Plan Viewer shows it with the plan
+				String sqlText       = tab.getModel() instanceof ResultSetTableModel ? ((ResultSetTableModel) tab.getModel()).getSqlText() : null;
+				String explainedSql  = sqlText == null ? null : sqlText.replaceFirst("(?is)^\\s*EXPLAIN\\b(\\s*\\([^)]*\\))?(\\s+(ANALYZE|VERBOSE|FORMAT\\s*=\\s*\\w+))*\\s+", "").trim();
 				
 				if (originTextStr.startsWith("<ShowPlanXML ") && Desktop.isDesktopSupported())
 				{
@@ -11901,6 +11906,20 @@ checkPanelSize(_resPanel, comp);
 					p.add(showplanIn__SSMS, "wrap");
 
 					//---------------------------------------------------------------
+					// View Showplan in: DbxTune Plan Viewer (the local web server, in the browser)
+					//---------------------------------------------------------------
+					JButton showplanIn__DbxTuneViewer = new JButton("View Showplan in: DbxTune Plan Viewer (browser)");
+					showplanIn__DbxTuneViewer.setToolTipText("<html>Open the plan in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+					showplanIn__DbxTuneViewer.addActionListener(e -> 
+					{
+						String localText = originTextStr;
+						if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_sqlserverShowplan_useEditorText, DEFAULT_sqlserverShowplan_useEditorText))
+							localText = StringUtil.hasValue(rsta.getSelectedText()) ? rsta.getSelectedText() : rsta.getText();
+						LocalWebDialog.openPlanInBrowser(_window, "sqlserver", localText, null, null);
+					});
+					p.add(showplanIn__DbxTuneViewer, "wrap");
+
+					//---------------------------------------------------------------
 					// Set what value to send to: Showplan Viewers
 					//---------------------------------------------------------------
 					final JComboBox<String> sendEditorOrOriginText = new JComboBox<String>(new String[] {
@@ -11987,7 +12006,30 @@ checkPanelSize(_resPanel, comp);
 					});
 					// Add the Button
 					p.add(showplanIn__ExtrenalBrowser, "wrap");
-					
+
+					//---------------------------------------------------------------
+					// View Execution Plan in: DbxTune Plan Viewer (the local web server, in the browser)
+					//---------------------------------------------------------------
+					JButton showplanIn__DbxTuneViewer = new JButton("View Execution Plan in: DbxTune Plan Viewer (browser)");
+					showplanIn__DbxTuneViewer.setToolTipText("<html>Open the plan in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+					showplanIn__DbxTuneViewer.addActionListener(e -> 
+					{
+						String localText = originTextStr;
+						if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_postgresShowplan_useEditorText, DEFAULT_postgresShowplan_useEditorText))
+							localText = StringUtil.hasValue(rsta.getSelectedText()) ? rsta.getSelectedText() : rsta.getText();
+						LocalWebDialog.openPlanInBrowser(_window, "postgres", localText, explainedSql, null);
+					});
+					p.add(showplanIn__DbxTuneViewer, "wrap");
+				}
+				else if (_conn.isDatabaseProduct(DbUtils.DB_PROD_NAME_MYSQL) && originTextStr.trim().startsWith("{") && "EXPLAIN".equalsIgnoreCase(tab.getColumnName(tab.getColumnCount() - 1))) // MySQL: EXPLAIN FORMAT=JSON
+				{
+					//---------------------------------------------------------------
+					// View Execution Plan in: DbxTune Plan Viewer (the local web server, in the browser)
+					//---------------------------------------------------------------
+					JButton showplanIn__DbxTuneViewer = new JButton("View Execution Plan in: DbxTune Plan Viewer (browser)");
+					showplanIn__DbxTuneViewer.setToolTipText("<html>Open the plan (the JSON of <code>EXPLAIN FORMAT=JSON</code>) in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+					showplanIn__DbxTuneViewer.addActionListener(e -> LocalWebDialog.openPlanInBrowser(_window, "mysql", originTextStr, explainedSql, null));
+					p.add(showplanIn__DbxTuneViewer, "wrap");
 				}
 			}
 
@@ -12002,6 +12044,25 @@ checkPanelSize(_resPanel, comp);
 			}
 			else
 			{
+				// Oracle DBMS_XPLAN output (one row per line in column PLAN_TABLE_OUTPUT): a button to open it in the DbxTune Plan Viewer
+				int planCol = tab.getColumnCount() - 1;
+				if (_conn.isDatabaseProduct(DbUtils.DB_PROD_NAME_ORACLE) && planCol >= 0 && "PLAN_TABLE_OUTPUT".equalsIgnoreCase(tab.getColumnName(planCol)) && tab.getRowCount() > 0)
+				{
+					JButton showplanIn__DbxTuneViewer = new JButton("View Execution Plan in: DbxTune Plan Viewer (browser)");
+					showplanIn__DbxTuneViewer.setToolTipText("<html>Open the plan (the text <code>DBMS_XPLAN</code> prints) in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+					showplanIn__DbxTuneViewer.addActionListener(e -> 
+					{
+						StringBuilder planText = new StringBuilder();
+						for (int r = 0; r < tab.getModel().getRowCount(); r++) // the model: all rows, unsorted
+						{
+							Object line = tab.getModel().getValueAt(r, tab.convertColumnIndexToModel(planCol));
+							planText.append(line == null ? "" : line.toString()).append("\n");
+						}
+						LocalWebDialog.openPlanInBrowser(_window, "oracle", planText.toString(), null, null);
+					});
+					p.add(showplanIn__DbxTuneViewer, "wrap");
+				}
+
 				// Add a filter field if "number of records in table" is above the threshold
 				int rowcountForFilterActivation = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_rsFilterRowThresh, DEFAULT_rsFilterRowThresh);
 				if (tab.getRowCount() >= rowcountForFilterActivation)
