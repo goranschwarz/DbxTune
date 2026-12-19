@@ -3843,7 +3843,7 @@ var DbxTopSql = (function () {
 			}
 			var days = Array.isArray(d.resolvedDays) ? d.resolvedDays : [];
 			var daySummary = days.map(function (x) {
-				return x.dateKey + (x.live ? ' (live)' : '') + ' [' + fmtCount(x.rowsScanned || 0) + ' rows]';
+				return esc(x.dateKey) + (x.live ? '<span class="tsq-live-only"> (live)</span>' : '') + esc(' [' + fmtCount(x.rowsScanned || 0) + ' rows]');
 			}).join(' + ');
 			el('rangeBadge').textContent = (d.startTime || '') + ' -> ' + (d.endTime || '')
 				+ (d.compare ? '  vs  ' + d.compare.startTime + ' -> ' + d.compare.endTime : '');
@@ -3863,7 +3863,7 @@ var DbxTopSql = (function () {
 
 			pEl.innerHTML = ''
 				+ '<div><span id="' + uid + '_provSrc"' + (hasProvSrcMeta ? ' class="tsq-src-prov"' : '') + '><strong>Source:</strong> <code class="tsq-mono">' + esc(d.sourceTable || '') + '</code></span>'
-				+   (daySummary ? ' &middot; <strong title="Daily PCS recording files scanned and stitched across the time range">PCS DBs:</strong> <span class="tsq-mono">' + esc(daySummary) + '</span>' : '')
+				+   (daySummary ? ' &middot; <strong title="Daily PCS recording files scanned and stitched across the time range">PCS DBs:</strong> <span class="tsq-mono">' + daySummary + '</span>' : '')
 				+ '</div>'
 				+ '<div><strong title="Total distinct SQL statements with activity in the window">Matched:</strong> ' + fmtCount(d.totalMatched || 0)
 				+   (d.pageSizeBytes ? ' &middot; <span title="' + esc(d.pageSizeNote || '') + '"><strong>Page size:</strong> ' + esc(fmtBytes(d.pageSizeBytes)) + '</span>' : '')
@@ -3934,10 +3934,11 @@ var DbxTopSql = (function () {
 						: '<i class="fa fa-database"></i> <strong>Query Store Snapshot:</strong> '
 						  + (d.qsSchemasFound === 0
 							? 'No extracted Query Store schemas (<code>qs:&lt;db&gt;</code>) were found in PCS for this period (normally extracted automatically at midnight rollover).'
-							: 'Today\'s live PCS recording does not have a Query Store snapshot yet (showing historical rollover snapshot(s) only).'));
+							: '<span class="tsq-live-only">Today\'s live PCS recording does not have a Query Store snapshot yet (showing historical rollover snapshot(s) only).</span>'
+							  + '<span class="tsq-offline-only">This recording has no Query Store snapshot for its last day (it is copied in at the midnight rollover, or on request while the collector runs).</span>'));
 				html += '<div class="tsq-banner tsq-banner-info">'
 					+ '<div>' + qsMsg + '</div>'
-					+ '<button type="button" id="' + uid + '_qsExtractBtn" class="tsq-btn tsq-btn-primary" style="height:25px;padding:1px 9px;" '
+					+ '<button type="button" id="' + uid + '_qsExtractBtn" class="tsq-btn tsq-btn-primary tsq-live-only" style="height:25px;padding:1px 9px;" '
 					+   (state.qsExtracting ? 'disabled ' : '')
 					+   'title="Trigger an on-demand Query Store extraction from the live SQL Server into today\'s PCS recording">'
 					+   '<i class="fa fa-bolt"></i> ' + (state.qsExtracting ? 'Extracting...' : 'Extract Query Store Now')

@@ -118,6 +118,10 @@ function dbxApplyLocalMode(info)
 	window.dbxLocalMode = info || true;
 	document.body.classList.add("dbx-local-mode");
 
+	// A recording opened offline in the GUI: no live DBMS behind it, so the CSS hides the live-only buttons ('.tsq-live-only')
+	if (info && info.recordingMode === "offline")
+		document.body.classList.add("dbx-offline-recording");
+
 	var brand = document.querySelector(".navbar-brand");
 	if (brand)
 	{

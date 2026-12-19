@@ -1891,6 +1891,11 @@
 .tsq-flt-add { color: var(--tsq-primary); font-size: 12px; padding: 2px 0; }
 .tsq-flt-cond + .tsq-flt-row, .tsq-flt-body > .tsq-flt-row:first-child { align-items: baseline; }
 
+/* A recording opened offline in the GUI (no live DBMS): no live-only buttons/labels, the offline wording instead */
+.tsq-offline-only { display: none; }
+.dbx-offline-recording .tsq-offline-only { display: inline; }
+.dbx-offline-recording .tsq-live-only { display: none !important; }
+
 /* Served by a DbxTune GUI (no DbxCentral): no Server Load card (DbxCentral's graph data) and no graph.html links */
 .dbx-local-mode .tsq-sl-card,
 .dbx-local-mode .tsq-sl-hidden,
