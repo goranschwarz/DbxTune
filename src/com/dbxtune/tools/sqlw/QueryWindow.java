@@ -191,6 +191,7 @@ import com.dbxtune.check.CheckForUpdates;
 import com.dbxtune.check.CheckForUpdatesSqlw;
 import com.dbxtune.check.CheckForUpdatesSqlw.SqlwConnectInfo;
 import com.dbxtune.check.CheckForUpdatesSqlw.SqlwUsageInfo;
+import com.dbxtune.cm.db2.Db2ExplainUtils;
 import com.dbxtune.cm.rs.CmDbQueueSizeInRssd;
 import com.dbxtune.config.dbms.AseConfig;
 import com.dbxtune.config.dbms.DbmsConfigManager;
@@ -285,6 +286,7 @@ import com.dbxtune.tools.sqlw.msg.JAseProcRetCode;
 import com.dbxtune.tools.sqlw.msg.JAseRowCount;
 import com.dbxtune.tools.sqlw.msg.JBcpWarning;
 import com.dbxtune.tools.sqlw.msg.JClientExecTime;
+import com.dbxtune.tools.sqlw.msg.JDb2ExplainMessage;
 import com.dbxtune.tools.sqlw.msg.JDbmsOuputMessage;
 import com.dbxtune.tools.sqlw.msg.JForeachDbMessage;
 import com.dbxtune.tools.sqlw.msg.JGraphResultSet;
@@ -9808,6 +9810,19 @@ System.out.println("FIXME: THIS IS REALLY UGGLY... but I'm tired right now");
 							while (hasRs || rowsAffected != -1);
 				
 							progress.setState("No more results for this batch");
+
+							// Db2 EXPLAIN: the plan is in the explain tables, read it now (a button after the message opens it in the browser plan viewer)
+							if (DbUtils.isProductName(_connectedToProductName, DbUtils.DB_PROD_NAME_DB2_LUW) && sql.matches("(?is)^(\\s*--[^\n]*\n|\\s*/\\*.*?\\*/)*\\s*EXPLAIN\\s.*"))
+							{
+								try
+								{
+									_resultCompList.add( new JDb2ExplainMessage(Db2ExplainUtils.getLastExplainPlanJson(_conn, 10), sql) );
+								}
+								catch (SQLException ex)
+								{
+									_resultCompList.add( new JAseMessage("Db2 EXPLAIN: could not read the plan from the explain tables (for the DbxTune Plan Viewer). Caught: " + ex.getMessage(), sql) );
+								}
+							}
 		
 							// Read RPC returnCode and output parameters, if it was a RPC and any retCode and/or params exists
 							sqlStmntInfo.readRpcReturnCodeAndOutputParameters(_resultCompList, _asPlainText_chk.isSelected());
@@ -10796,6 +10811,18 @@ checkPanelSize(_resPanel, comp);
 		if (msg == null || resPanel == null)
 			return;
 		
+		// Db2 EXPLAIN: the plan read from the explain tables, a button after the message opens it in the DbxTune Plan Viewer (the browser).
+		// (before the message text check below: this message only has its full text)
+		if (msg instanceof JDb2ExplainMessage)
+		{
+			String planJson = ((JDb2ExplainMessage) msg).getPlanJson();
+
+			JButton showplanIn__DbxTuneViewer = new JButton("View Showplan in: DbxTune Plan Viewer (browser)");
+			showplanIn__DbxTuneViewer.setToolTipText("<html>Open the plan of this EXPLAIN in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+			showplanIn__DbxTuneViewer.addActionListener(e -> LocalWebDialog.openPlanInBrowser(_window, "db2", planJson, null, null));
+			resPanel.add(showplanIn__DbxTuneViewer, "gapy 1");
+		}
+
 		String msgText = msg.getMsgText();
 		if (msgText == null)
 			return;
