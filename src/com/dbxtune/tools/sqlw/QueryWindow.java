@@ -10821,7 +10821,30 @@ checkPanelSize(_resPanel, comp);
 		{
 			closeStatisticsIoMessage(resPanel, asTabbedPane);
 		}
+
+		// ASE 'set showplan on': the plan of each statement comes as messages 6200-6299 and 10200-10299, starting with
+		// Msg 6289 'QUERY PLAN FOR STATEMENT n (at line n).' A button after that line opens the plan in the DbxTune Plan Viewer
+		// (the browser): it gets the text of the following showplan messages, up to the first other message.
+		int num = msg.getMsgNum();
+		boolean isShowplanMsg = (num >= 6200 && num <= 6299) || (num >= 10200 && num <= 10299);
+		if ( ! isShowplanMsg )
+			_aseShowplanText = null;
+		else if (num == 6289)
+		{
+			StringBuilder planText = new StringBuilder(msgText).append(msgText.endsWith("\n") ? "" : "\n"); // one message = one line of the plan
+			String        sql      = msg.getOriginSql();
+			_aseShowplanText = planText;
+
+			JButton showplanIn__DbxTuneViewer = new JButton("View Showplan in: DbxTune Plan Viewer (browser)");
+			showplanIn__DbxTuneViewer.setToolTipText("<html>Open the showplan of this statement in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+			showplanIn__DbxTuneViewer.addActionListener(e -> LocalWebDialog.openPlanInBrowser(_window, "ase", planText.toString(), sql, null));
+			resPanel.add(showplanIn__DbxTuneViewer, "gapy 1");
+		}
+		else if (_aseShowplanText != null)
+			_aseShowplanText.append(msgText).append(msgText.endsWith("\n") ? "" : "\n");
 	}
+	/** The ASE showplan text (messages) of the statement being shown, null when not in a showplan: see parseAseMessage() */
+	private StringBuilder _aseShowplanText = null;
 	private void closeStatisticsIoMessage(JPanel resPanel, boolean asTabbedPane)
 	{
 		if (_statisticsIoTableModel != null)
@@ -11967,6 +11990,16 @@ checkPanelSize(_resPanel, comp);
 					p.add(showplanCopyUnformatted, "wrap");
 
 				} //end: startsWith("<ShowPlanXML ")
+				else if (_conn.isDatabaseProduct(DbUtils.DB_PROD_NAME_SYBASE_ASE) && originTextStr.contains("<planVersion>")) // ASE: XML plan from showplan_in_xml()
+				{
+					//---------------------------------------------------------------
+					// View Showplan in: DbxTune Plan Viewer (the local web server, in the browser)
+					//---------------------------------------------------------------
+					JButton showplanIn__DbxTuneViewer = new JButton("View Showplan in: DbxTune Plan Viewer (browser)");
+					showplanIn__DbxTuneViewer.setToolTipText("<html>Open the XML plan (from <code>showplan_in_xml()</code>) in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
+					showplanIn__DbxTuneViewer.addActionListener(e -> LocalWebDialog.openPlanInBrowser(_window, "ase", originTextStr, null, null));
+					p.add(showplanIn__DbxTuneViewer, "wrap");
+				}
 				else if (_conn.isDatabaseProduct(DbUtils.DB_PROD_NAME_POSTGRES) && "QUERY PLAN".equals(tab.getColumnName(0))) // Postgres 
 				{
 					//---------------------------------------------------------------

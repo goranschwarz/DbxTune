@@ -96,6 +96,7 @@ implements ActionListener
 	private JButton           _loadName_but      = new JButton("Load Name");
 	private JTextField        _loadName_txt      = new JTextField();
 	private JButton           _fixParams_but     = new JButton("Fix Params");
+	private JButton           _openInBrowser_but = new JButton("Open in Browser");
 	private JButton           _close_but         = new JButton("Close");
 
 	private RSyntaxTextAreaX   _sqlText = new RSyntaxTextAreaX(7, 30);
@@ -243,6 +244,7 @@ implements ActionListener
 			_loadFile_but     .setToolTipText("<html>Open File Dialog to open and load a XML Plan from file.</html>");
 			_loadClipboard_but.setToolTipText("<html>Load XML Contecnt from the clipboard</html>");
 			_fixParams_but    .setToolTipText("<html>Try to <i>fill in</i> runtime values for variables (from the XML Plan)</html>");
+			_openInBrowser_but.setToolTipText("<html>Open this plan in the DbxTune plan viewer, in your browser (served by a local web server, started when first needed).</html>");
 			_close_but        .setToolTipText("<html>Close the windows</html>");
 			
 			// PUTTON PANEL
@@ -257,6 +259,7 @@ implements ActionListener
 			_butPanel.add(_loadFile_but,      "");
 			_butPanel.add(_loadClipboard_but, "gap 20");
 			_butPanel.add(_fixParams_but,     "");
+			_butPanel.add(_openInBrowser_but, "gap 20");
 			_butPanel.add(_close_but,         "gap 20");
 
 			_toggleSql_but    .addActionListener(this);
@@ -266,6 +269,19 @@ implements ActionListener
 			_loadClipboard_but.addActionListener(this);
 			_loadFile_but     .addActionListener(this);
 			_fixParams_but    .addActionListener(this);
+			_openInBrowser_but.addActionListener(e -> 
+			{
+				// A loaded XML plan, else the executed one: the XML from showplan_in_xml() (entry 1..), or the showplan text (entry 0)
+				String plan = _inputXmlPlan;
+				if (StringUtil.isNullOrBlank(plan) && _plan != null && ! _plan.isEmpty())
+					plan = _plan.size() > 1 ? String.join("\n", _plan.subList(1, _plan.size())) : _plan.get(0);
+				if (StringUtil.isNullOrBlank(plan))
+				{
+					SwingUtils.showInfoMessage(this, "Open in Browser", "There is no plan to open.");
+					return;
+				}
+				LocalWebDialog.openPlanInBrowser(this, "ase", plan, _sqlText.getText(), null);
+			});
 			_close_but        .addActionListener(this);
 			
 
