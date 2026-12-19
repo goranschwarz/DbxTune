@@ -43,6 +43,17 @@ import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
+import com.dbxtune.central.controllers.AseDeadlockParseServlet;
+import com.dbxtune.central.controllers.Db2DeadlockParseServlet;
+import com.dbxtune.central.controllers.DeadlockAseServlet;
+import com.dbxtune.central.controllers.DeadlockDb2Servlet;
+import com.dbxtune.central.controllers.DeadlockMySqlServlet;
+import com.dbxtune.central.controllers.DeadlockOracleServlet;
+import com.dbxtune.central.controllers.DeadlockPostgresServlet;
+import com.dbxtune.central.controllers.DeadlockSqlServerServlet;
+import com.dbxtune.central.controllers.MySqlDeadlockParseServlet;
+import com.dbxtune.central.controllers.OracleDeadlockParseServlet;
+import com.dbxtune.central.controllers.PostgresDeadlockParseServlet;
 import com.dbxtune.central.controllers.ShowplanAseServlet;
 import com.dbxtune.central.controllers.ShowplanDb2Servlet;
 import com.dbxtune.central.controllers.ShowplanIndexServlet;
@@ -50,6 +61,7 @@ import com.dbxtune.central.controllers.ShowplanMySqlServlet;
 import com.dbxtune.central.controllers.ShowplanOracleServlet;
 import com.dbxtune.central.controllers.ShowplanPostgresServlet;
 import com.dbxtune.central.controllers.ShowplanSqlServerServlet;
+import com.dbxtune.central.controllers.SqlServerDeadlockParseServlet;
 import com.dbxtune.mgt.controllers.LocalModeServlet;
 import com.dbxtune.mgt.controllers.LocalPlanHandoffServlet;
 import com.dbxtune.utils.DbxEnvironment;
@@ -525,7 +537,21 @@ public class NoGuiManagementServer
 		context.addServlet(ShowplanOracleServlet   .class, "/showplan/oracle");
 		context.addServlet(ShowplanMySqlServlet    .class, "/showplan/mysql");
 		context.addServlet(ShowplanDb2Servlet      .class, "/showplan/db2");
-		context.addServlet(LocalPlanHandoffServlet .class, "/showplan/open"); // a plan clicked in the GUI
+		context.addServlet(LocalPlanHandoffServlet .class, "/showplan/open"); // a plan (or deadlock) clicked in the GUI
+
+		// The deadlock viewers (plain page servlets as the plan viewers: a pasted or POSTed report)
+		context.addServlet(DeadlockSqlServerServlet.class, "/deadlock/sqlserver");
+		context.addServlet(DeadlockAseServlet      .class, "/deadlock/ase");
+		context.addServlet(DeadlockPostgresServlet .class, "/deadlock/postgres");
+		context.addServlet(DeadlockOracleServlet   .class, "/deadlock/oracle");
+		context.addServlet(DeadlockMySqlServlet    .class, "/deadlock/mysql");
+		context.addServlet(DeadlockDb2Servlet      .class, "/deadlock/db2");
+		context.addServlet(SqlServerDeadlockParseServlet.class, "/api/sqlserver/deadlock-parse"); // the viewers parse the report here
+		context.addServlet(AseDeadlockParseServlet      .class, "/api/ase/deadlock-parse");
+		context.addServlet(PostgresDeadlockParseServlet .class, "/api/postgres/deadlock-parse");
+		context.addServlet(OracleDeadlockParseServlet   .class, "/api/oracle/deadlock-parse");
+		context.addServlet(MySqlDeadlockParseServlet    .class, "/api/mysql/deadlock-parse");
+		context.addServlet(Db2DeadlockParseServlet      .class, "/api/db2/deadlock-parse");
 
 		// Static files (as DbxCentral: no directory listings, browsers revalidate)
 		ServletHolder files = new ServletHolder("default", DefaultServlet.class);

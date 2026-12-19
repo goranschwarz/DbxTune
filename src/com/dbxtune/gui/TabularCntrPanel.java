@@ -464,6 +464,7 @@ implements
 	{
 		String planColumn, sqlColumn, dbColumn, vendor;
 		PlanFetcher fetcher;
+		boolean deadlock; // the cell is a deadlock report: open it in the deadlock viewer
 	}
 	private Map<String, PlanClick> _planClickColumns = null;
 
@@ -487,6 +488,16 @@ implements
 	protected void addPlanClickColumn(String clickColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
 	{
 		addPlanClickColumn(clickColumn, null, fetcher, sqlColumn, dbColumn, vendor);
+	}
+
+	/**
+	 * Double-clicking a <code>reportColumn</code> cell (a deadlock report: XML, trace or log text) opens it in the browser
+	 * deadlock viewer <code>/deadlock/&lt;vendor&gt;</code> (served by the GUI's local web server, started if needed).
+	 */
+	public void addDeadlockClickColumn(String reportColumn, String vendor)
+	{
+		addPlanClickColumn(reportColumn, null, null, null, null, vendor);
+		_planClickColumns.get(reportColumn).deadlock = true;
 	}
 
 	private void addPlanClickColumn(String clickColumn, String planColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
@@ -519,6 +530,14 @@ implements
 					Object dbObj  = posDb  < 0 ? null : cm.getValueAt(mRow, posDb);
 					String sql    = sqlObj == null ? null : sqlObj.toString();
 					String dbname = dbObj  == null ? null : dbObj .toString();
+
+					// Deadlock report: a double-click on a cell with a value (a single click just selects the row)
+					if (pc.deadlock)
+					{
+						if (e.getClickCount() == 2 && cell != null && StringUtil.hasValue(cell.toString()))
+							LocalWebDialog.openDeadlockInBrowser(t, pc.vendor, cell.toString());
+						return;
+					}
 
 					// Fetched plan: a double-click on a cell with a value (a single click just selects the row)
 					if (pc.fetcher != null)

@@ -172,7 +172,9 @@ extends CountersModelAppend
 	@Override
 	protected TabularCntrPanel createGui()
 	{
-		return new TabularCntrPanelAppend(this);
+		TabularCntrPanelAppend panel = new TabularCntrPanelAppend(this);
+		panel.addDeadlockClickColumn("DeadlockText", "mysql"); // double-click: the browser deadlock viewer (the GUI's local web server)
+		return panel;
 	}
 
 	@Override
@@ -216,7 +218,7 @@ extends CountersModelAppend
 			mtd.addColumn(CM_NAME, "LockModes",       "<html>InnoDB lock modes waited on (X, S, gap, rec, insert-intent, ...).</html>");
 			mtd.addColumn(CM_NAME, "MaxActiveSec",    "<html>Longest ACTIVE transaction duration (seconds) among participants.</html>");
 			mtd.addColumn(CM_NAME, "ShapeKey",        "<html>Grouping hash for deadlocks sharing the same tables, indexes, lock modes, and SQL statements.</html>");
-			mtd.addColumn(CM_NAME, "DeadlockText",    "<html>Full InnoDB deadlock dump text (rendered interactively in DbxCentral Row Detail).</html>");
+			mtd.addColumn(CM_NAME, "DeadlockText",    "<html>Full InnoDB deadlock dump text (rendered interactively in DbxCentral Row Detail).<br><i>Double-click to open it in the browser deadlock viewer.</i></html>");
 		}
 		catch (NameNotFoundException ignore)
 		{

@@ -180,7 +180,9 @@ extends CountersModelAppend
 	@Override
 	protected TabularCntrPanel createGui()
 	{
-		return new TabularCntrPanelAppend(this);
+		TabularCntrPanelAppend panel = new TabularCntrPanelAppend(this);
+		panel.addDeadlockClickColumn("DeadlockGraphText", "ase"); // double-click: the browser deadlock viewer (the GUI's local web server)
+		return panel;
 	}
 
 	@Override
@@ -196,7 +198,7 @@ extends CountersModelAppend
 		{
 			MonTablesDictionary mtd = MonTablesDictionaryManager.getInstance();
 			mtd.addColumn("monDeadLock", "ObjectDBName",      "<html>Database name resolved via <code>db_name(ObjectDBID)</code>.</html>");
-			mtd.addColumn("monDeadLock", "DeadlockGraphText", "<html>Canonical deadlock report text for all participants of this <code>DeadlockID</code> (rendered in DbxCentral Row Detail).</html>");
+			mtd.addColumn("monDeadLock", "DeadlockGraphText", "<html>Canonical deadlock report text for all participants of this <code>DeadlockID</code> (rendered in DbxCentral Row Detail).<br><i>Double-click to open it in the browser deadlock viewer.</i></html>");
 		}
 		catch (NameNotFoundException ignore)
 		{

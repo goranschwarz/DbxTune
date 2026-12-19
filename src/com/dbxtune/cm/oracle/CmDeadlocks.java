@@ -176,7 +176,9 @@ extends CountersModelAppend
 	@Override
 	protected TabularCntrPanel createGui()
 	{
-		return new TabularCntrPanelAppend(this);
+		TabularCntrPanelAppend panel = new TabularCntrPanelAppend(this);
+		panel.addDeadlockClickColumn("DeadlockTrace", "oracle"); // double-click: the browser deadlock viewer (the GUI's local web server)
+		return panel;
 	}
 
 	@Override
@@ -227,7 +229,7 @@ extends CountersModelAppend
 			mtd.addColumn(CM_NAME, "Objects",         "<html>Tables/objects waited on.</html>");
 			mtd.addColumn(CM_NAME, "LockModes",       "<html>Enqueue types and lock modes (e.g. <code>TX:X, TX:S</code>).</html>");
 			mtd.addColumn(CM_NAME, "ShapeKey",        "<html>Grouping hash for deadlocks sharing the same objects, lock modes, and SQL.</html>");
-			mtd.addColumn(CM_NAME, "DeadlockTrace",   "<html>Extracted ORA-00060 deadlock trace dump (rendered interactively in DbxCentral Row Detail).</html>");
+			mtd.addColumn(CM_NAME, "DeadlockTrace",   "<html>Extracted ORA-00060 deadlock trace dump (rendered interactively in DbxCentral Row Detail).<br><i>Double-click to open it in the browser deadlock viewer.</i></html>");
 		}
 		catch (NameNotFoundException ignore)
 		{

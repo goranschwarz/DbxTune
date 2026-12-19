@@ -38,7 +38,9 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import javax.swing.ButtonGroup;
@@ -124,7 +126,31 @@ public class LocalWebDialog
 
 		// The server name only when connected: the viewer's table info is read from the live server
 		String srv = CounterController.hasInstance() && CounterController.getInstance().isMonConnected() ? CounterController.getInstance().getServerName() : null;
-		String id  = LocalPlanHandoffServlet.put(vendor, plan, sql, srv, srv == null ? null : dbname);
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("plan"  , plan);
+		fields.put("sql"   , sql);
+		fields.put("srv"   , srv);
+		fields.put("dbname", srv == null ? null : dbname);
+		String id = LocalPlanHandoffServlet.put("/showplan/" + vendor, fields);
+		browse(owner, loginLink("/showplan/open?id=" + id));
+	}
+
+	/**
+	 * A deadlock clicked in a table (for example CmDeadlocks): open its report in the browser deadlock viewer.
+	 * Starts the web server first if needed (the start dialog); it then runs until the GUI exits.
+	 * @param vendor  the viewer: sqlserver, ase, oracle, mysql, db2 or postgres
+	 * @param report  the deadlock report (XML, trace or log text, as the vendor's viewer takes it)
+	 */
+	public static void openDeadlockInBrowser(Component owner, String vendor, String report)
+	{
+		if (StringUtil.isNullOrBlank(report))
+			return;
+		if ( ! ensureStarted(owner) )
+			return;
+
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("xml", report); // all deadlock viewers take 'xml' (the text ones also 'log')
+		String id = LocalPlanHandoffServlet.put("/deadlock/" + vendor, fields);
 		browse(owner, loginLink("/showplan/open?id=" + id));
 	}
 

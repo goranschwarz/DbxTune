@@ -89,7 +89,6 @@ nav.navbar                                        { font-size:1rem; }
 .dbx-local-mode .navbar a[href="/desktop_app.html"],
 .dbx-local-mode .navbar a[href="/logout"],
 .dbx-local-mode .navbar a[onclick^="dbxOpenSettings"],
-.dbx-local-mode .navbar .dbx-dropdown-submenu:has(a[href^="/deadlock/"]),
 .dbx-local-mode .navbar .dropdown-divider {
 	display: none !important;
 }

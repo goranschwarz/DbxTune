@@ -172,7 +172,9 @@ extends CountersModelAppend
 	@Override
 	protected TabularCntrPanel createGui()
 	{
-		return new TabularCntrPanelAppend(this);
+		TabularCntrPanelAppend panel = new TabularCntrPanelAppend(this);
+		panel.addDeadlockClickColumn("DeadlockEventXml", "db2"); // double-click: the browser deadlock viewer (the GUI's local web server)
+		return panel;
 	}
 
 	//------------------------------------------------------------
@@ -269,7 +271,7 @@ extends CountersModelAppend
 			mtd.addColumn(CM_NAME, "LockModes",        "<html>Requested lock types and modes (e.g. <code>ROW:X</code>).</html>");
 			mtd.addColumn(CM_NAME, "MaxWaitTimeMs",    "<html>Longest lock wait time (ms) among participants.</html>");
 			mtd.addColumn(CM_NAME, "ShapeKey",         "<html>Grouping hash for deadlocks sharing the same tables, lock modes, and SQL.</html>");
-			mtd.addColumn(CM_NAME, "DeadlockEventXml", "<html>Formatted XML report from <code>EVMON_FORMAT_UE_TO_XML</code> (rendered interactively in DbxCentral Row Detail).</html>");
+			mtd.addColumn(CM_NAME, "DeadlockEventXml", "<html>Formatted XML report from <code>EVMON_FORMAT_UE_TO_XML</code> (rendered interactively in DbxCentral Row Detail).<br><i>Double-click to open it in the browser deadlock viewer.</i></html>");
 		}
 		catch (NameNotFoundException ignore)
 		{
