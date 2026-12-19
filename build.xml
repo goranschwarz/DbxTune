@@ -121,7 +121,7 @@
 				<classpath>
 					<pathelement location="${build}"/>
 					<pathelement location="${src}"/>
-					<pathelement location="lib/h2-2.5.252.jar"/>
+					<pathelement location="lib/h2-2.6.260.jar"/>
 					<path refid="project.class.path"/>
 				</classpath>
 				<env key="HOME" value="${basedir}/build-propdoc-cm/home"/>
@@ -199,7 +199,7 @@
 			<classpath>
 				<pathelement location="${build}"/>
 				<pathelement location="${src}"/>
-				<pathelement location="lib/h2-2.5.252.jar"/>
+				<pathelement location="lib/h2-2.6.260.jar"/>
 				<path refid="project.class.path"/>
 			</classpath>
 			<sysproperty key="java.awt.headless" value="true"/>
@@ -226,7 +226,7 @@
 			<classpath>
 				<pathelement location="${build}"/>
 				<pathelement location="${src}"/>
-				<pathelement location="lib/h2-2.5.252.jar"/>
+				<pathelement location="lib/h2-2.6.260.jar"/>
 				<path refid="project.class.path"/>
 			</classpath>
 			<sysproperty key="java.awt.headless" value="true"/>
