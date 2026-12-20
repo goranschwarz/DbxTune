@@ -382,7 +382,7 @@ extends PostgresAbstract
 	{
 		if ( ! doTableExist(conn, schema, cmName + "_" + graphName) )
 			return null;
-		return createTsStackedBarChartFromGraph(conn, schema, cmName, graphName, minutes, skipSeries, title).setSeriesColors(seriesColors);
+		return createTsStackedBarChartFromGraph(conn, schema, cmName, graphName, minutes, false, skipSeries, title).setSeriesColors(seriesColors);
 	}
 
 	private void buildVerdictsAndConfigNotes(DbxConnection conn)

@@ -10596,14 +10596,11 @@ System.out.println("DEBUG: Writing JSON Graph, LABEL was NULL or blank '" + labe
 							label = "lbl-" + d;
 						}
 
+						// null = no value in this sample (for example a percent of nothing), NOT 0: DbxCentral stores it as NULL, and charts show a gap
 						if (data == null)
-						{
-							if (_logger.isDebugEnabled())
-								_logger.debug("Writing JSON Graph, DATA was null, setting it to 0. For cm='" + getName() + "', graphName='" + graphName + "', label='" + label + "', data=" + data);
-							data = 0d;
-						}
-
-						gen.writeNumberField(label, data);
+							gen.writeNullField(label);
+						else
+							gen.writeNumberField(label, data);
 					}
 				}
 				gen.writeEndObject(); // END: data

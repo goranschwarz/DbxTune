@@ -384,7 +384,10 @@ public class DbxTuneSample
 //					w.writeStringField("label",     label);
 //					w.writeNumberField("dataPoint", data);
 //					w.writeEndObject();
-					gen.writeNumberField(label, data);
+					if (data == null)
+						gen.writeNullField(label);
+					else
+						gen.writeNumberField(label, data);
 				}
 				
 //				w.writeEndArray(); 
@@ -626,7 +629,7 @@ public class DbxTuneSample
 			_visibleAtStart = visibleAtStart;
 		}
 
-		public void add(String label, double value)
+		public void add(String label, Double value)
 		{
 			if (StringUtil.hasValue(label))
 				_labelValue.put(label, value);
@@ -1655,7 +1658,7 @@ public class DbxTuneSample
 								Map.Entry<String, JsonNode> entry = fields.next();
 
 								String  label     = entry.getKey();
-								double  dataPoint = entry.getValue().asDouble();
+								Double  dataPoint = entry.getValue().isNull() ? null : entry.getValue().asDouble(); // null = no value in this sample, stored as NULL
 								
 								graphEntry.add(label, dataPoint);
 							}

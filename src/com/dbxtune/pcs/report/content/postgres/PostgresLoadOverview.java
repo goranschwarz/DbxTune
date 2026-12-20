@@ -29,6 +29,7 @@ import com.dbxtune.cm.postgres.CmPgDatabase;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.content.IReportChart;
+import com.dbxtune.pcs.report.content.ReportChartTimeSeriesLine;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 
@@ -272,12 +273,18 @@ extends PostgresAbstract
 		_CmOsMpstat_MpSum = ! doTableExist(conn, schema, CmOsMpstat.CM_NAME + "_" + CmOsMpstat.GRAPH_NAME_MpSum) ? null
 				: createTsLineChart(conn, schema, CmOsMpstat.CM_NAME, CmOsMpstat.GRAPH_NAME_MpSum, 100, false, isWindows() ? "% Idle Time" : "idlePct", "CPU Usage Summary, the whole host (Host Monitor->OS CPU(mpstat))");
 		_CmPgDatabase_ConnectionsSum = chart(conn, schema, CmPgDatabase.GRAPH_NAME_CONNECTIONS_SUM, -1,  "Connections, all Databases (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_Commits        = chart(conn, schema, CmPgDatabase.GRAPH_NAME_COMMITS,         -1,  "Commits per Second, per Database (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_Rollbacks      = chart(conn, schema, CmPgDatabase.GRAPH_NAME_ROLLBACKS,       -1,  "Rollbacks per Second, per Database (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_InsUpDel       = chart(conn, schema, CmPgDatabase.GRAPH_NAME_ROWS_INS_UPD_DEL, -1, "Rows Inserted, Updated and Deleted per Second (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_CacheHitPct    = chart(conn, schema, CmPgDatabase.GRAPH_NAME_CACHE_HIT_PCT,   100, "Cache Hit in Percent, per Database (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_TempBytes      = chart(conn, schema, CmPgDatabase.GRAPH_NAME_TEMP_BYTES,      -1,  "Temp Files Written, per Database (" + CmPgDatabase.SHORT_NAME + ")");
-		_CmPgDatabase_TotalReads     = chart(conn, schema, CmPgDatabase.GRAPH_NAME_TOTAL_READS,     -1,  "Block Reads per Second, all (" + CmPgDatabase.SHORT_NAME + ")");
+		// Per database "per second" charts: stacked bars, the average per 10 minutes (as lines, 20 mostly idle databases are a "comb" of 0 and peaks, sample by sample)
+		int m = 10;
+		_CmPgDatabase_Commits        = barChart(conn, schema, CmPgDatabase.GRAPH_NAME_COMMITS,          m, "Commits per Second, per Database, average per " + m + " minutes (" + CmPgDatabase.SHORT_NAME + ")");
+		_CmPgDatabase_Rollbacks      = barChart(conn, schema, CmPgDatabase.GRAPH_NAME_ROLLBACKS,        m, "Rollbacks per Second, per Database, average per " + m + " minutes (" + CmPgDatabase.SHORT_NAME + ")");
+		_CmPgDatabase_InsUpDel       = barChart(conn, schema, CmPgDatabase.GRAPH_NAME_ROWS_INS_UPD_DEL, m, "Rows Inserted, Updated and Deleted per Second, per Database, average per " + m + " minutes (" + CmPgDatabase.SHORT_NAME + ")");
+		_CmPgDatabase_TempBytes      = barChart(conn, schema, CmPgDatabase.GRAPH_NAME_TEMP_BYTES,       m, "Temp Files Written, Bytes per Second, per Database, average per " + m + " minutes (" + CmPgDatabase.SHORT_NAME + ")");
+		_CmPgDatabase_TotalReads     = barChart(conn, schema, CmPgDatabase.GRAPH_NAME_TOTAL_READS,      m, "Block Reads per Second, per Database, average per " + m + " minutes (" + CmPgDatabase.SHORT_NAME + ")");
+
+		// Cache hit: a line. A 0 is "no reads in the sample" (older collectors sent 0 for no value), not 0%
+		_CmPgDatabase_CacheHitPct = ! doTableExist(conn, schema, CmPgDatabase.CM_NAME + "_" + CmPgDatabase.GRAPH_NAME_CACHE_HIT_PCT) ? null
+				: new ReportChartTimeSeriesLine(this, conn, schema, CmPgDatabase.CM_NAME, CmPgDatabase.GRAPH_NAME_CACHE_HIT_PCT, 100, false, null, true,
+						"Cache Hit in Percent, per Database (" + CmPgDatabase.SHORT_NAME + ")");
 	}
 
 	/** A line chart, or null when the graph was not recorded */
@@ -286,6 +293,14 @@ extends PostgresAbstract
 		if ( ! doTableExist(conn, schema, CmPgDatabase.CM_NAME + "_" + graphName) )
 			return null;
 		return createTsLineChart(conn, schema, CmPgDatabase.CM_NAME, graphName, maxValue, false, null, title);
+	}
+
+	/** A stacked bar chart, the average per N minutes of each database (the 'ALL-DBs' summary is left out), or null when the graph was not recorded */
+	private IReportChart barChart(DbxConnection conn, String schema, String graphName, int minutes, String title)
+	{
+		if ( ! doTableExist(conn, schema, CmPgDatabase.CM_NAME + "_" + graphName) )
+			return null;
+		return createTsStackedBarChartFromGraph(conn, schema, CmPgDatabase.CM_NAME, graphName, minutes, true, "ALL-DBs", title);
 	}
 
 	private IReportChart _CmOsMpstat_MpSum;

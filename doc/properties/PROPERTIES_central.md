@@ -42,6 +42,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `CentralPcsDirectoryReceiver.checkDir.intervalMinutes`<br>**ADVANCED** | `5` | If the directory receiver did not start (the directory `CentralPcsDirectoryReceiver.storage.dir` did not exist when DbxCentral started, for example since /tmp was emptied at a reboot), check this often (in minutes) if the directory has been created, and then start the receiver. 0 = do not check.<br>*restart required, since 2026-12-20* |
 | `CentralPcsDirectoryReceiver.forceStart`<br>**ADVANCED** | `false` | Start the directory receiver (`CentralPcsDirectoryReceiver.storage.dir`) even if the directory does not exist. false = it only starts when the directory exists.<br>*restart required, since 2023-05-17* |
 | `CentralPcsDirectoryReceiver.storage.dir`<br>**ADVANCED** | `${tmpDir}/DbxTune/DbxCentral/file_receiver` | Directory where collectors on the same machine can drop their samples as `*.json` files instead of sending them over HTTP; DbxCentral reads and stores them. `${tmpDir}` = the Java temp directory.<br>*restart required, since 2023-05-17* |
 

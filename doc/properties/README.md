@@ -7,7 +7,7 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 |---|---:|
 | [All tools (common)](PROPERTIES_all.md) | 627 |
 | [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 213 |
-| [DbxCentral](PROPERTIES_central.md) | 187 |
+| [DbxCentral](PROPERTIES_central.md) | 188 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 236 |
 | [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 307 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 116 |

@@ -1069,6 +1069,8 @@ public abstract class ReportChartAbstract implements IReportChart
 		writer.append("    options: { \n");
 		writer.append("        responsive: false, \n");
 		writer.append("        maintainAspectRatio: true, \n");
+		if (ChartType.LINE.equals(chartType)) // null = no value in that sample: draw the line across it (as the image does), a line with a gap at every other point is invisible
+			writer.append("        spanGaps: true, \n");
 		writer.append("        plugins: { \n");
 		writer.append("            title: { \n");
 		writer.append("                display: true, \n");
