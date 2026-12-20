@@ -3705,6 +3705,7 @@ class DbxGraph
 				maintainAspectRatio: false,
 				animation: false,   // many graphs on one page + frequent subscribe updates: skip the animation work
 				normalized: true,   // data is always added in time order (labels are pushed at the end)
+				spanGaps: true,     // null = no value in that sample (e.g. a cache hit percent of no reads): draw the line across it, a line with a gap at every other point is invisible
 				interaction: {
 					mode: 'dbxTooltip', // 'all lines at hovered time' or 'closest line', from the user's Graph Settings (see dbxGraphSettings.js)
 					intersect: false,

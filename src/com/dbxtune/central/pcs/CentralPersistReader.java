@@ -3843,8 +3843,10 @@ public class CentralPersistReader
 							
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 
 								//-------------------------------------------------
 								// IF we want to handle NULL values...
@@ -3897,8 +3899,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
@@ -3956,8 +3960,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
@@ -4015,8 +4021,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
@@ -4074,8 +4082,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
@@ -4135,8 +4145,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
@@ -4196,8 +4208,10 @@ public class CentralPersistReader
 	
 							for (int c=colDataStart, l=0; c<colCount+1; c++, l++)
 							{
-								labelAndDataMap.put( labelNames.get(l), rs.getDouble(c) );
-								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), rs.wasNull());
+								double  val     = rs.getDouble(c);
+								boolean wasNull = rs.wasNull();
+								labelAndDataMap.put( labelNames.get(l), wasNull ? null : val ); // NULL = no value in this sample: null (a gap in the chart), not 0
+								labelAndDataNullHandler(labelAndAllNullMap, labelNames.get(l), wasNull);
 							}
 	
 							tmpList.add(labelAndDataMap);
