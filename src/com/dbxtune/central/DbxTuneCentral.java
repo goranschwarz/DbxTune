@@ -1850,6 +1850,33 @@ public class DbxTuneCentral
 		else
 		{
 			_logger.info("Note: The Local PCS Directory Receiver was NOT started. To start this: create the directory '" + receiveDir + "' or set property '" + CentralPcsDirectoryReceiver.PROPKEY_forceStart + " = true'.");
+
+			// The directory may be created later: a collector with 'PersistWriterToDbxCentral.writer.type = file' creates it at its start
+			// (for example after a reboot that emptied /tmp, when DbxCentral starts before the collectors).
+			// Check now and then, and start the receiver when it exists. The files written meanwhile are read when it starts.
+			int checkMinutes = Configuration.getCombinedConfiguration().getIntProperty(CentralPcsDirectoryReceiver.PROPKEY_checkDirIntervalMinutes, CentralPcsDirectoryReceiver.DEFAULT_checkDirIntervalMinutes);
+			if (checkMinutes > 0)
+			{
+				_logger.info("The Local PCS Directory Receiver will be started when the directory '" + receiveDir + "' exists. Checking every " + checkMinutes + " minutes (property '" + CentralPcsDirectoryReceiver.PROPKEY_checkDirIntervalMinutes + "', 0 = do not check).");
+
+				Thread checkThread = new Thread(() ->
+				{
+					while (true)
+					{
+						try { Thread.sleep(checkMinutes * 60_000L); }
+						catch (InterruptedException ex) { return; }
+
+						if (FileUtils.isDirectoryCreated(receiveDir))
+						{
+							_logger.info("The directory '" + receiveDir + "' has been created. Starting the Local PCS Directory Receiver.");
+							CentralPcsDirectoryReceiver.startWatcher(receiveDir);
+							return;
+						}
+					}
+				}, "PcsDirectoryReceiverStarter");
+				checkThread.setDaemon(true);
+				checkThread.start();
+			}
 		}
 	}
 
