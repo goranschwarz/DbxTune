@@ -576,6 +576,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 			<li><b>WAL / Checkpoints / Archiving   </b> -- New section</li>
 			<li><b>Replication / HA                </b> -- New section: standbys, slots, standby replay delay, subscriptions, logical decoding spill</li>
 			<li><b>Top SQL                         </b> -- Ranked on time, disk reads, temp, WAL, calls and plan time</li>
+			<li><b>Top SQL                         </b> -- Exclude rules: statements picked by SQL text (e.g. a nightly COPY backup) are summed into one row or discarded, <code>PostgresTopSql.exclude.&lt;name&gt;.sqlRegex / .mode</code></li>
 			<li><b>Unused Indexes                  </b> -- New section</li>
 			<li><b>Table Bloat                     </b> -- New section, with fix SQL: Postgres 19 <code>REPACK (CONCURRENTLY)</code> without blocking, else VACUUM FULL / pg_repack</li>
 			<li><b>Error Log                       </b> -- New section</li>

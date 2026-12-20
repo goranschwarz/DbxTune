@@ -42,6 +42,7 @@ import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
 import com.dbxtune.pcs.DictCompression;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.content.SparklineHelper;
+import com.dbxtune.pcs.report.content.TopSqlExcludeRules;
 import com.dbxtune.pcs.report.content.TopSqlOverview;
 import com.dbxtune.pcs.report.content.SparklineHelper.AggType;
 import com.dbxtune.pcs.report.content.SparklineHelper.DataSource;
@@ -77,6 +78,26 @@ extends PostgresAbstract
 	public static final String PROPKEY_skip_username_csv = "PostgresTopSql.skip.username.csv";
 	public static final String DEFAULT_skip_username_csv = null;
 
+	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: exclude rule `<name>` (any name without dots, for example `backup`): a regex that picks statements by their SQL text, for example `^\\s*COPY\\b` for pg_dump's COPY statements. "
+			+ "Case insensitive, searched for in the text (use `^` to match from the start). Rules are tried in name order, the first match wins. "
+			+ "What happens to the statements is set by `PostgresTopSql.exclude.<name>.mode`. Each section lists the rules and how much they matched.")
+	public static final String PROPKEY_exclude_sqlRegex  = "PostgresTopSql.exclude.<name>.sqlRegex";
+
+	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: what exclude rule `<name>` (see `PostgresTopSql.exclude.<name>.sqlRegex`) does with its statements. "
+			+ "`sum`: they are summed into one row per rule (database `(excluded)`, user = the rule name), ranked like any other statement, so their load is still visible. "
+			+ "`discard`: they are left out (the section headers still say how many, and their share of the time).")
+	public static final String PROPKEY_exclude_mode      = "PostgresTopSql.exclude.<name>.mode";
+	public static final String DEFAULT_exclude_mode      = "sum";
+
+	/** The prefix the exclude rules are read with (TopSqlExcludeRules adds "<name>.sqlRegex" and "<name>.mode") */
+	private static final String EXCLUDE_PREFIX = "PostgresTopSql.exclude.";
+
+	/** The database name of the summed row of an exclude rule (the user name is the rule name) */
+	public static final String EXCLUDED_DBNAME = "(excluded)";
+
+	/** The exclude rules, with the period's statements classified: once per report, the sections share it (see getExcludeRules) */
+	private static final String STATUS_KEY_excludeRules = "PostgresTopSql.excludeRules";
+
 	/** One section per measure (as SQL Server and ASE): each with its own top statements */
 	public enum ReportType
 	{
@@ -101,6 +122,7 @@ extends PostgresAbstract
 	private String      _orderByCol;    // the column the section is ordered by (highlighted in the table)
 	private String     _measureText;   // what the section is about, in words
 	private String     _noRowsText;    // when no statement has anything of it
+	private TopSqlExcludeRules _excludeRules; // null or empty: no exclude rules configured
 
 	public PostgresTopSql(DailySummaryReportAbstract reportingInstance, ReportType reportType)
 	{
@@ -142,6 +164,10 @@ extends PostgresAbstract
 	public void writeMessageText(Writer sb, MessageType messageType)
 	throws IOException
 	{
+		// The exclude rules: what was summed or discarded (full report: each rule, the mail: one line)
+		if (_excludeRules != null && ! _excludeRules.isEmpty())
+			sb.append(isFullMessageType() ? _excludeRules.toHtml() : _excludeRules.toShortHtml());
+
 		if (_shortRstm.getRowCount() == 0)
 		{
 			sb.append(_noRowsText + "<br>\n");
@@ -162,6 +188,8 @@ extends PostgresAbstract
 				sb.append("Optional settings:<br>\n");
 				sb.append(" &emsp; &bull; Skip any database(s) in the below table, set property <code>" + PROPKEY_skip_dbname_csv + "=db1,db2,db3</code> <br>\n");
 				sb.append(" &emsp; &bull; Skip any username(s) in the below table, set property <code>" + PROPKEY_skip_username_csv + "=user1,user2</code> <br>\n");
+				sb.append(" &emsp; &bull; Sum (or discard) statements by their SQL text, for example a nightly backup, set properties <code>" + EXCLUDE_PREFIX + "backup.sqlRegex=^\\s*COPY\\b</code> "
+						+ "and <code>" + EXCLUDE_PREFIX + "backup.mode=sum|discard</code> (any rule name; several rules can be used) <br>\n");
 				sb.append("<br>\n");
 
 //				sb.append("Row Count: " + _shortRstm.getRowCount() + "<br>\n");
@@ -417,6 +445,57 @@ extends PostgresAbstract
 		return new String[] { "CmPgStatements_diff" };
 	}
 
+	/**
+	 * The exclude rules (PostgresTopSql.exclude.&lt;name&gt;.sqlRegex/mode), with each statement of the period matched against them.
+	 * Done once per report: the 7 sections share it (it is kept in the report's status entries).
+	 */
+	private TopSqlExcludeRules getExcludeRules(DbxConnection conn, boolean hasDictCompCols, String col_query, String skipWhere)
+	{
+		DailySummaryReportAbstract inst = getReportingInstance();
+		Object cached = inst.getStatusEntry(STATUS_KEY_excludeRules);
+		if (cached instanceof TopSqlExcludeRules)
+			return (TopSqlExcludeRules) cached;
+
+		TopSqlExcludeRules rules = TopSqlExcludeRules.parse(Configuration.getCombinedConfiguration(), EXCLUDE_PREFIX);
+		inst.setStatusEntry(STATUS_KEY_excludeRules, rules);
+		if (rules.isEmpty())
+			return rules;
+
+		// One row per statement: its text (the real text, when the column is Dictionary Compressed), calls and time
+		String sql = ""
+			    + "select s.[queryid], " + (hasDictCompCols ? "d.[colVal]" : "s.[query]") + " as [query], s.[calls], s.[total_time] \n"
+			    + "from ( \n"
+			    + "    select [queryid], min([" + col_query + "]) as [query], sum([calls]) as [calls], sum([total_time]) as [total_time] \n"
+			    + "    from [CmPgStatements_diff] \n"
+			    + "    where [calls] > 0 \n"
+			    + skipWhere
+			    + getReportPeriodSqlWhere()
+			    + "    group by [queryid] \n"
+			    + ") s \n"
+			    + (hasDictCompCols ? "left join [CmPgStatements" + DictCompression.DCC_MARKER + "query] d on d.[hashId] = s.[query] \n" : "")
+			    + "";
+
+		ResultSetTableModel rstm = executeQuery(conn, sql, false, "TopSqlExcludeRules", false); // false = do not truncate (the SQL Text)
+		for (int r = 0; rstm != null && r < rstm.getRowCount(); r++)
+		{
+			String queryid = rstm.getValueAsString(r, "queryid");
+			if (StringUtil.isNullOrBlank(queryid))
+				continue;
+			rules.classify(queryid, rstm.getValueAsString(r, "query"), rstm.getValueAsLong(r, "calls", false, 0L), rstm.getValueAsDouble(r, "total_time", false, 0d));
+		}
+		return rules;
+	}
+
+	/** The SQL Text of the summed row of an exclude rule */
+	private String getExcludedRowText(String ruleName)
+	{
+		TopSqlExcludeRules.Rule r = _excludeRules.getRule(ruleName);
+		if (r == null)
+			return "-- Excluded by rule '" + ruleName + "'";
+		return "-- Excluded by rule '" + r.getName() + "' (" + EXCLUDE_PREFIX + r.getName() + ".sqlRegex = " + r.getRegex() + "): "
+				+ r.getIds().size() + " statements summed into this row";
+	}
+
 	@Override
 	public void create(DbxConnection conn, String srvName, Configuration pcsSavedConf, Configuration localConf)
 	{
@@ -469,6 +548,56 @@ extends PostgresAbstract
 		boolean hasPlans      = stmtCols.contains("plans");                                                           // 13+ (counted when pg_stat_statements.track_planning = on)
 		boolean hasGenericCnt = stmtCols.contains("generic_plan_calls") && stmtCols.contains("custom_plan_calls");    // newer pg_stat_statements
 
+		// The rows the sections read: all the statements of the period (in the databases and users that are not skipped)
+		String fromTable = "[CmPgStatements_diff] x";
+		String whereSql  = "where [calls] > 0 \n"                          // do only get records that has been executed (even if presented in the "Statement cache")
+		                 + skip_dbname
+		                 + skip_username
+		                 + getReportPeriodSqlWhere();
+
+		// Exclude rules (PostgresTopSql.exclude.<name>.sqlRegex/mode): the statements they matched are summed into one row per rule, or dropped
+		// Done in the FROM: a derived table that drops the 'discard' statements and gives the 'sum' statements one key per rule,
+		// so the 'group by [datname], [usename], [queryid]' below (and in the OVERVIEW) folds them into one row. Nothing else changes.
+		_excludeRules = getExcludeRules(conn, hasDictCompCols, col_query, skip_dbname + skip_username);
+		if (_excludeRules.hasMatches() && dummyRstm != null)
+		{
+			StringBuilder dbCase   = new StringBuilder();
+			StringBuilder userCase = new StringBuilder();
+			StringBuilder idCase   = new StringBuilder();
+			List<TopSqlExcludeRules.Rule> sumRules = _excludeRules.getSumRules();
+			for (int i = 0; i < sumRules.size(); i++)
+			{
+				TopSqlExcludeRules.Rule r = sumRules.get(i);
+				String inList = "[queryid] in(" + String.join(", ", r.getIds()) + ")";
+				dbCase  .append(" when ").append(inList).append(" then '").append(EXCLUDED_DBNAME).append("'");
+				userCase.append(" when ").append(inList).append(" then '").append(r.getName().replace("'", "''")).append("'");
+				idCase  .append(" when ").append(inList).append(" then ").append(-(i + 1)); // the summed rows' queryid: -1, -2 ... (the rule's place in getSumRules())
+			}
+
+			StringBuilder cols = new StringBuilder();
+			for (String col : dummyRstm.getColumnNames())
+			{
+				String expr = "[" + col + "]";
+				if (sumRules.size() > 0)
+				{
+					if      ("datname".equals(col)) expr = "case" + dbCase   + " else [datname] end as [datname]";
+					else if ("usename".equals(col)) expr = "case" + userCase + " else [usename] end as [usename]";
+					else if ("queryid".equals(col)) expr = "case" + idCase   + " else [queryid] end as [queryid]";
+				}
+				cols.append(cols.length() == 0 ? "         " : "        ,").append(expr).append(" \n");
+			}
+
+			Set<String> discardIds = _excludeRules.getDiscardIds();
+			fromTable = "( \n"
+			          + "    select \n"
+			          + cols
+			          + "    from [CmPgStatements_diff] \n"
+			          + "    " + whereSql.trim() + " \n"
+			          + (discardIds.isEmpty() ? "" : "      and [queryid] not in(" + String.join(", ", discardIds) + ") \n")
+			          + ") x";
+			whereSql  = ""; // it is in the derived table
+		}
+
 		//------------------------------------------------------------------------
 		// OVERVIEW: each statement's share of all the statements' time, disk reads, temp, WAL, calls and planning time (see TopSqlOverview)
 		//------------------------------------------------------------------------
@@ -482,16 +611,18 @@ extends PostgresAbstract
 				new TopSqlOverview.Measure("calls"     , "sum([calls])"                             , ReportType.CALLS     .subject(), "CALLS"     , false, "Share of all the statements' calls, in percent"),
 				new TopSqlOverview.Measure("plan_time" , hasPlan ? "sum([total_plan_time])" : null  , ReportType.PLAN_TIME .subject(), "PLAN_TIME" , true , "Share of all the statements' planning time, in percent (Postgres 13 and above, pg_stat_statements.track_planning = on)"));
 
-			_overview = TopSqlOverview.create(this, conn, "[CmPgStatements_diff]",
-					"where [calls] > 0 \n" + skip_dbname + skip_username + getReportPeriodSqlWhere(),
+			_overview = TopSqlOverview.create(this, conn, fromTable, whereSql,
 					"[datname], [usename], [queryid]", "queryid", "min([" + col_query + "]) as [query]", "query", measures, topRows);
 			_shortRstm = _overview.getRstm();
 
-			// The query text is "Dictionary Compressed": get the real text
-			if (hasDictCompCols)
+			// The query text is "Dictionary Compressed": get the real text (the summed rows of the exclude rules get theirs below)
+			int pos_query   = _shortRstm.findColumn("query");
+			int pos_datname = _shortRstm.findColumn("datname");
+			for (int r = 0; r < _shortRstm.getRowCount(); r++)
 			{
-				int pos_query = _shortRstm.findColumn("query");
-				for (int r = 0; r < _shortRstm.getRowCount(); r++)
+				if (EXCLUDED_DBNAME.equals(_shortRstm.getValueAsString(r, pos_datname)))
+					_shortRstm.setValueAtWithOverride(getExcludedRowText(_shortRstm.getValueAsString(r, "usename")), r, pos_query);
+				else if (hasDictCompCols)
 				{
 					try { _shortRstm.setValueAtWithOverride(DictCompression.getValueForHashId(conn, null, "CmPgStatements", "query", _shortRstm.getValueAsString(r, pos_query)), r, pos_query); }
 					catch (SQLException ex) { _logger.warn("Problems getting the Dictionary Compressed 'query' for the Top SQL Overview.", ex); }
@@ -600,12 +731,8 @@ extends PostgresAbstract
 			    + "    ,max([SessionSampleTime])                                                             as [SessionSampleTime__max] \n"
 			    + "    ,cast('' as varchar(30))                                                              as [Duration] \n"
 			    + "    ,sum([CmSampleMs])                                                                    as [CmSampleMs__sum] \n"
-			    + "from [CmPgStatements_diff] x \n"
-//			    + "where [usename] != 'postgres' \n"
-			    + "where [calls] > 0 \n"                          // do only get records that has been executed (even if presented in the "Statement cache")
-			    + skip_dbname
-			    + skip_username
-				+ getReportPeriodSqlWhere()
+			    + "from " + fromTable + " \n"
+			    + whereSql
 			    + "group by [datname], [usename], [queryid] \n"
 			    + having
 			    + "order by [" + _orderByCol + "] desc, [datname], [usename], [queryid] \n"   // tie-break on the key: the OVERVIEW does the same
@@ -937,6 +1064,21 @@ extends PostgresAbstract
 
 					// Grab all SparkLines we defined in 'subTableRowSpec'
 					String sparklines = htp.getHtmlTextForRow(r);
+
+					// The summed row of an exclude rule: no real statement (no table info, LLM advice or plan info)
+					if (EXCLUDED_DBNAME.equals(datname))
+					{
+						sqlText = getExcludedRowText(usename);
+						_shortRstm.setValueAtWithOverride(sqlText, r, pos_query);
+
+						TopSqlExcludeRules.Rule rule = _excludeRules.getRule(usename);
+						String info = infoCell(
+								  infoValue("Exclude rule", "The statements whose SQL text matched this rule (property " + EXCLUDE_PREFIX + usename + ".sqlRegex), summed into one row. "
+										+ "The rules are listed above the table.", usename)
+								, infoValue("Statements", null, rule == null ? null : rule.getIds().size()));
+						srs.addRow(info, sparklines, "<xmp>" + sqlText + "</xmp>");
+						continue;
+					}
 
 					// When using Dictionary Compression the "query" is just a hashId
 					// So get the real Query TEXT from the key/value lookup table
