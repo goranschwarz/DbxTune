@@ -143,6 +143,7 @@ import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.TablePopupFactory;
 
 import net.miginfocom.swing.MigLayout;
@@ -159,6 +160,26 @@ implements
 	ClipboardOwner
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: use the colour from `table.setSelectionBackground.r/.g/.b` for selected rows (false = the Look and Feel colour).")
+	public static final String PROPKEY_table_setSelectionBackground = "table.setSelectionBackground";
+	public static final boolean DEFAULT_table_setSelectionBackground = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: red part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_r = "table.setSelectionBackground.r";
+	public static final int DEFAULT_table_setSelectionBackground_r = 178;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: green part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_g = "table.setSelectionBackground.g";
+	public static final int DEFAULT_table_setSelectionBackground_g = 180;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: blue part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_b = "table.setSelectionBackground.b";
+	public static final int DEFAULT_table_setSelectionBackground_b = 191;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: draw a small bar in percent columns.")
+	public static final String PROPKEY_table_graph_percent = "TabularCntrPanel.table.graph.percent";
+	public static final boolean DEFAULT_table_graph_percent = true;
+
 
 	private static final long		serialVersionUID					= 1L;
 
@@ -3274,9 +3295,9 @@ implements
 		Configuration conf = Configuration.getCombinedConfiguration();
 		if ( conf != null )
 		{
-			if ( conf.getBooleanProperty("table.setSelectionBackground", true) )
+			if ( conf.getBooleanProperty(PROPKEY_table_setSelectionBackground, DEFAULT_table_setSelectionBackground) )
 			{
-				Color newBg = new Color(conf.getIntProperty("table.setSelectionBackground.r", 178), conf.getIntProperty("table.setSelectionBackground.g", 180), conf.getIntProperty("table.setSelectionBackground.b", 191));
+				Color newBg = new Color(conf.getIntProperty(PROPKEY_table_setSelectionBackground_r, DEFAULT_table_setSelectionBackground_r), conf.getIntProperty(PROPKEY_table_setSelectionBackground_g, DEFAULT_table_setSelectionBackground_g), conf.getIntProperty(PROPKEY_table_setSelectionBackground_b, DEFAULT_table_setSelectionBackground_b));
 
 				_logger.debug("table.setSelectionBackground(" + newBg + ").");
 				_dataTable.setSelectionBackground(newBg);
@@ -5090,7 +5111,7 @@ implements
 	extends AbstractPainter<Object>
 	{
 		double  _pctValue   = 0;
-		boolean _doPctGraph = Configuration.getCombinedConfiguration().getBooleanProperty("TabularCntrPanel.table.graph.percent", true);
+		boolean _doPctGraph = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_table_graph_percent, DEFAULT_table_graph_percent);
 
 		public void setPctValue(double pctValue)
 		{

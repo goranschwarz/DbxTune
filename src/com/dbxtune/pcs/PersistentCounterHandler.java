@@ -63,6 +63,18 @@ implements Runnable
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: log each object added to the DDL lookup queue.")
+	public static final String PROPKEY_addDdl_doPrintInfo = "PersistentCounterHandler.addDdl.doPrintInfo";
+	public static final boolean DEFAULT_addDdl_doPrintInfo = false;
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: print each DDL lookup to the console.")
+	public static final String PROPKEY_doObjectInfoLookup_printConsole = "PersistentCounterHandler.doObjectInfoLookup.print.console";
+	public static final boolean DEFAULT_doObjectInfoLookup_printConsole = false;
+
+
 	
 	/*---------------------------------------------------
 	** Constants
@@ -799,7 +811,7 @@ implements Runnable
 		_ddlLookupStatistics.inc(DdlLookupStatistics.Counter.requests);
 
 //		boolean doPrintInfo = false;
-		boolean doPrintInfo = Configuration.getCombinedConfiguration().getBooleanProperty("PersistentCounterHandler.addDdl.doPrintInfo", false);
+		boolean doPrintInfo = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_addDdl_doPrintInfo, DEFAULT_addDdl_doPrintInfo);
 		if ("PcsAddDdlObjectDialog".equals(source))
 			doPrintInfo = true;
 
@@ -1105,7 +1117,7 @@ implements Runnable
 		if (_logger.isDebugEnabled())
 			_logger.debug("######################################################## DO LOOKUP: " + qe);
 
-		boolean debugPrintConsole = Configuration.getCombinedConfiguration().getBooleanProperty("PersistentCounterHandler.doObjectInfoLookup.print.console", false); 
+		boolean debugPrintConsole = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_doObjectInfoLookup_printConsole, DEFAULT_doObjectInfoLookup_printConsole); 
 		if (debugPrintConsole)
 			System.out.println("######################################################## DO LOOKUP >>>>: " + qe);
 

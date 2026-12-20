@@ -56,11 +56,20 @@ import com.dbxtune.utils.Profiler;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class CounterCollectorThreadGui 
 extends CounterCollectorThreadAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: profile (time) the creation of the CMs at start.")
+	public static final String PROPKEY_createCounters_profile = "init.createCounters.profile";
+	public static final boolean DEFAULT_createCounters_profile = false;
+
 
 	public static final String THREAD_NAME = "CounterCollectorThreadGui";
 
@@ -82,7 +91,7 @@ extends CounterCollectorThreadAbstract
 	{
 		Configuration conf    = Configuration.getCombinedConfiguration();
 
-		boolean doProfile = Configuration.getCombinedConfiguration().getBooleanProperty("init.createCounters.profile", false);
+		boolean doProfile = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_createCounters_profile, DEFAULT_createCounters_profile);
 		//doProfile = true;
 		if (doProfile)
 		{
@@ -120,20 +129,20 @@ extends CounterCollectorThreadAbstract
 		// Override prop values with the Command line parameters if any. 
 //		CommandLine cmd = AseTune.getCmdLineParams();
 		String cmdLineUsername = null, cmdLinePassword = null, cmdLineServer = null;
-		cmdLineUsername = conf.getProperty("cmdLine.dbmsUsername");
-		cmdLinePassword = conf.getProperty("cmdLine.dbmsPassword");
-		cmdLineServer   = conf.getProperty("cmdLine.dbmsServer");
+		cmdLineUsername = conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsUsername);
+		cmdLinePassword = conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsPassword);
+		cmdLineServer   = conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsServer);
 
 		if (cmdLineUsername != null || cmdLinePassword != null || cmdLineServer != null)
 		{
 			String ppeStr = ConnectionDialog.PROPKEY_CONNECT_ON_STARTUP + 
-				"={dbmsUsername=" + conf.getProperty("cmdLine.dbmsUsername") + 
-				",dbmsPassword="  + conf.getProperty("cmdLine.dbmsPassword") + 
-				",dbmsServer="    + conf.getProperty("cmdLine.dbmsServer") + 
-				",sshUsername="   + conf.getProperty("cmdLine.sshUsername") + 
-				",sshPassword="   + conf.getProperty("cmdLine.sshPassword") +
-				",sshHostname="   + conf.getProperty("cmdLine.sshHostname") +
-				",sshPort="       + conf.getProperty("cmdLine.sshPort") +
+				"={dbmsUsername=" + conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsUsername) + 
+				",dbmsPassword="  + conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsPassword) + 
+				",dbmsServer="    + conf.getProperty(DbxTune.PROPKEY_cmdLine_dbmsServer) + 
+				",sshUsername="   + conf.getProperty(DbxTune.PROPKEY_cmdLine_sshUsername) + 
+				",sshPassword="   + conf.getProperty(DbxTune.PROPKEY_cmdLine_sshPassword) +
+				",sshHostname="   + conf.getProperty(DbxTune.PROPKEY_cmdLine_sshHostname) +
+				",sshPort="       + conf.getProperty(DbxTune.PROPKEY_cmdLine_sshPort) +
 				"}";
 			MainFrame mf = MainFrame.getInstance();
 			if (mf != null)
@@ -148,9 +157,9 @@ extends CounterCollectorThreadAbstract
 			{
 				// Use the below info just to write the message of what we THINK the
 				// ConnectionDialog will connect us to...
-				String host    = conf.getProperty("conn.hostname");
-				String port    = conf.getProperty("conn.port");
-				String user    = conf.getProperty("conn.username");
+				String host    = conf.getProperty(ConnectionDialog.PROPKEY_conn_hostname);
+				String port    = conf.getProperty(ConnectionDialog.PROPKEY_conn_port);
+				String user    = conf.getProperty(ConnectionDialog.PROPKEY_conn_username);
 				String aseServer = AseConnectionFactory.getServer();
 				_logger.info("Connecting ON-STARTUP to host='" + host + "', port='" + port + "', srvName='" + aseServer + "', user='" + user + "'. This by using a non visible ConnectionDialog.");
 	

@@ -122,6 +122,14 @@ public class PersistWriterJdbc
     /** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: when saving a sample fails, log the data of the row that failed.")
+	public static final String PROPKEY_save_onErrorDebugInfo = "PersistWriterJdbc.save.onErrorDebugInfo";
+	public static final boolean DEFAULT_save_onErrorDebugInfo = false;
+
+
 	/*---------------------------------------------------
 	** DEFINITIONS
 	**---------------------------------------------------
@@ -1895,7 +1903,7 @@ public class PersistWriterJdbc
 //				}
 
 				// DB_CLOSE_ON_EXIT = if we have our of SHUTDOWN hook thats closing H2
-				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true");
+				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true"); // propdoc:ignore: set by the program
 				if (isShutdownHookInstalled)
 				{
 					if ( ! urlMap.containsKey("DB_CLOSE_ON_EXIT") )
@@ -4751,7 +4759,7 @@ public class PersistWriterJdbc
 		}
 
 		String onErrorDebugInfo = "";
-		boolean onErrorPrintDataInfo = Configuration.getCombinedConfiguration().getBooleanProperty("PersistWriterJdbc.save.onErrorDebugInfo", false);
+		boolean onErrorPrintDataInfo = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_save_onErrorDebugInfo, DEFAULT_save_onErrorDebugInfo);
 //onErrorPrintDataInfo = true; // REMOVE THIS
 
 		try

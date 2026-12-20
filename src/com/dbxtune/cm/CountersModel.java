@@ -143,6 +143,26 @@ implements Cloneable, ITableTooltip
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Replace `${cmCollectorName}` in the CM SQL with `<APP_NAME>:<CM_NAME>`, so the collector's statements can be identified in the DBMS. Can be set per CM with `cm.<CM_NAME>.replaceCollectorName`.")
+	public static final String PROPKEY_replaceCollectorName = "cm.replaceCollectorName";
+	public static final boolean DEFAULT_replaceCollectorName = true;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Put the comment `/* <APP_NAME>:<CM_NAME> */` first in the CM SQL, so the collector's statements can be identified in the DBMS. Can be set per CM with `cm.<CM_NAME>.sqlPrefix.use`.")
+	public static final String PROPKEY_sqlPrefix_use = "cm.sqlPrefix.use";
+	public static final boolean DEFAULT_sqlPrefix_use = true;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "How a cell with XML is written in HTML tables (reports, alarm mails): `TO_ESCAPED_TEXT` = as escaped text in a `<pre>` block, any other value = as is.")
+	public static final String PROPKEY_toHtmlTableString_xml = "toHtmlTableString.xml";
+	public static final String DEFAULT_toHtmlTableString_xml = "TO_ESCAPED_TEXT";
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "No-GUI (collector) mode: when a DBMS configuration that a CM needs is not set, try to set it (needs the rights to change the configuration, for example sa_role in ASE).")
+	public static final String PROPKEY_offlineConfigurationFix = "offline.configuration.fix";
+	public static final boolean DEFAULT_offlineConfigurationFix = false;
+
+
 	public static final int    DATA_ABS           = 1;
 	public static final int    DATA_DIFF          = 2;
 	public static final int    DATA_RATE          = 3;
@@ -2482,7 +2502,7 @@ implements Cloneable, ITableTooltip
 					// check for XML content "somewhere" in the string
 					if (strVal.indexOf("<?xml") >= 0)
 					{
-						String conf = Configuration.getCombinedConfiguration().getProperty("toHtmlTableString.xml", "TO_ESCAPED_TEXT");
+						String conf = Configuration.getCombinedConfiguration().getProperty(PROPKEY_toHtmlTableString_xml, DEFAULT_toHtmlTableString_xml);
 
 						if ("TO_ESCAPED_TEXT".equals(conf))
 						{
@@ -2669,7 +2689,7 @@ implements Cloneable, ITableTooltip
 						// check for XML content "somewhere" in the string
 						if (strVal.indexOf("<?xml") >= 0)
 						{
-							if ("TO_ESCAPED_TEXT".equals(Configuration.getCombinedConfiguration().getProperty("toHtmlTableString.xml", "TO_ESCAPED_TEXT")))
+							if ("TO_ESCAPED_TEXT".equals(Configuration.getCombinedConfiguration().getProperty(PROPKEY_toHtmlTableString_xml, DEFAULT_toHtmlTableString_xml)))
 							{
 								// if there are any XML tag in the field... Then surround the value with a '<pre>' tag and escape all "xml" tags etc...
 								strVal = "<pre>" + StringEscapeUtils.escapeHtml4(strVal) + "</pre>";
@@ -3818,7 +3838,7 @@ implements Cloneable, ITableTooltip
 	
 		Configuration conf = Configuration.getCombinedConfiguration();
 
-		boolean replaceCollectorName = conf.getBooleanProperty("cm.replaceCollectorName", true);
+		boolean replaceCollectorName = conf.getBooleanProperty(PROPKEY_replaceCollectorName, DEFAULT_replaceCollectorName);
 		if (replaceCollectorName)
 		{
 			if (conf.hasProperty("cm." + getName() + ".replaceCollectorName"))
@@ -3843,7 +3863,7 @@ implements Cloneable, ITableTooltip
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		boolean useSqlPrefix = conf.getBooleanProperty("cm.sqlPrefix.use", true);
+		boolean useSqlPrefix = conf.getBooleanProperty(PROPKEY_sqlPrefix_use, DEFAULT_sqlPrefix_use);
 		if (useSqlPrefix)
 		{
 			if (conf.hasProperty("cm." + getName() + ".sqlPrefix.use"))
@@ -4390,7 +4410,7 @@ implements Cloneable, ITableTooltip
 //			Configuration conf = Configuration.getInstance(Configuration.CONF);
 //			Configuration conf = Configuration.getCombinedConfiguration();
 			Configuration conf = Configuration.getInstance(Configuration.PCS);
-			doReconfigure = conf.getBooleanProperty("offline.configuration.fix", false);
+			doReconfigure = conf.getBooleanProperty(PROPKEY_offlineConfigurationFix, DEFAULT_offlineConfigurationFix);
 		}
 		//doReconfigure = true; // if you want to force when testing
 

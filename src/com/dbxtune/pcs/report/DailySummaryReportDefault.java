@@ -74,6 +74,18 @@ public class DailySummaryReportDefault
 extends DailySummaryReportAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Daily Summary Report: add the section with the time it took to create each report section (full report).")
+	public static final String PROPKEY_printExecTime_fullMsg = "DailySummaryReport.report.entry.enabled.printExecTime.fullMessage";
+	public static final boolean DEFAULT_printExecTime_fullMsg = true;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Daily Summary Report: add the section with the time it took to create each report section (short mail message).")
+	public static final String PROPKEY_printExecTime_shortMsg = "DailySummaryReport.report.entry.enabled.printExecTime.shortMessage";
+	public static final boolean DEFAULT_printExecTime_shortMsg = true;
+
 	private List<IReportEntry> _reportEntries = new ArrayList<>();
 
 	public boolean useBootstrap()                              { return true; }	
@@ -1379,7 +1391,7 @@ extends DailySummaryReportAbstract
 
 				writer.append("  <a href='#" + StringUtil.stripAllNonAlphaNum(entry.getSubject()) + "'><span>" + label + "</span>" + getIssueLevelBadge(entry) + "</a> \n");
 			}
-			if (createExecTimeReportSection() && Configuration.getCombinedConfiguration().getBooleanProperty("DailySummaryReport.report.entry.enabled.printExecTime.fullMessage", true))
+			if (createExecTimeReportSection() && Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printExecTime_fullMsg, DEFAULT_printExecTime_fullMsg))
 				writer.append("  <a href='#sectionTime'><span>" + EXEC_TIME_SECTION_NAME + "</span></a> \n");
 			writer.append("</nav> \n");
 			writer.append("<div class='dsr-toc-grip' title='Drag to change the width (double click: default width)'></div> \n");
@@ -2660,21 +2672,18 @@ extends DailySummaryReportAbstract
 	private void printExecTimeReport(Writer w, MessageType messageType) 
 	throws IOException
 	{
-		String PROPKEY_printExecTime_fullMsg  = "DailySummaryReport.report.entry.enabled.printExecTime.fullMessage";
-		String PROPKEY_printExecTime_shortMsg = "DailySummaryReport.report.entry.enabled.printExecTime.shortMessage";
-
 		boolean printExecTime   = false;
 		boolean printShortMsgKb = false;
 
 		String propName = "";
 		if (MessageType.FULL_MESSAGE.equals(messageType))
 		{
-			printExecTime   = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printExecTime_fullMsg, true);
+			printExecTime   = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printExecTime_fullMsg, DEFAULT_printExecTime_fullMsg);
 			printShortMsgKb = false; // SHORT Message "statistics" isn't yet available (it has not yet been created/written)
 		}
 		else if (MessageType.SHORT_MESSAGE.equals(messageType))
 		{
-			printExecTime   = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printExecTime_shortMsg, true);
+			printExecTime   = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printExecTime_shortMsg, DEFAULT_printExecTime_shortMsg);
 			printShortMsgKb = true; // both FULL and SHORT should be available now  
 		}
 

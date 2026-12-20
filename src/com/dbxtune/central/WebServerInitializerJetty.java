@@ -58,7 +58,7 @@ public class WebServerInitializerJetty
 	public static Server createServer()
 	throws IOException
 	{
-		_logger.info("jetty.home    = '" + System.getProperty("jetty.home")     + "'.");
+		_logger.info("jetty.home    = '" + System.getProperty("jetty.home")     + "'."); // propdoc:ignore: only logged
 		_logger.info("jetty.VERSION = '" + org.eclipse.jetty.util.Jetty.VERSION + "'.");
 
 		int port    = DbxTuneCentral.getWebHttpPort();

@@ -1385,8 +1385,8 @@ public class OverviewServlet extends HttpServlet
 					Configuration conf = srvInfoMap.get(srvName);
 					if (conf != null)
 					{
-						if (conf.hasProperty("pcs.h2.jdbc.url"))
-							url = conf.getProperty("pcs.h2.jdbc.url");
+						if (conf.hasProperty("pcs.h2.jdbc.url")) // propdoc:ignore: collector info file
+							url = conf.getProperty("pcs.h2.jdbc.url"); // propdoc:ignore: collector info file
 					}
 				}
 
@@ -1563,8 +1563,8 @@ public class OverviewServlet extends HttpServlet
 						lastLogLine    = getLastLine(f_alarmFileLog);
 						lastLogLineAge = getLastLineAge(lastLogLine);
 						
-						if (infoFileConf != null && infoFileConf.hasProperty("dbxtune.refresh.rate"))
-							refreshRate = infoFileConf.getIntProperty("dbxtune.refresh.rate", 60);
+						if (infoFileConf != null && infoFileConf.hasProperty("dbxtune.refresh.rate")) // propdoc:ignore: collector info file
+							refreshRate = infoFileConf.getIntProperty("dbxtune.refresh.rate", 60); // propdoc:ignore: collector info file
 						else
 							refreshRate = session.getLastSampleAgeInSec();
 
@@ -2693,10 +2693,10 @@ public class OverviewServlet extends HttpServlet
 				if (conf == null)
 					conf = new Configuration(file);
 
-				String appName     = conf.getProperty("dbxtune.app.name"    , "-unknown-");
-				String startTime   = conf.getProperty("dbxtune.startTime"   , "");
-				String pid         = conf.getProperty("dbxtune.pid"         , "");
-				String refreshRate = conf.getProperty("dbxtune.refresh.rate", "");
+				String appName     = conf.getProperty("dbxtune.app.name"    , "-unknown-"); // propdoc:ignore: collector info file
+				String startTime   = conf.getProperty("dbxtune.startTime"   , ""); // propdoc:ignore: collector info file
+				String pid         = conf.getProperty("dbxtune.pid"         , ""); // propdoc:ignore: collector info file
+				String refreshRate = conf.getProperty("dbxtune.refresh.rate", ""); // propdoc:ignore: collector info file
 
 				String started = "";
 				if (startTime.length() >= 19)

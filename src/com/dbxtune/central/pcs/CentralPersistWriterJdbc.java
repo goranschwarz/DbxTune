@@ -504,7 +504,7 @@ extends CentralPersistWriterBase
 //				}
 
 				// DB_CLOSE_ON_EXIT = if we have our of SHUTDOWN hook thats closing H2
-				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true");
+				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true"); // propdoc:ignore: set by the program
 				if (isShutdownHookInstalled)
 				{
 					if ( ! urlMap.containsKey("DB_CLOSE_ON_EXIT") )
@@ -4421,7 +4421,7 @@ return -1;
 //			H2ShutdownType h2ShutdownType = H2ShutdownType.IMMEDIATELY;
 			H2ShutdownType h2ShutdownType = H2ShutdownType.DEFAULT;
 //			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.IMMEDIATELY.toString());
-			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString());
+			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString()); // propdoc:ignore: shutdown request file
 			_logger.info("Received a H2 database shutdown request with 'h2.shutdown.type' of '" + h2ShutdownTypeStr + "'.");
 			try { 
 				h2ShutdownType = H2ShutdownType.valueOf( h2ShutdownTypeStr ); 

@@ -64,9 +64,11 @@ import com.dbxtune.gui.swing.GTabbedPane;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the Summary tab (server info panel size per screen resolution, ...).")
 public class CmSummaryPanel
 //extends TabularCntrPanel
 extends JPanel

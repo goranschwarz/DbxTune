@@ -48,9 +48,11 @@ import com.dbxtune.ui.rsyntaxtextarea.RSyntaxUtilitiesX;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved window size and position of the text viewer dialog.")
 public class TextDialog
 extends JDialog
 implements ActionListener

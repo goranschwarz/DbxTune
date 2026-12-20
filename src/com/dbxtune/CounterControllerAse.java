@@ -148,6 +148,14 @@ public class CounterControllerAse extends CounterControllerAbstract
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "ASE Cluster Edition: the system view (`cluster` or `instance`) chosen on the Summary tab.")
+	public static final String PROPKEY_clusterSystemView = "cluster.system_view";
+	public static final String DEFAULT_clusterSystemView = "cluster";
+
+
 	@PropDoc(desc = "Before the recording database rolls over: copy the backup history (`master.dbo.sysdumphist`) from ASE into the recording, for the Daily Summary Report. Needs `sp_configure 'enable dump history'`.")
 	public static final String  PROPKEY_onPcsDatabaseRollover_captureBackupHistory = "AseTune.onPcsDatabaseRollover.captureBackupHistory";
 	public static final boolean DEFAULT_onPcsDatabaseRollover_captureBackupHistory = true;
@@ -362,7 +370,7 @@ public class CounterControllerAse extends CounterControllerAbstract
 				// hmmm would this be Configuration.PCS or Configuration.CONF, lets try PCS
 				Configuration conf = Configuration.getInstance(Configuration.PCS);
 				if (conf != null)
-					clusterView = conf.getProperty("cluster.system_view", clusterView);
+					clusterView = conf.getProperty(PROPKEY_clusterSystemView, clusterView);
 
 				if (clusterView.equalsIgnoreCase("instance"))
 					systemView = AseConnectionUtils.CE_SYSTEM_VIEW_INSTANCE;

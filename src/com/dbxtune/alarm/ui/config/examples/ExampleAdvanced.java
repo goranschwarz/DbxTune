@@ -109,8 +109,8 @@ implements IUserDefinedAlarmInterrogator
 		else if ("SYS_DS".equals(serverName))
 		{
 			// Get thresholds from the configuartion
-			logSizeThreshold =  Configuration.getCombinedConfiguration().getIntProperty("SYS_DS.logSizeThresholdInMb", 1024); // 1GB
-			dbSizeThreshold  =  Configuration.getCombinedConfiguration().getIntProperty("SYS_DS.dbSizeThreshold",      2048); // 2GB
+			logSizeThreshold =  Configuration.getCombinedConfiguration().getIntProperty("SYS_DS.logSizeThresholdInMb", 1024); // 1GB // propdoc:ignore: example code
+			dbSizeThreshold  =  Configuration.getCombinedConfiguration().getIntProperty("SYS_DS.dbSizeThreshold",      2048); // 2GB // propdoc:ignore: example code
 		}
 		else if ("DEV_DS".equals(serverName))
 		{

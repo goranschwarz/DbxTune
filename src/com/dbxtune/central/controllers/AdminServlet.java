@@ -224,7 +224,7 @@ public class AdminServlet extends HttpServlet
 		conf.load();
 		
 		// Get the PID
-		int pid = conf.getIntProperty("dbxtune.pid", -1);
+		int pid = conf.getIntProperty("dbxtune.pid", -1); // propdoc:ignore: collector info file
 		if (pid == -1)
 			throw new Exception("Can't find a PID ");
 		

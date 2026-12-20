@@ -67,6 +67,7 @@ import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.utils.ColorUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -74,6 +75,13 @@ public class ResultSetMetaDataViewDialog
 extends JDialog
 implements ActionListener
 {
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ResultSet meta data dialog: colour of the cells that were changed (a colour name or `r,g,b`). Default: light yellow.")
+	public static final String PROPKEY_color_altered = "ResultSetMetaDataViewDialog.color.altered";
+
 	private static final long serialVersionUID = 1L;
 
 	private static final String DIALOG_TITLE  = "ResultSet MetaData View";
@@ -293,7 +301,7 @@ implements ActionListener
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;
 
-		if (conf != null) colorStr = conf.getProperty("ResultSetMetaDataViewDialog.color.altered");
+		if (conf != null) colorStr = conf.getProperty(PROPKEY_color_altered);
 		_source_tab.addHighlighter( new ColorHighlighter(new HighlightPredicate()
 		{
 			@Override

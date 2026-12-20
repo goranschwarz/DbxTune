@@ -277,6 +277,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `SshConnection.channel.connect.timeout.seconds`<br>**ADVANCED** | `30` seconds | How long to wait for the SSH server to confirm a new channel (each command opens one). 0 = wait forever.<br>*since 2026-10-05* |
 | `SshConnection.connection.timeout.seconds`<br>**ADVANCED** | `10` seconds | Timeout when connecting to the SSH server. 0 = no timeout set.<br>*since 2026-11-29* |
 | `SshConnection.enable.old.ssh-rsa.algorithm`<br>**ADVANCED** | `true` | Also offer the old `ssh-rsa` and `ssh-dss` algorithms (host key and public key) when connecting, so older SSH servers can be reached.<br>*since 2023-02-19* |
+| `SshConnection.logging.enable`<br>**ADVANCED** | `false` | Log everything the SSH library (JSch) writes, at all levels. For troubleshooting SSH connections.<br>*since 2022-11-26* |
 | `SshConnection.trust.DbxUserInfo.object`<br>**ADVANCED** | `false` | Without a GUI (or without a `known_hosts` file): true = let the internal user info object answer the SSH host key questions, false = connect with `StrictHostKeyChecking=no`.<br>*since 2023-10-06* |
 
 ### udc

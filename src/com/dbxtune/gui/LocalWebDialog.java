@@ -74,6 +74,7 @@ import com.dbxtune.tools.sqlw.QueryWindow;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -91,7 +92,9 @@ public class LocalWebDialog
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	// The choices of the start dialog, remembered in the GUI's own saved settings (not secret)
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI local web server (pages in the browser): the listen address chosen in the start dialog, `127.0.0.1` (this computer only) or `0.0.0.0` (all network interfaces).")
 	public static final String PROPKEY_listenAddress = "LocalWeb.listenAddress";
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI local web server (pages in the browser): the port chosen in the start dialog.")
 	public static final String PROPKEY_port          = "LocalWeb.port";
 
 	private static final String LISTEN_LOCAL   = "127.0.0.1";

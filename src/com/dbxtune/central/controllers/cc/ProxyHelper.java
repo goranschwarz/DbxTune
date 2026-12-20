@@ -133,9 +133,9 @@ extends HttpServlet
 
 			Configuration conf = new Configuration(file);
 
-			_collectorMgtHostname = conf.getProperty   ("dbxtune.management.host", null);
-			_collectorMgtPort     = conf.getIntProperty("dbxtune.management.port", -1);
-			_collectorMgtInfo     = conf.getProperty   ("dbxtune.management.info", null);
+			_collectorMgtHostname = conf.getProperty   ("dbxtune.management.host", null); // propdoc:ignore: collector info file
+			_collectorMgtPort     = conf.getIntProperty("dbxtune.management.port", -1); // propdoc:ignore: collector info file
+			_collectorMgtInfo     = conf.getProperty   ("dbxtune.management.info", null); // propdoc:ignore: collector info file
 			
 			parseCollectorMgtInfo(_collectorMgtInfo);
 			

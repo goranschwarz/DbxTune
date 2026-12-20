@@ -706,7 +706,7 @@ extends HttpServlet
 		{
 			Configuration conf = new Configuration(f.getAbsolutePath());
 			conf.load();
-			long pid = conf.getLongProperty("dbxtune.pid", -1);
+			long pid = conf.getLongProperty("dbxtune.pid", -1); // propdoc:ignore: collector info file
 			if (pid <= 0)
 				return -1;
 			return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) ? pid : -1;
@@ -1648,9 +1648,9 @@ extends HttpServlet
 		}
 		if (info != null && info.containsKey("dbxtune.passwdFile.dbms.user") && ! "gcpIam".equals(d.passwdFrom))
 		{
-			d.user  = info.getProperty("dbxtune.passwdFile.dbms.user");
-			d.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.dbms.server")) ? info.getProperty("dbxtune.passwdFile.dbms.server") : null;
-			d.found = "true".equals(info.getProperty("dbxtune.passwdFile.dbms.found"));
+			d.user  = info.getProperty("dbxtune.passwdFile.dbms.user"); // propdoc:ignore: collector info file
+			d.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.dbms.server")) ? info.getProperty("dbxtune.passwdFile.dbms.server") : null; // propdoc:ignore: collector info file
+			d.found = "true".equals(info.getProperty("dbxtune.passwdFile.dbms.found")); // propdoc:ignore: collector info file
 			d.passwdFrom = "passwordFile";
 		}
 		String[] dm = new String[1];
@@ -1714,11 +1714,11 @@ extends HttpServlet
 		else                                                                                s.passwdFrom = "passwordFile";
 		if (info != null && info.containsKey("dbxtune.passwdFile.ssh.user"))
 		{
-			s.user  = info.getProperty("dbxtune.passwdFile.ssh.user");
-			s.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.ssh.server")) ? info.getProperty("dbxtune.passwdFile.ssh.server") : s.host;
-			s.found = "true".equals(info.getProperty("dbxtune.passwdFile.ssh.found"));
-			if (StringUtil.hasValue(info.getProperty("dbxtune.ssh.user")))
-				s.loginUser = info.getProperty("dbxtune.ssh.user");
+			s.user  = info.getProperty("dbxtune.passwdFile.ssh.user"); // propdoc:ignore: collector info file
+			s.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.ssh.server")) ? info.getProperty("dbxtune.passwdFile.ssh.server") : s.host; // propdoc:ignore: collector info file
+			s.found = "true".equals(info.getProperty("dbxtune.passwdFile.ssh.found")); // propdoc:ignore: collector info file
+			if (StringUtil.hasValue(info.getProperty("dbxtune.ssh.user"))) // propdoc:ignore: collector info file
+				s.loginUser = info.getProperty("dbxtune.ssh.user"); // propdoc:ignore: collector info file
 			if ( ! "keyFile".equals(s.passwdFrom) )
 				s.passwdFrom = "passwordFile";
 		}
@@ -2342,7 +2342,7 @@ extends HttpServlet
 		{
 			Configuration conf = new Configuration(f.getAbsolutePath());
 			conf.load();
-			String val = conf.getProperty("dbxtune.cmdline", null);
+			String val = conf.getProperty("dbxtune.cmdline", null); // propdoc:ignore: collector info file
 			return StringUtil.hasValue(val) ? val : null;
 		}
 		catch (Exception ex)

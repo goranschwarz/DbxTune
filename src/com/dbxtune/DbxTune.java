@@ -102,6 +102,7 @@ import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropCatalogHarvest;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * NOT YET EVEN CLOSE TO BE FINNISHED
@@ -114,6 +115,37 @@ import com.dbxtune.utils.propdoc.PropCatalogHarvest;
 public abstract class DbxTune
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Swing GUI: port of the local HTTP listener, that a DbxCentral page can send commands to. Default: one port per tool (AseTune 6904, SqlServerTune 6908, PostgresTune 6909, ...).")
+	public static final String PROPKEY_gui_http_listener_port = "DbxTune.gui.http.listener.port";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "The DBMS user from the command line switch `-U`.")
+	public static final String PROPKEY_cmdLine_dbmsUsername = "cmdLine.dbmsUsername";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, sensitive = true, desc = "The DBMS password from the command line switch `-P`.")
+	public static final String PROPKEY_cmdLine_dbmsPassword = "cmdLine.dbmsPassword";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "The DBMS server from the command line switch `-S`.")
+	public static final String PROPKEY_cmdLine_dbmsServer = "cmdLine.dbmsServer";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "The SSH user from the command line switch `-u`.")
+	public static final String PROPKEY_cmdLine_sshUsername = "cmdLine.sshUsername";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, sensitive = true, desc = "The SSH password from the command line switch `-p`.")
+	public static final String PROPKEY_cmdLine_sshPassword = "cmdLine.sshPassword";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "The SSH host from the command line switch `-s` (host or host:port).")
+	public static final String PROPKEY_cmdLine_sshHostname = "cmdLine.sshHostname";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "The SSH port from the command line switch `-s` (host:port, default 22).")
+	public static final String PROPKEY_cmdLine_sshPort = "cmdLine.sshPort";
+
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.CMDLINE, desc = "No-GUI mode: the CM template or config file given on the command line.")
+	public static final String PROPKEY_cmdLine_cmOptions = "cmdLine.cmOptions";
+
 	private static String _mainClassName = "unknown"; // this is set in main() by looking at the stack trace, by getting the last entry";
 	private static String   _mainClassFullName = "unknown"; // set in main(): com.dbxtune.AseTune
 	private static String[] _mainArgs = new String[0];      // set in main(): the program arguments
@@ -936,9 +968,9 @@ public abstract class DbxTune
 		// Put command line properties into the Configuration
 		if ( _gui ) // GUI MODE
 		{
-			if (cmd.hasOption('U'))	appProps.setProperty("cmdLine.dbmsUsername", cmd.getOptionValue('U'));
-			if (cmd.hasOption('P'))	appProps.setProperty("cmdLine.dbmsPassword", cmd.getOptionValue('P'), true);
-			if (cmd.hasOption('S'))	appProps.setProperty("cmdLine.dbmsServer",   cmd.getOptionValue('S'));
+			if (cmd.hasOption('U'))	appProps.setProperty(PROPKEY_cmdLine_dbmsUsername, cmd.getOptionValue('U'));
+			if (cmd.hasOption('P'))	appProps.setProperty(PROPKEY_cmdLine_dbmsPassword, cmd.getOptionValue('P'), true);
+			if (cmd.hasOption('S'))	appProps.setProperty(PROPKEY_cmdLine_dbmsServer,   cmd.getOptionValue('S'));
 
 			// Check servername
 			if (cmd.hasOption('S'))
@@ -956,12 +988,12 @@ public abstract class DbxTune
 				}
 			}
 
-			if (cmd.hasOption('u'))	appProps.setProperty("cmdLine.sshUsername", cmd.getOptionValue('u'));
-			if (cmd.hasOption('p'))	appProps.setProperty("cmdLine.sshPassword", cmd.getOptionValue('p'), true);
+			if (cmd.hasOption('u'))	appProps.setProperty(PROPKEY_cmdLine_sshUsername, cmd.getOptionValue('u'));
+			if (cmd.hasOption('p'))	appProps.setProperty(PROPKEY_cmdLine_sshPassword, cmd.getOptionValue('p'), true);
 			if (cmd.hasOption('s'))
 			{
-				appProps.setProperty("cmdLine.sshHostname", cmd.getOptionValue('s'));
-				appProps.setProperty("cmdLine.sshPort", 22);
+				appProps.setProperty(PROPKEY_cmdLine_sshHostname, cmd.getOptionValue('s'));
+				appProps.setProperty(PROPKEY_cmdLine_sshPort, 22);
 
 				String cmdLineHostname = cmd.getOptionValue('s');
 				if (cmdLineHostname.indexOf(":") >= 0)
@@ -969,8 +1001,8 @@ public abstract class DbxTune
 					String[] sa = cmdLineHostname.split(":");
 					if (sa.length == 2 && StringUtil.isInteger(sa[1]))
 					{
-						appProps.setProperty("cmdLine.sshHostname", sa[0]);
-						appProps.setProperty("cmdLine.sshPort",     Integer.parseInt(sa[1]));
+						appProps.setProperty(PROPKEY_cmdLine_sshHostname, sa[0]);
+						appProps.setProperty(PROPKEY_cmdLine_sshPort,     Integer.parseInt(sa[1]));
 					}
 				}
 			}
@@ -988,7 +1020,7 @@ public abstract class DbxTune
 			{
 //				if (GetCountersNoGui.checkValidCmShortcuts(noGuiConfigFile))
 				if (CounterCollectorThreadNoGui.checkValidCmShortcuts(noGuiConfigFile))
-					storeConfigProps.setProperty("cmdLine.cmOptions", noGuiConfigFile);
+					storeConfigProps.setProperty(PROPKEY_cmdLine_cmOptions, noGuiConfigFile);
 				else
 					throw new FileNotFoundException("The noGuiConfig file '" + noGuiConfigFile + "' doesn't exists.");
 			}
@@ -1585,7 +1617,7 @@ public abstract class DbxTune
 				
 				try
 				{
-					int port = Configuration.getCombinedConfiguration().getIntProperty("DbxTune.gui.http.listener.port", getGuiWebPort(Version.getAppName()));
+					int port = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_gui_http_listener_port, getGuiWebPort(Version.getAppName()));
 					Server server = new Server();
 
 					ServerConnector http = new ServerConnector(server);

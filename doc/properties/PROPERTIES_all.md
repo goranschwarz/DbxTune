@@ -652,13 +652,36 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
+| `AseConnectionFactory.emulateMultipleQueryRowSupport`<br>**ADVANCED** | `true` | ASE: when the URL has several `host:port` (like an interfaces entry with several query rows), try them one by one until a connect works. Also read as a -D property.<br>*since 2011-08-25* |
 | `AseConnectionFactory.loginTimeout`<br>**ADVANCED** | `10` seconds | Login timeout (`DriverManager.setLoginTimeout`) when connecting with AseConnectionFactory.<br>*since 2011-08-25* |
+
+### AseConnectionUtil
+
+| Property | Default | Description |
+|---|---|---|
+| `AseConnectionUtil.getObjectText.show_cached_plan_in_xml.level_of_detail`<br>**ADVANCED** | `0` | ASE: the `level_of_detail` argument (0-6) to `show_cached_plan_in_xml()` when a cached plan is fetched.<br>*since 2016-07-02* |
 
 ### AseConnectionUtils
 
 | Property | Default | Description |
 |---|---|---|
 | `AseConnectionUtils.getShowplan.useLongOption`<br>**ADVANCED** | `true` | ASE 16 and later: call `sp_showplan` with the `'long'` option.<br>*since 2018-07-05* |
+
+### AseStmntCacheBloatDetect
+
+| Property | Default | Description |
+|---|---|---|
+| `AseStmntCacheBloatDetect.duplicateThreshold`<br>**ADVANCED** | `10` | ASE statement cache bloat check: report a normalized statement when it is in the statement cache at least this many times.<br>*since 2025-10-05* |
+| `AseStmntCacheBloatDetect.printAvgStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print average statistics per statement.<br>*since 2025-10-05* |
+| `AseStmntCacheBloatDetect.printTotalStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print total statistics per statement.<br>*since 2025-10-05* |
+
+### cm
+
+| Property | Default | Description |
+|---|---|---|
+| `cm.replaceCollectorName`<br>**ADVANCED** | `true` | Replace `${cmCollectorName}` in the CM SQL with `<APP_NAME>:<CM_NAME>`, so the collector's statements can be identified in the DBMS. Can be set per CM with `cm.<CM_NAME>.replaceCollectorName`.<br>*since 2022-02-07* |
+| `cm.sqlCapture.sqlPrefix.use`<br>**ADVANCED** | `true` | Same as `cm.sqlPrefix.use`, but for the SQL Capture statements only (when `cm.sqlPrefix.use` is true).<br>*since 2020-11-03* |
+| `cm.sqlPrefix.use`<br>**ADVANCED** | `true` | Put the comment `/* <APP_NAME>:<CM_NAME> */` first in the CM SQL, so the collector's statements can be identified in the DBMS. Can be set per CM with `cm.<CM_NAME>.sqlPrefix.use`.<br>*since 2020-11-03* |
 
 ### CmOsDiskSpace
 
@@ -729,6 +752,13 @@ ${activeAlarmsSummaryHtml}
 | `CmOsVmstat.alarm.system.swap.maxCap.multiplier`<br>**ADVANCED** | `1.5` | Parameter to 'Swapping', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 5000 and 'MaxCap Multiplier' is '1.5' The MaxCap will be 7500...<br>*since 2026-06-20* |
 | `CmOsVmstat.alarm.system.swap.thrashing.maxCap.multiplier`<br>**ADVANCED** | `2.0` | Parameter to 'SwapThrashing', which sets a top limit (max cap), values above this does only count as the 'maxCap' value. so if the 'theshold' is set to 500 and 'MaxCap Multiplier' is '2.0' The MaxCap will be 1000...<br>*since 2026-06-20* |
 
+### CmRefreshInfo
+
+| Property | Default | Description |
+|---|---|---|
+| `CmRefreshInfo.print.graph.CmSummary_CmRefreshTime`<br>**ADVANCED** | `true` | Daily Summary Report, CM refresh section: include the graph `CmSummary` CM refresh time.<br>*since 2024-10-10* |
+| `CmRefreshInfo.print.graph.MonSessionSampleDetailes`<br>**ADVANCED** | `false` | Daily Summary Report, CM refresh section: include the graph of the refresh time per CM from `MonSessionSampleDetailes`.<br>*since 2024-10-10* |
+
 ### CounterCollector
 
 | Property | Default | Description |
@@ -747,6 +777,12 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `CounterModel.ase.error.2714.action.threshold`<br>**ADVANCED** | `5` count | ASE: after this many 'Msg 2714, There is already an object named #xxx' errors in a Counter Model, the DBMS connection is marked to be re-connected.<br>*restart required, since 2017-10-30* |
+
+### CounterSample
+
+| Property | Default | Description |
+|---|---|---|
+| `CounterSample.ResultsSet.getObject`<br>**ADVANCED** | `false` | Backward compatibility: read every column with `ResultSet.getObject()` instead of the type specific get methods. Only if a JDBC driver returns wrong values.<br>*since 2015-03-17* |
 
 ### DailySummaryReport
 
@@ -786,6 +822,8 @@ ${activeAlarmsSummaryHtml}
 | `DailySummaryReport.remove.after.days` | `60` | Saved reports older than this number of days are removed.<br>*since 2019-06-19* |
 | `DailySummaryReport.report.classname`<br>**ADVANCED** |  | Daily Summary Report: the class that creates the report (one per tool, the default is right for the tool).<br>*since 2018-11-01* |
 | `DailySummaryReport.report.entry.enabled.<ENTRY-NAME>` | `true` | Enable or disable one report section: `<ENTRY-NAME>` is the section's class name, for example `DailySummaryReport.report.entry.enabled.AseTopCmStmntCacheDetails=false`.<br>*since 2026-11-29* |
+| `DailySummaryReport.report.entry.enabled.printExecTime.fullMessage`<br>**ADVANCED** | `true` | Daily Summary Report: add the section with the time it took to create each report section (full report).<br>*since 2022-03-05* |
+| `DailySummaryReport.report.entry.enabled.printExecTime.shortMessage`<br>**ADVANCED** | `true` | Daily Summary Report: add the section with the time it took to create each report section (short mail message).<br>*since 2022-03-05* |
 | `DailySummaryReport.report.html.headFile`<br>**ADVANCED** |  | File with a custom HTML `<head>` section (CSS etc) used instead of the built-in one in the report; `${DBMS_SERVER_NAME}` in it is replaced with the server name. Empty = built-in head.<br>*since 2019-07-04* |
 | `DailySummaryReport.ReportChartAbstract.writeAsHtmlInlineImage.imgType`<br>**ADVANCED** | `jpeg` | Daily Summary Report: image format of the charts embedded in the report (mail): `jpeg` (smaller) or `png` (sharper).<br>*since 2026-03-14* |
 | `DailySummaryReport.save` | `true` | Save the report as a file (DbxCentral lists the saved reports).<br>*since 2019-06-19* |
@@ -815,10 +853,11 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `DbxDatabaseMetaDataSqlServer.useOriginImpementation.getIndexInfo`<br>**ADVANCED** | `false` | Use the JDBC driver's own `getIndexInfo()` instead of DbxTune's version, which also shows columnstore indexes.<br>*since 2024-11-25* |
 
-### dbxtune
+### DbxTune
 
 | Property | Default | Description |
 |---|---|---|
+| `DbxTune.gui.http.listener.port`<br>**ADVANCED** |  | Swing GUI: port of the local HTTP listener, that a DbxCentral page can send commands to. Default: one port per tool (AseTune 6904, SqlServerTune 6908, PostgresTune 6909, ...).<br>*restart required, since 2018-07-05* |
 | `dbxtune.h2.cacheSizeInMb`<br>**ADVANCED** | `-1` MB | H2 database cache size (the `CACHE_SIZE` URL option), for the recording database and DbxCentral's database. Not set (-1) = H2's default. Not used when the JDBC URL already has `CACHE_SIZE`.<br>*restart required, since 2017-10-30* |
 | `dbxtune.h2.url.extra`<br>**ADVANCED** |  | Extra H2 URL options, for the recording database and DbxCentral's database. Format: `KEY1=val; KEY2=val`<br>*restart required, since 2019-11-09* |
 | `dbxtune.h2.WRITE_DELAY`<br>**ADVANCED** | `2000` ms | H2 `WRITE_DELAY` URL option (how long a commit may wait before it is written to disk), for the recording database and DbxCentral's database. -1 = do not set it. Not used when the JDBC URL already has `WRITE_DELAY`.<br>*restart required, since 2019-04-07* |
@@ -853,6 +892,12 @@ ${activeAlarmsSummaryHtml}
 | `DiskForecast.warningThresholdDays`<br>**ADVANCED** |  | Space forecast engine: a time until full below this is classified WARNING.<br>*unit: days, restart required, since 2026-03-14* |
 | `DiskForecast.zeroValueThresholdMb`<br>**ADVANCED** |  | Space forecast: samples with free space at or below this (offline or invalid readings) are left out.<br>*unit: MB, restart required, since 2026-03-14* |
 
+### GTableFilter
+
+| Property | Default | Description |
+|---|---|---|
+| `GTableFilter.where.useRegExpForStringIn_EQ_NEQ`<br>**ADVANCED** | `false` | Table filter: treat the value as a regular expression also for the `=` and `!=` operators on strings.<br>*since 2016-11-07* |
+
 ### hostmon
 
 | Property | Default | Description |
@@ -875,6 +920,13 @@ ${activeAlarmsSummaryHtml}
 | `HostMonitor.windows.ssh.requestPty`<br>**ADVANCED** | `auto` | Windows host monitoring: request a PTY over SSH for streaming commands (typeperf). `auto` = only on Windows build 17763 (Server 2019) or later, `true` = always, `false` = never.<br>*since 2026-10-05* |
 | `HostMonitor.windows.typeperf.cmd.path`<br>**ADVANCED** |  | Windows host monitoring: directory prefix put in front of `typeperf` (include the trailing path separator). Blank = `typeperf` is found in the PATH.<br>*since 2025-10-05* |
 | `HostMonitor.windows.typeperf.stop.after.x.hours`<br>**ADVANCED** | `8` hours | Windows host monitoring: `typeperf` stops by itself after this many hours (its `-sc` sample count), so orphan processes do not live forever. 0 = never stop.<br>*since 2026-05-29* |
+
+### HostMonitorConnectionLocalOsCmdWrapper
+
+| Property | Default | Description |
+|---|---|---|
+| `HostMonitorConnectionLocalOsCmdWrapper.writeCommandToFile`<br>**ADVANCED** | `true` | Host monitoring through a local wrapper command: write the OS command to a temp file, that the wrapper command can use as `${hostMonCmdFile}`.<br>*since 2023-02-04* |
+| `HostMonitorConnectionLocalOsCmdWrapper.writeCommandToStdin`<br>**ADVANCED** | `true` | Host monitoring through a local wrapper command: send the OS command on the standard input of the wrapper command.<br>*since 2023-02-04* |
 
 ### log4j
 
@@ -904,6 +956,19 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `NormalizerCompiler.packet.base.name`<br>**ADVANCED** |  | Java package name of the user defined SQL normalizer classes in `NormalizerCompiler.source.dir`. Default: the application name in lower case.<br>*restart required, since 2021-01-15* |
 | `NormalizerCompiler.source.dir`<br>**ADVANCED** | `${DBXTUNE_NORMALIZER_SOURCE_DIR:-}/resources/normalizer-src` | Directory with user defined SQL normalizer classes (`.java` source) that are compiled at startup. `${DBXTUNE_NORMALIZER_SOURCE_DIR}` defaults to DbxTune's user home directory.<br>*restart required, since 2021-01-15* |
+
+### offline
+
+| Property | Default | Description |
+|---|---|---|
+| `offline.configuration.fix`<br>**ADVANCED** | `false` | No-GUI (collector) mode: when a DBMS configuration that a CM needs is not set, try to set it (needs the rights to change the configuration, for example sa_role in ASE).<br>*since 2011-08-25* |
+
+### OpenSslAesUtil
+
+| Property | Default | Description |
+|---|---|---|
+| `OpenSslAesUtil.readPasswdFromFile.encyption.password`<br>**ADVANCED** |  | The pass phrase that the password file (`OpenSslAesUtil.readPasswdFromFile.filename`) is encrypted with. When not set, a built-in pass phrase is used.<br>*secret, since 2017-10-30* |
+| `OpenSslAesUtil.readPasswdFromFile.filename`<br>**ADVANCED** |  | The encrypted password file that passwords are read from. Default: `${HOME}/.passwd.enc`.<br>*since 2017-10-30* |
 
 ### OsIoStatOverview
 
@@ -938,6 +1003,12 @@ ${activeAlarmsSummaryHtml}
 | `<AlarmEventClass>.category` |  | Change the category of the alarms of one alarm class (the class name): `OTHER`, `INTERNAL`, `CPU`, `DOWN`, `SPACE`, `SRV_CONFIG`, `LOCK`, `HADR` or `RPO`. Alarm writers can keep or skip alarms per category (`<AlarmWriterName>.filter.keep.category`, `<AlarmWriterName>.filter.skip.category`). Default: the category the alarm class sets.<br>*since 2026-05-29* |
 | `<AlarmEventClass>.raise.delay` | `0` seconds | Wait this many seconds before an alarm of this class (the class name) is raised: if it is cancelled within that time it is never raised (filters out short peaks, for example CPU). 0 = raise at once. Default: what the alarm class sets (most: 0).<br>*since 2018-07-05* |
 | `<AlarmEventClass>.severity` |  | Change the severity of the alarms of one alarm class (the class name, for example `AlarmEventLongRunningTransaction`): `INFO`, `WARNING` or `ERROR`. An alarm writer can skip INFO alarms (`<AlarmWriterName>.filter.skip.severity`), and the Daily Summary Report flags a sent alarm (action ALARM) by its severity: INFO = FYI, WARNING = WARNING, ERROR = ERROR (an alarm that is only recorded, action REPORT, is always FYI; to keep an alarm without flagging the report, use `<AlarmEventClass>.action=ACCEPTED`). Default: the severity the alarm class sets.<br>*since 2026-05-29* |
+
+### pcs
+
+| Property | Default | Description |
+|---|---|---|
+| `pcs.read.checkForNewSessions`<br>**ADVANCED** | `false` | Offline view: keep checking the recording for new sessions, while it is still written by a collector.<br>*since 2011-08-25* |
 
 ### PersistentCounterHandler
 
@@ -986,6 +1057,12 @@ ${activeAlarmsSummaryHtml}
 | `PersistWriterJdbc.sqlCaptureStorage.usePrivateConnection`<br>**ADVANCED** | `true` | Recording database: save the SQL Capture information on its own connection. `false` = use the main connection of the recording writer.<br>*restart required, since 2016-07-02* |
 | `PersistWriterJdbc.startH2NetworkServer` |  | Start the H2 TCP/web server, so others (for example DbxCentral, or a GUI in offline mode) can read the recording while it is written.<br>*since 2011-08-25* |
 
+### PipeCommandBcp
+
+| Property | Default | Description |
+|---|---|---|
+| `PipeCommandBcp.slowBcp.DYNAMIC_PREPARE`<br>**ADVANCED** | `true` | SQL Window bcp to ASE with slow bcp: use the jConnect URL option `DYNAMIC_PREPARE=true` instead of `ENABLE_BULK_LOAD=true`.<br>*since 2015-01-04* |
+
 ### ReportSenderToMail
 
 | Property | Default | Description |
@@ -1013,6 +1090,12 @@ ${activeAlarmsSummaryHtml}
 | `ReportSenderToMail.ssl.use` | `false` | Sets whether SSL/TLS encryption should be enabled for the SMTP transport upon connection (SMTPS/POPS)<br>*since 2018-11-01* |
 | `ReportSenderToMail.start.tls` | `false` | Set required STARTTLS encryption.<br>*since 2021-07-06* |
 | `ReportSenderToMail.to` |  | Who gets the mail. Either a comma separated list of mail addresses (everybody gets every alarm), or a JSON array of rules, for example:<br>[<br> {"name":"DBA", "serverName":"PROD_.*", "to":"dba@acme.com"},<br> {"name":"ERP team", "serverName":"PROD_ERP", "alarmName":"(FullTranLog\|SrvDown)",<br> "severity":"ERROR", "to":"erp@acme.com", "cc":"erp-lead@acme.com"},<br> {"fallback":true, "to":"dba@acme.com"}<br>]<br>A rule matches when ALL its conditions match (regexp, full match, same as the filters). The conditions:<br>- `serverName`, `alarmName`, `category`, `severity`, `state`<br>- `serverGroup`: the DbxCentral group of the server<br>- `action`: RAISE or CANCEL<br>- `time`: a cron, checked on the time the alarm was raised (a leading `!` means NOT within)<br>Other keys: `to`, `cc`, `name`, `enabled` (true/false), `comment`.<br>Several rules match: the recipients of ALL of them are combined. A `fallback` rule is only used when no other rule matched.<br>Skip alarms for some people (the filters `AlarmWriterToMail.filter.*` are checked BEFORE the rules, and skip an alarm for everybody). Example: the Analytics team gets all alarms of its servers, even INFO; everyone else gets all servers, but no INFO:<br>[<br> {"name":"Analytics", "serverName":"ANALYTICS_.*", "to":"analytics@acme.com"},<br> {"name":"Everyone", "serverName":".*", "severity":"(?!INFO).*", "to":"everyone@acme.com"}<br>]<br>Notes: a `fallback` rule gets the alarms that no rule matched (here the INFO alarms of other servers), so give it the same `severity` or leave it out. `(?!INFO).*` means everything but INFO; `WARNING\|ERROR` would also skip `UNKNOWN`. For a DbxCentral group use `serverGroup` instead of `serverName`.<br>A faulty rule (unknown key, bad regexp or cron) is ignored, and logged as an ERROR. The other rules still work.<br>Daily Summary Report: rules with an alarm condition (alarmName, category, severity, state, action, time) are skipped.<br>Tip: in a configuration file a long value can be split over several lines, end each line (except the last) with a backslash.<br>*since 2018-11-01* |
+
+### ResultSetMetaDataViewDialog
+
+| Property | Default | Description |
+|---|---|---|
+| `ResultSetMetaDataViewDialog.color.altered`<br>**ADVANCED** |  | ResultSet meta data dialog: colour of the cells that were changed (a colour name or `r,g,b`). Default: light yellow.<br>*since 2020-02-09* |
 
 ### ShutdownHandler
 
@@ -1061,11 +1144,70 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `SqlServerConnection.getTableExtraInfo.getIndexTypeInfo`<br>**ADVANCED** | `true` | Extra table information (the table tooltip in the SQL code completion): get index details (usage, operational stats and sizes from the DMVs).<br>*since 2020-02-09* |
 
+### sqlwc
+
+| Property | Default | Description |
+|---|---|---|
+| `sqlwc.format` |  | sqlwc: the output format of result sets (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.go` |  | sqlwc: the batch terminator, default `go` (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.null` |  | sqlwc: the text shown for NULL values (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.prompt` |  | sqlwc: the prompt template (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.prompt2` |  | sqlwc: the prompt template for continuation lines (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.semicolon` |  | sqlwc: how a semicolon at the end of a line is handled (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+| `sqlwc.timing` |  | sqlwc: print the execution time after each batch, true or false (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).<br>*since 2026-12-01* |
+
 ### StatementFixerManager
 
 | Property | Default | Description |
 |---|---|---|
 | `StatementFixerManager.remove.list`<br>**ADVANCED** |  | SQL text normalization: the built-in statement fixers (applied before a statement is parsed) to turn off, by name (comma separated). `all` = turn them all off.<br>*since 2021-01-15* |
+
+### table
+
+| Property | Default | Description |
+|---|---|---|
+| `table.setSelectionBackground`<br>**ADVANCED** | `true` | CM tables: use the colour from `table.setSelectionBackground.r/.g/.b` for selected rows (false = the Look and Feel colour).<br>*since 2011-08-25* |
+| `table.setSelectionBackground.b`<br>**ADVANCED** | `191` | CM tables: blue part (0-255) of the selected rows colour.<br>*since 2011-08-25* |
+| `table.setSelectionBackground.g`<br>**ADVANCED** | `180` | CM tables: green part (0-255) of the selected rows colour.<br>*since 2011-08-25* |
+| `table.setSelectionBackground.r`<br>**ADVANCED** | `178` | CM tables: red part (0-255) of the selected rows colour.<br>*since 2011-08-25* |
+
+### TabularCntrPanel
+
+| Property | Default | Description |
+|---|---|---|
+| `TabularCntrPanel.table.graph.percent`<br>**ADVANCED** | `true` | CM tables: draw a small bar in percent columns.<br>*since 2012-04-11* |
+
+### TemplateEditor
+
+| Property | Default | Description |
+|---|---|---|
+| `TemplateEditor.setChoicesWindowSize.height`<br>**ADVANCED** | `600` | Alarm template editor: height of the code completion list.<br>*since 2017-10-30* |
+| `TemplateEditor.setChoicesWindowSize.width`<br>**ADVANCED** | `200` | Alarm template editor: width of the code completion list.<br>*since 2017-10-30* |
+| `TemplateEditor.setDescriptionWindowSize.height`<br>**ADVANCED** | `600` | Alarm template editor: height of the code completion description window.<br>*since 2017-10-30* |
+| `TemplateEditor.setDescriptionWindowSize.width`<br>**ADVANCED** | `600` | Alarm template editor: width of the code completion description window.<br>*since 2017-10-30* |
+
+### toHtmlTableString
+
+| Property | Default | Description |
+|---|---|---|
+| `toHtmlTableString.xml`<br>**ADVANCED** | `TO_ESCAPED_TEXT` | How a cell with XML is written in HTML tables (reports, alarm mails): `TO_ESCAPED_TEXT` = as escaped text in a `<pre>` block, any other value = as is.<br>*since 2021-04-23* |
+
+### TrendGraph
+
+| Property | Default | Description |
+|---|---|---|
+| `TrendGraph.setShowAntialiasingMenu`<br>**ADVANCED** | `true` | Swing GUI graphs: show the antialiasing entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowAxisFormatterMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the axis formatter entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowAxisXMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the X axis entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowAxisYMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the Y axis entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowChartBackgroundMenu`<br>**ADVANCED** | `true` | Swing GUI graphs: show the chart background entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowChartForegroundMenu`<br>**ADVANCED** | `true` | Swing GUI graphs: show the chart foreground entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowGridMenu`<br>**ADVANCED** | `true` | Swing GUI graphs: show the grid entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowHighlightMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the highlight entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowPrintMenu`<br>**ADVANCED** | `true` | Swing GUI graphs: show the print entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowSaveMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the save entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.setShowToolTipMenu`<br>**ADVANCED** | `false` | Swing GUI graphs: show the tooltip entry in the graph's right click menu.<br>*since 2018-11-27* |
+| `TrendGraph.showToolTip`<br>**ADVANCED** | `false` | Swing GUI graphs: show a tooltip with the values when the mouse is over a graph.<br>*since 2011-08-25* |
 
 ### UserDefinedAlarmHandler
 
@@ -1080,6 +1222,13 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `UserDefinedNormalizerManager.remove.list`<br>**ADVANCED** |  | SQL text normalization: the built-in normalizers (for statements the parser can't handle) to turn off, by name (comma separated). `all` = turn them all off.<br>*since 2021-01-15* |
+
+### utf8Length
+
+| Property | Default | Description |
+|---|---|---|
+| `utf8Length.hasIssues.color`<br>**ADVANCED** |  | SQL Window `\utf8len`: colour of the issue count columns (a colour name or `r,g,b`). Default: orange.<br>*since 2020-02-09* |
+| `utf8Length.maxUtf8Len.color`<br>**ADVANCED** |  | SQL Window `\utf8len`: colour of the max UTF-8 length columns (a colour name or `r,g,b`). Default: yellow.<br>*since 2020-02-09* |
 
 ## Java system properties (-Dkey=value)
 
@@ -1121,11 +1270,29 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `DBXTUNE_USER_HOME` |  | DbxTune's own directory for the user (conf, log, data, info, resources). Default: `${HOME}/.dbxtune`.<br>*restart required, since 2025-10-05* |
 
+### interfaces
+
+| Property | Default | Description |
+|---|---|---|
+| `interfaces.file`<br>**ADVANCED** |  | The Sybase interfaces file (sql.ini on Windows) to read ASE/RS/IQ server names from. Normally set by the program from the connection dialog or `$SYBASE`.<br>*since 2011-08-25* |
+
+### RSyntaxTextArea
+
+| Property | Default | Description |
+|---|---|---|
+| `RSyntaxTextArea.charsAllowedInWords`<br>**ADVANCED** | `_` | Text editors: characters (besides letters and digits) that are part of a word, when you double click or search for whole words.<br>*since 2017-10-30* |
+
 ### SQLW_HOME
 
 | Property | Default | Description |
 |---|---|---|
 | `SQLW_HOME` |  | Where SqlWindow (sqlw) is installed. Set by the sqlw start script.<br>*restart required, since 2012-01-04* |
+
+### SwingUtils
+
+| Property | Default | Description |
+|---|---|---|
+| `SwingUtils.hiDpiScale`<br>**ADVANCED** |  | Swing GUI: force a HiDPI scale factor (like `2.0` for 200%) instead of the one the screen reports.<br>*since 2016-07-02* |
 
 ### TMP_CONFIG_FILE_NAME
 

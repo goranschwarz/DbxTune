@@ -64,9 +64,11 @@ import com.dbxtune.utils.AseSqlScript;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved window size and position of the 'install SQL from URL' dialog.")
 public class InstallSqlFromUrlDialog
 extends JDialog
 implements ActionListener

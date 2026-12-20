@@ -51,10 +51,27 @@ import com.dbxtune.sql.norm.UserDefinedNormalizerManager;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AseStmntCacheBloatDetect
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ASE statement cache bloat check: report a normalized statement when it is in the statement cache at least this many times.")
+	public static final String PROPKEY_duplicateThreshold = "AseStmntCacheBloatDetect.duplicateThreshold";
+	public static final int DEFAULT_duplicateThreshold = 10;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ASE statement cache bloat check: also print average statistics per statement.")
+	public static final String PROPKEY_printAvgStat = "AseStmntCacheBloatDetect.printAvgStat";
+	public static final boolean DEFAULT_printAvgStat = false;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ASE statement cache bloat check: also print total statistics per statement.")
+	public static final String PROPKEY_printTotalStat = "AseStmntCacheBloatDetect.printTotalStat";
+	public static final boolean DEFAULT_printTotalStat = false;
+
 
 	private PrintStream _ps = System.out;
 	private DbxConnection _conn;
@@ -63,9 +80,9 @@ public class AseStmntCacheBloatDetect
 	private Map<String, Map<String, StmntEntry>> _dbStmntMap = new LinkedHashMap<>();
 	//          dbname      normHash 
 
-	private int     _duplicateThreshold = Configuration.getCombinedConfiguration().getIntProperty    ("AseStmntCacheBloatDetect.duplicateThreshold", 10);
-	private boolean _printAvgStat       = Configuration.getCombinedConfiguration().getBooleanProperty("AseStmntCacheBloatDetect.printAvgStat"  , false);
-	private boolean _printTotalStat     = Configuration.getCombinedConfiguration().getBooleanProperty("AseStmntCacheBloatDetect.printTotalStat", false);
+	private int     _duplicateThreshold = Configuration.getCombinedConfiguration().getIntProperty    (PROPKEY_duplicateThreshold, DEFAULT_duplicateThreshold);
+	private boolean _printAvgStat       = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printAvgStat  , DEFAULT_printAvgStat);
+	private boolean _printTotalStat     = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printTotalStat, DEFAULT_printTotalStat);
 
 	private int _parseErrorCount = 0;
 

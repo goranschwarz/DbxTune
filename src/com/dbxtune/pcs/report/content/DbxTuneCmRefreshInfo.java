@@ -44,11 +44,24 @@ import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class DbxTuneCmRefreshInfo
 extends ReportEntryAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Daily Summary Report, CM refresh section: include the graph of the refresh time per CM from `MonSessionSampleDetailes`.")
+	public static final String PROPKEY_printGraph_MonSessionSampleDetailes = "CmRefreshInfo.print.graph.MonSessionSampleDetailes";
+	public static final boolean DEFAULT_printGraph_MonSessionSampleDetailes = false;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Daily Summary Report, CM refresh section: include the graph `CmSummary` CM refresh time.")
+	public static final String PROPKEY_printGraph_CmSummary_CmRefreshTime = "CmRefreshInfo.print.graph.CmSummary_CmRefreshTime";
+	public static final boolean DEFAULT_printGraph_CmSummary_CmRefreshTime = true;
+
 
 	private ResultSetTableModel _rstm1;
 	private ResultSetTableModel _rstm2;
@@ -102,8 +115,8 @@ extends ReportEntryAbstract
 			w.append(toHtmlTable(_rstm2));
 		}
 
-		boolean printGraph_MonSessionSampleDetailes = Configuration.getCombinedConfiguration().getBooleanProperty("CmRefreshInfo.print.graph.MonSessionSampleDetailes", false);
-		boolean printGraph_CmSummary_CmRefreshTime  = Configuration.getCombinedConfiguration().getBooleanProperty("CmRefreshInfo.print.graph.CmSummary_CmRefreshTime" , true);
+		boolean printGraph_MonSessionSampleDetailes = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printGraph_MonSessionSampleDetailes, DEFAULT_printGraph_MonSessionSampleDetailes);
+		boolean printGraph_CmSummary_CmRefreshTime  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_printGraph_CmSummary_CmRefreshTime , DEFAULT_printGraph_CmSummary_CmRefreshTime);
 
 //		if (_cm_sqlRefreshTimeGraph_MonSessionSampleDetailes == null)
 //			printGraph_CmSummary_CmRefreshTime = true;

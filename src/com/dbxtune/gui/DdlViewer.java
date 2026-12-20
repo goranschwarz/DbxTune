@@ -83,9 +83,11 @@ import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxUtilitiesX;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved window size, position and splitter of the DDL Viewer.")
 public class DdlViewer
 extends JDialog
 implements ActionListener, TreeTableNavigationEnhancer.ActionExecutor

@@ -97,6 +97,7 @@ import com.dbxtune.utils.CollectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -104,6 +105,7 @@ import net.miginfocom.swing.MigLayout;
  * Used to analyze sybmon Stack Trace output
  * @author gorans
  */
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the ASE Stack Trace Analyzer (window, filters, last trace file, stack matrix).")
 public class AseStackTraceAnalyzer
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());

@@ -192,7 +192,7 @@
 	<!--  target: propdoc-coverage -->
 	<!-- - - - - - - - - - - - - - -->
 	<!-- Report: which keys in the GENERIC templates (and DBX_CENTRAL.conf) have no description. Never fails. -->
-	<!-- 'ant propdoc-coverage -Dpropdoc.verbose=-v' lists every key without a description.                   -->
+	<!-- Every key without a description is a TODO line (with Class.java:line). '-Dpropdoc.verbose=-v' adds a line per template. -->
 	<target name="propdoc-coverage" depends="compile" description="report the template keys, PROPKEY_ constants and plain-string keys without a description in the property catalog" >
 		<property name="propdoc.verbose" value=""/>
 		<java classname="com.dbxtune.utils.propdoc.PropDocCoverage" fork="true" failonerror="false" dir="${basedir}" timeout="300000">

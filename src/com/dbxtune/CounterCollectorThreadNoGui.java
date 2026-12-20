@@ -309,7 +309,7 @@ implements Memory.MemoryListener
 		}
 		
 		// WRITE init message, jupp a little late, but I wanted to grab the _name
-		String cmTemplateOption = _storeProps.getProperty("cmdLine.cmOptions");
+		String cmTemplateOption = _storeProps.getProperty(DbxTune.PROPKEY_cmdLine_cmOptions);
 		if (cmTemplateOption != null)
 			_logger.info("Initializing the NO-GUI sampler component. Using command line template '" + cmTemplateOption + "'.");
 		else
@@ -624,7 +624,7 @@ implements Memory.MemoryListener
 		
 
 		// SPECIAL things for some offline CMD LINE parameters
-		String cmOptions = _storeProps.getProperty("cmdLine.cmOptions");
+		String cmOptions = _storeProps.getProperty(DbxTune.PROPKEY_cmdLine_cmOptions);
 		if (cmOptions != null)
 		{
 			// Get a list of CM names, that should be used

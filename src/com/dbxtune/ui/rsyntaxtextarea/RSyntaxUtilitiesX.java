@@ -63,15 +63,24 @@ import com.dbxtune.gui.MainFrame;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class RSyntaxUtilitiesX
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, kind = PropDoc.Kind.SYSTEM_PROPERTY, desc = "Text editors: characters (besides letters and digits) that are part of a word, when you double click or search for whole words.")
+	public static final String PROPKEY_charsAllowedInWords = "RSyntaxTextArea.charsAllowedInWords";
+	public static final String DEFAULT_charsAllowedInWords = "_";
+
+
 	protected static final String EMPTY_STRING = "";
 
-    private static String _charsAllowedInWords = System.getProperty("RSyntaxTextArea.charsAllowedInWords", "_");
+    private static String _charsAllowedInWords = System.getProperty(PROPKEY_charsAllowedInWords, DEFAULT_charsAllowedInWords);
 
 	/**
 	 * Get characters that can be part of a word for all <code>RSyntaxTextAreaX</code>

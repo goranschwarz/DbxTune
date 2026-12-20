@@ -27,13 +27,23 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
+import com.dbxtune.cm.CountersModel;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public abstract class SqlCaptureBrokerAbstract implements ISqlCaptureBroker
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Same as `cm.sqlPrefix.use`, but for the SQL Capture statements only (when `cm.sqlPrefix.use` is true).")
+	public static final String PROPKEY_sqlCapture_sqlPrefix_use = "cm.sqlCapture.sqlPrefix.use";
+	public static final boolean DEFAULT_sqlCapture_sqlPrefix_use = true;
+
 	
 	/** Configuration we were initialized with */
 	private Configuration _conf;
@@ -147,12 +157,12 @@ public abstract class SqlCaptureBrokerAbstract implements ISqlCaptureBroker
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		boolean useSqlPrefix = conf.getBooleanProperty("cm.sqlPrefix.use", true);
+		boolean useSqlPrefix = conf.getBooleanProperty(CountersModel.PROPKEY_sqlPrefix_use, CountersModel.DEFAULT_sqlPrefix_use);
 		if (useSqlPrefix)
 		{
-			if (conf.hasProperty("cm.sqlCapture.sqlPrefix.use"))
+			if (conf.hasProperty(PROPKEY_sqlCapture_sqlPrefix_use))
 			{
-				useSqlPrefix = conf.getBooleanProperty("cm.sqlCapture.sqlPrefix.use", true);
+				useSqlPrefix = conf.getBooleanProperty(PROPKEY_sqlCapture_sqlPrefix_use, DEFAULT_sqlCapture_sqlPrefix_use);
 			}
 		}
 		return useSqlPrefix;

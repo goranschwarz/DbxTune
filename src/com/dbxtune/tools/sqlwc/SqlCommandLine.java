@@ -69,6 +69,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.utils.Debug;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * {@code sqlwc} - DbxTune headless SQL Command Line client (CLI companion to {@code sqlw}).
@@ -80,6 +81,31 @@ import com.dbxtune.utils.StringUtil;
 public class SqlCommandLine
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(desc = "sqlwc: the prompt template (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_prompt = "sqlwc.prompt";
+
+	@PropDoc(desc = "sqlwc: the prompt template for continuation lines (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_prompt2 = "sqlwc.prompt2";
+
+	@PropDoc(desc = "sqlwc: the output format of result sets (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_format = "sqlwc.format";
+
+	@PropDoc(desc = "sqlwc: the batch terminator, default `go` (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_go = "sqlwc.go";
+
+	@PropDoc(desc = "sqlwc: how a semicolon at the end of a line is handled (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_semicolon = "sqlwc.semicolon";
+
+	@PropDoc(desc = "sqlwc: the text shown for NULL values (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_null = "sqlwc.null";
+
+	@PropDoc(desc = "sqlwc: print the execution time after each batch, true or false (read from `${DBXTUNE_USER_HOME}/sqlwc.properties`).")
+	public static final String PROPKEY_timing = "sqlwc.timing";
+
 
 	public static final int EXIT_OK    = 0;
 	public static final int EXIT_ERROR = 1;
@@ -609,25 +635,25 @@ public class SqlCommandLine
 				{
 					props.load(fis);
 				}
-				String p = props.getProperty("sqlwc.prompt");
+				String p = props.getProperty(PROPKEY_prompt);
 				if (StringUtil.hasValue(p)) session.setPromptTemplate(p);
-				String p2 = props.getProperty("sqlwc.prompt2");
+				String p2 = props.getProperty(PROPKEY_prompt2);
 				if (StringUtil.hasValue(p2)) session.setPrompt2Template(p2);
-				String fmt = props.getProperty("sqlwc.format");
+				String fmt = props.getProperty(PROPKEY_format);
 				if (StringUtil.hasValue(fmt))
 				{
 					try { session.setFormat(SqlCliFormatter.Format.fromString(fmt)); } catch (IllegalArgumentException ignore) {}
 				}
-				String go = props.getProperty("sqlwc.go");
+				String go = props.getProperty(PROPKEY_go);
 				if (StringUtil.hasValue(go)) session.setGoTerminator(go);
-				String sc = props.getProperty("sqlwc.semicolon");
+				String sc = props.getProperty(PROPKEY_semicolon);
 				if (StringUtil.hasValue(sc))
 				{
 					try { session.setSemiColonMode(SqlCliMetaCommands.parseSemiColonMode(sc)); } catch (IllegalArgumentException ignore) {}
 				}
-				String nul = props.getProperty("sqlwc.null");
+				String nul = props.getProperty(PROPKEY_null);
 				if (nul != null) session.setNullDisplay(nul);
-				String timing = props.getProperty("sqlwc.timing");
+				String timing = props.getProperty(PROPKEY_timing);
 				if (StringUtil.hasValue(timing)) session.setTiming(Boolean.parseBoolean(timing));
 			}
 		}

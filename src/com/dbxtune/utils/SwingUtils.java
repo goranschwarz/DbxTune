@@ -122,6 +122,7 @@ import org.jdesktop.swingx.error.ErrorInfo;
 
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.swing.GPanel;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.java.balloontip.BalloonTip;
 import net.java.balloontip.TableCellBalloonTip;
@@ -134,6 +135,13 @@ public class SwingUtils
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, kind = PropDoc.Kind.SYSTEM_PROPERTY, desc = "Swing GUI: force a HiDPI scale factor (like `2.0` for 200%) instead of the one the screen reports.")
+	public static final String PROPKEY_hiDpiScale = "SwingUtils.hiDpiScale";
+
+
 	public static boolean isHiDpi()
 	{
 		float scale = getHiDpiScale();
@@ -145,7 +153,7 @@ public class SwingUtils
 		if (GraphicsEnvironment.isHeadless()) 
 			return -1.0f;
 
-		String hiDpiScale = System.getProperty("SwingUtils.hiDpiScale");
+		String hiDpiScale = System.getProperty(PROPKEY_hiDpiScale);
 		if (hiDpiScale != null)
 		{
 			try { return Float.parseFloat(hiDpiScale); }

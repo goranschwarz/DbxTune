@@ -4278,9 +4278,9 @@ public class McpHandler
 			if (!fSrvName.equals(serverName)) continue;
 
 			Configuration conf = new Configuration(file);
-			String host = conf.getProperty   ("dbxtune.management.host", null);
-			int    port = conf.getIntProperty ("dbxtune.management.port", -1);
-			String info = conf.getProperty   ("dbxtune.management.info", null);
+			String host = conf.getProperty   ("dbxtune.management.host", null); // propdoc:ignore: collector info file
+			int    port = conf.getIntProperty("dbxtune.management.port", -1);   // propdoc:ignore: collector info file
+			String info = conf.getProperty   ("dbxtune.management.info", null); // propdoc:ignore: collector info file
 
 			if (host == null || port == -1)
 				throw new McpInvalidParamsException(

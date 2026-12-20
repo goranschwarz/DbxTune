@@ -63,6 +63,7 @@ import com.dbxtune.utils.AseSqlScript;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public  class CounterSample 
@@ -70,6 +71,14 @@ extends CounterTableModel
 {
     /** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Backward compatibility: read every column with `ResultSet.getObject()` instead of the type specific get methods. Only if a JDBC driver returns wrong values.")
+	public static final String PROPKEY_resultSet_getObject = "CounterSample.ResultsSet.getObject";
+	public static final boolean DEFAULT_resultSet_getObject = false;
+
     private static final long serialVersionUID = 4786911833477005253L;
 
     public static final String PK_STR_DELIMITER = "|"; 
@@ -664,7 +673,7 @@ extends CounterTableModel
 	}
 
 	/** Backward compatibility if the rs.getXXX(col) is not working as expected */
-	private static boolean _resultsSet_getObject = Configuration.getCombinedConfiguration().getBooleanProperty("CounterSample.ResultsSet.getObject", false);
+	private static boolean _resultsSet_getObject = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_resultSet_getObject, DEFAULT_resultSet_getObject);
 	/**
 	 * Get datavalue for a specific column in the ResultSet<br>
 	 * This is done to try to workaround problem that the JDBC driver in some cases seems to 

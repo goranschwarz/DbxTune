@@ -374,6 +374,15 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmTransactions.alarm.system.if.state[Detached].ageInSec.gt`<br>**ADVANCED** | `120` | If 'state' is in 'Detached' and '' is greater than X seconds, send 'AlarmEvent'.<br>*since 2018-07-05* |
 
+### completionProvider
+
+| Property | Default | Description |
+|---|---|---|
+| `completionProvider.setChoicesWindowSize.height`<br>**ADVANCED** | `600` | SQL code completion: height of the completion list.<br>*since 2016-07-02* |
+| `completionProvider.setChoicesWindowSize.width`<br>**ADVANCED** | `600` | SQL code completion: width of the completion list.<br>*since 2016-07-02* |
+| `completionProvider.setDescriptionWindowSize.height`<br>**ADVANCED** | `600` | SQL code completion: height of the description window.<br>*since 2016-07-02* |
+| `completionProvider.setDescriptionWindowSize.width`<br>**ADVANCED** | `600` | SQL code completion: width of the description window.<br>*since 2016-07-02* |
+
 ### DailySummaryReport
 
 | Property | Default | Description |

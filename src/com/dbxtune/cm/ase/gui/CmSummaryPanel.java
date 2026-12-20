@@ -61,6 +61,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.CounterController;
+import com.dbxtune.CounterControllerAse;
 import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.ase.CmBlocking;
@@ -82,9 +83,11 @@ import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the Summary tab (server info panel size per screen resolution, ...).")
 public class CmSummaryPanel
 //extends TabularCntrPanel
 extends JPanel
@@ -2336,7 +2339,7 @@ implements ISummaryPanel, TableModelListener, GTabbedPane.ShowProperties
 		if (_clusterView_cbx.getSelectedItem() != null)
 		{
 			String clusterView = _clusterView_cbx.getSelectedItem().toString();
-			conf.setProperty("cluster.system_view", clusterView);
+			conf.setProperty(CounterControllerAse.PROPKEY_clusterSystemView, clusterView);
 		}
 
 		conf.save();
@@ -2347,7 +2350,7 @@ implements ISummaryPanel, TableModelListener, GTabbedPane.ShowProperties
 		Configuration conf = Configuration.getCombinedConfiguration();
 
 		// ASE Cluser Edition: system_view
-		String clusterView = conf.getProperty("cluster.system_view", "cluster");
+		String clusterView = conf.getProperty(CounterControllerAse.PROPKEY_clusterSystemView, "cluster");
 		_clusterView_cbx.setSelectedItem(clusterView);
 				
 
