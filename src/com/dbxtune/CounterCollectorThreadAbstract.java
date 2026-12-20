@@ -252,6 +252,11 @@ extends Thread
 					_logger.info("Problems parsing JDBC URL '" + jdbcUrl + "', this will be ignored.");
 				}
 
+				// No host in the URL (for example 'unknown-url' when we never had a connection): use the alias (-A) or the server name
+				// A NULL 'onHostname' would fail the insert into DbxCentralSessions (OnHostname is NOT NULL)
+				if (StringUtil.isNullOrBlank(onHost)) onHost = getCounterController().getServerAliasName();
+				if (StringUtil.isNullOrBlank(onHost)) onHost = serverName;
+
 				headerInfo = new HeaderInfo(sessionSampleTime, serverName, onHost, null);
 			}
 			headerInfo.setMainSampleTime(sessionSampleTime);

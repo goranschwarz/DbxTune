@@ -2700,6 +2700,7 @@ extends CentralPersistWriterBase
 			// First check if the value exists in CENTRAL_SESSIONS... THEN do the Insert...
 			// This because if the Central Instance restarts and the collector has not been restarted, a valid session already exists
 			boolean sessionExists = false;
+			boolean sessionInsertFailed = false;
 			sbSql = new StringBuffer();
 			sbSql.append(" select * \n");
 			sbSql.append(" from ").append(getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, true)).append("\n");
@@ -2774,7 +2775,8 @@ extends CentralPersistWriterBase
 				}
 				catch(SQLException ex)
 				{
-					_logger.warn("Problems inserting values to '" + getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, false) + "'. Continuing anyway. sql='" + sql + "', Caught: " + ex);
+					_logger.warn("Problems inserting values to '" + getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, false) + "'. Continuing anyway, the session is NOT marked as started, so the insert is retried at next sample. sql='" + sql + "', Caught: " + ex);
+					sessionInsertFailed = true;
 				}
 			}
 			
@@ -2864,8 +2866,16 @@ extends CentralPersistWriterBase
 //   				saveDbmsConfigText(conn, cont._sessionStartTime);
 
 			// Mark that this session HAS been started.
-			_logger.info("Marking the session as STARTED.");
-			setSessionStarted(sessionName, true);
+			// But NOT if the row in CENTRAL_SESSIONS could not be inserted: then the next sample calls startSession() again and retries the insert
+			if (sessionInsertFailed)
+			{
+				_logger.info("NOT marking the session as STARTED, since the insert into '" + getTableName(conn, null, Table.CENTRAL_SESSIONS, null, false) + "' failed. It will be retried at next sample.");
+			}
+			else
+			{
+				_logger.info("Marking the session as STARTED.");
+				setSessionStarted(sessionName, true);
+			}
 		}
 		catch (SQLException e)
 		{
