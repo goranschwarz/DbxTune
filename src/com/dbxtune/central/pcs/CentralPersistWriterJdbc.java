@@ -56,6 +56,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.cleanup.CentralH2Defrag;
 import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.lmetrics.LocalMetricsPersistWriterJdbc;
+import com.dbxtune.central.lmetrics.LocalMetricsSpool;
 import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler.NotificationType;
 import com.dbxtune.central.pcs.objects.DbxCentralUser;
@@ -4656,6 +4657,9 @@ return -1;
 
 			// Let the LocalMetricsPersistWriterJdbc do the work
 			_localMetricsPersistWriter.saveLocalMetricsSample(conn, cont);
+
+			// Samples saved to the spool database during the last shutdown (for example a long 'shutdown defrag'): copy them in (only checked once)
+			LocalMetricsSpool.replayIfExists(conn);
 		}
 //		catch (SQLException e)
 //		{

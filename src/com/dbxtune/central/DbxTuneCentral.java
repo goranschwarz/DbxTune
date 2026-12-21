@@ -95,10 +95,12 @@ import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.cleanup.DsrPriorityFileWriter;
 import com.dbxtune.central.lmetrics.LocalMetricsCollectorThread;
 import com.dbxtune.central.lmetrics.LocalMetricsCounterController;
+import com.dbxtune.central.lmetrics.LocalMetricsSpool;
 import com.dbxtune.central.pcs.CentralPcsDirectoryReceiver;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.CentralPersistWriterJdbc;
+import com.dbxtune.central.pcs.ICentralPersistWriter;
 import com.dbxtune.central.pcs.H2CentralDbAutoUpgrade;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.central.pcs.H2WriterStatCronTask;
@@ -110,10 +112,12 @@ import com.dbxtune.cm.os.CmOsUptime;
 import com.dbxtune.cm.os.CmOsVmstat;
 import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.Log4jTableModel;
+import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
+import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.CronUtils;
 import com.dbxtune.utils.DbxEnvironment;
@@ -908,10 +912,17 @@ public class DbxTuneCentral
 			stepStartTime = System.currentTimeMillis(); stopLocalPcsDirectoryReceiver(); logCloseStepTime("stopLocalPcsDirectoryReceiver", stepStartTime);
 			stepStartTime = System.currentTimeMillis(); stopWebServer();                 logCloseStepTime("stopWebServer",                 stepStartTime);
 			stepStartTime = System.currentTimeMillis(); stopReceiverAlarmChecker();      logCloseStepTime("stopReceiverAlarmChecker",      stepStartTime); // Do not send any "missing data from xxxTune collector"
-			stepStartTime = System.currentTimeMillis(); stopAlarmHandler();              logCloseStepTime("stopAlarmHandler",              stepStartTime); // No more Alarms will be sent
 			stepStartTime = System.currentTimeMillis(); stopScheduler();                 logCloseStepTime("stopScheduler",                 stepStartTime); // No more "cron" jobs
-			stepStartTime = System.currentTimeMillis(); stopLocalMetricsMonitor();       logCloseStepTime("stopLocalMetricsMonitor",       stepStartTime);
+
+			// Local Metrics keeps running during stopCentralPcs() (which can take hours with 'shutdown defrag'), saving to a spool database.
+			// If the spool can't be used, Local Metrics is stopped here, as before.
+			stepStartTime = System.currentTimeMillis(); switchLocalMetricsToSpool();     logCloseStepTime("switchLocalMetricsToSpool",     stepStartTime);
+
 			stepStartTime = System.currentTimeMillis(); stopCentralPcs();                logCloseStepTime("stopCentralPcs",                stepStartTime); // if it's a H2 DB, it might take time to stop (if defrag/compress is requested)
+			stepStartTime = System.currentTimeMillis(); stopLocalMetricsMonitor();       logCloseStepTime("stopLocalMetricsMonitor",       stepStartTime); // also closes the spool database
+
+			// Stopped after Local Metrics, so its alarms (disk full, CPU...) are still sent during the 'shutdown defrag'
+			stepStartTime = System.currentTimeMillis(); stopAlarmHandler();              logCloseStepTime("stopAlarmHandler",              stepStartTime); // No more Alarms will be sent
 
 			stepStartTime = System.currentTimeMillis(); sendCounterUsageInfo();          logCloseStepTime("sendCounterUsageInfo",          stepStartTime);
 		}
@@ -1727,13 +1738,56 @@ public class DbxTuneCentral
 		}
 	}
 
-	public static void stopLocalMetricsMonitor() 
+	public static void stopLocalMetricsMonitor()
 	throws Exception
 	{
+		// Close the spool first: it waits for a save in progress (an interrupt while H2 writes could harm the spool file)
+		LocalMetricsSpool.close();
+
 		if (_localMetrics != null)
 		{
 			_logger.info("Stopping Local Metrics Monitoring thread.");
 			_localMetrics.shutdown();
+			_localMetrics = null;
+		}
+	}
+
+	/**
+	 * At shutdown: let Local Metrics save to a spool database while DBX_CENTRAL is stopped (which can take hours with 'shutdown defrag').<br>
+	 * The spool is copied into DBX_CENTRAL after the restart, see {@link LocalMetricsSpool}.<br>
+	 * If the spool can't be opened, Local Metrics is stopped now (as before).
+	 */
+	private static void switchLocalMetricsToSpool()
+	throws Exception
+	{
+		if (_localMetrics == null)
+			return;
+
+		ConnectionProp mainConnProp = null;
+		if (CentralPcsWriterHandler.hasInstance())
+		{
+			for (ICentralPersistWriter pw : CentralPcsWriterHandler.getInstance().getWriters())
+			{
+				if (pw instanceof CentralPersistWriterJdbc)
+					mainConnProp = ((CentralPersistWriterJdbc) pw).getStorageConnectionProps();
+			}
+		}
+
+		if ( ! LocalMetricsSpool.open(mainConnProp) )
+		{
+			stopLocalMetricsMonitor();
+			return;
+		}
+
+		// Samples still waiting in the queue would be discarded when the writer stops: save them to the spool
+		if (CentralPcsWriterHandler.hasInstance())
+		{
+			List<PersistContainer> queued = CentralPcsWriterHandler.getInstance().drainLocalMetricsQueue();
+			for (PersistContainer pc : queued)
+				LocalMetricsSpool.save(pc);
+
+			if ( ! queued.isEmpty() )
+				_logger.info("Local Metrics spool: saved " + queued.size() + " queued samples to the spool.");
 		}
 	}
 

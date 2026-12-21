@@ -334,7 +334,11 @@ extends CounterCollectorThreadAbstract
 				//-----------------
 //System.out.println(">>>>>>>>>>>>>>>>>>> addLocalMetrics(): pc=" + pc);
 
-				CentralPcsWriterHandler.getInstance().addLocalMetrics(pc);
+				// DbxCentral is shutting down (DBX_CENTRAL may be in a long 'shutdown defrag'): save to the spool database
+				if (LocalMetricsSpool.isActive())
+					LocalMetricsSpool.save(pc);
+				else
+					CentralPcsWriterHandler.getInstance().addLocalMetrics(pc);
 
 			}
 			catch (Throwable t)
