@@ -69,6 +69,7 @@ public class TopSqlExcludeRules
 		private Set<String> _ids = new LinkedHashSet<>(); // the ids (Postgres: queryid) of the statements it matched
 		private long   _calls;
 		private double _time;
+		private List<Object[]> _samples = new ArrayList<>(); // {Double time, String text}: the statements with the most time, at most MAX_SAMPLES
 
 		public String      getName()    { return _name; }
 		public String      getRegex()   { return _regex; }
@@ -79,7 +80,22 @@ public class TopSqlExcludeRules
 		public Set<String> getIds()     { return _ids; }
 		public long        getCalls()   { return _calls; }
 		public double      getTime()    { return _time; }
+
+		/** The SQL text of the statements with the most time (at most 3), on one line and shortened */
+		public List<String> getSamples()
+		{
+			List<String> list = new ArrayList<>();
+			for (Object[] s : _samples)
+				list.add((String) s[1]);
+			return list;
+		}
 	}
+
+	private static final int MAX_SAMPLES    = 3;
+	private static final int MAX_SAMPLE_LEN = 150;
+
+	/** How the example regex is written in a properties file (a backslash is an escape there: it must be written twice) */
+	public static final String REGEX_EXAMPLE_IN_PROPS = "^\\\\s*COPY\\\\b";
 
 	private String     _propPrefix;
 	private List<Rule> _rules = new ArrayList<>();
@@ -223,6 +239,15 @@ public class TopSqlExcludeRules
 				r._ids.add(id);
 				r._calls += calls;
 				r._time  += time;
+
+				// Keep the statements with the most time as examples (on one line, shortened)
+				String text = sqlText.replaceAll("\\s+", " ").trim();
+				if (text.length() > MAX_SAMPLE_LEN)
+					text = text.substring(0, MAX_SAMPLE_LEN) + " ...";
+				r._samples.add(new Object[] {time, text});
+				r._samples.sort((a, b) -> Double.compare((Double) b[0], (Double) a[0]));
+				if (r._samples.size() > MAX_SAMPLES)
+					r._samples.remove(MAX_SAMPLES);
 				return r;
 			}
 		}
@@ -250,7 +275,19 @@ public class TopSqlExcludeRules
 		String where = r._ids.isEmpty() ? ""
 				: r.isSum() ? " &mdash; summed into one row: <i>(excluded)</i> / <i>" + StringEscapeUtils.escapeHtml4(r._name) + "</i>"
 				            : " &mdash; not in the tables";
-		return name + " (" + mode + ")" + regex + ": " + what + where;
+
+		// Nothing matched and no backslash in the regex: was it written "^\s*COPY\b" in a properties file? There the backslash is an escape, "\s" is read as "s"
+		String hint = "";
+		if (r._ids.isEmpty() && ! r._regex.contains("\\"))
+			hint = " <span style='color:#c2410c;'>(if you used a backslash, like <code>\\s</code> or <code>\\b</code>: in a properties file it must be written twice, for example <code>"
+					+ _propPrefix + StringEscapeUtils.escapeHtml4(r._name) + ".sqlRegex = " + REGEX_EXAMPLE_IN_PROPS + "</code>, else <code>\\s</code> is read as <code>s</code>)</span>";
+
+		// Examples: the statements with the most time
+		StringBuilder samples = new StringBuilder();
+		for (String sample : r.getSamples())
+			samples.append("<br>\n &emsp; &emsp; &emsp; e.g. <code>").append(StringEscapeUtils.escapeHtml4(sample)).append("</code>");
+
+		return name + " (" + mode + ")" + regex + ": " + what + where + hint + samples;
 	}
 
 	/** The notice for the full report: every rule, what it matched and where it went */
@@ -260,8 +297,9 @@ public class TopSqlExcludeRules
 			return "";
 
 		StringBuilder sb = new StringBuilder();
-		sb.append("<b>Exclude rules</b> (properties <code>").append(_propPrefix).append("&lt;name&gt;.sqlRegex</code> and <code>")
-		  .append(_propPrefix).append("&lt;name&gt;.mode = sum|discard</code>):<br>\n");
+		sb.append("<b>Exclude rules</b>: statements picked by their SQL text are summed into one row, or left out of the tables below "
+				+ "(properties <code>").append(_propPrefix).append("&lt;name&gt;.sqlRegex</code> and <code>")
+		  .append(_propPrefix).append("&lt;name&gt;.mode = sum|discard</code>; remove a rule's properties to see its statements one by one again):<br>\n");
 		for (Rule r : _rules)
 			sb.append(" &emsp; &bull; ").append(ruleText(r, true)).append("<br>\n");
 		sb.append("<br>\n");

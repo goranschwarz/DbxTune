@@ -78,7 +78,7 @@ extends PostgresAbstract
 	public static final String PROPKEY_skip_username_csv = "PostgresTopSql.skip.username.csv";
 	public static final String DEFAULT_skip_username_csv = null;
 
-	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: exclude rule `<name>` (any name without dots, for example `backup`): a regex that picks statements by their SQL text, for example `^\\s*COPY\\b` for pg_dump's COPY statements. "
+	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: exclude rule `<name>` (any name without dots, for example `backup`): a regex that picks statements by their SQL text, for example `^\\\\s*COPY\\\\b` for pg_dump's COPY statements (in a properties file a backslash is written twice: a single `\\s` is read as `s`). "
 			+ "Case insensitive, searched for in the text (use `^` to match from the start). Rules are tried in name order, the first match wins. "
 			+ "What happens to the statements is set by `PostgresTopSql.exclude.<name>.mode`. Each section lists the rules and how much they matched.")
 	public static final String PROPKEY_exclude_sqlRegex  = "PostgresTopSql.exclude.<name>.sqlRegex";
@@ -188,7 +188,7 @@ extends PostgresAbstract
 				sb.append("Optional settings:<br>\n");
 				sb.append(" &emsp; &bull; Skip any database(s) in the below table, set property <code>" + PROPKEY_skip_dbname_csv + "=db1,db2,db3</code> <br>\n");
 				sb.append(" &emsp; &bull; Skip any username(s) in the below table, set property <code>" + PROPKEY_skip_username_csv + "=user1,user2</code> <br>\n");
-				sb.append(" &emsp; &bull; Sum (or discard) statements by their SQL text, for example a nightly backup, set properties <code>" + EXCLUDE_PREFIX + "backup.sqlRegex=^\\s*COPY\\b</code> "
+				sb.append(" &emsp; &bull; Sum (or discard) statements by their SQL text, for example a nightly backup, set properties <code>" + EXCLUDE_PREFIX + "backup.sqlRegex=" + TopSqlExcludeRules.REGEX_EXAMPLE_IN_PROPS + "</code> "
 						+ "and <code>" + EXCLUDE_PREFIX + "backup.mode=sum|discard</code> (any rule name; several rules can be used) <br>\n");
 				sb.append("<br>\n");
 
@@ -492,8 +492,21 @@ extends PostgresAbstract
 		TopSqlExcludeRules.Rule r = _excludeRules.getRule(ruleName);
 		if (r == null)
 			return "-- Excluded by rule '" + ruleName + "'";
-		return "-- Excluded by rule '" + r.getName() + "' (" + EXCLUDE_PREFIX + r.getName() + ".sqlRegex = " + r.getRegex() + "): "
-				+ r.getIds().size() + " statements summed into this row";
+
+		StringBuilder sb = new StringBuilder();
+		sb.append("-- NOTE: This is NOT one statement: exclude rule '").append(r.getName()).append("' summed ").append(r.getIds().size()).append(" statements into this row\n");
+		sb.append("--       (the statements whose SQL text matches the regex below; all the counters in this row are their sums)\n");
+		sb.append("--\n");
+		sb.append("-- ").append(EXCLUDE_PREFIX).append(r.getName()).append(".sqlRegex = ").append(r.getRegex()).append("\n");
+		sb.append("-- ").append(EXCLUDE_PREFIX).append(r.getName()).append(".mode     = sum\n");
+		sb.append("--\n");
+		sb.append("-- To see these statements one by one again: remove the properties ").append(EXCLUDE_PREFIX).append(r.getName()).append(".*\n");
+		sb.append("-- To leave them out of the report:          ").append(EXCLUDE_PREFIX).append(r.getName()).append(".mode = discard\n");
+		sb.append("--\n");
+		sb.append("-- Examples (the statements with the most time):\n");
+		for (String sample : r.getSamples())
+			sb.append(sample).append("\n");
+		return sb.toString();
 	}
 
 	@Override
