@@ -2332,8 +2332,11 @@ implements Memory.MemoryListener
 	 */
 	private void waitForNextSample(int sleepTimeMs)
 	{
-		String serverName = _lastKnownHeaderInfo.getServerNameOrAlias();
-		
+		// No header info yet if the first sample failed (for example initCounters() on a broken connection)
+		String serverName = _lastKnownHeaderInfo != null
+				? _lastKnownHeaderInfo.getServerNameOrAlias()
+				: StringUtil.hasValue(_dbmsServerAlias) ? _dbmsServerAlias : _dbmsServer;
+
 		long startTime = System.currentTimeMillis();
 		String interuptSleepFileName = CollectorRefreshController.REFRESH_REQUEST_FILE_NAME_TEMPLATE.replace(CollectorRefreshController.REFRESH_REQUEST_SERVERNAME_TEMPLATE, serverName);
 		File interuptSleepFile = new File(interuptSleepFileName);
