@@ -39,6 +39,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringEscapeUtils;
 
 import com.dbxtune.gui.ResultSetTableModel;
+import com.dbxtune.pcs.report.content.TopSqlExcludeRules;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.StringUtil;
 
@@ -1026,6 +1027,15 @@ public class PostgresErrorLogBgParser
 
 	public ResultSetTableModel buildSlowQueriesRstm(int topRows)
 	{
+		return buildSlowQueriesRstm(topRows, null);
+	}
+
+	/**
+	 * @param excludeRules the Top SQL exclude rules (PostgresTopSql.exclude.&lt;name&gt;.*): statements they match are summed into
+	 *                     one row per rule (database '(excluded)', user = the rule name) or left out. null = no rules.
+	 */
+	public ResultSetTableModel buildSlowQueriesRstm(int topRows, TopSqlExcludeRules excludeRules)
+	{
 		ResultSetTableModel rstm = ResultSetTableModel.createEmpty("PostgresErrorLogSlowQueries");
 		rstm.addColumn("database_name",     0,  Types.VARCHAR,   "varchar",   "varchar(100)",  100, -1, "",   String.class);
 		rstm.addColumn("user_name",         1,  Types.VARCHAR,   "varchar",   "varchar(100)",  100, -1, "",   String.class);
@@ -1040,7 +1050,38 @@ public class PostgresErrorLogBgParser
 		rstm.addColumn("last_entry",        10, Types.TIMESTAMP, "timestamp", "timestamp",      23, -1, null, Timestamp.class);
 		rstm.addColumn("example_query",     11, Types.VARCHAR,   "varchar",   "varchar(1000)",1000, -1, "",   String.class);
 
-		List<SlowQueryGroup> sorted = new ArrayList<>(_slowQueryGroups.values());
+		// Exclude rules: 'discard' groups are left out, 'sum' groups are merged into one row per rule
+		List<SlowQueryGroup> sorted = new ArrayList<>();
+		Map<String, SlowQueryGroup> sumGroups = new LinkedHashMap<>();
+		int groupId = 0;
+		for (SlowQueryGroup g : _slowQueryGroups.values())
+		{
+			TopSqlExcludeRules.Rule rule = excludeRules == null ? null : excludeRules.classify(String.valueOf(groupId++), g.exampleQuery, g.execCount, g.durationMsSum);
+			if (rule == null)
+			{
+				sorted.add(g);
+				continue;
+			}
+			if ( ! rule.isSum() )
+				continue;
+
+			SlowQueryGroup sg = sumGroups.computeIfAbsent(rule.getName(), name -> new SlowQueryGroup(PostgresTopSql.EXCLUDED_DBNAME, name, "", "(summed)", ""));
+			sg.execCount     += g.execCount;
+			sg.planCount     += g.planCount;
+			sg.durationMsSum += g.durationMsSum;
+			sg.durationMsMax  = Math.max(sg.durationMsMax, g.durationMsMax);
+			sg.touch(g.firstEntry);
+			sg.touch(g.lastEntry);
+		}
+		for (SlowQueryGroup sg : sumGroups.values())
+		{
+			TopSqlExcludeRules.Rule rule = excludeRules.getRule(sg.userName);
+			List<String> samples = rule.getSamples();
+			sg.exampleQuery = "-- NOT one statement: exclude rule '" + rule.getName() + "' summed " + rule.getIds().size() + " logged statements into this row "
+					+ "(the rules are listed above the table). For example: " + (samples.isEmpty() ? "" : samples.get(0));
+			sorted.add(sg);
+		}
+
 		sorted.sort(Comparator.comparingDouble((SlowQueryGroup g) -> g.durationMsSum).reversed());
 
 		int limit = topRows > 0 ? Math.min(topRows, sorted.size()) : sorted.size();

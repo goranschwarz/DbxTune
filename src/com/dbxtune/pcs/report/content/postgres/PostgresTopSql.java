@@ -80,7 +80,8 @@ extends PostgresAbstract
 
 	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: exclude rule `<name>` (any name without dots, for example `backup`): a regex that picks statements by their SQL text, for example `^\\\\s*COPY\\\\b` for pg_dump's COPY statements (in a properties file a backslash is written twice: a single `\\s` is read as `s`). "
 			+ "Case insensitive, searched for in the text (use `^` to match from the start). Rules are tried in name order, the first match wins. "
-			+ "What happens to the statements is set by `PostgresTopSql.exclude.<name>.mode`. Each section lists the rules and how much they matched.")
+			+ "What happens to the statements is set by `PostgresTopSql.exclude.<name>.mode`. Each section lists the rules and how much they matched. "
+			+ "The rules are also used in the Error Log section's table of logged slow statements (log_min_duration_statement / auto_explain).")
 	public static final String PROPKEY_exclude_sqlRegex  = "PostgresTopSql.exclude.<name>.sqlRegex";
 
 	@PropDoc(desc = "Daily Summary Report, Postgres top SQL: what exclude rule `<name>` (see `PostgresTopSql.exclude.<name>.sqlRegex`) does with its statements. "
@@ -90,7 +91,7 @@ extends PostgresAbstract
 	public static final String DEFAULT_exclude_mode      = "sum";
 
 	/** The prefix the exclude rules are read with (TopSqlExcludeRules adds "<name>.sqlRegex" and "<name>.mode") */
-	private static final String EXCLUDE_PREFIX = "PostgresTopSql.exclude.";
+	public static final String EXCLUDE_PREFIX = "PostgresTopSql.exclude.";
 
 	/** The database name of the summed row of an exclude rule (the user name is the rule name) */
 	public static final String EXCLUDED_DBNAME = "(excluded)";
@@ -497,7 +498,7 @@ extends PostgresAbstract
 		sb.append("-- NOTE: This is NOT one statement: exclude rule '").append(r.getName()).append("' summed ").append(r.getIds().size()).append(" statements into this row\n");
 		sb.append("--       (the statements whose SQL text matches the regex below; all the counters in this row are their sums)\n");
 		sb.append("--\n");
-		sb.append("-- ").append(EXCLUDE_PREFIX).append(r.getName()).append(".sqlRegex = ").append(r.getRegex()).append("\n");
+		sb.append("-- ").append(EXCLUDE_PREFIX).append(r.getName()).append(".sqlRegex = ").append(r.getRegex().replace("\\", "\\\\")).append("\n"); // as written in a properties file: a backslash twice
 		sb.append("-- ").append(EXCLUDE_PREFIX).append(r.getName()).append(".mode     = sum\n");
 		sb.append("--\n");
 		sb.append("-- To see these statements one by one again: remove the properties ").append(EXCLUDE_PREFIX).append(r.getName()).append(".*\n");

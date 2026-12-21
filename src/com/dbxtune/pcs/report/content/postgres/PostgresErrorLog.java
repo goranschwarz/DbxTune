@@ -38,6 +38,7 @@ import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.content.IReportChart;
 import com.dbxtune.pcs.report.content.ReportChartAbstract;
 import com.dbxtune.pcs.report.content.ReportChartTimeSeriesStackedBar;
+import com.dbxtune.pcs.report.content.TopSqlExcludeRules;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
@@ -61,6 +62,7 @@ extends PostgresAbstract
 	private ResultSetTableModel _lockWaitsRstm;
 	private ResultSetTableModel _lockWaitRowsRstm;
 	private ResultSetTableModel _slowQueriesRstm;
+	private TopSqlExcludeRules  _slowExcludeRules; // the Top SQL exclude rules (PostgresTopSql.exclude.<name>.*), also used on the logged slow statements
 	private List<String>        _verdicts = new ArrayList<>();
 	private String              _logConfigNote;
 
@@ -213,6 +215,8 @@ extends PostgresAbstract
 			w.append("<br>\n");
 			w.append("<h4>Logged Slow Statements &amp; auto_explain Plans (origin: CmErrorLog / log_min_duration_statement)</h4>\n");
 			w.append(getSectionDescriptionHtml(_slowQueriesRstm, true));
+			if (_slowExcludeRules != null && ! _slowExcludeRules.isEmpty())
+				w.append(isFullMessageType() ? _slowExcludeRules.toHtml() : _slowExcludeRules.toShortHtml());
 			w.append("Row Count: " + _slowQueriesRstm.getRowCount() + "<br>\n");
 			w.append(toHtmlTable(_slowQueriesRstm));
 		}
@@ -339,7 +343,8 @@ extends PostgresAbstract
 			_tempFilesRstm    = bgParser.buildTempFilesRstm(topAnalyticsRows);
 			_lockWaitsRstm    = bgParser.buildLockWaitsSummaryRstm();
 			_lockWaitRowsRstm = bgParser.buildLockWaitDetailsRstm(25);
-			_slowQueriesRstm  = bgParser.buildSlowQueriesRstm(topAnalyticsRows);
+			_slowExcludeRules = TopSqlExcludeRules.parse(Configuration.getCombinedConfiguration(), PostgresTopSql.EXCLUDE_PREFIX);
+			_slowQueriesRstm  = bgParser.buildSlowQueriesRstm(topAnalyticsRows, _slowExcludeRules);
 
 			buildVerdictsAndConfigNotes(conn);
 		}
