@@ -1197,6 +1197,7 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `TopSqlServlet.sampleSql.max`<br>**ADVANCED** | `3` | Top SQL Explorer, Postgres Statement Inspector: how many 'Sample SQL Text' entries (real executions of the statement, from the auto_explain plans' Query Text or CmActiveStatements) are returned, newest first. 0 = none (the section is not shown).<br>*since 2026-12-21* |
+| `TopSqlServlet.sampleSql.variants.max`<br>**ADVANCED** | `50` | Top SQL Explorer, SQL Server Plan Cache: how many literal SQL variants (the other texts of the statement's query_hash, as CmExecQueryStats recorded them, most executions first) the 'Sample SQL Text' also shows. 0 = none.<br>*since 2026-12-21* |
 
 ### TrendGraph
 

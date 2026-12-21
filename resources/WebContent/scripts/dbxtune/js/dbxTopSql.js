@@ -1897,7 +1897,7 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>Source-Aware KPIs</b>: The Inspector displays only KPIs supported by the selected DBMS &amp; source (aligned with the Daily Summary Report), including CPU/Wait/Rows sparklines and derived ratios (SQL Server CPU Efficiency &amp; Memory Grant Used %, PostgreSQL Cache Hit % &amp; Reads/Row, ASE LIO/Row, Oracle Buffer Gets/Row, MySQL Examined/Sent, Db2 Rows Read/Returned).</li>'
 			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>). Each wait row has a checkbox to include or exclude it and immediately recalculate <b>Share %</b> (kept in sync with LLM prompts and HTML export). Benign idle/sleep/parallelism waits start unchecked by default (e.g. ASE <code>[250]</code>/<code>[260]</code>, SQL Server <code>Parallelism</code>/<code>Idle</code>/<code>User Wait</code>); overrides are remembered per DBMS with a <b>Reset defaults</b> button.</li>'
-			+       '<li><b>Sample SQL Text</b> (PostgreSQL, MySQL, SQL Server, ASE Statement Cache): the SQL Text is normalized (literals are <code>$n</code> / <code>?</code> / <code>@@@V0_INT</code>), or one of the literal variants; this foldable section shows real executions with their literal values. PostgreSQL: the <code>Query Text</code> of an auto_explain plan, else the statement as <code>CmActiveStatements</code> saw it running (same <code>query_id</code>, PostgreSQL 14+). MySQL: <code>QUERY_SAMPLE_TEXT</code>. SQL Server: <code>CmActiveStatements</code> with the same <code>query_hash</code> (recorded by SqlServerTune versions from December 2026 on). ASE: <code>CmActiveStatements</code> running the cached statement (<code>*ss..._&lt;Hashkey&gt;ss*</code>). Bind parameters (<code>$1</code>, <code>$2</code>...) stay as they are unless the plan logged their values (PostgreSQL 16+ <code>auto_explain.log_parameter_max_length</code>; Param Values).</li>'
+			+       '<li><b>Sample SQL Text</b> (PostgreSQL, MySQL, SQL Server, ASE Statement Cache): the SQL Text is normalized (literals are <code>$n</code> / <code>?</code> / <code>@@@V0_INT</code>), or one of the literal variants; this foldable section shows real executions with their literal values. PostgreSQL: the <code>Query Text</code> of an auto_explain plan, else the statement as <code>CmActiveStatements</code> saw it running (same <code>query_id</code>, PostgreSQL 14+). MySQL: <code>QUERY_SAMPLE_TEXT</code>. SQL Server: <code>CmActiveStatements</code> with the same <code>query_hash</code> (recorded by SqlServerTune versions from December 2026 on), and on the Plan Cache the literal SQL variants (the other texts of the <code>query_hash</code> that <code>CmExecQueryStats</code> recorded, most executions first, with their own executions and average time). ASE: <code>CmActiveStatements</code> running the cached statement (<code>*ss..._&lt;Hashkey&gt;ss*</code>). Bind parameters (<code>$1</code>, <code>$2</code>...) stay as they are unless the plan logged their values (PostgreSQL 16+ <code>auto_explain.log_parameter_max_length</code>; Param Values).</li>'
 			+       '<li><b>Inline SQL Parameter Values</b>: When a captured execution plan contains compile or runtime parameter values (SQL Server <code>ParameterList</code>, ASE <code>compileParameters</code>/<code>execParameters</code>, Oracle <code>Peeked Binds</code>, PostgreSQL <code>Query Parameters</code>), <code>?</code> and named placeholders in SQL Text are annotated inline (e.g. <code>? /** PreparedStatementParam: compile=..., runtime=... **/</code>; toggle via the <b>Param Values</b> checkbox).</li>'
 			+       '<li><b>Plan Compare (SAP ASE &amp; SQL Server)</b>: When multiple execution plans are captured for a statement, each plan is automatically fingerprinted with a shape letter (<code>[A]</code>, <code>[B]</code>, ...) and a verdict badge (<code>Same structure</code>, <code>estimates differ</code>, or <code>N distinct shapes</code>). Click <b>Compare</b> to inspect timing/<code>PreQueryTime</code>, table/index access changes, operator tree diffs, compile parameters, or send both plans to <b>Compare with LLM</b>.</li>'
 			+     '</ul>'
@@ -5883,13 +5883,15 @@ var DbxTopSql = (function () {
 						+ 'The text is probably cut: pg_stat_activity keeps track_activity_query_size bytes (default 1024).';
 			}
 			var sampleSqlHint = (detail && detail.sampleSqlHint) ? detail.sampleSqlHint : '';
+			var sampleSqlPending = !sqlSample && !!(detail && detail.sampleSqlPending); // action=sampleSql is still looking
 
 			/** Sample SQL Text: a foldable section (folded by default, remembered), the summary says where the sample is from; 2+ samples: prev / next */
 			function sampleSqlSectionHtml() {
-				if (!sqlSample && !sampleSqlHint) return '';
+				if (!sqlSample && !sampleSqlHint && !sampleSqlPending) return '';
 				var info = sqlSample
-					? 'from ' + sqlSample.source + (sqlSample.sampleTime ? ', ' + sqlSample.sampleTime : '')
-					: 'none found';
+					? 'from ' + sqlSample.source + (sqlSample.sampleTime ? ', ' + (sqlSample.execs != null ? 'last ' : '') + sqlSample.sampleTime : '')
+						+ (sqlSample.execs != null ? ', ' + fmtCount(sqlSample.execs) + ' execs' + (sqlSample.avgMs != null ? ', avg ' + fmtDurationMs(sqlSample.avgMs) : '') : '')
+					: (sampleSqlPending ? 'looking in CmActiveStatements...' : 'none found');
 				var nav = sqlSamples.length > 1
 					? '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-weight:400;">'
 						+ '<button type="button" id="' + uid + '_samplePrev" class="tsq-btn" style="height:21px;padding:0 6px;" title="Previous sample"><i class="fa fa-chevron-left"></i></button>'
@@ -5902,14 +5904,14 @@ var DbxTopSql = (function () {
 					+ 'they are only known when an auto_explain plan logged them (Param Values).';
 				return '<details class="tsq-ti-details" id="' + uid + '_sampleSqlDetails"' + (state.sampleSqlOpen ? ' open' : '') + '>'
 					+ '<summary class="tsq-ti-summary" title="' + esc(tip) + '">'
-					+   '<i class="fa fa-eye" style="color:var(--tsq-muted);"></i> Sample SQL Text '
+					+   '<i class="fa ' + (sampleSqlPending ? 'fa-spinner fa-spin' : 'fa-eye') + '" style="color:var(--tsq-muted);"></i> Sample SQL Text '
 					+   '<span style="font-weight:400;color:var(--tsq-muted);">' + esc(info) + '</span>'
 					+   nav
 					+ '</summary>'
 					+ '<div class="tsq-ti-body">'
 					+   (sqlSample
 						? sqlBoxHtml('sampleSql', '', sampleSqlFmt, true, sampleParamsInfo)
-						: '<span style="color:var(--tsq-muted);">' + esc(sampleSqlHint) + '</span>')
+						: '<span style="color:var(--tsq-muted);">' + esc(sampleSqlPending ? 'Looking for real executions of this statement in CmActiveStatements...' : sampleSqlHint) + '</span>')
 					+ '</div>'
 					+ '</details>';
 			}
@@ -6789,6 +6791,35 @@ var DbxTopSql = (function () {
 			return s || 'unknown source';
 		}
 
+		/**
+		 * Sample SQL Text from CmActiveStatements (action=sampleSql): its own request after the detail (the plans and tables are not held up by it).
+		 * The answer goes into the detail itself (sampleSql, sampleSqlHint), then re-render
+		 */
+		function fetchSampleSql(detail, detailParams) {
+			fetch('/api/cc/mgt/top-sql?srv=' + encodeURIComponent(state.srv || '') + '&action=sampleSql', {
+				method:      'POST',
+				credentials: 'same-origin',
+				headers:     { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+				body:        detailParams.toString()
+			})
+				.then(function (r) { return r.json().catch(function () { return { error: 'http-' + r.status, message: 'HTTP ' + r.status }; }); })
+				.then(function (json) {
+					if (json && !json.error) {
+						detail.sampleSql     = Array.isArray(json.sampleSql) ? json.sampleSql : [];
+						detail.sampleSqlHint = json.sampleSqlHint || '';
+					} else {
+						detail.sampleSqlHint = 'No sample: the lookup failed (' + ((json && (json.message || json.error)) || 'no answer') + ').';
+					}
+				})
+				.catch(function (err) {
+					detail.sampleSqlHint = 'No sample: the lookup failed (' + ((err && err.message) || 'network error') + ').';
+				})
+				.then(function () {
+					delete detail.sampleSqlPending;
+					renderActiveInspector();
+				});
+		}
+
 		/** Postgres on GCP Cloud SQL: the Query Insights plan samples of one statement in the window (action=cloudPlans), then re-render */
 		function fetchCloudPlans(sel, cacheKey) {
 			var qs = new URLSearchParams();
@@ -6977,6 +7008,7 @@ var DbxTopSql = (function () {
 							}
 							var res = json || { plans: [], tables: [] };
 							state.detailCache[cacheKey] = res;
+							if (res.sampleSqlPending) fetchSampleSql(res, bodyParams);
 							if (applySqlTextFromPlan(sel, res) && state.rankBy !== 'chatty' && state.rankBy !== 'gone') {
 								if (state.viewMode === 'workbench') renderWorkbenchTable(getVisibleRows());
 								else renderMatrix(getVisibleRows());

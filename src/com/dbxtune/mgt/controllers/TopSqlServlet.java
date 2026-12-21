@@ -142,6 +142,11 @@ extends HttpServlet
 	public static final String PROPKEY_sampleSqlMax = "TopSqlServlet.sampleSql.max";
 	public static final int    DEFAULT_sampleSqlMax = 3;
 
+	@PropDoc(level = Level.ADVANCED, desc = "Top SQL Explorer, SQL Server Plan Cache: how many literal SQL variants (the other texts of the statement's query_hash, "
+			+ "as CmExecQueryStats recorded them, most executions first) the 'Sample SQL Text' also shows. 0 = none.")
+	public static final String PROPKEY_sampleSqlVariantsMax = "TopSqlServlet.sampleSql.variants.max";
+	public static final int    DEFAULT_sampleSqlVariantsMax = 50;
+
 	private static final int DEFAULT_TOP_N       = 50;
 	private static final int MAX_TOP_N           = 500;
 	private static final int SQL_PREVIEW_MAX_LEN = 400;
@@ -759,8 +764,8 @@ extends HttpServlet
 			return;
 		}
 
-		// Single-statement 'detail' and 'objectSource' lookups do indexed reads in MonDdlStorage and do not contend for the full-period scan lock
-		if ("detail".equalsIgnoreCase(params.action) || "objectSource".equalsIgnoreCase(params.action))
+		// Single-statement 'detail', 'sampleSql' and 'objectSource' lookups read one statement and do not contend for the full-period scan lock
+		if ("detail".equalsIgnoreCase(params.action) || "sampleSql".equalsIgnoreCase(params.action) || "objectSource".equalsIgnoreCase(params.action))
 		{
 			doGetAcquired(req, resp, om, out, params);
 			return;
@@ -804,8 +809,8 @@ extends HttpServlet
 		if (params.allAvailable)
 			applyAllAvailableBounds(params, writer);
 
-		// A long period reads a lot of the recording: only when the page confirmed it (the 'detail' action reads one statement)
-		if ( ! "detail".equalsIgnoreCase(params.action) && ! "objectSource".equalsIgnoreCase(params.action) && ! params.confirmLong && (params.endTs.getTime() - params.startTs.getTime()) > CONFIRM_LONG_MS)
+		// A long period reads a lot of the recording: only when the page confirmed it (the 'detail' and 'sampleSql' actions read one statement)
+		if ( ! "detail".equalsIgnoreCase(params.action) && ! "sampleSql".equalsIgnoreCase(params.action) && ! "objectSource".equalsIgnoreCase(params.action) && ! params.confirmLong && (params.endTs.getTime() - params.startTs.getTime()) > CONFIRM_LONG_MS)
 		{
 			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 			om.writeValue(out, errMap("confirm-long", "The period is longer than 7 days, it may take a while to read. Send 'confirmLong=true' to read it."));
@@ -837,6 +842,8 @@ extends HttpServlet
 			Map<String, Object> payload;
 			if ("detail".equalsIgnoreCase(params.action))
 				payload = executeStatementDetail(dayRes.dayConns, appName, params);
+			else if ("sampleSql".equalsIgnoreCase(params.action))
+				payload = executeSampleSql(dayRes.dayConns, appName, params);
 			else if ("objectSource".equalsIgnoreCase(params.action))
 			{
 				// The period's days, and the live recording (where a requested DDL lookup is stored), newest last
@@ -904,7 +911,7 @@ extends HttpServlet
 		if ("ALL".equalsIgnoreCase(r.dbname))
 			r.dbname = "";
 		// The list actions: 'dbname' (old links, MCP) = only that database. The detail actions: it is the statement's own database
-		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "objectSource".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
+		boolean detailAction = "detail".equalsIgnoreCase(r.action) || "sampleSql".equalsIgnoreCase(r.action) || "objectSource".equalsIgnoreCase(r.action) || "cloudPlans".equalsIgnoreCase(r.action) || "cloudPlanSample".equalsIgnoreCase(r.action);
 		if (!detailAction && StringUtil.hasValue(r.dbname) && r.databases.stream().noneMatch(x -> x.equalsIgnoreCase(r.dbname)))
 			r.databases.add(r.dbname);
 
@@ -5561,15 +5568,36 @@ extends HttpServlet
 		}
 
 		// Real executions of the statement, with their literals (the statement's text is normalized, or one of its literal variants)
+		// Here only the auto_explain plans just read; CmActiveStatements is read by its own request (action=sampleSql), so the plans and tables are not held up by it
 		List<Map<String, Object>> sampleSql = null;
-		String sampleSqlHint = null;
+		boolean sampleSqlPending = false;
 		int sampleSqlMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlMax, DEFAULT_sampleSqlMax);
 		ActiveSampleMatch sampleMatch = ActiveSampleMatch.of(spec, req.statementId);
 		if (sampleMatch != null && sampleSqlMax > 0)
 		{
-			sampleSql = lookupSampleSql(dayConns, req, sampleMatch, plansFound, sampleSqlMax);
-			if (sampleSql.isEmpty())
-				sampleSqlHint = sampleSqlHint(dayConns, sampleMatch);
+			sampleSql = new ArrayList<>();
+			Set<String> seen = new HashSet<>();
+			if (StringUtil.hasValue(req.sqlTextHint))
+				seen.add(normalizeWs(req.sqlTextHint));
+			for (Map<String, Object> pm : "postgres".equals(sampleMatch.vendorKey) ? plansFound : Collections.<Map<String, Object>>emptyList())
+			{
+				Object pt = pm.get("planText");
+				String qt = pt instanceof String ? PostgresErrorLogBgParser.findAutoExplainQueryText((String) pt) : null;
+				if (StringUtil.isNullOrBlank(qt) || !seen.add(normalizeWs(qt)))
+					continue;
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("text",       qt);
+				m.put("source",     "auto_explain plan");
+				m.put("sampleTime", nullToEmpty((String) pm.get("sampleTime")));
+				m.put("truncated",  false);
+				if (pm.get("planParams") != null)
+					m.put("planParams", pm.get("planParams"));
+				sampleSql.add(m);
+			}
+			sampleSql.sort(Comparator.comparing((Map<String, Object> m) -> String.valueOf(m.get("sampleTime"))).reversed());
+			if (sampleSql.size() > sampleSqlMax)
+				sampleSql = new ArrayList<>(sampleSql.subList(0, sampleSqlMax));
+			sampleSqlPending = sampleSql.isEmpty();
 		}
 
 		// ASE SQL Capture: on-demand SPID-correlated per-statement wait events from MonSqlCapWaitInfo (same method as DSR)
@@ -5591,8 +5619,8 @@ extends HttpServlet
 			out.put("planParams", planParams);
 		if (sampleSql != null && !sampleSql.isEmpty())
 			out.put("sampleSql", sampleSql);
-		if (sampleSqlHint != null)
-			out.put("sampleSqlHint", sampleSqlHint);
+		if (sampleSqlPending)
+			out.put("sampleSqlPending", true); // the page asks for them with action=sampleSql
 		if (aseWaitStats != null && !aseWaitStats.isEmpty())
 		{
 			out.put("waitStats",       aseWaitStats);
@@ -7699,44 +7727,113 @@ extends HttpServlet
 	}
 
 	/**
-	 * Up to maxSamples ({@link #PROPKEY_sampleSqlMax}) real executions of the statement, newest first, with their literals as they were written
-	 * (bind parameters stay $1, @P0, ?...).
-	 * <ol>
-	 *   <li>PostgreSQL: the 'Query Text' of the auto_explain plans found for it (with the plan's parameter values, PG 16+ auto_explain.log_parameter_max_length)</li>
-	 *   <li>else CmActiveStatements_abs rows of the statement (see {@link ActiveSampleMatch}), samples in the requested period first</li>
-	 * </ol>
-	 * A text equal to the statement's own text (no other literals to show) is left out.
-	 * Each entry: text, source, sampleTime, truncated (PostgreSQL CmActiveStatements: probably cut at track_activity_query_size), planParams (optional).
+	 * The Inspector's Sample SQL Text when the 'detail' answer had none (sampleSqlPending): action=sampleSql, its own request, as it may take a while
+	 * Answer: sampleSql (a list, maybe empty), sampleSqlHint (why there is none)
 	 */
-	static List<Map<String, Object>> lookupSampleSql(List<DayConnection> dayConns, TopSqlRequest req, ActiveSampleMatch match, List<Map<String, Object>> plansFound, int maxSamples)
+	public static Map<String, Object> executeSampleSql(List<DayConnection> dayConns, String appName, TopSqlRequest req)
+	{
+		Map<String, Object> out = new LinkedHashMap<>();
+		int sampleSqlMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlMax, DEFAULT_sampleSqlMax);
+		ActiveSampleMatch match = ActiveSampleMatch.of(resolveVendorSpec(appName, req.source, dayConns), req.statementId);
+		List<Map<String, Object>> samples = (match == null || sampleSqlMax <= 0) ? new ArrayList<>() : lookupSampleSql(dayConns, req, match, sampleSqlMax);
+
+		// SQL Server Plan Cache, literal SQL: the other texts of the query_hash, as CmExecQueryStats recorded them (one row per sql_handle)
+		VendorSpec spec = resolveVendorSpec(appName, req.source, dayConns);
+		int variantsMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlVariantsMax, DEFAULT_sampleSqlVariantsMax);
+		byte[] queryHash = "sqlserver".equals(spec.vendorKey) && "cache".equals(spec.selectedSource) ? hexToBytes(req.statementId) : null;
+		if (queryHash != null && variantsMax > 0)
+		{
+			Set<String> seen = new HashSet<>();
+			if (StringUtil.hasValue(req.sqlTextHint))
+				seen.add(normalizeWs(req.sqlTextHint));
+			for (Map<String, Object> m : samples)
+				seen.add(normalizeWs((String) m.get("text")));
+
+			// per text: [text, execs, elapsedMs, last seen]; days added up
+			Map<String, Object[]> variants = new LinkedHashMap<>();
+			for (DayConnection dc : dayConns)
+			{
+				DbxConnection conn = dc.conn;
+				if (conn == null || !hasTable(conn, spec.tableName))
+					continue;
+				DaySql d = buildDaySql(spec, conn, req);
+				if (d == null || d.variantExpr == null || d.m[M_EXECS] == null || d.m[M_ELAPSED] == null || (d.textHashCol == null && d.textPlainCol == null))
+					continue;
+				String textSel = d.textHashCol != null ? "(SELECT [colVal] FROM " + d.textDccTable + " WHERE [hashId] = " + d.textHashCol + ")" : d.textPlainCol;
+				String textKey = d.textHashCol != null ? d.textHashCol : d.textPlainCol;
+				boolean byDb = d.dbExpr != null && StringUtil.hasValue(req.dbname);
+				String sql = "SELECT " + textSel + " AS [txt], SUM(" + d.m[M_EXECS] + ") AS [execs], SUM(" + d.m[M_ELAPSED] + ") AS [elapsedMs], MAX(" + d.tsCol + ") AS [lastTs]"
+						+ " FROM " + d.table
+						+ " WHERE " + d.keyExpr + " = ?" + (byDb ? " AND " + d.dbExpr + " = ?" : "") + " AND " + d.tsCol + " >= ? AND " + d.tsCol + " <= ?"
+						+ " GROUP BY " + d.variantExpr + ", " + textKey
+						+ " ORDER BY [execs] DESC"
+						+ " LIMIT " + (variantsMax + seen.size());
+				try (PreparedStatement ps = prepare(conn, sql))
+				{
+					int p = 1;
+					ps.setBytes(p++, queryHash);
+					if (byDb)
+						ps.setString(p++, req.dbname);
+					ps.setTimestamp(p++, req.startTs);
+					ps.setTimestamp(p++, req.endTs);
+					try (ResultSet rs = ps.executeQuery())
+					{
+						while (rs.next())
+						{
+							String txt = readClobOrString(rs, 1).trim();
+							String norm = normalizeWs(txt);
+							if (txt.isEmpty() || seen.contains(norm))
+								continue;
+							Object[] v = variants.computeIfAbsent(norm, k -> new Object[] { txt, 0L, 0d, null });
+							v[1] = (Long) v[1] + rs.getLong(2);
+							v[2] = (Double) v[2] + rs.getDouble(3);
+							Timestamp ts = rs.getTimestamp(4);
+							if (ts != null && (v[3] == null || ts.after((Timestamp) v[3])))
+								v[3] = ts;
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("executeSampleSql: literal variants lookup failed for query_hash " + req.statementId + ": " + ex.getMessage());
+				}
+			}
+			SimpleDateFormat tsFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+			variants.values().stream()
+				.sorted((a, b) -> Long.compare((Long) b[1], (Long) a[1]))
+				.limit(variantsMax)
+				.forEach(v -> {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("text",       v[0]);
+					m.put("source",     "CmExecQueryStats, literal variant");
+					m.put("sampleTime", v[3] == null ? "" : tsFmt.format((Timestamp) v[3]));
+					m.put("truncated",  false);
+					m.put("execs",      v[1]);
+					m.put("avgMs",      (Long) v[1] > 0 ? (Double) v[2] / (Long) v[1] : null);
+					samples.add(m);
+				});
+		}
+
+		out.put("sampleSql", samples);
+		if (samples.isEmpty() && match != null && sampleSqlMax > 0)
+			out.put("sampleSqlHint", sampleSqlHint(dayConns, match));
+		return out;
+	}
+
+	/**
+	 * Up to maxSamples ({@link #PROPKEY_sampleSqlMax}) real executions of the statement from CmActiveStatements_abs (see {@link ActiveSampleMatch}),
+	 * samples in the requested period first, newest first, with their literals as they were written (bind parameters stay $1, @P0, ?...).
+	 * (PostgreSQL auto_explain plans' 'Query Text' are found by the 'detail' action itself.)
+	 * A text equal to the statement's own text (no other literals to show) is left out.
+	 * Each entry: text, source, sampleTime, truncated (PostgreSQL: probably cut at track_activity_query_size).
+	 */
+	static List<Map<String, Object>> lookupSampleSql(List<DayConnection> dayConns, TopSqlRequest req, ActiveSampleMatch match, int maxSamples)
 	{
 		List<Map<String, Object>> out  = new ArrayList<>();
 		Set<String>               seen = new HashSet<>();
 		String normalized = normalizeWs(req.sqlTextHint);
 		if (StringUtil.hasValue(normalized))
 			seen.add(normalized);
-
-		// 1. PostgreSQL: auto_explain plans
-		for (Map<String, Object> pm : "postgres".equals(match.vendorKey) ? plansFound : Collections.<Map<String, Object>>emptyList())
-		{
-			Object pt = pm.get("planText");
-			String qt = pt instanceof String ? PostgresErrorLogBgParser.findAutoExplainQueryText((String) pt) : null;
-			if (StringUtil.isNullOrBlank(qt) || !seen.add(normalizeWs(qt)))
-				continue;
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("text",       qt);
-			m.put("source",     "auto_explain plan");
-			m.put("sampleTime", nullToEmpty((String) pm.get("sampleTime")));
-			m.put("truncated",  false);
-			if (pm.get("planParams") != null)
-				m.put("planParams", pm.get("planParams"));
-			out.add(m);
-		}
-		if (!out.isEmpty())
-		{
-			out.sort(Comparator.comparing((Map<String, Object> m) -> String.valueOf(m.get("sampleTime"))).reversed());
-			return out.size() > maxSamples ? new ArrayList<>(out.subList(0, maxSamples)) : out;
-		}
 
 		// 2. CmActiveStatements
 		SimpleDateFormat tsFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
@@ -7756,25 +7853,23 @@ extends HttpServlet
 				continue;
 
 			// only the SQL text columns (CmActiveStatements also has plans), read as the in-flight merge reads them
-			Map<String, Map<String, String>> dccMaps = new HashMap<>();
-			StringBuilder selCols = new StringBuilder("[" + timeCol + "]");
+			// a dictionary compressed column: only the texts of these rows, by the dictionary's primary key (not the whole dictionary, it can be big)
+			StringBuilder selCols = new StringBuilder("t.[" + timeCol + "]");
 			String[][] textCols = activeSqlTextCols(match.vendorKey);
 			for (String[] p : textCols)
 			{
-				if (p[0] != null && cols.containsKey(p[0]))
-				{
-					selCols.append(", [").append(cols.get(p[0])).append("]");
-					dccMaps.put(p[0], loadDccMapForCol(conn, "CmActiveStatements", cols, p[0]));
-				}
-				if (cols.containsKey(p[1]))
-					selCols.append(", [").append(cols.get(p[1])).append("]");
+				String dccTable = (p[0] != null && cols.containsKey(p[0])) ? resolveDccTable(conn, "CmActiveStatements", cols.get(p[0])) : null;
+				if (dccTable != null)
+					selCols.append(", (SELECT d.[colVal] FROM [").append(dccTable).append("] d WHERE d.[hashId] = t.[").append(cols.get(p[0])).append("]) AS [").append(p[1]).append("]");
+				else if (cols.containsKey(p[1]))
+					selCols.append(", t.[").append(cols.get(p[1])).append("]");
 			}
 
 			boolean byDb = dbCol != null && StringUtil.hasValue(req.dbname);
 			String sql = conn.quotifySqlString(
-					"SELECT " + selCols + " FROM [CmActiveStatements_abs]"
-					+ " WHERE [" + idCol + "] " + match.whereOp + (byDb ? " AND [" + dbCol + "] = ?" : "")
-					+ " ORDER BY CASE WHEN [" + timeCol + "] BETWEEN ? AND ? THEN 0 ELSE 1 END, [" + timeCol + "] DESC"
+					"SELECT " + selCols + " FROM [CmActiveStatements_abs] t"
+					+ " WHERE t.[" + idCol + "] " + match.whereOp + (byDb ? " AND t.[" + dbCol + "] = ?" : "")
+					+ " ORDER BY CASE WHEN t.[" + timeCol + "] BETWEEN ? AND ? THEN 0 ELSE 1 END, t.[" + timeCol + "] DESC"
 					+ " LIMIT 50");
 			try (PreparedStatement ps = conn.prepareStatement(sql))
 			{
@@ -7790,7 +7885,7 @@ extends HttpServlet
 					while (rs.next())
 					{
 						Timestamp ts  = rs.getTimestamp(1);
-						String    txt = firstNonBlankActiveSql(idx, rs, dccMaps, textCols);
+						String    txt = firstNonBlankActiveSql(idx, rs, Collections.emptyMap(), textCols);
 						if (ts == null || StringUtil.isNullOrBlank(txt))
 							continue;
 						boolean inPeriod = !ts.before(req.startTs) && !ts.after(req.endTs);

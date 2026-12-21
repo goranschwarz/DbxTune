@@ -5,9 +5,9 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 
 | Tool | Properties |
 |---|---:|
-| [All tools (common)](PROPERTIES_all.md) | 628 |
+| [All tools (common)](PROPERTIES_all.md) | 629 |
 | [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 213 |
-| [DbxCentral](PROPERTIES_central.md) | 188 |
+| [DbxCentral](PROPERTIES_central.md) | 189 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 236 |
 | [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 307 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 119 |

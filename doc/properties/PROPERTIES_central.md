@@ -313,6 +313,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `localMetrics.sampleTime`<br>**ADVANCED** | `60` seconds | How often DbxCentral samples the metrics of its own machine (the local metrics collector, `DbxTuneCentral.start.localMetricsCollector`).<br>*restart required, since 2023-05-17* |
+| `localMetrics.spool.enabled`<br>**ADVANCED** | `true` | Keep the local metrics collector (host monitoring of the DbxCentral machine) running while DbxCentral shuts down with H2 'SHUTDOWN DEFRAG' or 'SHUTDOWN COMPACT' (for example the nightly defrag). Other shutdowns are quick and do not use the spool. The samples are written to a spool H2 database (DBX_CENTRAL_LOCAL_METRICS_SPOOL in the data directory) and copied into DBX_CENTRAL after the restart.<br>*since 2026-12-21* |
 
 ### logfiles
 

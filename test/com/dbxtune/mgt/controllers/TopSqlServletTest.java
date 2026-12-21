@@ -2579,7 +2579,9 @@ public class TopSqlServletTest
 			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:10:00', 'otherdb', 4, 777, 'SELECT 3 /* other database */')");
 			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:15:00', 'mydb',    5, 888, 'SELECT 4 /* other query_id */')");
 		}
-		Map<String, Object> d2 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c2, true)), "PostgresTune", r1);
+		Map<String, Object> d2det = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c2, true)), "PostgresTune", r1);
+		assertTrue(d2det.get("sampleSql") == null && Boolean.TRUE.equals(d2det.get("sampleSqlPending")), "no auto_explain plan: the detail leaves the samples to action=sampleSql (sampleSqlPending)");
+		Map<String, Object> d2 = TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-21", c2, true)), "PostgresTune", r1);
 		List<Map<String, Object>> s2 = (List<Map<String, Object>>) d2.get("sampleSql");
 		assertTrue(s2 != null && s2.size() == 2, "CmActiveStatements samples: same query_id and database, normalized text left out");
 		assertEquals("SELECT 2 /* in the period */", s2.get(0).get("text"), "a sample in the period comes first");
@@ -2594,8 +2596,8 @@ public class TopSqlServletTest
 		{
 			st.execute("CREATE TABLE \"CmActiveStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(32), \"last_known_sql_statement\" CLOB)");
 		}
-		Map<String, Object> d3 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c3, true)), "PostgresTune", r1);
-		assertTrue(d3.get("sampleSql") == null, "legacy: no sampleSql");
+		Map<String, Object> d3 = TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-21", c3, true)), "PostgresTune", r1);
+		assertTrue(((List<?>) d3.get("sampleSql")).isEmpty(), "legacy: no sampleSql");
 		assertTrue(String.valueOf(d3.get("sampleSqlHint")).contains("query_id"), "legacy: the hint names query_id");
 		c3.closeNoThrow();
 
@@ -2687,7 +2689,7 @@ public class TopSqlServletTest
 		TopSqlRequest rd = new TopSqlRequest();
 		rd.action = "detail"; rd.dbname = "shop"; rd.statementId = "0x0a0b0c0d0e0f1011"; rd.sqlTextHint = "SELECT * FROM dbo.orders WHERE cust_id = 42";
 		rd.startTs = r.startTs; rd.endTs = r.endTs;
-		Map<String, Object> d = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-01", c, true)), "SqlServerTune", rd);
+		Map<String, Object> d = TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", c, true)), "SqlServerTune", rd);
 		List<Map<String, Object>> s = (List<Map<String, Object>>) d.get("sampleSql");
 		assertTrue(s != null && s.size() == 1, "SQL Server sampleSql: the other literal variant only (the statement's own text is left out)");
 		assertEquals("SELECT * FROM dbo.orders WHERE cust_id = 7", s.get(0).get("text"), "SQL Server sampleSql: text by query_hash");
@@ -2700,9 +2702,40 @@ public class TopSqlServletTest
 		{
 			st.execute("CREATE TABLE \"CmActiveStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"database_name\" VARCHAR(30), \"lastKnownSql\" CLOB)");
 		}
-		Map<String, Object> d2 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-01", c2, true)), "SqlServerTune", rd);
-		assertTrue(d2.get("sampleSql") == null && String.valueOf(d2.get("sampleSqlHint")).contains("query_hash"), "SQL Server, old recording: no sample, the hint names query_hash");
+		Map<String, Object> d2 = TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", c2, true)), "SqlServerTune", rd);
+		assertTrue(((List<?>) d2.get("sampleSql")).isEmpty() && String.valueOf(d2.get("sampleSqlHint")).contains("query_hash"), "SQL Server, old recording: no sample, the hint names query_hash");
 		c2.closeNoThrow();
+
+		// Plan Cache literal SQL: the other texts of the query_hash as CmExecQueryStats recorded them (one sql_handle each), most executions first, days and samples added up
+		DbxConnection c3 = openMemH2("tsq_ss_variants");
+		try (Statement st = c3.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmExecQueryStats_diff\" (\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"dbname\" VARCHAR(30),"
+					+ " \"object_name\" VARCHAR(30), \"query_hash\" BINARY(8), \"sql_handle\" VARCHAR(30), \"plan_handle\" VARCHAR(30),"
+					+ " \"SqlText$dcc$\" VARCHAR(30), \"execution_count\" BIGINT, \"total_elapsed_time\" BIGINT, \"total_worker_time\" BIGINT)");
+			st.execute("CREATE TABLE \"CmExecQueryStats$dcc$SqlText\" (\"hashId\" VARCHAR(30), \"colVal\" CLOB)");
+			st.execute("INSERT INTO \"CmExecQueryStats$dcc$SqlText\" VALUES ('t42', 'SELECT * FROM dbo.orders WHERE cust_id = 42'), ('t7', 'SELECT * FROM dbo.orders WHERE cust_id = 7'),"
+					+ " ('t9', 'SELECT * FROM dbo.orders WHERE cust_id = 9'), ('t5', 'SELECT * FROM dbo.orders WHERE cust_id = 5'), ('tx', 'SELECT 1 /* other query_hash */')");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 10:10:00', 0, 'shop', NULL, X'0a0b0c0d0e0f1011', 'sh42', 'p42', 't42', 50, 500000, 1)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 10:10:00', 0, 'shop', NULL, X'0a0b0c0d0e0f1011', 'sh7',  'p7',  't7',   2,  80000, 1)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 10:20:00', 0, 'shop', NULL, X'0a0b0c0d0e0f1011', 'sh7',  'p7',  't7',   3, 120000, 1)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 10:20:00', 0, 'shop', NULL, X'0a0b0c0d0e0f1011', 'sh9',  'p9',  't9',  20, 100000, 1)");
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 08:00:00', 0, 'shop', NULL, X'0a0b0c0d0e0f1011', 'sh5',  'p5',  't5',  99, 100000, 1)"); // before the period
+			st.execute("INSERT INTO \"CmExecQueryStats_diff\" VALUES ('2026-12-01 10:20:00', 0, 'shop', NULL, X'ffffffffffffffff', 'shx',  'px',  'tx',  99, 100000, 1)");
+		}
+		rd.source = "cache";
+		List<Map<String, Object>> v = (List<Map<String, Object>>) TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", c3, true)), "SqlServerTune", rd).get("sampleSql");
+		assertTrue(v != null && v.size() == 2, "SQL Server variants: the 2 other texts of the query_hash in the period (not its own text, not other periods or hashes)");
+		assertEquals("SELECT * FROM dbo.orders WHERE cust_id = 9", v.get(0).get("text"), "SQL Server variants: most executions first");
+		assertEquals(20L, v.get(0).get("execs"), "SQL Server variants: executions");
+		assertEquals(5L, v.get(1).get("execs"), "SQL Server variants: the samples of a variant added up");
+		assertTrue(Math.abs((Double) v.get(1).get("avgMs") - 40.0) < 0.001, "SQL Server variants: average ms (200000 us / 5)");
+		assertEquals("2026-12-01 10:20:00", v.get(1).get("sampleTime"), "SQL Server variants: last seen");
+		rd.source = "querystore";
+		List<Map<String, Object>> vq = (List<Map<String, Object>>) TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", c3, true)), "SqlServerTune", rd).get("sampleSql");
+		assertTrue(vq.stream().noneMatch(m -> m.get("execs") != null), "SQL Server variants: only for the Plan Cache source");
+		rd.source = null;
+		c3.closeNoThrow();
 
 		// ---- ASE Statement Cache
 		DbxConnection a = openMemH2("tsq_ase_samples");
@@ -2741,11 +2774,11 @@ public class TopSqlServletTest
 		rda.action = "detail"; rda.source = "cache"; rda.dbname = "trading"; rda.statementId = "554433";
 		rda.sqlTextHint = "select * from positions where account_id = @@@V0_INT";
 		rda.startTs = r.startTs; rda.endTs = r.endTs;
-		List<Map<String, Object>> sa = (List<Map<String, Object>>) TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-01", a, true)), "AseTune", rda).get("sampleSql");
+		List<Map<String, Object>> sa = (List<Map<String, Object>>) TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", a, true)), "AseTune", rda).get("sampleSql");
 		assertTrue(sa != null && sa.size() == 1, "ASE sampleSql: only the statement's own *ss..ss* procedure (not Hashkey 999999)");
 		assertEquals("select * from positions where account_id = 12345", sa.get(0).get("text"), "ASE sampleSql: MonSqlText without <html><pre> (not the LastKnownSqlText batch history)");
 		rda.statementId = "-735038220"; rda.sqlTextHint = "select * from trades where trade_id = @@@V0_INT";
-		List<Map<String, Object>> san = (List<Map<String, Object>>) TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-01", a, true)), "AseTune", rda).get("sampleSql");
+		List<Map<String, Object>> san = (List<Map<String, Object>>) TopSqlServlet.executeSampleSql(Collections.singletonList(new DayConnection("2026-12-01", a, true)), "AseTune", rda).get("sampleSql");
 		assertTrue(san != null && san.size() == 1 && "select * from trades where trade_id = 98765".equals(san.get(0).get("text")), "ASE sampleSql: negative Hashkey");
 		a.closeNoThrow();
 
