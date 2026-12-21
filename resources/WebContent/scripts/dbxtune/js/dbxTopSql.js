@@ -3442,6 +3442,12 @@ var DbxTopSql = (function () {
 					} else {
 						state.data = json;
 						if (applyOfflineSpan()) return;
+						// Not recorded for this DBMS (e.g. the remembered angle of another vendor): the Overview instead
+						if (Array.isArray(json.supportedAngles) && state.rankBy !== 'share' && CMP_ANGLES.indexOf(state.rankBy) < 0 && json.supportedAngles.indexOf(state.rankBy) < 0) {
+							state.rankBy = 'share';
+							fetchTopSql();
+							return;
+						}
 						populateDynamicDropdowns(json);
 					}
 					renderFilterUi();
@@ -4234,6 +4240,7 @@ var DbxTopSql = (function () {
 			el('angles').querySelectorAll('button[data-angle]').forEach(function (btn) {
 				btn.addEventListener('click', function () {
 					state.rankBy = btn.getAttribute('data-angle');
+					if (CMP_ANGLES.indexOf(state.rankBy) < 0) savePref('tsq.rankBy', state.rankBy); // graph.html opens on it next time
 					if ((state.rankBy === 'chatty' || state.rankBy === 'gone') && state.viewMode === 'matrix') {
 						state.viewMode = 'workbench';
 						if (el('vwWb'))  el('vwWb').classList.toggle('active', true);
@@ -6939,6 +6946,7 @@ var DbxTopSql = (function () {
 			el('matHead').querySelectorAll('th[data-mcol]').forEach(function (th) {
 				th.addEventListener('click', function () {
 					state.rankBy = th.getAttribute('data-mcol');
+					savePref('tsq.rankBy', state.rankBy); // graph.html opens on it next time
 					fetchTopSql();
 				});
 			});
@@ -8476,6 +8484,7 @@ var DbxTopSql = (function () {
 			_panelInst = createInstance({
 				container: '#top-sql-body',
 				mode:      'panel',
+				rankBy:    loadPref('tsq.rankBy', 'share'), // the last used angle (Elapsed Time, CPU Time...)
 				srv:       gCtx.srv,
 				hours:     gCtx.hours || 4,
 				startTime: gCtx.startTime || '',
