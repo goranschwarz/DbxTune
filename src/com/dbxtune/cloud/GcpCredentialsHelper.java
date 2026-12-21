@@ -229,6 +229,41 @@ public class GcpCredentialsHelper
 	}
 
 	/**
+	 * The account a credentials JSON file logs in as (used in "grant role X to ..." messages):
+	 * <code>client_email</code> of a service account key, or the impersonated service account.
+	 * Returns empty string if not found (ADC user credentials, GCE metadata server, ...).
+	 */
+	public static String detectPrincipalFromFile(String credentialsFile)
+	{
+		if (StringUtil.isNullOrBlank(credentialsFile))
+			return "";
+
+		try
+		{
+			Path path = Path.of(credentialsFile.trim());
+			if (!Files.exists(path))
+				return "";
+
+			JsonNode root = MAPPER.readTree(Files.readString(path, StandardCharsets.UTF_8));
+			String email = root.path("client_email").asText("");
+			if (StringUtil.isNullOrBlank(email))
+			{
+				// impersonated_service_account / external_account: '.../serviceAccounts/<email>:generateAccessToken'
+				String url = root.path("service_account_impersonation_url").asText("");
+				int start = url.indexOf("/serviceAccounts/");
+				int end   = url.indexOf(":generateAccessToken");
+				if (start >= 0 && end > start)
+					email = url.substring(start + "/serviceAccounts/".length(), end);
+			}
+			return email.trim();
+		}
+		catch (Exception ignore)
+		{
+			return "";
+		}
+	}
+
+	/**
 	 * Extract the GCP Project ID from an IAM Service Account database username
 	 * (e.g. <code>dbxtune-monitor@my-prod-project.iam</code> or
 	 * <code>dbxtune-monitor@my-prod-project.iam.gserviceaccount.com</code> -&gt; <code>my-prod-project</code>).

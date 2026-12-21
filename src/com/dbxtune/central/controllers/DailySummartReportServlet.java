@@ -25,9 +25,17 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.lang.invoke.MethodHandles;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.security.SecureRandom;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -44,9 +52,11 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.ExtractionType;
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.pcs.MonRecordingInfo;
 import com.dbxtune.pcs.PersistReader;
+import com.dbxtune.pcs.PersistWriterBase;
 import com.dbxtune.pcs.PersistWriterJdbc.H2ShutdownType;
 import com.dbxtune.pcs.report.DailySummaryReportFactory;
 import com.dbxtune.pcs.report.IDailySummaryReport;
@@ -61,6 +71,7 @@ import com.dbxtune.utils.ShutdownHandler;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.Gson;
 
@@ -249,7 +260,7 @@ public class DailySummartReportServlet extends HttpServlet
 			String jdbcUser = AdminServlet.getParameter(req, "username", "sa").trim();
 			String jdbcPass = AdminServlet.getParameter(req, "password", "").trim();
 
-			try (IDailySummaryReport report = createReport(resp, jdbcUrl, jdbcUser, jdbcPass))
+			try (IDailySummaryReport report = createReport(resp, jdbcUrl, jdbcUser, jdbcPass, false))
 			{
 
 				Map<String, String> reportNames = new LinkedHashMap<>();
@@ -294,7 +305,7 @@ public class DailySummartReportServlet extends HttpServlet
 				if (StringUtil.hasValue(beginTimeStr)) beginTime = LocalTime.parse(beginTimeStr);
 				if (StringUtil.hasValue(  endTimeStr))   endTime = LocalTime.parse(endTimeStr);
 
-				try (IDailySummaryReport report = createReport(resp, jdbcUrl, jdbcUser, jdbcPass))
+				try (IDailySummaryReport report = createReport(resp, jdbcUrl, jdbcUser, jdbcPass, true))
 				{
 					// Set a "Report Progress" object
 					report.setProgressReporter(new IProgressReporter()
@@ -546,7 +557,7 @@ public class DailySummartReportServlet extends HttpServlet
 		return name + "_" + ts + "_tmp_" + rand + ".html";
 	}
 
-	private IDailySummaryReport createReport(HttpServletResponse resp, String jdbcUrl, String jdbcUser, String jdbcPass)
+	private IDailySummaryReport createReport(HttpServletResponse resp, String jdbcUrl, String jdbcUser, String jdbcPass, boolean extractOnCollectorFirst)
 	throws Exception
 	{
 //		if (StringUtil.isNullOrBlank(jdbcUrl))
@@ -590,6 +601,10 @@ public class DailySummartReportServlet extends HttpServlet
 		String dbxCollector  = monRecordingInfo.getRecDbxAppName();
 		String reportSrvName = monRecordingInfo.getDbmsServerName();
 
+		// The current recording of a running collector: let the collector extract what it normally extracts at midnight (Backup History)
+		if (extractOnCollectorFirst)
+			extractOnCollectorBeforeReport(resp, conn, reportSrvName);
+
 		System.getProperties().setProperty(DailySummaryReportFactory.PROPKEY_reportClassname, "com.dbxtune.pcs.report.DailySummaryReport" + dbxCollector);
 		System.getProperties().setProperty(DailySummaryReportFactory.PROPKEY_senderClassname, "com.dbxtune.pcs.report.senders.ReportSenderNoOp");
 
@@ -612,6 +627,137 @@ public class DailySummartReportServlet extends HttpServlet
 		report.init();
 
 		return report;
+	}
+
+	/** How old the newest sample may be, for the recording to count as the collector's CURRENT recording */
+	private static final long CURRENT_RECORDING_MAX_AGE_MS = 15 * 60 * 1000L;
+
+	/** How long we wait for the collector's extraction before the report is created anyway (with the data already stored) */
+	private static final long EXTRACT_WAIT_MAX_MS = 60 * 1000L;
+
+	/**
+	 * Before a manually created report: if the recording is the CURRENT recording of a collector that is running,
+	 * ask the collector to run the extractions it normally does at midnight (today: BACKUP_HISTORY), and wait for them.
+	 * <p>
+	 * Never throws: a collector that is offline, an older recording, a collector that does not support it, or a timeout,
+	 * just means the report is created with the data that is already stored.
+	 */
+	private void extractOnCollectorBeforeReport(HttpServletResponse resp, DbxConnection conn, String srvName)
+	{
+		ExtractionType type = ExtractionType.BACKUP_HISTORY;
+		try
+		{
+			// Is this the current recording? (the collector writes to it now)
+			String tabName = PersistWriterBase.getTableName(conn, null, PersistWriterBase.SESSION_SAMPLES, null, true);
+			Timestamp lastSample = null;
+			try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(conn.quotifySqlString("select max([SessionSampleTime]) from " + tabName)))
+			{
+				while (rs.next())
+					lastSample = rs.getTimestamp(1);
+			}
+			if (lastSample == null || System.currentTimeMillis() - lastSample.getTime() > CURRENT_RECORDING_MAX_AGE_MS)
+			{
+				_logger.info("Manual DSR for '" + srvName + "': not the current recording (last sample " + lastSample + "), no extraction on the collector.");
+				return;
+			}
+
+			// Find the collector's management endpoint (the info file the collector writes when it starts)
+			String baseUrl = null;
+			String auth    = null;
+			for (String file : OverviewServlet.getInfoFilesDbxTune())
+			{
+				String fSrvName = new File(file).getName().split("\\.")[0];
+				if ( ! fSrvName.equals(srvName) )
+					continue;
+
+				Configuration conf = new Configuration(file);
+				String host = conf.getProperty   ("dbxtune.management.host", null); // propdoc:ignore: collector info file
+				int    port = conf.getIntProperty("dbxtune.management.port", -1);   // propdoc:ignore: collector info file
+				String info = conf.getProperty   ("dbxtune.management.info", null); // propdoc:ignore: collector info file
+				if (host != null && port != -1)
+					baseUrl = "http://" + host + ":" + port;
+				if (StringUtil.hasValue(info))
+				{
+					try { auth = new ObjectMapper().readTree(info).path("authorization").asText(null); }
+					catch (Exception ignore) {}
+				}
+				break;
+			}
+			if (baseUrl == null)
+			{
+				_logger.info("Manual DSR for '" + srvName + "': no running collector found (no info file with a management endpoint), no extraction on the collector.");
+				return;
+			}
+
+			sendProgress(resp, "Extracting " + type + " on the collector for '" + srvName + "'...");
+
+			HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+			String     url    = baseUrl + "/api/mgt/query-store?action=extract&type=" + type.name();
+
+			HttpRequest.Builder post = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15)).POST(HttpRequest.BodyPublishers.noBody());
+			if (StringUtil.hasValue(auth))
+				post.header("Authorization", auth);
+
+			HttpResponse<String> postResp = client.send(post.build(), HttpResponse.BodyHandlers.ofString());
+			if (postResp.statusCode() != 200 && postResp.statusCode() != 409) // 409: already running, wait for it
+			{
+				// 400 'not-supported': this collector has no such extraction
+				_logger.info("Manual DSR for '" + srvName + "': the collector did not start the " + type + " extraction (HTTP " + postResp.statusCode() + "): " + postResp.body());
+				return;
+			}
+
+			// Wait for it
+			String statusUrl = baseUrl + "/api/mgt/query-store?action=extractStatus&type=" + type.name();
+			long   startTime = System.currentTimeMillis();
+			while (System.currentTimeMillis() - startTime < EXTRACT_WAIT_MAX_MS)
+			{
+				Thread.sleep(1000);
+
+				HttpRequest.Builder get = HttpRequest.newBuilder(URI.create(statusUrl)).timeout(Duration.ofSeconds(10)).GET();
+				if (StringUtil.hasValue(auth))
+					get.header("Authorization", auth);
+
+				HttpResponse<String> getResp = client.send(get.build(), HttpResponse.BodyHandlers.ofString());
+				if (getResp.statusCode() != 200)
+					break;
+
+				JsonNode status = new ObjectMapper().readTree(getResp.body());
+				if ( ! status.path("running").asBoolean(false) )
+				{
+					_logger.info("Manual DSR for '" + srvName + "': the " + type + " extraction on the collector is done, status='" + status.path("lastStatus").asText("") + "'.");
+					sendProgress(resp, "Extracting " + type + " on the collector: " + status.path("lastStatus").asText("done"));
+					return;
+				}
+			}
+			_logger.warn("Manual DSR for '" + srvName + "': the " + type + " extraction on the collector did not finish in " + (EXTRACT_WAIT_MAX_MS/1000) + " seconds. The report is created with the data stored so far.");
+		}
+		catch (InterruptedException ex)
+		{
+			Thread.currentThread().interrupt();
+		}
+		catch (Exception ex)
+		{
+			_logger.warn("Manual DSR for '" + srvName + "': problems running the " + type + " extraction on the collector, the report is created with the data stored so far. Caught: " + ex);
+		}
+	}
+
+	/** Send a progress line (if we are connected with a Server Sent Event stream) */
+	private void sendProgress(HttpServletResponse resp, String text)
+	{
+		if (resp.getContentType() == null || resp.getContentType().indexOf(TEXT_EVENT_STREAM) == -1)
+			return;
+		try
+		{
+			Map<String, Object> params = new HashMap<>();
+			params.put("state"       , State.BEFORE.toString());
+			params.put("progressText", text);
+			params.put("percentDone" , 0);
+			writeSseEvent(resp, "progress", new ObjectMapper().writeValueAsString(params));
+		}
+		catch (Exception ex)
+		{
+			_logger.debug("Problems sending a progress event: " + ex);
+		}
 	}
 
 	/**

@@ -34,9 +34,10 @@ Ensure the following APIs are enabled in the project(s) hosting the Cloud SQL in
 1. **Cloud Monitoring API** (`monitoring.googleapis.com`) — *Host/OS metrics*
 2. **Cloud Logging API** (`logging.googleapis.com`) — *Postgres ErrorLog & `auto_explain` plans*
 3. **Cloud Trace API** (`cloudtrace.googleapis.com`) — *Optional: GCP Query Insights execution plans*
+4. **Cloud SQL Admin API** (`sqladmin.googleapis.com`) — *Backup history, backup configuration and the "old backup" alarm (usually already enabled on projects that use Cloud SQL)*
 
 ```bash
-gcloud services enable monitoring.googleapis.com logging.googleapis.com cloudtrace.googleapis.com \
+gcloud services enable monitoring.googleapis.com logging.googleapis.com cloudtrace.googleapis.com sqladmin.googleapis.com \
   --project=<TARGET_PROJECT_ID>
 ```
 
@@ -59,6 +60,7 @@ Grant the following **read-only** IAM roles on every GCP project that contains C
 | **Monitoring Viewer** *(Mandatory)* | `roles/monitoring.viewer` | Reads `cloudsql.googleapis.com/database/*` time-series metrics (CPU, Memory, Disk I/O, Disk Space, Network, Uptime). |
 | **Logs Viewer** *(Mandatory)* | `roles/logging.viewer` | Reads `cloudsql.googleapis.com/postgres.log` entries for `CmErrorLog`, deadlock/error alarms, and Daily Summary Report analytics. |
 | **Cloud Trace User** *(Recommended)* | `roles/cloudtrace.user` | Reads sampled execution plans captured by **Cloud SQL Query Insights** (`cloudtrace.traces.list` / `cloudtrace.traces.get`). |
+| **Cloud SQL Viewer** *(Recommended)* | `roles/cloudsql.viewer` | Reads the **backup history** and the **backup configuration** (`cloudsql.backupRuns.list` / `cloudsql.instances.get`) for the Daily Summary Report section "Backup History" and the `CmCloudBackups` alarms (old backup, failed backup, backups disabled). Without it the report says that the history cannot be read. |
 | **Cloud SQL Instance User** *(For IAM DB Login)* | `roles/cloudsql.instanceUser` | Required **only if** using the `dbxtune-monitor` Service Account to log into PostgreSQL directly without a SQL password (Cloud SQL IAM Database Auth). |
 | **Cloud SQL Client** *(For IAM DB Login / Proxy)* | `roles/cloudsql.client` | Required alongside `roles/cloudsql.instanceUser` for IAM DB authentication or Cloud SQL Auth Proxy. |
 
@@ -78,6 +80,11 @@ gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudtrace.user"
 
+# Backup history + backup configuration (Daily Summary Report, old/failed backup alarms):
+gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/cloudsql.viewer"
+
 # If also using 'dbxtune-monitor' for passwordless PostgreSQL login (Cloud SQL IAM DB Auth):
 gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
@@ -86,6 +93,12 @@ gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
 gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudsql.client"
+
+# Least privilege alternative to 'roles/cloudsql.viewer': a custom role with only the two permissions DbxTune uses
+# gcloud iam roles create dbxtuneBackupReader --project=<TARGET_PROJECT_ID> \
+#   --title="DbxTune Backup Reader" --permissions=cloudsql.backupRuns.list,cloudsql.instances.get
+# gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
+#   --member="serviceAccount:${SA_EMAIL}" --role="projects/<TARGET_PROJECT_ID>/roles/dbxtuneBackupReader"
 
 # And register the Service Account as an IAM user on each Cloud SQL instance
 # (Note: Cloud SQL automatically omits '.gserviceaccount.com' from the Postgres role name):
@@ -442,4 +455,8 @@ curl -s -X POST "https://logging.googleapis.com/v2/entries:list" \
     \"pageSize\": 5,
     \"orderBy\": \"timestamp desc\"
   }" | head -n 30
+
+# 3. Verify Cloud SQL Admin API access to the backup history (should return "items" with backup runs, not 403):
+curl -s -H "Authorization: Bearer ${TOKEN}" \
+  "https://sqladmin.googleapis.com/v1/projects/<PROJECT_ID>/instances/<INSTANCE_ID>/backupRuns?maxResults=5" | head -n 40
 ```

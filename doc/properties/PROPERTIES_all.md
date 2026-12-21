@@ -675,6 +675,12 @@ ${activeAlarmsSummaryHtml}
 | `AseStmntCacheBloatDetect.printAvgStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print average statistics per statement.<br>*since 2025-10-05* |
 | `AseStmntCacheBloatDetect.printTotalStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print total statistics per statement.<br>*since 2025-10-05* |
 
+### CloudBackupHistoryExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `CloudBackupHistoryExtractor.history.days` | `30` days | Cloud databases (GCP Cloud SQL): how many days of backup history are copied into the recording database (for the Daily Summary Report).<br>*since 2026-12-21* |
+
 ### cm
 
 | Property | Default | Description |

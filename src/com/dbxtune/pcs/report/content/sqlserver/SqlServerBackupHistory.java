@@ -29,6 +29,7 @@ import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
 import com.dbxtune.pcs.SqlServerBackupHistoryExtractor;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
+import com.dbxtune.pcs.report.content.CloudBackupHistory;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
@@ -41,10 +42,32 @@ extends SqlServerAbstract
 	private ResultSetTableModel _summaryRstm;
 	private ResultSetTableModel _detailsRstm;
 
+	/** Managed cloud instance (GCP Cloud SQL): its backups are in the cloud provider's API, msdb does not show them */
+	private final CloudBackupHistory _cloud;
+
 
 	public SqlServerBackupHistory(DailySummaryReportAbstract reportingInstance)
 	{
 		super(reportingInstance);
+		_cloud = new CloudBackupHistory(reportingInstance, "SQL Server");
+	}
+
+	@Override
+	public IssueLevel getIssueLevel()
+	{
+		return _cloud.getIssueLevel(); // msdb history: never an issue (see hasIssueToReport)
+	}
+
+	@Override
+	public String getIssueReason()
+	{
+		return _cloud.getIssueReason();
+	}
+
+	@Override
+	public String getLlmDigest()
+	{
+		return _cloud.getLlmDigest();
 	}
 
 	@Override
@@ -72,6 +95,14 @@ extends SqlServerAbstract
 		boolean isEnabled = Configuration.getCombinedConfiguration().getBooleanProperty(CounterControllerSqlServer.PROPKEY_onPcsDatabaseRollover_captureBackupHistory           , CounterControllerSqlServer.DEFAULT_onPcsDatabaseRollover_captureBackupHistory);
 		int     days      = Configuration.getCombinedConfiguration().getIntProperty(    CounterControllerSqlServer.PROPKEY_onPcsDatabaseRollover_captureBackupHistory_daysToCopy, CounterControllerSqlServer.DEFAULT_onPcsDatabaseRollover_captureBackupHistory_daysToCopy);
 
+		// Managed cloud instance: the cloud provider's backups first
+		if (_cloud.isCloud())
+		{
+			sb.append("<h3>Cloud backups (from the cloud provider's API)</h3>\n");
+			_cloud.writeMessageText(sb, messageType);
+			sb.append("<h3>Backups in msdb (native BACKUP DATABASE/LOG)</h3>\n");
+		}
+
 		if (_detailsRstm.isEmpty())
 		{
 			if ( ! isEnabled )
@@ -84,7 +115,9 @@ extends SqlServerAbstract
 			sb.append("<ul>");
 			sb.append("  <li>No backups has been made for the last " + days + " days. </li>");
 			sb.append("  <li>The user extracting data did not have correct authorization.</li>");
-			sb.append("  <li>You initiated a manual 'Create Daily Summary Report on Current Recording', from the Web UI, then the data is not extracted.</li>");
+			sb.append("  <li>You initiated a manual 'Create Daily Summary Report on Current Recording', from the Web UI, while the collector was not running (then the data is not extracted).</li>");
+			if (_cloud.isCloud())
+				sb.append("  <li>This is a managed cloud instance: its automated backups are snapshots taken by the cloud provider (see above), msdb only shows backups made with BACKUP DATABASE/LOG.</li>");
 			sb.append("</ul>");
 			sb.append("You can probably find the reason in the Collectors Errorlog, at 'midnight'...");
 			return;
@@ -167,6 +200,10 @@ extends SqlServerAbstract
 	{
 		String sql;
 		String schemaName = SqlServerBackupHistoryExtractor.PCS_SCHEMA_NAME; 
+
+		// Managed cloud instance: written by CloudBackupHistoryExtractor (nothing on-prem)
+		_cloud.create(conn, srvName, pcsSavedConf, localConf);
+
 		String tableName;
 		String top = "top " + getTopRows();
 		top = "";

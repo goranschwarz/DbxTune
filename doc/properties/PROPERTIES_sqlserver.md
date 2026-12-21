@@ -62,6 +62,16 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmChattyStatements.sample.resyncMinutes` | `60` | Read ALL cheap statements (not only the ones executed since the previous sample) every ## minutes, and forget plans that are gone from the plan cache.<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.topRows` | `20` | Keep the top ## statements by executions in this sample, and the top ## by rows in this sample.<br>*since 2026-11-09* |
 
+### CmCloudBackups
+
+| Property | Default | Description |
+|---|---|---|
+| `CmCloudBackups.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventCloudBackupDisabled'.<br>*since 2026-12-21* |
+| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
+| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful cloud backup) is greater than ## then send 'AlarmEventCloudBackupOld'. Also when no successful backup is found.<br>*since 2026-12-21* |
+| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
+| `CmCloudBackups.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest cloud backup that ended has status FAILED then send 'AlarmEventLastBackupFailed'.<br>*since 2026-12-21* |
+
 ### CmColumnstore
 
 | Property | Default | Description |
