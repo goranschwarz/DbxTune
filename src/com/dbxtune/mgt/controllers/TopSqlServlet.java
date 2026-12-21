@@ -3954,7 +3954,7 @@ extends HttpServlet
 
 			// Load any dictionary-compressed SQL text maps on CmActiveStatements_abs (e.g. ASE MonSqlText$dcc$, MySQL SqlText$dcc$, Db2 SQL_TEXT$dcc$)
 			Map<String, Map<String, String>> activeDccMaps = new HashMap<>();
-			for (String candDcc : new String[] { "lastknownsqltext$dcc$", "monsqltext$dcc$", "dbccsqltext$dcc$", "sqltext$dcc$", "sql_text$dcc$", "query$dcc$" })
+			for (String candDcc : new String[] { "lastknownsqltext$dcc$", "last_known_sql_statement$dcc$", "monsqltext$dcc$", "dbccsqltext$dcc$", "sqltext$dcc$", "sql_text$dcc$", "query$dcc$" })
 			{
 				if (cols.containsKey(candDcc))
 					activeDccMaps.put(candDcc, loadDccMapForCol(dc.conn, "CmActiveStatements", cols, candDcc));
@@ -4009,6 +4009,11 @@ extends HttpServlet
 						Timestamp sTs = idx.getTimestamp(rs, timeCol);
 						long tsMs = sTs != null ? sTs.getTime() : lastActiveSample.getTime();
 
+						// Postgres: the CM also has 'idle in transaction' sessions, their statement is not running
+						boolean isPostgres = "postgres".equals(spec.vendorKey);
+						if (isPostgres && idx.hasCol("state") && !"active".equalsIgnoreCase(nullToEmpty(idx.getString(rs, "state")).trim()))
+							continue;
+
 						String sqlText = firstNonBlankActiveSql(idx, rs, activeDccMaps);
 						if (StringUtil.isNullOrBlank(sqlText))
 							continue;
@@ -4016,17 +4021,19 @@ extends HttpServlet
 						String dbname = firstNonBlank(idx, rs,
 								"dbname", "datname", "schemaname", "con_name", "schema_name", "package_schema");
 						String stmtId = firstNonBlank(idx, rs,
-								"query_hash", "queryid", "sql_id", "digest", "executable_id", "statement_hash");
-						if (StringUtil.isNullOrBlank(stmtId))
+								"query_hash", "queryid", "query_id", "sql_id", "digest", "executable_id", "statement_hash");
+						if (StringUtil.isNullOrBlank(stmtId) || "0".equals(stmtId.trim())) // Postgres: query_id 0/NULL = not computed (compute_query_id off, or PG < 14)
 							stmtId = "active_" + Integer.toHexString(sqlText.trim().hashCode());
 
 						double elapMs = firstPositiveDouble(idx, rs,
 								"exec_elapsed_time_ms", "elapsed_ms", "total_elapsed_time", "elapsetime", "time_ms", "stmt_exec_time_ms");
+						if (elapMs <= 0d && isPostgres)
+							elapMs = firstPositiveDouble(idx, rs, "stmnt_last_exec_sec") * 1000d; // active: seconds since query_start
 						double cpuMs  = firstPositiveDouble(idx, rs,
 								"exec_cpu_time", "cputime", "cpu_time", "total_cpu_time_ms");
 						double waitMs = firstPositiveDouble(idx, rs,
 								"exec_wait_time", "waittime", "wait_time");
-						if (waitMs <= 0d && elapMs > cpuMs)
+						if (waitMs <= 0d && elapMs > cpuMs && !isPostgres) // Postgres: no CPU time, and 'wait' is block I/O time there
 							waitMs = elapMs - cpuMs;
 						long lio = (long) firstPositiveDouble(idx, rs,
 								"exec_logical_reads", "logicalreads", "logical_reads", "shared_blks_hit", "buffer_gets");
@@ -4081,6 +4088,7 @@ extends HttpServlet
 		String[][] pairs = {
 			{ "lastknownsqltext$dcc$", "lastknownsqltext" },
 			{ null,                    "lastknownsql"     },
+			{ "last_known_sql_statement$dcc$", "last_known_sql_statement" }, // Postgres
 			{ "monsqltext$dcc$",       "monsqltext"       },
 			{ null,                    "monitoredsqltext" },
 			{ "dbccsqltext$dcc$",      "dbccsqltext"      },

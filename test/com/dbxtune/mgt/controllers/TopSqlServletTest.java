@@ -2605,6 +2605,43 @@ public class TopSqlServletTest
 		assertTrue(com.dbxtune.pcs.report.content.postgres.PostgresErrorLogBgParser.findAutoExplainQueryText("Seq Scan on t") == null, "findAutoExplainQueryText: null when there is none");
 	}
 
+	/** In-flight merge, Postgres: CmActiveStatements text (last_known_sql_statement), query_id as the statement id, elapsed from stmnt_last_exec_sec, only state 'active' */
+	@SuppressWarnings("unchecked")
+	private static void testPostgresInFlightMerge() throws Exception
+	{
+		DbxConnection c = openMemH2("tsq_pg_inflight");
+		try (Statement st = c.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmPgStatements_diff\" ("
+					+ "\"SessionSampleTime\" TIMESTAMP, \"CmRowState\" INT, \"datname\" VARCHAR(32), \"usename\" VARCHAR(32), \"queryid\" BIGINT,"
+					+ "\"calls\" BIGINT, \"total_exec_time\" DOUBLE, \"total_plan_time\" DOUBLE, \"plans\" BIGINT, \"rows\" BIGINT,"
+					+ "\"shared_blks_hit\" BIGINT, \"shared_blks_read\" BIGINT, \"CmSampleMs\" INT)");
+			st.execute("INSERT INTO \"CmPgStatements_diff\" VALUES ('2026-12-01 10:50:00', 0, 'mydb', 'app', 111, 10, 100, 0, 0, 10, 100, 0, 30000)");
+
+			st.execute("CREATE TABLE \"CmActiveStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(32), \"pid\" INT, \"state\" VARCHAR(128),"
+					+ "\"usename\" VARCHAR(32), \"stmnt_last_exec_sec\" NUMERIC(12,1), \"query_id\" BIGINT, \"last_known_sql_statement\" CLOB)");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-01 10:59:30', 'mydb', 1, 'active',              'app', 30.0, 111, 'SELECT 111 /* in pg_stat_statements */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-01 10:59:30', 'mydb', 2, 'active',              'app', 12.0, 999, 'SELECT 999 /* running, not in pg_stat_statements yet */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-01 10:59:30', 'mydb', 3, 'idle in transaction', 'app', 50.0, 555, 'SELECT 555 /* idle in transaction */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-01 10:59:30', 'mydb', 4, 'active',              'app',  0.5, 777, 'SELECT 777 /* short */')");
+		}
+		TopSqlRequest r = new TopSqlRequest();
+		r.includeActive = true; r.newRowsMode = "all";
+		r.startTs = Timestamp.valueOf("2026-12-01 10:00:00"); r.endTs = Timestamp.valueOf("2026-12-01 11:00:00");
+		Map<String, Object> res = TopSqlServlet.executeTopSql(Collections.singletonList(new DayConnection("2026-12-01", c, true)), "PostgresTune", r);
+		Map<String, Map<String, Object>> byId = new java.util.HashMap<>();
+		for (Map<String, Object> st : (List<Map<String, Object>>) res.get("statements"))
+			byId.put((String) st.get("statementId"), st);
+
+		assertEquals(Boolean.TRUE, byId.get("111").get("inFlight"), "Postgres in-flight: the running query_id marks its pg_stat_statements row");
+		assertTrue(byId.get("999") != null, "Postgres in-flight: a running statement not in pg_stat_statements is added under its query_id");
+		assertEquals("SELECT 999 /* running, not in pg_stat_statements yet */", byId.get("999").get("sqlText"), "Postgres in-flight: SQL text from last_known_sql_statement");
+		assertTrue(!byId.containsKey("555"), "Postgres in-flight: 'idle in transaction' is not running");
+		assertTrue(!byId.containsKey("777"), "Postgres in-flight: under 1 s is left out");
+		assertEquals(1, ((Number) res.get("inFlightMerged")).intValue(), "Postgres in-flight: 1 row added (999); 111 is only marked");
+		c.closeNoThrow();
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -2626,6 +2663,7 @@ public class TopSqlServletTest
 			testDatabaseFilter();
 			testFigureConds();
 			testPostgresSampleSql();
+			testPostgresInFlightMerge();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}
