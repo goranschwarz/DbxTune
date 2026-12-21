@@ -249,6 +249,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CounterControllerPostgres.ipToHostCache.ttl.ms`<br>**ADVANCED** | `600000` ms | How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.<br>*restart required, since 2022-11-26* |
 
+### CounterSampleCatalogIteratorPostgres
+
+| Property | Default | Description |
+|---|---|---|
+| `CounterSampleCatalogIteratorPostgres.pool.validateWhenIdleSec`<br>**ADVANCED** | `120` | Per-database connections (Table Info, Index Info, ... are read in every database): check that a pooled connection is alive (a round trip) only when it was unused this many seconds. Between samples it is used every sample interval, so normally there is no check; a connection that fails anyway is replaced and the database read once more. 0 = check at every use (as before), which costs 2 round trips per database and sample.<br>*since 2026-12-21* |
+
 ### DailySummaryReport
 
 | Property | Default | Description |

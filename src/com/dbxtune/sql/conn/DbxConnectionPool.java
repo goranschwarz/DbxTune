@@ -23,6 +23,7 @@ package com.dbxtune.sql.conn;
 import java.awt.Window;
 import java.lang.invoke.MethodHandles;
 import java.sql.SQLException;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 
 import org.apache.logging.log4j.LogManager;
@@ -43,9 +44,18 @@ public class DbxConnectionPool
 
 	private ConnectionProp _connProp = null;
 	private int    _maxSize = 30;
-	private String _name    = "noname"; // Name of the connection pool 
+	private String _name    = "noname"; // Name of the connection pool
+
+	// isValid() is a round trip to the server. On a slow network path (a cloud DBMS) that adds up when the pool is used for many databases each sample.
+	// 0 = check at every get/release (the default). Otherwise: check at get only when the connection was idle in the pool at least this long
+	// (a connection that was used a moment ago is alive, the caller notices a dead one when its SQL fails), and not at release.
+	private long   _validateWhenIdleMs = 0;
+	private IdentityHashMap<DbxConnection, Long> _freeSince = new IdentityHashMap<>();
 
 	public ConnectionProp getConnectionProp()   { return _connProp; }
+
+	/** 0 = isValid() at every get and release (default). Above 0 = isValid() only at get, and only when the connection was idle in the pool at least this many milliseconds. */
+	public void setValidateWhenIdleMs(long ms) { _validateWhenIdleMs = ms; }
 //	public String getDriver()   { return _connProp.getDriverClass(); }
 //	public String getUrl()      { return _connProp.getUrl(); }  
 //	public String getUsername() { return _connProp.getUsername(); }
@@ -140,20 +150,22 @@ public class DbxConnectionPool
 	throws SQLException
 	{
 		// Get connection from the Free list
-		int freeSize = _free.size();
-		if (freeSize > 0)
+		// A connection that is no longer valid is closed, and we try the next one (or create a new connection below)
+		while ( ! _free.isEmpty() )
 		{
-			DbxConnection conn = _free.getFirst();
-			_free.removeFirst();
+			DbxConnection conn = _free.removeFirst();
+			Long freeSince = _freeSince.remove(conn);
 
-			// Maybe: check if the connection is valid before using it
-			if ( ! conn.isValid(1) )
+			// Check if the connection is valid before using it (when the pool has _validateWhenIdleMs: only if it was idle that long)
+			boolean doValidate = _validateWhenIdleMs <= 0 || freeSince == null || (System.currentTimeMillis() - freeSince) >= _validateWhenIdleMs;
+			boolean isOk       = doValidate ? conn.isValid(1) : ! conn.isClosed();
+			if ( ! isOk )
 			{
-				_logger.warn("When getting a connection '" + conn + "' from the connection pool '" + _name + "', the connection was no longer valid.");
+				_logger.warn("When getting a connection '" + conn + "' from the connection pool '" + _name + "', the connection was no longer valid. Closing it and trying the next one (or creating a new connection).");
 				conn.closeNoThrow();
-				throw new SQLException("When getting a connection '" + conn + "' from the connection pool '" + _name + "', the connection was no longer valid.");
+				continue;
 			}
-			
+
 			_bussy.addLast(conn);
 			return conn;
 		}
@@ -219,11 +231,16 @@ public class DbxConnectionPool
 		// Check if the connection is OK (before we put it in the free pool)
 		try
 		{
-			if ( ! conn.isValid(1) )
+			// A connection the caller closed (for example after a connection error) is just dropped
+			if (conn.isClosed())
+				return;
+
+			// With _validateWhenIdleMs the check is done at get (if the connection was idle), not here
+			if (_validateWhenIdleMs <= 0 && ! conn.isValid(1) )
 			{
 				_logger.warn("When returning the connection '" + conn + "' to the connection pool '" + _name + "', the connection was no longer valid, CLOSING THIS connection.");
 				conn.closeNoThrow();
-				return;				
+				return;
 			}
 
 			// Check that the conn is not still in a transaction.
@@ -278,8 +295,20 @@ public class DbxConnectionPool
 
 		// put the connection in the free pool
 		_free.addFirst(conn);
+		_freeSince.put(conn, System.currentTimeMillis());
 	}
-	
+
+	/**
+	 * Check the connections in the free list (isValid) when they are used next time, even if they were not idle long (see setValidateWhenIdleMs).<br>
+	 * Used when a connection was lost: the others to the same server were most likely lost at the same time,
+	 * and a check (1 second at most) is much faster than waiting for a silently lost connection to time out.
+	 */
+	public synchronized void validateFreeAtNextGet()
+	{
+		for (DbxConnection conn : _free)
+			_freeSince.put(conn, 0L);
+	}
+
 	/**
 	 * Close all connection in the pool
 	 * @return number of Connections closed
@@ -302,6 +331,7 @@ public class DbxConnectionPool
 		// Set new lists for free/bussy
 		_free  = new LinkedList<>();
 		_bussy = new LinkedList<>();
+		_freeSince.clear();
 
 		return count;
 	}

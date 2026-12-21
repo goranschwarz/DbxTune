@@ -21,6 +21,7 @@
 package com.dbxtune.sql.conn;
 
 import java.lang.invoke.MethodHandles;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -78,6 +79,18 @@ public class DbxConnectionPoolMap
 	public DbxConnectionPool getPool(String key)
 	{
 		return _map.get(key);
+	}
+
+	/**
+	 * In all pools: check the idle connections when they are used next time (see DbxConnectionPool.validateFreeAtNextGet()).
+	 */
+	public synchronized void validateFreeAtNextGet()
+	{
+		for (DbxConnectionPool cp : new ArrayList<>(_map.values()))
+		{
+			if (cp != null)
+				cp.validateFreeAtNextGet();
+		}
 	}
 
 
