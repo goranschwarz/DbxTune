@@ -6660,12 +6660,12 @@ var DbxTopSql = (function () {
 					bodyHtml += '<div id="' + prefixUid + '_tiWrap" class="tsq-tableinfo-wrap">' + tableInfoHtml + '</div>';
 				}
 				if (ddlContext) {
-					bodyHtml += '<details id="' + prefixUid + '_ddlDetails" style="margin-top:6px;"' + (tableInfoHtml ? '' : ' open') + '>'
+					bodyHtml += '<details id="' + prefixUid + '_ddlDetails" class="tsq-ddl-details" style="margin-top:6px;"' + (tableInfoHtml ? '' : ' open') + '>'
 						+ '<summary style="cursor:pointer;font-size:11px;font-weight:600;color:var(--tsq-link);">'
 						+   'Plain-text DDL &amp; Index Context (sent to LLM) '
 						+   '<button type="button" id="' + prefixUid + '_copyDdl" class="tsq-btn" style="height:20px;padding:0 6px;margin-left:6px;font-size:10.5px;">Copy DDL</button>'
 						+ '</summary>'
-						+ '<pre id="' + prefixUid + '_ddlBox" class="tsq-sql-box" style="margin-top:4px;max-height:' + (state.ddlExpanded ? 'none' : '220px') + ';">' + esc(ddlContext) + '</pre>'
+						+ '<pre id="' + prefixUid + '_ddlBox" class="tsq-sql-box tsq-ddl-box" style="margin-top:4px;max-height:' + (state.ddlExpanded ? 'none' : '220px') + ';">' + esc(ddlContext) + '</pre>'
 						+ '<div class="tsq-size-bar"><button type="button" id="' + prefixUid + '_ddlSize" class="tsq-size-btn" style="display:none;"></button></div>'
 						+ '</details>';
 				}
@@ -6682,7 +6682,7 @@ var DbxTopSql = (function () {
 				+   '<i class="fa fa-table" style="color:var(--tsq-link);"></i> Table Information '
 				+   '<span class="tsq-badge">' + esc(badgeText) + '</span>'
 				+ '</summary>'
-				+ '<div class="tsq-ti-body">' + bodyHtml + '</div>'
+				+ '<div class="tsq-ti-body">' + (hasInfo && !hasError ? '<div class="tsq-ti-fit">' + bodyHtml + '</div>' : bodyHtml) + '</div>'
 				+ '</details>';
 		}
 

@@ -1154,6 +1154,24 @@
 	margin: 0;
 }
 
+/* Table Information body: as wide as the widest table (the body scrolls sideways), text still wraps */
+.tsq-ti-fit {
+	width: fit-content;
+	min-width: 100%;
+}
+
+/* Plain-text DDL & Index Context: as wide as the Table Information tables (width 0 = does not widen them),
+ * ASCII tables, so keep each line whole and scroll sideways when a line is wider still */
+.tsq-ddl-details {
+	width: 0;
+	min-width: 100%;
+}
+.tsq-sql-box.tsq-ddl-box {
+	white-space: pre;
+	word-break: normal;
+	overflow-wrap: normal;
+}
+
 .tsq-empty {
 	padding: 28px 16px;
 	text-align: center;
