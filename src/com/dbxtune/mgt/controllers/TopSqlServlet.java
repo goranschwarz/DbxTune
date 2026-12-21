@@ -26,6 +26,7 @@ import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.StringReader;
 import java.lang.invoke.MethodHandles;
+import java.nio.charset.StandardCharsets;
 import java.sql.Clob;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -87,6 +88,7 @@ import com.dbxtune.pcs.report.content.db2.Db2Abstract;
 import com.dbxtune.pcs.report.content.mysql.MySqlAbstract;
 import com.dbxtune.pcs.report.content.oracle.OracleAbstract;
 import com.dbxtune.pcs.report.content.postgres.PostgresAbstract;
+import com.dbxtune.pcs.report.content.postgres.PostgresErrorLogBgParser;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerAbstract;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerLiteralSql;
 import com.dbxtune.sql.SqlParserUtils;
@@ -95,6 +97,8 @@ import com.dbxtune.sql.showplan.postgres.PgPlanShape;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.pcs.report.content.NPlusOneParent;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
+import com.dbxtune.utils.propdoc.PropDoc.Level;
 import com.dbxtune.CounterController;
 import com.dbxtune.config.dbms.DbmsConfigManager;
 import com.dbxtune.config.dbms.IDbmsConfigEntry;
@@ -132,6 +136,11 @@ extends HttpServlet
 {
 	private static final long serialVersionUID = 1L;
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(level = Level.ADVANCED, desc = "Top SQL Explorer, Postgres Statement Inspector: how many 'Sample SQL Text' entries (real executions of the statement, "
+			+ "from the auto_explain plans' Query Text or CmActiveStatements) are returned, newest first. 0 = none (the section is not shown).")
+	public static final String PROPKEY_sampleSqlMax = "TopSqlServlet.sampleSql.max";
+	public static final int    DEFAULT_sampleSqlMax = 3;
 
 	private static final int DEFAULT_TOP_N       = 50;
 	private static final int MAX_TOP_N           = 500;
@@ -5497,6 +5506,17 @@ extends HttpServlet
 			}
 		}
 
+		// PostgreSQL: real executions of the statement (pg_stat_statements text has its literals as $n)
+		List<Map<String, Object>> sampleSql = null;
+		String sampleSqlHint = null;
+		int sampleSqlMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlMax, DEFAULT_sampleSqlMax);
+		if ("postgres".equals(spec.vendorKey) && StringUtil.hasValue(req.statementId) && sampleSqlMax > 0)
+		{
+			sampleSql = lookupPostgresSampleSql(dayConns, req, plansFound, sampleSqlMax);
+			if (sampleSql.isEmpty())
+				sampleSqlHint = postgresSampleSqlHint(dayConns);
+		}
+
 		// ASE SQL Capture: on-demand SPID-correlated per-statement wait events from MonSqlCapWaitInfo (same method as DSR)
 		// ... and the executions themselves (one dot per execution in the Plan Samples chart), read by the same query
 		List<Map<String, Object>> aseWaitStats = null;
@@ -5514,6 +5534,10 @@ extends HttpServlet
 		out.put("plans",         plansFound);
 		if (planParams != null && !planParams.isEmpty())
 			out.put("planParams", planParams);
+		if (sampleSql != null && !sampleSql.isEmpty())
+			out.put("sampleSql", sampleSql);
+		if (sampleSqlHint != null)
+			out.put("sampleSqlHint", sampleSqlHint);
 		if (aseWaitStats != null && !aseWaitStats.isEmpty())
 		{
 			out.put("waitStats",       aseWaitStats);
@@ -7528,6 +7552,160 @@ extends HttpServlet
 			out.add(pm);
 		}
 		return out;
+	}
+
+	/**
+	 * PostgreSQL: up to maxSamples ({@link #PROPKEY_sampleSqlMax}) real executions of the statement, newest first: pg_stat_statements has its literals
+	 * as $n, these have them as they were written (bind parameters are still $1, $2...).
+	 * <ol>
+	 *   <li>the 'Query Text' of the auto_explain plans found for it (with the plan's parameter values, PG 16+ auto_explain.log_parameter_max_length)</li>
+	 *   <li>else CmActiveStatements_abs.last_known_sql_statement with the same query_id (PG 14+), samples in the requested period first</li>
+	 * </ol>
+	 * A text equal to the normalized text (no literals to show) is left out.
+	 * Each entry: text, source, sampleTime, truncated (CmActiveStatements: probably cut at track_activity_query_size), planParams (optional).
+	 */
+	static List<Map<String, Object>> lookupPostgresSampleSql(List<DayConnection> dayConns, TopSqlRequest req, List<Map<String, Object>> plansFound, int maxSamples)
+	{
+		List<Map<String, Object>> out  = new ArrayList<>();
+		Set<String>               seen = new HashSet<>();
+		String normalized = normalizeWs(req.sqlTextHint);
+		if (StringUtil.hasValue(normalized))
+			seen.add(normalized);
+
+		// 1. auto_explain plans
+		for (Map<String, Object> pm : plansFound)
+		{
+			Object pt = pm.get("planText");
+			String qt = pt instanceof String ? PostgresErrorLogBgParser.findAutoExplainQueryText((String) pt) : null;
+			if (StringUtil.isNullOrBlank(qt) || !seen.add(normalizeWs(qt)))
+				continue;
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("text",       qt);
+			m.put("source",     "auto_explain plan");
+			m.put("sampleTime", nullToEmpty((String) pm.get("sampleTime")));
+			m.put("truncated",  false);
+			if (pm.get("planParams") != null)
+				m.put("planParams", pm.get("planParams"));
+			out.add(m);
+		}
+		if (!out.isEmpty())
+		{
+			out.sort(Comparator.comparing((Map<String, Object> m) -> String.valueOf(m.get("sampleTime"))).reversed());
+			return out.size() > maxSamples ? new ArrayList<>(out.subList(0, maxSamples)) : out;
+		}
+
+		// 2. CmActiveStatements: query_id is a bigint
+		long queryId;
+		try { queryId = Long.parseLong(req.statementId.trim()); }
+		catch (NumberFormatException ex) { return out; }
+
+		SimpleDateFormat tsFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+		List<Object[]> cand = new ArrayList<>(); // [Timestamp, text, inPeriod]
+		int inPeriodCount = 0;
+		for (int i = dayConns.size() - 1; i >= 0 && inPeriodCount < maxSamples; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "CmActiveStatements_abs"))
+				continue;
+
+			Map<String, String> cols = getTableColumnsCi(conn, "CmActiveStatements_abs");
+			String idCol   = cols.get("query_id");
+			String timeCol = cols.get("sessionsampletime");
+			String dbCol   = cols.get("datname");
+			String dccCol  = cols.get("last_known_sql_statement$dcc$");
+			String textCol = dccCol != null ? dccCol : cols.get("last_known_sql_statement");
+			if (idCol == null || timeCol == null || textCol == null)
+				continue;
+			Map<String, String> dccMap = dccCol == null ? Collections.emptyMap() : loadDccMapForCol(conn, "CmActiveStatements", cols, "last_known_sql_statement$dcc$");
+
+			boolean byDb = dbCol != null && StringUtil.hasValue(req.dbname);
+			String sql = conn.quotifySqlString(
+					"SELECT [" + timeCol + "], [" + textCol + "] FROM [CmActiveStatements_abs]"
+					+ " WHERE [" + idCol + "] = ?" + (byDb ? " AND [" + dbCol + "] = ?" : "")
+					+ " ORDER BY CASE WHEN [" + timeCol + "] BETWEEN ? AND ? THEN 0 ELSE 1 END, [" + timeCol + "] DESC"
+					+ " LIMIT 50");
+			try (PreparedStatement ps = conn.prepareStatement(sql))
+			{
+				int p = 1;
+				ps.setLong(p++, queryId);
+				if (byDb)
+					ps.setString(p++, req.dbname);
+				ps.setTimestamp(p++, req.startTs);
+				ps.setTimestamp(p++, req.endTs);
+				try (ResultSet rs = ps.executeQuery())
+				{
+					while (rs.next())
+					{
+						Timestamp ts  = rs.getTimestamp(1);
+						String    txt = readClobOrString(rs, 2);
+						if (dccCol != null && dccMap.containsKey(txt))
+							txt = dccMap.get(txt);
+						if (ts == null || StringUtil.isNullOrBlank(txt))
+							continue;
+						boolean inPeriod = !ts.before(req.startTs) && !ts.after(req.endTs);
+						cand.add(new Object[] { ts, txt.trim(), inPeriod });
+						if (inPeriod)
+							inPeriodCount++;
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.debug("lookupPostgresSampleSql: CmActiveStatements_abs lookup failed for query_id=" + queryId + ": " + ex.getMessage());
+			}
+		}
+
+		cand.sort((a, b) -> {
+			int c = Boolean.compare((Boolean) b[2], (Boolean) a[2]);
+			return c != 0 ? c : ((Timestamp) b[0]).compareTo((Timestamp) a[0]);
+		});
+		for (Object[] c : cand)
+		{
+			String txt = (String) c[1];
+			if (!seen.add(normalizeWs(txt)))
+				continue;
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("text",       txt);
+			m.put("source",     "CmActiveStatements");
+			m.put("sampleTime", tsFmt.format((Timestamp) c[0]));
+			m.put("truncated",  isProbablyCutAtQuerySize(txt));
+			out.add(m);
+			if (out.size() >= maxSamples)
+				break;
+		}
+		return out;
+	}
+
+	/** Why there is no sample (one line, for the Inspector): the recording has no query_id, or the statement was never caught */
+	private static String postgresSampleSqlHint(List<DayConnection> dayConns)
+	{
+		for (int i = dayConns.size() - 1; i >= 0; i--)
+		{
+			DbxConnection conn = dayConns.get(i).conn;
+			if (conn == null || !hasTable(conn, "CmActiveStatements_abs"))
+				continue;
+			if (!getTableColumnsCi(conn, "CmActiveStatements_abs").containsKey("query_id"))
+				return "No sample: CmActiveStatements has no query_id (PostgreSQL 14+ with compute_query_id = on/auto is needed to match a running statement to this one).";
+			break;
+		}
+		return "No sample: no auto_explain plan was logged for this statement, and it was not running when CmActiveStatements took a sample. "
+				+ "auto_explain (auto_explain.log_min_duration) logs the real text of slow executions; on PostgreSQL 16+ auto_explain.log_parameter_max_length also logs the bind values ($1, $2...).";
+	}
+
+	/** pg_stat_activity.query is cut at track_activity_query_size - 1 bytes (on a character boundary): a text that ends just below 1024, 2048, 4096... bytes probably was */
+	static boolean isProbablyCutAtQuerySize(String txt)
+	{
+		int bytes = txt.getBytes(StandardCharsets.UTF_8).length;
+		for (int size = 1024; size <= 1024 * 1024; size *= 2)
+			if (bytes <= size - 1 && bytes >= size - 4)
+				return true;
+		return false;
+	}
+
+	/** Whitespace collapsed + lower case: to compare SQL texts */
+	private static String normalizeWs(String s)
+	{
+		return s == null ? "" : s.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
 	}
 
 	private static void lookupPlanInActiveStatements(

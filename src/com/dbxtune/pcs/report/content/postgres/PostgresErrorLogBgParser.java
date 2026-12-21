@@ -104,6 +104,8 @@ public class PostgresErrorLogBgParser
 	private static final Pattern DURATION_PATTERN                = Pattern.compile("^duration:\\s+([0-9.]+)\\s*ms(?:\\s+(statement|execute[^:]*|bind[^:]*|parse[^:]*|plan):\\s*(.*))?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final Pattern AUTO_EXPLAIN_QUERY_TEXT_PATTERN = Pattern.compile("Query\\s+Text:\\s*(.+?)(?:\\r?\\n|$)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern AUTO_EXPLAIN_XML_QUERY_PATTERN  = Pattern.compile("<Query-Text>(.*?)</Query-Text>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern AUTO_EXPLAIN_DURATION_PREFIX_PATTERN = Pattern.compile("^(?:[^\\n]*?\\bLOG:\\s+)?duration:\\s*[0-9.]+\\s*ms\\s+plan:\\s*", Pattern.CASE_INSENSITIVE);
+	private static final Pattern AUTO_EXPLAIN_TEXT_END_PATTERN        = Pattern.compile("^\\s*(?:Query\\s+Parameters|Query\\s+Identifier)\\s*:", Pattern.CASE_INSENSITIVE);
 
 	//-------------------------------------------------------------------------
 	// Accumulator state
@@ -574,10 +576,24 @@ public class PostgresErrorLogBgParser
 		if (body == null)
 			return "";
 
-		String trimmed = body.trim();
+		String qt = findAutoExplainQueryText(body);
+		return qt != null ? qt : body.trim();
+	}
+
+	/**
+	 * The {@code Query Text} of an {@code auto_explain} plan (JSON, XML, YAML or TEXT format), the statement as it was
+	 * executed (literals as written, bind parameters as $1, $2...). A leading {@code duration: ... ms  plan:} line is skipped.
+	 * @return null when the plan has no Query Text
+	 */
+	public static String findAutoExplainQueryText(String body)
+	{
+		if (body == null)
+			return null;
+
+		String trimmed = AUTO_EXPLAIN_DURATION_PREFIX_PATTERN.matcher(body.trim()).replaceFirst("").trim();
 
 		// 1. JSON format: { "Query Text": "SELECT ...", "Plan": { ... } }
-		if (trimmed.startsWith("{"))
+		if (trimmed.startsWith("{") || trimmed.startsWith("["))
 		{
 			String jsonSql = extractJsonQueryText(trimmed);
 			if (StringUtil.hasValue(jsonSql))
@@ -596,20 +612,34 @@ public class PostgresErrorLogBgParser
 			}
 		}
 
-		// 3. TEXT / YAML format: Query Text: SELECT ... (YAML may double-quote the value)
+		// 3. TEXT / YAML format: Query Text: SELECT ...
 		Matcher qm = AUTO_EXPLAIN_QUERY_TEXT_PATTERN.matcher(trimmed);
 		if (qm.find())
 		{
-			String qt = qm.group(1).trim();
-			if (qt.length() >= 2 && qt.startsWith("\"") && qt.endsWith("\""))
+			String first = qm.group(1).trim();
+
+			// YAML: the value is one double-quoted (JSON escaped) line
+			if (first.length() >= 2 && first.startsWith("\"") && first.endsWith("\""))
 			{
-				qt = unescapeJsonString(qt.substring(1, qt.length() - 1)).trim();
+				String qt = unescapeJsonString(first.substring(1, first.length() - 1)).trim();
+				return StringUtil.hasValue(qt) ? qt : null;
 			}
-			if (StringUtil.hasValue(qt))
-				return qt;
+
+			// TEXT: the statement keeps its own line breaks, it ends where 'Query Parameters:' / 'Query Identifier:' or the plan (a node with '(cost=') starts
+			StringBuilder sb = new StringBuilder();
+			String[] lines = trimmed.substring(qm.start(1)).split("\\r?\\n", -1);
+			for (int i = 0; i < lines.length; i++)
+			{
+				String ln = lines[i];
+				if (i > 0 && (AUTO_EXPLAIN_TEXT_END_PATTERN.matcher(ln).find() || ln.contains("(cost=")))
+					break;
+				sb.append(ln).append('\n');
+			}
+			String qt = sb.toString().trim();
+			return StringUtil.hasValue(qt) ? qt : null;
 		}
 
-		return trimmed;
+		return null;
 	}
 
 	/** Scan {@code "Query Text": "..."} from an auto_explain JSON plan body, unescaping JSON escapes. */

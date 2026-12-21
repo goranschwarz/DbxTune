@@ -2522,6 +2522,89 @@ public class TopSqlServletTest
 		c.closeNoThrow();
 	}
 
+	/** Sample SQL Text (Postgres): auto_explain 'Query Text' (text + JSON format, with bind values), else CmActiveStatements by query_id, else a hint */
+	@SuppressWarnings("unchecked")
+	private static void testPostgresSampleSql() throws Exception
+	{
+		String normalized = "SELECT EXISTS( SELECT $4 FROM t WHERE (individual_id = $1) AND status != $5::st )";
+
+		// 1. auto_explain plans in MonDdlStorage: one in text format (multi-line Query Text + Query Parameters), one in JSON format (other plan shape)
+		DbxConnection c1 = openMemH2("tsq_pg_sample1");
+		try (Statement st = c1.createStatement())
+		{
+			st.execute("CREATE TABLE \"MonDdlStorage\" ("
+					+ "\"dbname\" VARCHAR(128), \"owner\" VARCHAR(128), \"objectName\" VARCHAR(256), \"type\" VARCHAR(32),"
+					+ "\"source\" VARCHAR(128), \"sampleTime\" TIMESTAMP, \"objectText\" CLOB, \"extraInfoText\" CLOB)");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ('statement_cache', '', '777', 'SS', 'CmErrorLog', '2026-12-21 10:00:00', '', "
+					+ "'duration: 4001.386 ms  plan:\nQuery Text: SELECT EXISTS(\n    SELECT 1 FROM t\n    WHERE (individual_id = $1)\n      AND status != ''DONE''::st\n)\n"
+					+ "Query Parameters: $1 = ''42''\nResult  (cost=0.00..0.03 rows=1 width=1)\n  ->  Seq Scan on t  (cost=0.00..1.01 rows=1 width=0)\n')");
+			st.execute("INSERT INTO \"MonDdlStorage\" VALUES ('statement_cache', '', '777_abc123', 'SS', 'CmErrorLog', '2026-12-21 11:00:00', '', "
+					+ "'duration: 12.5 ms  plan:\n{\n  \"Query Text\": \"SELECT EXISTS( SELECT 1 FROM t WHERE (individual_id = $1) AND status != ''NEW''::st )\",\n  \"Plan\": {\"Node Type\": \"Result\"}\n}')");
+		}
+		TopSqlRequest r1 = new TopSqlRequest();
+		r1.action = "detail"; r1.dbname = "mydb"; r1.statementId = "777"; r1.sqlTextHint = normalized;
+		r1.startTs = Timestamp.valueOf("2026-12-21 09:00:00"); r1.endTs = Timestamp.valueOf("2026-12-21 12:00:00");
+		Map<String, Object> d1 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c1, true)), "PostgresTune", r1);
+		List<Map<String, Object>> s1 = (List<Map<String, Object>>) d1.get("sampleSql");
+		assertTrue(s1 != null && s1.size() == 2, "Postgres sampleSql: one sample per auto_explain plan");
+		assertEquals("2026-12-21 11:00:00", s1.get(0).get("sampleTime"), "sampleSql newest first");
+		assertEquals("SELECT EXISTS( SELECT 1 FROM t WHERE (individual_id = $1) AND status != 'NEW'::st )", s1.get(0).get("text"), "JSON plan: Query Text");
+		assertEquals("SELECT EXISTS(\n    SELECT 1 FROM t\n    WHERE (individual_id = $1)\n      AND status != 'DONE'::st\n)", s1.get(1).get("text"),
+				"text plan: the whole multi-line Query Text, up to Query Parameters");
+		assertEquals("auto_explain plan", s1.get(1).get("source"), "sampleSql source");
+		List<Map<String, Object>> p1 = (List<Map<String, Object>>) s1.get(1).get("planParams");
+		assertTrue(p1 != null && p1.size() == 1 && "$1".equals(p1.get(0).get("name")), "text plan sample carries its bind value ($1)");
+		assertTrue(d1.get("sampleSqlHint") == null, "no hint when there are samples");
+
+		// TopSqlServlet.sampleSql.max: 1 = only the newest; 0 = no samples and no hint
+		com.dbxtune.utils.Configuration tmpConf = new com.dbxtune.utils.Configuration();
+		com.dbxtune.utils.Configuration.setInstance(com.dbxtune.utils.Configuration.USER_TEMP, tmpConf);
+		tmpConf.setProperty(TopSqlServlet.PROPKEY_sampleSqlMax, 1);
+		List<Map<String, Object>> s1max = (List<Map<String, Object>>) TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c1, true)), "PostgresTune", r1).get("sampleSql");
+		assertTrue(s1max != null && s1max.size() == 1 && "2026-12-21 11:00:00".equals(s1max.get(0).get("sampleTime")), "sampleSql.max=1: only the newest sample");
+		tmpConf.setProperty(TopSqlServlet.PROPKEY_sampleSqlMax, 0);
+		Map<String, Object> d1off = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c1, true)), "PostgresTune", r1);
+		assertTrue(d1off.get("sampleSql") == null && d1off.get("sampleSqlHint") == null, "sampleSql.max=0: no samples, no hint");
+		tmpConf.setProperty(TopSqlServlet.PROPKEY_sampleSqlMax, TopSqlServlet.DEFAULT_sampleSqlMax);
+		c1.closeNoThrow();
+
+		// 2. No plan: CmActiveStatements_abs by query_id (and database), samples in the period first, the normalized text itself left out
+		DbxConnection c2 = openMemH2("tsq_pg_sample2");
+		try (Statement st = c2.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmActiveStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(32), \"pid\" INT, \"query_id\" BIGINT, \"last_known_sql_statement\" CLOB)");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 08:00:00', 'mydb',    1, 777, 'SELECT 1 /* before the period */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:00:00', 'mydb',    2, 777, 'SELECT 2 /* in the period */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:05:00', 'mydb',    3, 777, '" + normalized.replace("'", "''") + "')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:10:00', 'otherdb', 4, 777, 'SELECT 3 /* other database */')");
+			st.execute("INSERT INTO \"CmActiveStatements_abs\" VALUES ('2026-12-21 10:15:00', 'mydb',    5, 888, 'SELECT 4 /* other query_id */')");
+		}
+		Map<String, Object> d2 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c2, true)), "PostgresTune", r1);
+		List<Map<String, Object>> s2 = (List<Map<String, Object>>) d2.get("sampleSql");
+		assertTrue(s2 != null && s2.size() == 2, "CmActiveStatements samples: same query_id and database, normalized text left out");
+		assertEquals("SELECT 2 /* in the period */", s2.get(0).get("text"), "a sample in the period comes first");
+		assertEquals("SELECT 1 /* before the period */", s2.get(1).get("text"), "then samples outside the period");
+		assertEquals("CmActiveStatements", s2.get(0).get("source"), "CmActiveStatements source");
+		assertEquals(Boolean.FALSE, s2.get(0).get("truncated"), "short text is not truncated");
+		c2.closeNoThrow();
+
+		// 3. Legacy recording (PG < 14): no query_id -> no sample, a hint that says so
+		DbxConnection c3 = openMemH2("tsq_pg_sample3");
+		try (Statement st = c3.createStatement())
+		{
+			st.execute("CREATE TABLE \"CmActiveStatements_abs\" (\"SessionSampleTime\" TIMESTAMP, \"datname\" VARCHAR(32), \"last_known_sql_statement\" CLOB)");
+		}
+		Map<String, Object> d3 = TopSqlServlet.executeStatementDetail(Collections.singletonList(new DayConnection("2026-12-21", c3, true)), "PostgresTune", r1);
+		assertTrue(d3.get("sampleSql") == null, "legacy: no sampleSql");
+		assertTrue(String.valueOf(d3.get("sampleSqlHint")).contains("query_id"), "legacy: the hint names query_id");
+		c3.closeNoThrow();
+
+		// 4. Truncation (track_activity_query_size), and no Query Text in a plan
+		assertTrue( TopSqlServlet.isProbablyCutAtQuerySize(String.join("", Collections.nCopies(1023, "x"))), "1023 bytes: probably cut at 1024");
+		assertTrue(!TopSqlServlet.isProbablyCutAtQuerySize(String.join("", Collections.nCopies(500,  "x"))), "500 bytes: not cut");
+		assertTrue(com.dbxtune.pcs.report.content.postgres.PostgresErrorLogBgParser.findAutoExplainQueryText("Seq Scan on t") == null, "findAutoExplainQueryText: null when there is none");
+	}
+
 	public static void main(String[] args)
 	{
 		try
@@ -2542,6 +2625,7 @@ public class TopSqlServletTest
 			testPostgresUserFilter();
 			testDatabaseFilter();
 			testFigureConds();
+			testPostgresSampleSql();
 			System.out.println("TopSqlServletTest PASSED (" + _passed + " assertions).");
 			System.exit(0);
 		}

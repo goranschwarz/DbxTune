@@ -1192,6 +1192,12 @@ ${activeAlarmsSummaryHtml}
 |---|---|---|
 | `toHtmlTableString.xml`<br>**ADVANCED** | `TO_ESCAPED_TEXT` | How a cell with XML is written in HTML tables (reports, alarm mails): `TO_ESCAPED_TEXT` = as escaped text in a `<pre>` block, any other value = as is.<br>*since 2021-04-23* |
 
+### TopSqlServlet
+
+| Property | Default | Description |
+|---|---|---|
+| `TopSqlServlet.sampleSql.max`<br>**ADVANCED** | `3` | Top SQL Explorer, Postgres Statement Inspector: how many 'Sample SQL Text' entries (real executions of the statement, from the auto_explain plans' Query Text or CmActiveStatements) are returned, newest first. 0 = none (the section is not shown).<br>*since 2026-12-21* |
+
 ### TrendGraph
 
 | Property | Default | Description |

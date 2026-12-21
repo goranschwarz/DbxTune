@@ -1702,6 +1702,13 @@ var DbxTopSql = (function () {
 			rows.push({ k: 'Plan Parameters', n: ppStrs.join(' ; ') });
 		}
 
+		// 8b. Sample SQL Text: one real execution with literal values (the SQL text is normalized)
+		var smpText = (detail && Array.isArray(detail.sampleSql) && detail.sampleSql.length > 0) ? detail.sampleSql[0].text
+			: ((row.sampleText && row.sampleText.trim() !== (row.sqlText || '').trim()) ? row.sampleText : '');
+		if (smpText) {
+			rows.push({ k: 'Sample SQL Text (one real execution, literal values)', n: String(smpText).replace(/\s+/g, ' ').trim().substring(0, 4000) });
+		}
+
 		// 9. Vendor-Specific Extra Metrics from the Current View (clean DSR labels)
 		if (row.extras && typeof row.extras === 'object') {
 			var grantKb = Number(row.extras.grantKb) || 0;
@@ -1890,6 +1897,7 @@ var DbxTopSql = (function () {
 			+     '<ul>'
 			+       '<li><b>Source-Aware KPIs</b>: The Inspector displays only KPIs supported by the selected DBMS &amp; source (aligned with the Daily Summary Report), including CPU/Wait/Rows sparklines and derived ratios (SQL Server CPU Efficiency &amp; Memory Grant Used %, PostgreSQL Cache Hit % &amp; Reads/Row, ASE LIO/Row, Oracle Buffer Gets/Row, MySQL Examined/Sent, Db2 Rows Read/Returned).</li>'
 			+       '<li><b>Per-Statement Wait Statistics</b>: Shown automatically when the source records per-statement wait categories: <b>SQL Server Query Store</b> (<code>query_store_wait_stats</code> with Other vs Parallelism split), <b>Oracle</b> (4 <code>V$SQLSTATS</code> wait classes), <b>IBM Db2</b> (Lock, Pool Read, Direct Read, Log Disk), <b>SAP ASE</b> (SQL Capture <code>MonSqlCapWaitInfo</code> SPID-level +/-1s approximation -- read skeptically; &amp; Statement Cache Lock Waits), and <b>PostgreSQL</b> (block I/O wait timing when <code>track_io_timing = on</code>). Each wait row has a checkbox to include or exclude it and immediately recalculate <b>Share %</b> (kept in sync with LLM prompts and HTML export). Benign idle/sleep/parallelism waits start unchecked by default (e.g. ASE <code>[250]</code>/<code>[260]</code>, SQL Server <code>Parallelism</code>/<code>Idle</code>/<code>User Wait</code>); overrides are remembered per DBMS with a <b>Reset defaults</b> button.</li>'
+			+       '<li><b>Sample SQL Text</b> (PostgreSQL, MySQL): the SQL Text is normalized (literals are <code>$n</code> / <code>?</code>); this foldable section shows one real execution with its literal values. PostgreSQL: the <code>Query Text</code> of an auto_explain plan, else the statement as <code>CmActiveStatements</code> saw it running (same <code>query_id</code>, PostgreSQL 14+). MySQL: <code>QUERY_SAMPLE_TEXT</code>. Bind parameters (<code>$1</code>, <code>$2</code>...) stay as they are unless the plan logged their values (PostgreSQL 16+ <code>auto_explain.log_parameter_max_length</code>; Param Values).</li>'
 			+       '<li><b>Inline SQL Parameter Values</b>: When a captured execution plan contains compile or runtime parameter values (SQL Server <code>ParameterList</code>, ASE <code>compileParameters</code>/<code>execParameters</code>, Oracle <code>Peeked Binds</code>, PostgreSQL <code>Query Parameters</code>), <code>?</code> and named placeholders in SQL Text are annotated inline (e.g. <code>? /** PreparedStatementParam: compile=..., runtime=... **/</code>; toggle via the <b>Param Values</b> checkbox).</li>'
 			+       '<li><b>Plan Compare (SAP ASE &amp; SQL Server)</b>: When multiple execution plans are captured for a statement, each plan is automatically fingerprinted with a shape letter (<code>[A]</code>, <code>[B]</code>, ...) and a verdict badge (<code>Same structure</code>, <code>estimates differ</code>, or <code>N distinct shapes</code>). Click <b>Compare</b> to inspect timing/<code>PreQueryTime</code>, table/index access changes, operator tree diffs, compile parameters, or send both plans to <b>Compare with LLM</b>.</li>'
 			+     '</ul>'
@@ -1957,6 +1965,7 @@ var DbxTopSql = (function () {
 			newRowsMode:       opts.newRowsMode || 'auto',
 			sqlExpanded:       loadPref('tsq.sqlExpanded',   'false') === 'true', // the inspectors' SQL text shown in full (else 260px, scrollable)
 			tableInfoOpen:     loadPref('tsq.tableInfoOpen', 'false') === 'true', // Table Information unfolded (folded by default)
+			sampleSqlOpen:     loadPref('tsq.sampleSqlOpen', 'false') === 'true', // Sample SQL Text unfolded (folded by default)
 			ddlExpanded:       loadPref('tsq.ddlExpanded',   'false') === 'true', // Table Information's plain-text DDL shown in full (else 220px, scrollable)
 			excludeOwnSql:     loadPref('tsq.excludeOwnSql', 'false') === 'true', // true: DbxTune's own monitoring SQL ("/* SqlServerTune:CmXxx */") is left out (shown by default)
 			groupVariants:     (opts.groupVariants || loadPref('tsq.groupVariants', 'true')) !== 'false', // SQL Server Query Store: one row per query_hash (literal SQL variants together)
@@ -1987,6 +1996,7 @@ var DbxTopSql = (function () {
 			cloudPlansAttempted: {},
 			cloudSampleCache:  {},                                       // Postgres on GCP: one sample with its own plan text, per trace id (the clicked dot)
 			selectedPlanIdx:   {},
+			sampleSqlIdx:      {}, // Sample SQL Text: the shown sample per statement (detailKey -> index)
 			planAnalysisCache: {},
 			planSampleSel:     {},                                       // Plan Samples chart: the clicked dot per statement { planId, t }
 			psHidden:          {},                                       // Plan Samples chart: plan ids hidden with the legend
@@ -5852,10 +5862,80 @@ var DbxTopSql = (function () {
 			if (state.annotateParams && planParams.length > 0 && sqlFmtObj.text && !sqlFmtObj.text.startsWith('--')) {
 				sqlFmtObj = { text: annotateSqlWithParams(sqlFmtObj.text, planParams), warning: sqlFmtObj.warning, isObject: sqlFmtObj.isObject };
 			}
-			// MySQL QuerySampleText (real execution with literal parameter values, when digest has '?')
-			var sampleSqlFmt = (vendorKey === 'mysql' && sel.sampleText && sel.sampleText.trim() && sel.sampleText.trim() !== (sel.sqlText || '').trim())
-				? formatSqlForDisplay(sel.sampleText, vendorKey)
-				: null;
+			// Sample SQL Text: real executions with their literal values (the SQL Text above is normalized: '?' / $n)
+			// MySQL: QuerySampleText of the digest; Postgres: auto_explain 'Query Text' or CmActiveStatements (detail.sampleSql)
+			var sqlSamples = [];
+			if (vendorKey === 'mysql' && sel.sampleText && sel.sampleText.trim() && sel.sampleText.trim() !== (sel.sqlText || '').trim())
+				sqlSamples.push({ text: sel.sampleText, source: 'QuerySampleText', sampleTime: '' });
+			if (detail && Array.isArray(detail.sampleSql))
+				sqlSamples = sqlSamples.concat(detail.sampleSql);
+			var sampleIdx = Math.min(Math.max(Number(state.sampleSqlIdx[detailKey]) || 0, 0), Math.max(sqlSamples.length - 1, 0));
+			var sqlSample = sqlSamples.length > 0 ? sqlSamples[sampleIdx] : null;
+			var sampleSqlFmt = null, sampleParamsInfo = null;
+			if (sqlSample) {
+				sampleSqlFmt = formatSqlForDisplay(sqlSample.text, vendorKey || 'sql');
+				var sParams = Array.isArray(sqlSample.planParams) ? sqlSample.planParams : [];
+				sampleParamsInfo = summarizePlanParams(sParams);
+				if (state.annotateParams && sParams.length > 0 && sampleSqlFmt.text && !sampleSqlFmt.text.startsWith('--'))
+					sampleSqlFmt = { text: annotateSqlWithParams(sampleSqlFmt.text, sParams), warning: sampleSqlFmt.warning, isObject: sampleSqlFmt.isObject };
+				if (sqlSample.truncated)
+					sampleSqlFmt.warning = (sampleSqlFmt.warning ? sampleSqlFmt.warning + ' ' : '')
+						+ 'The text is probably cut: pg_stat_activity keeps track_activity_query_size bytes (default 1024).';
+			}
+			var sampleSqlHint = (detail && detail.sampleSqlHint) ? detail.sampleSqlHint : '';
+
+			/** Sample SQL Text: a foldable section (folded by default, remembered), the summary says where the sample is from; 2+ samples: prev / next */
+			function sampleSqlSectionHtml() {
+				if (!sqlSample && !sampleSqlHint) return '';
+				var info = sqlSample
+					? 'from ' + sqlSample.source + (sqlSample.sampleTime ? ', ' + sqlSample.sampleTime : '')
+					: 'none found';
+				var nav = sqlSamples.length > 1
+					? '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-weight:400;">'
+						+ '<button type="button" id="' + uid + '_samplePrev" class="tsq-btn" style="height:21px;padding:0 6px;" title="Previous sample"><i class="fa fa-chevron-left"></i></button>'
+						+ '<span class="tsq-mono">' + (sampleIdx + 1) + ' / ' + sqlSamples.length + '</span>'
+						+ '<button type="button" id="' + uid + '_sampleNext" class="tsq-btn" style="height:21px;padding:0 6px;" title="Next sample"><i class="fa fa-chevron-right"></i></button>'
+						+ '</span>'
+					: '';
+				var tip = 'One real execution of this statement, with its literal values (the SQL Text above is normalized: literals are ? or $n). '
+					+ 'Other executions may have had other values. Bind parameters ($1, $2...) are values the application sent separately: '
+					+ 'they are only known when an auto_explain plan logged them (Param Values).';
+				return '<details class="tsq-ti-details" id="' + uid + '_sampleSqlDetails"' + (state.sampleSqlOpen ? ' open' : '') + '>'
+					+ '<summary class="tsq-ti-summary" title="' + esc(tip) + '">'
+					+   '<i class="fa fa-eye" style="color:var(--tsq-muted);"></i> Sample SQL Text '
+					+   '<span style="font-weight:400;color:var(--tsq-muted);">' + esc(info) + '</span>'
+					+   nav
+					+ '</summary>'
+					+ '<div class="tsq-ti-body">'
+					+   (sqlSample
+						? sqlBoxHtml('sampleSql', '', sampleSqlFmt, true, sampleParamsInfo)
+						: '<span style="color:var(--tsq-muted);">' + esc(sampleSqlHint) + '</span>')
+					+ '</div>'
+					+ '</details>';
+			}
+
+			/** Sample SQL Text: remember folded / unfolded, prev / next (without folding), the Expand button once it is visible */
+			function wireSampleSql() {
+				var d = el('sampleSqlDetails');
+				if (!d) return;
+				d.addEventListener('toggle', function () {
+					state.sampleSqlOpen = d.open;
+					savePref('tsq.sampleSqlOpen', String(d.open));
+					var box = el('sampleSqlBox'), sizeBtn = el('sampleSqlSize');
+					if (d.open && box && sizeBtn && !state.sqlExpanded)
+						sizeBtn.style.display = box.scrollHeight > box.clientHeight + 2 ? '' : 'none';
+				});
+				[['samplePrev', -1], ['sampleNext', 1]].forEach(function (b) {
+					var btn = el(b[0]);
+					if (!btn) return;
+					btn.addEventListener('click', function (ev) {
+						ev.preventDefault();
+						ev.stopPropagation();
+						state.sampleSqlIdx[detailKey] = (sampleIdx + b[1] + sqlSamples.length) % sqlSamples.length;
+						renderInspector();
+					});
+				});
+			}
 
 			var waitStatsHtml = waitStatsSectionHtml(sel, detail, vendorKey, selectedSrc);
 
@@ -6159,11 +6239,12 @@ var DbxTopSql = (function () {
 						+ '</div>'
 					: '')
 				+ sqlBoxHtml('mainSql', 'SQL Text', sqlFmtObj, true, paramsInfo)
-				+ (sampleSqlFmt ? sqlBoxHtml('sampleSql', 'Sample SQL with Literal Values (QuerySampleText)', sampleSqlFmt, false) : '')
+				+ sampleSqlSectionHtml()
 				+ buildTableInfoSectionHtml(uid, detail, state.detailLoading && !detail);
 
 			wireSqlBox('mainSql', sqlFmtObj, renderInspector);
 			if (sampleSqlFmt) wireSqlBox('sampleSql', sampleSqlFmt, renderInspector);
+			wireSampleSql();
 			wireTableInfo(detail);
 			initInspectorSparklines(sel, detail);
 			var pcList = el('pcList');
