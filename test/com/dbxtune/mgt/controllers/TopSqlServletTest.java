@@ -2737,6 +2737,43 @@ public class TopSqlServletTest
 		rd.source = null;
 		c3.closeNoThrow();
 
+		// Query Store literal SQL: one query_id per text, the same Query Store copied into two day files (an interval of a plan counted once)
+		List<DayConnection> qsDays = new java.util.ArrayList<>();
+		for (String dayName : new String[] { "tsq_qsv_day1", "tsq_qsv_day2" })
+		{
+			DbxConnection q = openMemH2(dayName);
+			try (Statement st = q.createStatement())
+			{
+				st.execute("CREATE SCHEMA \"qs:shop\"");
+				st.execute("CREATE TABLE \"qs:shop\".\"query_store_query_text\" (\"query_text_id\" BIGINT, \"query_sql_text\" CLOB)");
+				st.execute("CREATE TABLE \"qs:shop\".\"query_store_query\" (\"query_id\" BIGINT, \"query_text_id\" BIGINT, \"query_hash\" VARBINARY(8))");
+				st.execute("CREATE TABLE \"qs:shop\".\"query_store_plan\" (\"plan_id\" BIGINT, \"query_id\" BIGINT)");
+				st.execute("CREATE TABLE \"qs:shop\".\"query_store_runtime_stats_interval\" (\"runtime_stats_interval_id\" BIGINT, \"start_time\" TIMESTAMP, \"end_time\" TIMESTAMP)");
+				st.execute("CREATE TABLE \"qs:shop\".\"query_store_runtime_stats\" (\"plan_id\" BIGINT, \"runtime_stats_interval_id\" BIGINT, \"count_executions\" BIGINT, \"avg_duration\" DOUBLE)");
+				st.execute("INSERT INTO \"qs:shop\".\"query_store_query_text\" VALUES (1, 'SELECT * FROM dbo.orders WHERE cust_id = 42'), (2, 'SELECT * FROM dbo.orders WHERE cust_id = 7'),"
+						+ " (3, 'SELECT * FROM dbo.orders WHERE cust_id = 9'), (4, 'SELECT * FROM dbo.orders WHERE cust_id = 5'), (5, 'SELECT 1 /* other query_hash */')");
+				st.execute("INSERT INTO \"qs:shop\".\"query_store_query\" VALUES (11, 1, X'0a0b0c0d0e0f1011'), (12, 2, X'0a0b0c0d0e0f1011'), (13, 3, X'0a0b0c0d0e0f1011'), (14, 4, X'0a0b0c0d0e0f1011'), (15, 5, X'ffffffffffffffff')");
+				st.execute("INSERT INTO \"qs:shop\".\"query_store_plan\" VALUES (21, 11), (22, 12), (23, 13), (24, 14), (25, 15)");
+				st.execute("INSERT INTO \"qs:shop\".\"query_store_runtime_stats_interval\" VALUES (1, '2026-12-01 10:00:00', '2026-12-01 10:30:00'), (2, '2026-12-01 10:30:00', '2026-12-01 11:00:00'), (3, '2026-12-01 07:00:00', '2026-12-01 07:30:00')");
+				st.execute("INSERT INTO \"qs:shop\".\"query_store_runtime_stats\" VALUES (21, 1, 50, 1000), (22, 1, 2, 40000), (22, 2, 3, 40000), (23, 2, 20, 5000), (24, 3, 99, 1000), (25, 2, 99, 1000)");
+			}
+			qsDays.add(new DayConnection(dayName, q, false));
+		}
+		rd.source = "querystore";
+		List<Map<String, Object>> qv = (List<Map<String, Object>>) TopSqlServlet.executeSampleSql(qsDays, "SqlServerTune", rd).get("sampleSql");
+		assertTrue(qv != null && qv.size() == 2, "Query Store variants: the 2 other texts of the query_hash in the period (not its own text, not other periods or hashes)");
+		assertEquals("SELECT * FROM dbo.orders WHERE cust_id = 9", qv.get(0).get("text"), "Query Store variants: most executions first");
+		assertEquals(20L, qv.get(0).get("execs"), "Query Store variants: executions (the copy in the second day file not counted again)");
+		assertEquals(5L, qv.get(1).get("execs"), "Query Store variants: the intervals of a variant added up");
+		assertTrue(Math.abs((Double) qv.get(1).get("avgMs") - 40.0) < 0.001, "Query Store variants: average ms (avg_duration 40000 us)");
+		assertEquals("2026-12-01 11:00:00", qv.get(1).get("sampleTime"), "Query Store variants: the end of the last interval");
+		assertTrue(String.valueOf(qv.get(0).get("source")).contains("query_id 13"), "Query Store variants: the source names the query_id");
+		rd.statementId = "13";
+		assertTrue(((List<?>) TopSqlServlet.executeSampleSql(qsDays, "SqlServerTune", rd).get("sampleSql")).stream().noneMatch(m -> ((Map<?, ?>) m).get("execs") != null), "Query Store variants: not for one query_id (Group literal variants off)");
+		rd.statementId = "0x0a0b0c0d0e0f1011"; rd.source = null;
+		for (DayConnection dc : qsDays)
+			dc.conn.closeNoThrow();
+
 		// ---- ASE Statement Cache
 		DbxConnection a = openMemH2("tsq_ase_samples");
 		try (Statement st = a.createStatement())

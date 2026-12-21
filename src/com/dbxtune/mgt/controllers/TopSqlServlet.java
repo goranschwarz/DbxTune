@@ -142,8 +142,8 @@ extends HttpServlet
 	public static final String PROPKEY_sampleSqlMax = "TopSqlServlet.sampleSql.max";
 	public static final int    DEFAULT_sampleSqlMax = 3;
 
-	@PropDoc(level = Level.ADVANCED, desc = "Top SQL Explorer, SQL Server Plan Cache: how many literal SQL variants (the other texts of the statement's query_hash, "
-			+ "as CmExecQueryStats recorded them, most executions first) the 'Sample SQL Text' also shows. 0 = none.")
+	@PropDoc(level = Level.ADVANCED, desc = "Top SQL Explorer, SQL Server Plan Cache and Query Store: how many literal SQL variants (the other texts of the statement's query_hash, "
+			+ "as CmExecQueryStats or the Query Store recorded them, most executions first) the 'Sample SQL Text' also shows. 0 = none.")
 	public static final String PROPKEY_sampleSqlVariantsMax = "TopSqlServlet.sampleSql.variants.max";
 	public static final int    DEFAULT_sampleSqlVariantsMax = 50;
 
@@ -7737,10 +7737,13 @@ extends HttpServlet
 		ActiveSampleMatch match = ActiveSampleMatch.of(resolveVendorSpec(appName, req.source, dayConns), req.statementId);
 		List<Map<String, Object>> samples = (match == null || sampleSqlMax <= 0) ? new ArrayList<>() : lookupSampleSql(dayConns, req, match, sampleSqlMax);
 
-		// SQL Server Plan Cache, literal SQL: the other texts of the query_hash, as CmExecQueryStats recorded them (one row per sql_handle)
+		// SQL Server literal SQL: the other texts of the query_hash.
+		// Plan Cache: as CmExecQueryStats recorded them (one row per sql_handle); Query Store: one query_id per text
 		VendorSpec spec = resolveVendorSpec(appName, req.source, dayConns);
 		int variantsMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlVariantsMax, DEFAULT_sampleSqlVariantsMax);
-		byte[] queryHash = "sqlserver".equals(spec.vendorKey) && "cache".equals(spec.selectedSource) ? hexToBytes(req.statementId) : null;
+		boolean planCache  = "cache".equals(spec.selectedSource);
+		boolean queryStore = "querystore".equals(spec.selectedSource);
+		byte[] queryHash = "sqlserver".equals(spec.vendorKey) && (planCache || queryStore) && req.statementId.matches("(?i)0x[0-9a-f]+") ? hexToBytes(req.statementId) : null;
 		if (queryHash != null && variantsMax > 0)
 		{
 			Set<String> seen = new HashSet<>();
@@ -7749,9 +7752,11 @@ extends HttpServlet
 			for (Map<String, Object> m : samples)
 				seen.add(normalizeWs((String) m.get("text")));
 
-			// per text: [text, execs, elapsedMs, last seen]; days added up
+			// per text: [text, execs, elapsedMs, last seen, source]; days added up
 			Map<String, Object[]> variants = new LinkedHashMap<>();
-			for (DayConnection dc : dayConns)
+			if (queryStore)
+				lookupQueryStoreVariants(dayConns, req, queryHash, seen, variants, variantsMax);
+			for (DayConnection dc : planCache ? dayConns : Collections.<DayConnection>emptyList())
 			{
 				DbxConnection conn = dc.conn;
 				if (conn == null || !hasTable(conn, spec.tableName))
@@ -7784,7 +7789,7 @@ extends HttpServlet
 							String norm = normalizeWs(txt);
 							if (txt.isEmpty() || seen.contains(norm))
 								continue;
-							Object[] v = variants.computeIfAbsent(norm, k -> new Object[] { txt, 0L, 0d, null });
+							Object[] v = variants.computeIfAbsent(norm, k -> new Object[] { txt, 0L, 0d, null, "CmExecQueryStats, literal variant" });
 							v[1] = (Long) v[1] + rs.getLong(2);
 							v[2] = (Double) v[2] + rs.getDouble(3);
 							Timestamp ts = rs.getTimestamp(4);
@@ -7800,12 +7805,15 @@ extends HttpServlet
 			}
 			SimpleDateFormat tsFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 			variants.values().stream()
-				.sorted((a, b) -> Long.compare((Long) b[1], (Long) a[1]))
+				.sorted((a, b) -> { // most executions first, then the newest
+					int cmp = Long.compare((Long) b[1], (Long) a[1]);
+					return cmp != 0 ? cmp : String.valueOf(b[3]).compareTo(String.valueOf(a[3]));
+				})
 				.limit(variantsMax)
 				.forEach(v -> {
 					Map<String, Object> m = new LinkedHashMap<>();
 					m.put("text",       v[0]);
-					m.put("source",     "CmExecQueryStats, literal variant");
+					m.put("source",     v[4]);
 					m.put("sampleTime", v[3] == null ? "" : tsFmt.format((Timestamp) v[3]));
 					m.put("truncated",  false);
 					m.put("execs",      v[1]);
@@ -7818,6 +7826,95 @@ extends HttpServlet
 		if (samples.isEmpty() && match != null && sampleSqlMax > 0)
 			out.put("sampleSqlHint", sampleSqlHint(dayConns, match));
 		return out;
+	}
+
+	/**
+	 * SQL Server Query Store, literal SQL: the texts (one query_id each) of a query_hash in the period, as variants of {@link #executeSampleSql}
+	 * ([text, execs, elapsedMs, last seen, source] per normalized text). The Query Store is copied into every day file: an interval of a plan is counted once.
+	 */
+	private static void lookupQueryStoreVariants(List<DayConnection> dayConns, TopSqlRequest req, byte[] queryHash, Set<String> seen, Map<String, Object[]> variants, int variantsMax)
+	{
+		// query_id -> [query_text_id, execs, elapsedMs, last seen, the day's connection, qs schema]
+		Map<Long, Object[]> byQueryId = new HashMap<>();
+		Set<String> seenIntervals = new HashSet<>();
+		for (int d = dayConns.size() - 1; d >= 0; d--)
+		{
+			DbxConnection conn = dayConns.get(d).conn;
+			for (String qsSch : conn == null ? Collections.<String>emptyList() : listQueryStoreSchemas(conn))
+			{
+				if (StringUtil.hasValue(req.dbname) && !req.dbname.equalsIgnoreCase(qsSch.substring(3)))
+					continue;
+				if (!getSchemaTableColumnsCi(conn, qsSch, "query_store_query").containsKey("query_hash"))
+					continue;
+				String sql = conn.quotifySqlString(
+						"SELECT q.[query_id], q.[query_text_id], p.[plan_id], i.[start_time], i.[end_time],"
+						+ " SUM(rs.[count_executions]), SUM(CAST(rs.[count_executions] AS DOUBLE) * rs.[avg_duration]) / 1000.0"
+						+ " FROM " + qsTab(qsSch, "query_store_query") + " q"
+						+ " INNER JOIN " + qsTab(qsSch, "query_store_plan") + " p ON q.[query_id] = p.[query_id]"
+						+ " INNER JOIN " + qsTab(qsSch, "query_store_runtime_stats") + " rs ON p.[plan_id] = rs.[plan_id]"
+						+ " INNER JOIN " + qsTab(qsSch, "query_store_runtime_stats_interval") + " i ON rs.[runtime_stats_interval_id] = i.[runtime_stats_interval_id]"
+						+ " WHERE q.[query_hash] = ? AND i.[end_time] >= ? AND i.[start_time] <= ?"
+						+ " GROUP BY q.[query_id], q.[query_text_id], p.[plan_id], i.[start_time], i.[end_time]");
+				try (PreparedStatement ps = conn.prepareStatement(sql))
+				{
+					ps.setBytes(1, queryHash);
+					ps.setTimestamp(2, req.startTs);
+					ps.setTimestamp(3, req.endTs);
+					try (ResultSet rs = ps.executeQuery())
+					{
+						while (rs.next())
+						{
+							long qid = rs.getLong(1);
+							Timestamp iStart = rs.getTimestamp(4);
+							if (iStart == null || !seenIntervals.add(qsSch.toLowerCase(Locale.ROOT) + "|" + rs.getLong(3) + "|" + iStart.getTime()))
+								continue;
+							Object[] v = byQueryId.computeIfAbsent(qid, k -> new Object[] { 0L, 0L, 0d, null, conn, qsSch });
+							v[0] = rs.getLong(2);
+							v[1] = (Long) v[1] + rs.getLong(6);
+							v[2] = (Double) v[2] + rs.getDouble(7);
+							Timestamp iEnd = rs.getTimestamp(5);
+							if (iEnd != null && (v[3] == null || iEnd.after((Timestamp) v[3])))
+								v[3] = iEnd;
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("lookupQueryStoreVariants: " + qsSch + " lookup failed for query_hash " + req.statementId + ": " + ex.getMessage());
+				}
+			}
+		}
+
+		// the texts, most executions first (a few more than shown: the statement's own text is left out)
+		byQueryId.entrySet().stream()
+			.sorted((a, b) -> Long.compare((Long) b.getValue()[1], (Long) a.getValue()[1]))
+			.limit(variantsMax + seen.size())
+			.forEach(e -> {
+				Object[] q = e.getValue();
+				DbxConnection conn = (DbxConnection) q[4];
+				String qsSch = (String) q[5];
+				String sql = conn.quotifySqlString("SELECT [query_sql_text] FROM " + qsTab(qsSch, "query_store_query_text") + " WHERE [query_text_id] = ?");
+				try (PreparedStatement ps = conn.prepareStatement(sql))
+				{
+					ps.setLong(1, (Long) q[0]);
+					try (ResultSet rs = ps.executeQuery())
+					{
+						String txt = rs.next() ? readClobOrString(rs, 1).trim() : "";
+						String norm = normalizeWs(txt);
+						if (txt.isEmpty() || seen.contains(norm))
+							return;
+						Object[] v = variants.computeIfAbsent(norm, k -> new Object[] { txt, 0L, 0d, null, "Query Store, literal variant (query_id " + e.getKey() + ")" });
+						v[1] = (Long) v[1] + (Long) q[1];
+						v[2] = (Double) v[2] + (Double) q[2];
+						if (q[3] != null && (v[3] == null || ((Timestamp) q[3]).after((Timestamp) v[3])))
+							v[3] = q[3];
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.debug("lookupQueryStoreVariants: text of query_id " + e.getKey() + " failed: " + ex.getMessage());
+				}
+			});
 	}
 
 	/**
