@@ -3954,7 +3954,7 @@ extends HttpServlet
 
 			// Load any dictionary-compressed SQL text maps on CmActiveStatements_abs (e.g. ASE MonSqlText$dcc$, MySQL SqlText$dcc$, Db2 SQL_TEXT$dcc$)
 			Map<String, Map<String, String>> activeDccMaps = new HashMap<>();
-			for (String candDcc : new String[] { "lastknownsqltext$dcc$", "last_known_sql_statement$dcc$", "monsqltext$dcc$", "dbccsqltext$dcc$", "sqltext$dcc$", "sql_text$dcc$", "query$dcc$" })
+			for (String candDcc : new String[] { "lastknownsqltext$dcc$", "lastknownsql$dcc$", "last_known_sql_statement$dcc$", "monsqltext$dcc$", "dbccsqltext$dcc$", "sqltext$dcc$", "sql_text$dcc$", "query$dcc$" })
 			{
 				if (cols.containsKey(candDcc))
 					activeDccMaps.put(candDcc, loadDccMapForCol(dc.conn, "CmActiveStatements", cols, candDcc));
@@ -4013,20 +4013,29 @@ extends HttpServlet
 						boolean isPostgres = "postgres".equals(spec.vendorKey);
 						if (isPostgres && idx.hasCol("state") && !"active".equalsIgnoreCase(nullToEmpty(idx.getString(rs, "state")).trim()))
 							continue;
+						// SQL Server / ASE: BLOCKER and HOLDING-LOCKS rows have the session's last batch, it is not running
+						if (idx.hasCol("monsource") && !"ACTIVE".equalsIgnoreCase(nullToEmpty(idx.getString(rs, "monsource")).trim()))
+							continue;
 
-						String sqlText = firstNonBlankActiveSql(idx, rs, activeDccMaps);
+						String sqlText = firstNonBlankActiveSql(idx, rs, activeDccMaps, activeSqlTextCols(spec.vendorKey));
 						if (StringUtil.isNullOrBlank(sqlText))
 							continue;
 
 						String dbname = firstNonBlank(idx, rs,
-								"dbname", "datname", "schemaname", "con_name", "schema_name", "package_schema");
+								"dbname", "datname", "database_name", "schemaname", "con_name", "schema_name", "package_schema");
 						String stmtId = firstNonBlank(idx, rs,
 								"query_hash", "queryid", "query_id", "sql_id", "digest", "executable_id", "statement_hash");
+						boolean aseCacheId = false;
+						if (StringUtil.isNullOrBlank(stmtId) && "ase".equals(spec.vendorKey) && "cache".equals(spec.selectedSource))
+						{
+							stmtId     = aseStmtCacheHashkey(firstNonBlank(idx, rs, "procname")); // the Statement Cache rows are keyed on the Hashkey
+							aseCacheId = StringUtil.hasValue(stmtId);
+						}
 						if (StringUtil.isNullOrBlank(stmtId) || "0".equals(stmtId.trim())) // Postgres: query_id 0/NULL = not computed (compute_query_id off, or PG < 14)
 							stmtId = "active_" + Integer.toHexString(sqlText.trim().hashCode());
 
 						double elapMs = firstPositiveDouble(idx, rs,
-								"exec_elapsed_time_ms", "elapsed_ms", "total_elapsed_time", "elapsetime", "time_ms", "stmt_exec_time_ms");
+								"exec_elapsed_time_ms", "elapsed_ms", "total_elapsed_time", "elapsetime", "time_ms", "stmt_exec_time_ms", "exectimeinms");
 						if (elapMs <= 0d && isPostgres)
 							elapMs = firstPositiveDouble(idx, rs, "stmnt_last_exec_sec") * 1000d; // active: seconds since query_start
 						double cpuMs  = firstPositiveDouble(idx, rs,
@@ -4055,6 +4064,17 @@ extends HttpServlet
 						}
 
 						String compositeKey = (StringUtil.hasValue(dbname) ? dbname + "|" : "") + stmtId;
+						if (aseCacheId && !stmtMap.containsKey(compositeKey)) // a running cached statement is in tempdb, its Statement Cache row in the user's database
+						{
+							for (String k : stmtMap.keySet())
+							{
+								if (k.endsWith("|" + stmtId))
+								{
+									compositeKey = k;
+									break;
+								}
+							}
+						}
 						if (!onlyActiveSource && stmtMap.containsKey(compositeKey))
 						{
 							stmtMap.get(compositeKey).inFlight = true;
@@ -4082,36 +4102,62 @@ extends HttpServlet
 		return merged;
 	}
 
-	private static String firstNonBlankActiveSql(ColIndex idx, ResultSet rs, Map<String, Map<String, String>> activeDccMaps)
+	/** CmActiveStatements_abs SQL text columns (lower case), first found wins: { dictionary compressed column (or null), plain column } */
+	private static final String[][] ACTIVE_SQL_TEXT_COLS = {
+		{ "lastknownsqltext$dcc$",         "lastknownsqltext"         },
+		{ "lastknownsql$dcc$",             "lastknownsql"             }, // SQL Server
+		{ "last_known_sql_statement$dcc$", "last_known_sql_statement" }, // Postgres
+		{ "monsqltext$dcc$",               "monsqltext"               },
+		{ null,                            "monitoredsqltext"         },
+		{ "dbccsqltext$dcc$",              "dbccsqltext"              },
+		{ "sqltext$dcc$",                  "sqltext"                  },
+		{ "sql_text$dcc$",                 "sql_text"                 },
+		{ "query$dcc$",                    "query"                    },
+		{ null,                            "stmt_text"                },
+		{ null,                            "statement_string"         }
+	};
+
+	/**
+	 * ASE: MonSqlText is the running batch (else DbccSqlText). Not LastKnownSqlText: that is the session's batch history ("Found 14 BatchId Entries ..."), not one statement
+	 */
+	private static final String[][] ASE_ACTIVE_SQL_TEXT_COLS = {
+		{ "monsqltext$dcc$",       "monsqltext"       },
+		{ "dbccsqltext$dcc$",      "dbccsqltext"      }
+	};
+
+	private static String[][] activeSqlTextCols(String vendorKey)
+	{
+		return "ase".equals(vendorKey) ? ASE_ACTIVE_SQL_TEXT_COLS : ACTIVE_SQL_TEXT_COLS;
+	}
+
+	/** ASE CmActiveStatements stores MonSqlText / DbccSqlText as '&lt;html&gt;&lt;pre&gt;text&lt;/pre&gt;&lt;/html&gt;' (and 'This was disabled' when it was): the text, or "" */
+	private static String activeSqlTextValue(String v)
+	{
+		if (StringUtil.isNullOrBlank(v))
+			return "";
+		String t = v.trim();
+		if (t.startsWith("<html><pre>") && t.endsWith("</pre></html>"))
+			t = t.substring("<html><pre>".length(), t.length() - "</pre></html>".length()).trim();
+		return "This was disabled".equals(t) || "Not Available".equals(t) ? "" : t;
+	}
+
+	private static String firstNonBlankActiveSql(ColIndex idx, ResultSet rs, Map<String, Map<String, String>> activeDccMaps, String[][] textCols)
 	throws SQLException, IOException
 	{
-		String[][] pairs = {
-			{ "lastknownsqltext$dcc$", "lastknownsqltext" },
-			{ null,                    "lastknownsql"     },
-			{ "last_known_sql_statement$dcc$", "last_known_sql_statement" }, // Postgres
-			{ "monsqltext$dcc$",       "monsqltext"       },
-			{ null,                    "monitoredsqltext" },
-			{ "dbccsqltext$dcc$",      "dbccsqltext"      },
-			{ "sqltext$dcc$",          "sqltext"          },
-			{ "sql_text$dcc$",         "sql_text"         },
-			{ "query$dcc$",            "query"            },
-			{ null,                    "stmt_text"        },
-			{ null,                    "statement_string" }
-		};
-		for (String[] p : pairs)
+		for (String[] p : textCols)
 		{
 			if (p[0] != null && idx.hasCol(p[0]))
 			{
 				Map<String, String> m = activeDccMaps.getOrDefault(p[0], Collections.emptyMap());
 				String v = resolveDccOrPlain(idx, rs, p[0], p[1], m);
-				if (StringUtil.hasValue(v) && !isLikelyRawDigestHash(v))
-					return v.trim();
+				if (StringUtil.hasValue(v) && !isLikelyRawDigestHash(v) && !activeSqlTextValue(v).isEmpty())
+					return activeSqlTextValue(v);
 			}
 			if (p[1] != null && idx.hasCol(p[1]))
 			{
-				String v = idx.getString(rs, p[1]);
-				if (StringUtil.hasValue(v))
-					return v.trim();
+				String v = activeSqlTextValue(idx.getString(rs, p[1]));
+				if (!v.isEmpty())
+					return v;
 			}
 		}
 		return "";
@@ -5514,15 +5560,16 @@ extends HttpServlet
 			}
 		}
 
-		// PostgreSQL: real executions of the statement (pg_stat_statements text has its literals as $n)
+		// Real executions of the statement, with their literals (the statement's text is normalized, or one of its literal variants)
 		List<Map<String, Object>> sampleSql = null;
 		String sampleSqlHint = null;
 		int sampleSqlMax = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sampleSqlMax, DEFAULT_sampleSqlMax);
-		if ("postgres".equals(spec.vendorKey) && StringUtil.hasValue(req.statementId) && sampleSqlMax > 0)
+		ActiveSampleMatch sampleMatch = ActiveSampleMatch.of(spec, req.statementId);
+		if (sampleMatch != null && sampleSqlMax > 0)
 		{
-			sampleSql = lookupPostgresSampleSql(dayConns, req, plansFound, sampleSqlMax);
+			sampleSql = lookupSampleSql(dayConns, req, sampleMatch, plansFound, sampleSqlMax);
 			if (sampleSql.isEmpty())
-				sampleSqlHint = postgresSampleSqlHint(dayConns);
+				sampleSqlHint = sampleSqlHint(dayConns, sampleMatch);
 		}
 
 		// ASE SQL Capture: on-demand SPID-correlated per-statement wait events from MonSqlCapWaitInfo (same method as DSR)
@@ -7563,16 +7610,105 @@ extends HttpServlet
 	}
 
 	/**
-	 * PostgreSQL: up to maxSamples ({@link #PROPKEY_sampleSqlMax}) real executions of the statement, newest first: pg_stat_statements has its literals
-	 * as $n, these have them as they were written (bind parameters are still $1, $2...).
-	 * <ol>
-	 *   <li>the 'Query Text' of the auto_explain plans found for it (with the plan's parameter values, PG 16+ auto_explain.log_parameter_max_length)</li>
-	 *   <li>else CmActiveStatements_abs.last_known_sql_statement with the same query_id (PG 14+), samples in the requested period first</li>
-	 * </ol>
-	 * A text equal to the normalized text (no literals to show) is left out.
-	 * Each entry: text, source, sampleTime, truncated (CmActiveStatements: probably cut at track_activity_query_size), planParams (optional).
+	 * How a statement of the Top SQL list is found in CmActiveStatements_abs (null = the vendor/source has no sample to show:
+	 * Oracle and Db2 key a statement on its exact text, so their text already has the literals).
 	 */
-	static List<Map<String, Object>> lookupPostgresSampleSql(List<DayConnection> dayConns, TopSqlRequest req, List<Map<String, Object>> plansFound, int maxSamples)
+	static final class ActiveSampleMatch
+	{
+		final String   vendorKey;
+		final String   idCol;      // CmActiveStatements_abs column (lower case)
+		final String   dbCol;      // the database column (lower case), compared with req.dbname (null = not compared)
+		final String   whereOp;    // "= ?" or "LIKE ?"
+		final Object   idValue;    // bound to the '?'
+		final String   noIdHint;   // the recording has no idCol
+
+		private ActiveSampleMatch(String vendorKey, String idCol, String dbCol, String whereOp, Object idValue, String noIdHint)
+		{
+			this.vendorKey = vendorKey;
+			this.idCol     = idCol;
+			this.dbCol     = dbCol;
+			this.whereOp   = whereOp;
+			this.idValue   = idValue;
+			this.noIdHint  = noIdHint;
+		}
+
+		static ActiveSampleMatch of(VendorSpec spec, String statementId)
+		{
+			if (StringUtil.isNullOrBlank(statementId))
+				return null;
+			String id = statementId.trim();
+			switch (spec.vendorKey)
+			{
+				case "postgres":
+				{
+					// pg_stat_statements has the literals as $n; query_id = pg_stat_activity.query_id (PG 14+)
+					try { return new ActiveSampleMatch("postgres", "query_id", "datname", "= ?", Long.parseLong(id),
+							"No sample: CmActiveStatements has no query_id (PostgreSQL 14+ with compute_query_id = on/auto is needed to match a running statement to this one)."); }
+					catch (NumberFormatException ex) { return null; }
+				}
+				case "sqlserver":
+				{
+					// the plan cache / Query Store row of a query_hash is one of its literal variants: the others ran with other literals
+					byte[] hash = hexToBytes(id);
+					return hash == null ? null : new ActiveSampleMatch("sqlserver", "query_hash", "database_name", "= ?", hash,
+							"No sample: CmActiveStatements has no query_hash in this recording (it is recorded by SqlServerTune versions from December 2026 on).");
+				}
+				case "ase":
+				{
+					// Statement Cache: the text has its literals as @@@V0_INT...; a running cached statement executes as procedure *ss<SSQLID>_<Hashkey>ss*
+					if (!"cache".equals(spec.selectedSource))
+						return null;
+					// (a negative Hashkey is written unsigned in the name: -735038220 = *ss..._3559929076ss*)
+					long hashkey;
+					try { hashkey = Long.parseLong(id); }
+					catch (NumberFormatException ex) { return null; }
+					String pad10 = String.format(Locale.ROOT, "%010d", hashkey < 0 ? hashkey + 0x1_0000_0000L : hashkey);
+					return new ActiveSampleMatch("ase", "procname", null, "LIKE ?", "*s%\\_" + pad10 + "ss*", null);
+				}
+				default:
+					return null;
+			}
+		}
+	}
+
+	/** "0x0a1b..." (or without 0x) to bytes, null if it is not hex */
+	static byte[] hexToBytes(String hex)
+	{
+		String h = hex.startsWith("0x") || hex.startsWith("0X") ? hex.substring(2) : hex;
+		if (h.isEmpty() || (h.length() % 2) != 0 || !h.matches("[0-9a-fA-F]+"))
+			return null;
+		byte[] b = new byte[h.length() / 2];
+		for (int i = 0; i < b.length; i++)
+			b[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+		return b;
+	}
+
+	private static final Pattern ASE_STMT_CACHE_NAME = Pattern.compile("^\\*s[sq]\\d+_(\\d+)ss\\*$");
+
+	/**
+	 * ASE: the Hashkey of a Statement Cache procedure name (*ss0087948680_1345721111ss* = 1345721111), else "".
+	 * The name has it unsigned, the Hashkey column is a signed int: *ss0816034295_3559929076ss* = -735038220
+	 */
+	static String aseStmtCacheHashkey(String procName)
+	{
+		Matcher m = procName == null ? null : ASE_STMT_CACHE_NAME.matcher(procName.trim());
+		if (m == null || !m.matches())
+			return "";
+		long v = Long.parseLong(m.group(1));
+		return String.valueOf(v > Integer.MAX_VALUE ? v - 0x1_0000_0000L : v);
+	}
+
+	/**
+	 * Up to maxSamples ({@link #PROPKEY_sampleSqlMax}) real executions of the statement, newest first, with their literals as they were written
+	 * (bind parameters stay $1, @P0, ?...).
+	 * <ol>
+	 *   <li>PostgreSQL: the 'Query Text' of the auto_explain plans found for it (with the plan's parameter values, PG 16+ auto_explain.log_parameter_max_length)</li>
+	 *   <li>else CmActiveStatements_abs rows of the statement (see {@link ActiveSampleMatch}), samples in the requested period first</li>
+	 * </ol>
+	 * A text equal to the statement's own text (no other literals to show) is left out.
+	 * Each entry: text, source, sampleTime, truncated (PostgreSQL CmActiveStatements: probably cut at track_activity_query_size), planParams (optional).
+	 */
+	static List<Map<String, Object>> lookupSampleSql(List<DayConnection> dayConns, TopSqlRequest req, ActiveSampleMatch match, List<Map<String, Object>> plansFound, int maxSamples)
 	{
 		List<Map<String, Object>> out  = new ArrayList<>();
 		Set<String>               seen = new HashSet<>();
@@ -7580,8 +7716,8 @@ extends HttpServlet
 		if (StringUtil.hasValue(normalized))
 			seen.add(normalized);
 
-		// 1. auto_explain plans
-		for (Map<String, Object> pm : plansFound)
+		// 1. PostgreSQL: auto_explain plans
+		for (Map<String, Object> pm : "postgres".equals(match.vendorKey) ? plansFound : Collections.<Map<String, Object>>emptyList())
 		{
 			Object pt = pm.get("planText");
 			String qt = pt instanceof String ? PostgresErrorLogBgParser.findAutoExplainQueryText((String) pt) : null;
@@ -7602,11 +7738,7 @@ extends HttpServlet
 			return out.size() > maxSamples ? new ArrayList<>(out.subList(0, maxSamples)) : out;
 		}
 
-		// 2. CmActiveStatements: query_id is a bigint
-		long queryId;
-		try { queryId = Long.parseLong(req.statementId.trim()); }
-		catch (NumberFormatException ex) { return out; }
-
+		// 2. CmActiveStatements
 		SimpleDateFormat tsFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 		List<Object[]> cand = new ArrayList<>(); // [Timestamp, text, inPeriod]
 		int inPeriodCount = 0;
@@ -7617,37 +7749,48 @@ extends HttpServlet
 				continue;
 
 			Map<String, String> cols = getTableColumnsCi(conn, "CmActiveStatements_abs");
-			String idCol   = cols.get("query_id");
+			String idCol   = cols.get(match.idCol);
 			String timeCol = cols.get("sessionsampletime");
-			String dbCol   = cols.get("datname");
-			String dccCol  = cols.get("last_known_sql_statement$dcc$");
-			String textCol = dccCol != null ? dccCol : cols.get("last_known_sql_statement");
-			if (idCol == null || timeCol == null || textCol == null)
+			String dbCol   = match.dbCol == null ? null : cols.get(match.dbCol);
+			if (idCol == null || timeCol == null)
 				continue;
-			Map<String, String> dccMap = dccCol == null ? Collections.emptyMap() : loadDccMapForCol(conn, "CmActiveStatements", cols, "last_known_sql_statement$dcc$");
+
+			// only the SQL text columns (CmActiveStatements also has plans), read as the in-flight merge reads them
+			Map<String, Map<String, String>> dccMaps = new HashMap<>();
+			StringBuilder selCols = new StringBuilder("[" + timeCol + "]");
+			String[][] textCols = activeSqlTextCols(match.vendorKey);
+			for (String[] p : textCols)
+			{
+				if (p[0] != null && cols.containsKey(p[0]))
+				{
+					selCols.append(", [").append(cols.get(p[0])).append("]");
+					dccMaps.put(p[0], loadDccMapForCol(conn, "CmActiveStatements", cols, p[0]));
+				}
+				if (cols.containsKey(p[1]))
+					selCols.append(", [").append(cols.get(p[1])).append("]");
+			}
 
 			boolean byDb = dbCol != null && StringUtil.hasValue(req.dbname);
 			String sql = conn.quotifySqlString(
-					"SELECT [" + timeCol + "], [" + textCol + "] FROM [CmActiveStatements_abs]"
-					+ " WHERE [" + idCol + "] = ?" + (byDb ? " AND [" + dbCol + "] = ?" : "")
+					"SELECT " + selCols + " FROM [CmActiveStatements_abs]"
+					+ " WHERE [" + idCol + "] " + match.whereOp + (byDb ? " AND [" + dbCol + "] = ?" : "")
 					+ " ORDER BY CASE WHEN [" + timeCol + "] BETWEEN ? AND ? THEN 0 ELSE 1 END, [" + timeCol + "] DESC"
 					+ " LIMIT 50");
 			try (PreparedStatement ps = conn.prepareStatement(sql))
 			{
 				int p = 1;
-				ps.setLong(p++, queryId);
+				ps.setObject(p++, match.idValue);
 				if (byDb)
 					ps.setString(p++, req.dbname);
 				ps.setTimestamp(p++, req.startTs);
 				ps.setTimestamp(p++, req.endTs);
 				try (ResultSet rs = ps.executeQuery())
 				{
+					ColIndex idx = new ColIndex(rs.getMetaData());
 					while (rs.next())
 					{
 						Timestamp ts  = rs.getTimestamp(1);
-						String    txt = readClobOrString(rs, 2);
-						if (dccCol != null && dccMap.containsKey(txt))
-							txt = dccMap.get(txt);
+						String    txt = firstNonBlankActiveSql(idx, rs, dccMaps, textCols);
 						if (ts == null || StringUtil.isNullOrBlank(txt))
 							continue;
 						boolean inPeriod = !ts.before(req.startTs) && !ts.after(req.endTs);
@@ -7659,7 +7802,7 @@ extends HttpServlet
 			}
 			catch (Exception ex)
 			{
-				_logger.debug("lookupPostgresSampleSql: CmActiveStatements_abs lookup failed for query_id=" + queryId + ": " + ex.getMessage());
+				_logger.debug("lookupSampleSql: CmActiveStatements_abs lookup failed for " + match.idCol + "=" + req.statementId + ": " + ex.getMessage());
 			}
 		}
 
@@ -7676,7 +7819,7 @@ extends HttpServlet
 			m.put("text",       txt);
 			m.put("source",     "CmActiveStatements");
 			m.put("sampleTime", tsFmt.format((Timestamp) c[0]));
-			m.put("truncated",  isProbablyCutAtQuerySize(txt));
+			m.put("truncated",  "postgres".equals(match.vendorKey) && isProbablyCutAtQuerySize(txt));
 			out.add(m);
 			if (out.size() >= maxSamples)
 				break;
@@ -7684,20 +7827,22 @@ extends HttpServlet
 		return out;
 	}
 
-	/** Why there is no sample (one line, for the Inspector): the recording has no query_id, or the statement was never caught */
-	private static String postgresSampleSqlHint(List<DayConnection> dayConns)
+	/** Why there is no sample (one line, for the Inspector): the recording can't match a running statement to this one, or it was never caught */
+	private static String sampleSqlHint(List<DayConnection> dayConns, ActiveSampleMatch match)
 	{
 		for (int i = dayConns.size() - 1; i >= 0; i--)
 		{
 			DbxConnection conn = dayConns.get(i).conn;
 			if (conn == null || !hasTable(conn, "CmActiveStatements_abs"))
 				continue;
-			if (!getTableColumnsCi(conn, "CmActiveStatements_abs").containsKey("query_id"))
-				return "No sample: CmActiveStatements has no query_id (PostgreSQL 14+ with compute_query_id = on/auto is needed to match a running statement to this one).";
+			if (match.noIdHint != null && !getTableColumnsCi(conn, "CmActiveStatements_abs").containsKey(match.idCol))
+				return match.noIdHint;
 			break;
 		}
-		return "No sample: no auto_explain plan was logged for this statement, and it was not running when CmActiveStatements took a sample. "
-				+ "auto_explain (auto_explain.log_min_duration) logs the real text of slow executions; on PostgreSQL 16+ auto_explain.log_parameter_max_length also logs the bind values ($1, $2...).";
+		if ("postgres".equals(match.vendorKey))
+			return "No sample: no auto_explain plan was logged for this statement, and it was not running when CmActiveStatements took a sample. "
+					+ "auto_explain (auto_explain.log_min_duration) logs the real text of slow executions; on PostgreSQL 16+ auto_explain.log_parameter_max_length also logs the bind values ($1, $2...).";
+		return "No sample: it was not running with other literals when CmActiveStatements took a sample.";
 	}
 
 	/** pg_stat_activity.query is cut at track_activity_query_size - 1 bytes (on a character boundary): a text that ends just below 1024, 2048, 4096... bytes probably was */
