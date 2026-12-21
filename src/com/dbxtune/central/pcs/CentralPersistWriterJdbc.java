@@ -4425,23 +4425,11 @@ return -1;
 //		if ( _jdbcDriver.equals("org.h2.Driver") && _mainConn != null)
 		if ( _jdbcUrl.startsWith("jdbc:h2:") && _mainConn != null)
 		{
-			// TODO: Probably better to use 'shutdownConfig' than the File 'H2_SHUTDOWN_WITH_DEFRAG_FILENAME'
-			Configuration shutdownConfig = ShutdownHandler.getShutdownConfiguration();
-			
-//			H2ShutdownType h2ShutdownType  = H2ShutdownType.valueOf( shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.IMMEDIATELY.toString()) );
-//			H2ShutdownType h2ShutdownType = H2ShutdownType.IMMEDIATELY;
-			H2ShutdownType h2ShutdownType = H2ShutdownType.DEFAULT;
-//			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.IMMEDIATELY.toString());
-			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString()); // propdoc:ignore: shutdown request file
-			_logger.info("Received a H2 database shutdown request with 'h2.shutdown.type' of '" + h2ShutdownTypeStr + "'.");
-			try { 
-				h2ShutdownType = H2ShutdownType.valueOf( h2ShutdownTypeStr ); 
-			} catch(RuntimeException ex) { 
-				_logger.info("Shutdown type '" + h2ShutdownTypeStr + "' is unknown value, supported values: " + StringUtil.toCommaStr(H2ShutdownType.values()) + ". ex=" + ex);
-			}
-			
+			H2ShutdownType h2ShutdownType = getRequestedH2ShutdownType();
+			_logger.info("Received a H2 database shutdown request with 'h2.shutdown.type' of '" + h2ShutdownType + "'.");
+
+			// The file is a one-time request: remove it (the type above already includes it)
 			File shutdownWithDefrag = new File(H2_SHUTDOWN_WITH_DEFRAG_FILENAME);
-			_logger.info("Checking for override of H2 shutdown type. Checking for file '" + shutdownWithDefrag + "'. exists=" + shutdownWithDefrag.exists());
 			if (shutdownWithDefrag.exists())
 			{
 				// get the reason why we shutdown
@@ -4451,13 +4439,36 @@ return -1;
 
 				shutdownWithDefrag.delete();
 				_logger.info("Found file '" + shutdownWithDefrag + "'. So 'SHUTDOWN DEFRAG' will be used to stop/shutdown H2 database. reason='" + shutdownReason + "'.");
-				
-				h2ShutdownType = H2ShutdownType.DEFRAG;
 			}
-			
+
 			h2Shutdown( h2ShutdownType );
 		}
 	}
+
+	/**
+	 * The H2 shutdown type for this shutdown: 'h2.shutdown.type' from the shutdown configuration (default DEFAULT),
+	 * or DEFRAG if the file {@link #H2_SHUTDOWN_WITH_DEFRAG_FILENAME} exists.<br>
+	 * Does not delete the file, so it can also be called before the H2 shutdown (by the Local Metrics spool).
+	 */
+	public static H2ShutdownType getRequestedH2ShutdownType()
+	{
+		// TODO: Probably better to use 'shutdownConfig' than the File 'H2_SHUTDOWN_WITH_DEFRAG_FILENAME'
+		if (new File(H2_SHUTDOWN_WITH_DEFRAG_FILENAME).exists())
+			return H2ShutdownType.DEFRAG;
+
+		Configuration shutdownConfig = ShutdownHandler.getShutdownConfiguration();
+		String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString()); // propdoc:ignore: shutdown request file
+		try
+		{
+			return H2ShutdownType.valueOf( h2ShutdownTypeStr );
+		}
+		catch(RuntimeException ex)
+		{
+			LoggerFactory.getLogger(CentralPersistWriterJdbc.class).info("Shutdown type '" + h2ShutdownTypeStr + "' is unknown value, supported values: " + StringUtil.toCommaStr(H2ShutdownType.values()) + ". Using DEFAULT. ex=" + ex);
+			return H2ShutdownType.DEFAULT;
+		}
+	}
+
 	public static final String H2_SHUTDOWN_WITH_DEFRAG_FILENAME = System.getProperty("java.io.tmpdir", "/tmp") + File.separatorChar + "dbxcentral.shutdown.with.defrag";
 
 

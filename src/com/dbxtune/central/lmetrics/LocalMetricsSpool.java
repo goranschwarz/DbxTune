@@ -51,11 +51,12 @@ import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
- * Keeps the Local Metrics (host monitoring of the DbxCentral machine) going while DbxCentral is shutting down.
+ * Keeps the Local Metrics (host monitoring of the DbxCentral machine) going while DbxCentral shuts down with H2 <code>SHUTDOWN DEFRAG</code> or <code>SHUTDOWN COMPACT</code>.
  * <p>
- * A shutdown/restart with H2 <code>SHUTDOWN DEFRAG</code> (the nightly {@link com.dbxtune.central.cleanup.CentralH2Defrag})
+ * Such a shutdown/restart (for example the nightly {@link com.dbxtune.central.cleanup.CentralH2Defrag})
  * can take hours, and the DBX_CENTRAL database can't be written to in that time.
- * So when the shutdown starts, the samples (counters, graphs and alarms) are written to a small spool H2 database instead,
+ * Other shutdowns are quick and do not use the spool.
+ * So when such a shutdown starts, the samples (counters, graphs and alarms) are written to a small spool H2 database instead,
  * using the same {@link LocalMetricsPersistWriterJdbc} code (so the spool has the same tables as DBX_CENTRAL).
  * <p>
  * After the restart, when the first live sample has been saved, the spool rows are copied into DBX_CENTRAL
@@ -65,7 +66,7 @@ public class LocalMetricsSpool
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Keep the local metrics collector (host monitoring of the DbxCentral machine) running while DbxCentral shuts down, for example during the nightly H2 'shutdown defrag'. The samples are written to a spool H2 database (DBX_CENTRAL_LOCAL_METRICS_SPOOL in the data directory) and copied into DBX_CENTRAL after the restart.")
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, desc = "Keep the local metrics collector (host monitoring of the DbxCentral machine) running while DbxCentral shuts down with H2 'SHUTDOWN DEFRAG' or 'SHUTDOWN COMPACT' (for example the nightly defrag). Other shutdowns are quick and do not use the spool. The samples are written to a spool H2 database (DBX_CENTRAL_LOCAL_METRICS_SPOOL in the data directory) and copied into DBX_CENTRAL after the restart.")
 	public static final String  PROPKEY_enabled = "localMetrics.spool.enabled";
 	public static final boolean DEFAULT_enabled = true;
 

@@ -100,6 +100,7 @@ import com.dbxtune.central.pcs.CentralPcsDirectoryReceiver;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.CentralPersistWriterJdbc;
+import com.dbxtune.central.pcs.CentralPersistWriterJdbc.H2ShutdownType;
 import com.dbxtune.central.pcs.ICentralPersistWriter;
 import com.dbxtune.central.pcs.H2CentralDbAutoUpgrade;
 import com.dbxtune.central.pcs.DbxCentralRealm;
@@ -914,8 +915,8 @@ public class DbxTuneCentral
 			stepStartTime = System.currentTimeMillis(); stopReceiverAlarmChecker();      logCloseStepTime("stopReceiverAlarmChecker",      stepStartTime); // Do not send any "missing data from xxxTune collector"
 			stepStartTime = System.currentTimeMillis(); stopScheduler();                 logCloseStepTime("stopScheduler",                 stepStartTime); // No more "cron" jobs
 
-			// Local Metrics keeps running during stopCentralPcs() (which can take hours with 'shutdown defrag'), saving to a spool database.
-			// If the spool can't be used, Local Metrics is stopped here, as before.
+			// With H2 'shutdown defrag/compact' (can take hours), Local Metrics keeps running during stopCentralPcs(), saving to a spool database.
+			// On any other shutdown (or if the spool can't be used), Local Metrics is stopped here, as before.
 			stepStartTime = System.currentTimeMillis(); switchLocalMetricsToSpool();     logCloseStepTime("switchLocalMetricsToSpool",     stepStartTime);
 
 			stepStartTime = System.currentTimeMillis(); stopCentralPcs();                logCloseStepTime("stopCentralPcs",                stepStartTime); // if it's a H2 DB, it might take time to stop (if defrag/compress is requested)
@@ -1753,9 +1754,9 @@ public class DbxTuneCentral
 	}
 
 	/**
-	 * At shutdown: let Local Metrics save to a spool database while DBX_CENTRAL is stopped (which can take hours with 'shutdown defrag').<br>
+	 * At shutdown with H2 'SHUTDOWN DEFRAG' or 'SHUTDOWN COMPACT' (which can take hours): let Local Metrics save to a spool database while DBX_CENTRAL is stopped.<br>
 	 * The spool is copied into DBX_CENTRAL after the restart, see {@link LocalMetricsSpool}.<br>
-	 * If the spool can't be opened, Local Metrics is stopped now (as before).
+	 * On any other shutdown, or if the spool can't be opened, Local Metrics is stopped now (as before).
 	 */
 	private static void switchLocalMetricsToSpool()
 	throws Exception
@@ -1773,7 +1774,12 @@ public class DbxTuneCentral
 			}
 		}
 
-		if ( ! LocalMetricsSpool.open(mainConnProp) )
+		// Only a long H2 shutdown needs the spool (a normal 'SHUTDOWN' takes seconds)
+		boolean isH2 = mainConnProp != null && mainConnProp.getUrl() != null && mainConnProp.getUrl().startsWith("jdbc:h2:");
+		H2ShutdownType h2ShutdownType = CentralPersistWriterJdbc.getRequestedH2ShutdownType();
+		boolean longShutdown = isH2 && (h2ShutdownType == H2ShutdownType.DEFRAG || h2ShutdownType == H2ShutdownType.COMPACT);
+
+		if ( ! longShutdown || ! LocalMetricsSpool.open(mainConnProp) )
 		{
 			stopLocalMetricsMonitor();
 			return;
