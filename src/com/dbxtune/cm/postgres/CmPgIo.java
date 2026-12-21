@@ -23,8 +23,8 @@ package com.dbxtune.cm.postgres;
 import java.lang.invoke.MethodHandles;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +46,6 @@ import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.graph.TrendGraphDataPoint;
 import com.dbxtune.graph.TrendGraphDataPoint.LabelType;
 import com.dbxtune.gui.MainFrame;
-import com.dbxtune.gui.TrendGraph;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Ver;
@@ -704,46 +703,38 @@ extends CountersModel
 			
 			String pk = createPkStr("client backend", "relation", "normal");
 			
-			Double val = this.getDiffValueAsDouble(pk, "cache_hit_pct");
-			
-			if (val != null)
-			{
-				data[0 ] = val;
+			// null = no hits or reads in this sample: no value (a gap), not 0%
+			data[0] = this.getDiffValueAsDouble(pk, "cache_hit_pct");
 
-				// Set the values
-				tgdp.setDataPoint(this.getTimestamp(), data);
-			}
-			else
-			{
-				TrendGraph tg = getTrendGraph(tgdp.getName());
-				if (tg != null)
-					tg.setWarningLabel("Failed to get value(s) for pk-row: '" + pk + "'='" + val + "'.");
-			}
+			// Set the values
+			tgdp.setDataPoint(this.getTimestamp(), data);
 		}
 
 		//---------------------------------
-		if (GRAPH_NAME_CACHE_HIT_ALL_PCT.equals(tgdp.getName())) { doGraphByPk(tgdp, "cache_hit_pct"        ); }
+		// Percent and ms per operation: a row without operations in this sample has NO value (null), not 0
+		if (GRAPH_NAME_CACHE_HIT_ALL_PCT.equals(tgdp.getName())) { doGraphByPk(tgdp, "cache_hit_pct"        , "hits", "reads"); }
 
 		//---------------------------------
+		// per second: no operations = 0
 		if (GRAPH_NAME_HITS             .equals(tgdp.getName())) { doGraphByPk(tgdp, "hits"                 ); }
 		if (GRAPH_NAME_EVICTIONS        .equals(tgdp.getName())) { doGraphByPk(tgdp, "evictions"            ); }
 		if (GRAPH_NAME_REUSES           .equals(tgdp.getName())) { doGraphByPk(tgdp, "reuses"               ); }
 
 		//---------------------------------
 		if (GRAPH_NAME_READS            .equals(tgdp.getName())) { doGraphByPk(tgdp, "reads"                ); }
-		if (GRAPH_NAME_READ_TIME        .equals(tgdp.getName())) { doGraphByPk(tgdp, "read_time_avg_ms"     ); }
+		if (GRAPH_NAME_READ_TIME        .equals(tgdp.getName())) { doGraphByPk(tgdp, "read_time_avg_ms"     , "reads"); }
 
 		if (GRAPH_NAME_WRITES           .equals(tgdp.getName())) { doGraphByPk(tgdp, "writes"               ); }
-		if (GRAPH_NAME_WRITE_TIME       .equals(tgdp.getName())) { doGraphByPk(tgdp, "write_time_avg_ms"    ); }
+		if (GRAPH_NAME_WRITE_TIME       .equals(tgdp.getName())) { doGraphByPk(tgdp, "write_time_avg_ms"    , "writes"); }
 
 		if (GRAPH_NAME_WRITEBACKS       .equals(tgdp.getName())) { doGraphByPk(tgdp, "writebacks"           ); }
-		if (GRAPH_NAME_WRITEBACK_TIME   .equals(tgdp.getName())) { doGraphByPk(tgdp, "writeback_time_avg_ms"); }
+		if (GRAPH_NAME_WRITEBACK_TIME   .equals(tgdp.getName())) { doGraphByPk(tgdp, "writeback_time_avg_ms", "writebacks"); }
 
 		if (GRAPH_NAME_EXTENDS          .equals(tgdp.getName())) { doGraphByPk(tgdp, "extends"              ); }
-		if (GRAPH_NAME_EXTEND_TIME      .equals(tgdp.getName())) { doGraphByPk(tgdp, "extend_time_avg_ms"   ); }
+		if (GRAPH_NAME_EXTEND_TIME      .equals(tgdp.getName())) { doGraphByPk(tgdp, "extend_time_avg_ms"   , "extends"); }
 
 		if (GRAPH_NAME_FSYNCS           .equals(tgdp.getName())) { doGraphByPk(tgdp, "fsyncs"               ); }
-		if (GRAPH_NAME_FSYNC_TIME       .equals(tgdp.getName())) { doGraphByPk(tgdp, "fsync_time_avg_ms"    ); }
+		if (GRAPH_NAME_FSYNC_TIME       .equals(tgdp.getName())) { doGraphByPk(tgdp, "fsync_time_avg_ms"    , "fsyncs"); }
 	}
 
 //	private void doGraphOneCol(TrendGraphDataPoint tgdp, String colName)
@@ -758,53 +749,66 @@ extends CountersModel
 //		tgdp.setDataPoint(this.getTimestamp(), data);
 //	}
 	
-	private void doGraphByPk(TrendGraphDataPoint tgdp, String colName)
+	/**
+	 * One series per pg_stat_io row (backend_type:object:context) that has a value, plus "_Total".
+	 *
+	 * @param opsCols  null for a counter per second (a row without activity = 0, and is left out).
+	 *                 For a percent or ms per operation: the operation counter column(s). A row whose operations are 0 in this sample
+	 *                 has NO value: null (a gap in the chart), not 0. Rows that were in the graph before get null (they would be reset to 0 otherwise).
+	 */
+	private void doGraphByPk(TrendGraphDataPoint tgdp, String colName, String... opsCols)
 	{
+		boolean isRatio = opsCols != null && opsCols.length > 0;
+
 		int rc = this.size();
 		int aggRowId = getAggregatedRowId();
 
-		// What rows has values (above 0)
-		List<Integer> validRowIds = new ArrayList<>(rc);
-		for (int r = 0; r < rc; r++) // we still need to loop all rows...
+		// label -> value (insertion order: "_Total" first)
+		Map<String, Double> labelData = new LinkedHashMap<>();
+		labelData.put("_Total", isRatio ? (hasOps(aggRowId, opsCols) ? this.getRateValueAsDouble(aggRowId, colName, true, null) : null) : this.getRateValueAsDouble(aggRowId, colName, true, 0d));
+
+		for (int r = 0; r < rc; r++)
 		{
 			if (r == aggRowId)
 				continue;
 
-			double val = this.getRateValueAsDouble(r, colName, true, 0d);
-			if (val > 0)
-				validRowIds.add(r);
-		}
+			Double val;
+			if (isRatio)
+				val = hasOps(r, opsCols) ? this.getRateValueAsDouble(r, colName, true, null) : null;
+			else
+				val = this.getRateValueAsDouble(r, colName, true, 0d);
 
-		// No rows: no nothing
-//		if (validRowIds.isEmpty())
-//			return;
-		
-		int arrSize = validRowIds.size() + 1; // add size for "Total" 
-		String[] label = new String[arrSize];
-		Double[] data  = new Double[arrSize];
+			// Rows with values (above 0) ... for ratios: rows with operations
+			if (val == null || (! isRatio && val <= 0))
+				continue;
 
-		// First ADD "Total"
-		label[0] = "_Total";
-		data [0] = this.getRateValueAsDouble(aggRowId, colName, true, 0d);
-
-		// Then ADD one row per "valid" rows
-		int arrPos = 1;
-		for (Integer validRowId : validRowIds)
-		{
-			String labelStr = this.getRatePkValue(validRowId);
+			String labelStr = this.getRatePkValue(r);
 			if (labelStr.endsWith("|"))
 				labelStr = labelStr.substring(0, labelStr.length() - 1);
-			
-			labelStr = labelStr.replace('|', ':');
-			
-			label[arrPos] = labelStr;
-			data [arrPos] = this.getRateValueAsDouble(validRowId, colName, true, 0d);
-			
-			arrPos++;
+
+			labelData.put(labelStr.replace('|', ':'), val);
+		}
+
+		// Ratio: series already in the graph, without operations in this sample, get null (setDataPoint() resets left out series to 0)
+		if (isRatio && tgdp.getLabel() != null)
+		{
+			for (String knownLabel : tgdp.getLabel())
+				labelData.putIfAbsent(knownLabel, null);
 		}
 
 		// Set the values
-		tgdp.setDataPoint(this.getTimestamp(), label, data);
+		tgdp.setDataPoint(this.getTimestamp(), labelData.keySet().toArray(new String[0]), labelData.values().toArray(new Double[0]));
+	}
+
+	/** true if any of the operation counter columns is above 0 in this sample */
+	private boolean hasOps(int rowId, String[] opsCols)
+	{
+		for (String col : opsCols)
+		{
+			if (this.getRateValueAsDouble(rowId, col, true, 0d) > 0)
+				return true;
+		}
+		return false;
 	}
 	
 }

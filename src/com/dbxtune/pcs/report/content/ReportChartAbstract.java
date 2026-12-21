@@ -1015,6 +1015,23 @@ public abstract class ReportChartAbstract implements IReportChart
 		writer.append("<script type='text/javascript'>\n");
 		
 		writer.append(preJs);
+		if (ChartType.LINE.equals(chartType)) // Helpers for line charts (declared once)
+		{
+			// The null values (no value in that sample) are left out of the data: Chart.js only spans "spanGaps: <ms>" over points that are NOT in the data (a null point always breaks the line)
+			writer.append("if (typeof dsrDropNullPoints === 'undefined') { \n");
+			writer.append("    var dsrDropNullPoints = function(cfg) { \n");
+			writer.append("        const lbl = cfg.data.labels; \n");
+			writer.append("        cfg.data.datasets.forEach(ds => { ds.data = ds.data.map((y, i) => ({ x: lbl[i], y: y })).filter(p => p.y != null); }); \n");
+			writer.append("    }; \n");
+			// Point radius: 2 for a value without another value within 10 minutes (no line is drawn to it), else 0
+			writer.append("    var dsrIsolatedPointRadius = function(ctx) { \n");
+			writer.append("        const d = ctx.dataset.data, i = ctx.dataIndex, xs = ctx.chart.scales.x; \n");
+			writer.append("        if (ctx.type !== 'data' || !xs || !d[i]) return 0; \n");
+			writer.append("        const t = xs.parse(d[i].x), near = j => j >= 0 && j < d.length && Math.abs(xs.parse(d[j].x) - t) <= 600000; \n");
+			writer.append("        return (near(i - 1) || near(i + 1)) ? 0 : 2; \n");
+			writer.append("    }; \n");
+			writer.append("} \n");
+		}
 		writer.append("// Create option and a ChartJS object \n");
 		writer.append("const options_" + tagName + " = { \n");
 //		writer.append("const options = { \n");
@@ -1052,7 +1069,7 @@ public abstract class ReportChartAbstract implements IReportChart
 			if (ChartType.LINE.equals(chartType))
 			{
 				writer.append("                borderWidth: " + (cnt == 0 ? "1.6" : "1.2") + ", \n"); // The width of the line in pixels.
-				writer.append("                pointRadius: 0, \n");                     // The radius of the point shape. If set to 0, the point is not rendered.
+				writer.append("                pointRadius: dsrIsolatedPointRadius, \n"); // No points, except a value with no other value within 10 minutes (no line is drawn to it)
 				writer.append("                pointHitRadius: 5, \n");                  // The pixel size of the non-displayed point that reacts to mouse events.
 				writer.append("                fill: " + (cnt == 0 ? "'origin'" : "false") + ", \n"); // How to fill the area under the line.
 				writer.append("                borderColor: " + newColor + ", \n");      // The color of the line.
@@ -1069,8 +1086,8 @@ public abstract class ReportChartAbstract implements IReportChart
 		writer.append("    options: { \n");
 		writer.append("        responsive: false, \n");
 		writer.append("        maintainAspectRatio: true, \n");
-		if (ChartType.LINE.equals(chartType)) // null = no value in that sample: draw the line across it (as the image does), a line with a gap at every other point is invisible
-			writer.append("        spanGaps: true, \n");
+		if (ChartType.LINE.equals(chartType)) // null = no value in that sample (left out of the data, see dsrDropNullPoints): draw the line across it (a line with a gap at every other point is invisible), but not across more than 10 minutes without values
+			writer.append("        spanGaps: 600000, \n");
 		writer.append("        plugins: { \n");
 		writer.append("            title: { \n");
 		writer.append("                display: true, \n");
@@ -1135,6 +1152,8 @@ public abstract class ReportChartAbstract implements IReportChart
 		writer.append("        }, \n"); // end: scales
 		writer.append("    }, \n"); // end: options
 		writer.append("} \n"); // end: var options_xxx
+		if (ChartType.LINE.equals(chartType))
+			writer.append("dsrDropNullPoints(options_" + tagName + "); \n");
 
 		// Push the 'tagName' to a list, which later will be pulled to create the ChartJS Object
 		writer.append("chartJsListToLoad.push('" + tagName + "') \n");

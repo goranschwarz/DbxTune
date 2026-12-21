@@ -248,8 +248,11 @@ extends ReportChartAbstract
 					if ( ! _skipGroupSet.contains(md.getColumnLabel(c)) )
 						series.add(md.getColumnLabel(c));
 			}
-			if (series.isEmpty())
+			if (series.isEmpty()) // for example only a "_Total" (skipped): nothing had a value in the recording
+			{
+				setProblem("<p><b>" + getGraphTitle() + ":</b> no values in this period (all 0).</p>");
 				return null;
+			}
 
 			StringBuilder sums = new StringBuilder();
 			for (String s : series)
