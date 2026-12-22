@@ -161,7 +161,7 @@ var DbxConfig2 = (function()
 		return {
 			name: p.name, label: p.name, kind: kind, isMain: false, orig: val, value: val, def: def,
 			property: p.property || '', description: p.description || '', secret: val === '***secret***',
-			source: p.source, sourceInMemoryOnly: p.sourceInMemoryOnly
+			source: p.source, sourceInMemoryOnly: p.sourceInMemoryOnly, readOnly: !!p.readOnly // readOnly: only in the config file, the collector refuses it
 		};
 	}
 
@@ -1032,7 +1032,7 @@ var DbxConfig2 = (function()
 		S.reg[key] = { key: key, type: meta.type, cmName: meta.cmName, alarm: meta.alarm, writer: meta.writer, wsub: meta.wsub, property: f.property,
 		               name: f.name, orig: f.orig, def: f.def, kind: f.kind, label: label };
 
-		var ro    = !S.isAdmin || f.secret || meta.readOnly;
+		var ro    = !S.isAdmin || f.secret || f.readOnly || meta.readOnly;
 		var dis   = ro ? ' disabled' : '';
 		var pend  = key in S.pend;
 		var val   = cur(key, f.orig);
@@ -1044,6 +1044,7 @@ var DbxConfig2 = (function()
 		h += '<div class="c2-row' + (S.flashKeys[key] ? ' c2-flash' : '') + (f.orig !== f.def ? ' c2-row-mod' : '') + '" data-row="' + esc(key) + '">';
 		h += '<div class="c2-lbl">' + lbl + (pend ? '<span class="c2-changed">changed</span>' : '')
 			+ (f.orig !== f.def ? '<div><span class="c2-bdg c2-bdg-mod" title="The saved value differs from the default (' + esc(f.def === '' ? '(empty)' : f.def) + ')">modified</span></div>' : '')
+			+ (f.readOnly ? '<div><span class="c2-bdg" title="Can only be changed in the collector\'s config file">config file only</span></div>' : '')
 			+ (meta.extraLbl || '') + '</div><div class="c2-val">';
 
 		if (f.kind === 'enabled' || f.kind === 'bool')

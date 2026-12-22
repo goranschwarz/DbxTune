@@ -598,8 +598,10 @@ extends CountersModel
 
 	public static final String  PROPKEY_alarm_LastBackupAgeInHours        = CM_NAME + ".alarm.system.if.LastBackupAgeInHours.gt";
 	public static final int     DEFAULT_alarm_LastBackupAgeInHours        = 26; // the cloud takes one backup a day (+2 hours slack for the backup window)
+
 	public static final String  PROPKEY_alarm_LastBackupAgeInHoursForSrv  = CM_NAME + ".alarm.system.if.LastBackupAgeInHours.for.srv";
 	public static final String  DEFAULT_alarm_LastBackupAgeInHoursForSrv  = "";
+	
 	public static final String  PROPKEY_alarm_LastBackupAgeInHoursSkipSrv = CM_NAME + ".alarm.system.if.LastBackupAgeInHours.skip.srv";
 	public static final String  DEFAULT_alarm_LastBackupAgeInHoursSkipSrv = "";
 
@@ -617,6 +619,29 @@ extends CountersModel
 
 	public static final String  PROPKEY_alarm_BackupsDisabled             = CM_NAME + ".alarm.system.if.BackupsDisabled";
 	public static final boolean DEFAULT_alarm_BackupsDisabled             = true;
+
+	/**
+	 * How the backups are read. The two commands are only shown: their text is run by a shell on the DB host,
+	 * so it should take more than a login to DbxCentral (or the collector's token) to change them.
+	 */
+	@Override
+	public List<CmSettingsHelper> getLocalSettings()
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		List<CmSettingsHelper> list = new ArrayList<>();
+
+		if (getCounterController() instanceof CounterControllerPostgres)
+		{
+			list.add(new CmSettingsHelper("Read Backup Tool"   , PgBackupToolReader.PROPKEY_enabled        , Boolean.class, conf.getBooleanProperty(PgBackupToolReader.PROPKEY_enabled        , PgBackupToolReader.DEFAULT_enabled)        , PgBackupToolReader.DEFAULT_enabled        , "On-prem Postgres: read the backup history from the backup tool found in 'archive_command' (pgBackRest, Barman, barman-cloud, WAL-G), or from your own script."));
+			list.add(new CmSettingsHelper("Sudo User"          , PgBackupToolReader.PROPKEY_sudoUser       , String.class , conf.getProperty       (PgBackupToolReader.PROPKEY_sudoUser       , PgBackupToolReader.DEFAULT_sudoUser)       , PgBackupToolReader.DEFAULT_sudoUser       , "On-prem Postgres: the OS user the backup tool found in 'archive_command' is run as (sudo -n -u <i>user</i>). Blank = no sudo. Not used for the two commands below, they run as written.", new CmSettingsHelper.OsUserInputValidator()));
+			list.add(new CmSettingsHelper("Timeout"            , PgBackupToolReader.PROPKEY_timeoutSec     , Integer.class, conf.getIntProperty    (PgBackupToolReader.PROPKEY_timeoutSec     , PgBackupToolReader.DEFAULT_timeoutSec)     , PgBackupToolReader.DEFAULT_timeoutSec     , "On-prem Postgres: the longest the command may run, in seconds.", new CmSettingsHelper.PositiveIntegerInputValidator()));
+			list.add(new CmSettingsHelper("Your Own Script"    , PgBackupToolReader.PROPKEY_userCommand    , String.class , conf.getProperty       (PgBackupToolReader.PROPKEY_userCommand    , PgBackupToolReader.DEFAULT_userCommand)    , PgBackupToolReader.DEFAULT_userCommand    , "On-prem Postgres: a script on the DB host that prints the backup history as JSON (samples in scripts/pg_backup). Can only be changed in the collector's config file.").setReadOnly(true));
+			list.add(new CmSettingsHelper("Backup Tool Command", PgBackupToolReader.PROPKEY_command        , String.class , conf.getProperty       (PgBackupToolReader.PROPKEY_command        , PgBackupToolReader.DEFAULT_command)        , PgBackupToolReader.DEFAULT_command        , "On-prem Postgres: the backup tool's list command. Blank = found from 'archive_command'. Can only be changed in the collector's config file.").setReadOnly(true));
+		}
+		list.add(new CmSettingsHelper("History Days"           , BackupHistoryExtractor.PROPKEY_historyDays, Integer.class, conf.getIntProperty    (BackupHistoryExtractor.PROPKEY_historyDays, BackupHistoryExtractor.DEFAULT_historyDays), BackupHistoryExtractor.DEFAULT_historyDays, "How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.", new CmSettingsHelper.PositiveIntegerInputValidator()));
+
+		return list;
+	}
 
 	@Override
 	public List<CmSettingsHelper> getLocalAlarmSettings()
@@ -644,30 +669,30 @@ extends CountersModel
 		{
 			MonTablesDictionary mtd = MonTablesDictionaryManager.getInstance();
 			mtd.addTable (CM_NAME, HTML_DESC);
-			mtd.addColumn(CM_NAME, "instance"             , "<html>The cloud instance <code>project:instance</code>, the pgBackRest stanza, the Barman server, the WAL-G storage, or the name from your own script</html>");
-			mtd.addColumn(CM_NAME, "provider"             , "<html>Where the backups are read: GCP (cloud API), PGBACKREST, BARMAN, BARMAN_CLOUD, WALG, USER_DEFINED (your own script)</html>");
-			mtd.addColumn(CM_NAME, "access_status"        , "<html>Could the backups be read?<br><code>OK</code>, <code>NO_ACCESS</code> (cloud: grant <code>roles/cloudsql.viewer</code> to 'principal'; tool: a sudo rule), <code>NOT_FOUND</code>, <code>ERROR</code>, <code>NOT_SUPPORTED</code> (no tool found: see 'message')</html>");
-			mtd.addColumn(CM_NAME, "BackupsEnabled"       , "<html>1 = automated backups are ON, 0 = OFF</html>");
-			mtd.addColumn(CM_NAME, "LastBackupTime"       , "<html>When the newest SUCCESSFUL backup ended</html>");
-			mtd.addColumn(CM_NAME, "LastBackupAgeInHours" , "<html>Hours since the newest SUCCESSFUL backup ended. -1 = none found in the days read</html>");
-			mtd.addColumn(CM_NAME, "LastBackupType"       , "<html>Cloud: AUTOMATED or ON_DEMAND. Tools: full, diff, incr, delta</html>");
-			mtd.addColumn(CM_NAME, "LastBackupDurationSec", "<html>How long the newest successful backup took, in seconds</html>");
-			mtd.addColumn(CM_NAME, "LastFullBackupTime"   , "<html>When the newest SUCCESSFUL FULL backup ended</html>");
+			mtd.addColumn(CM_NAME, "instance"                , "<html>The cloud instance <code>project:instance</code>, the pgBackRest stanza, the Barman server, the WAL-G storage, or the name from your own script</html>");
+			mtd.addColumn(CM_NAME, "provider"                , "<html>Where the backups are read: GCP (cloud API), PGBACKREST, BARMAN, BARMAN_CLOUD, WALG, USER_DEFINED (your own script)</html>");
+			mtd.addColumn(CM_NAME, "access_status"           , "<html>Could the backups be read?<br><code>OK</code>, <code>NO_ACCESS</code> (cloud: grant <code>roles/cloudsql.viewer</code> to 'principal'; tool: a sudo rule), <code>NOT_FOUND</code>, <code>ERROR</code>, <code>NOT_SUPPORTED</code> (no tool found: see 'message')</html>");
+			mtd.addColumn(CM_NAME, "BackupsEnabled"          , "<html>1 = automated backups are ON, 0 = OFF</html>");
+			mtd.addColumn(CM_NAME, "LastBackupTime"          , "<html>When the newest SUCCESSFUL backup ended</html>");
+			mtd.addColumn(CM_NAME, "LastBackupAgeInHours"    , "<html>Hours since the newest SUCCESSFUL backup ended. -1 = none found in the days read</html>");
+			mtd.addColumn(CM_NAME, "LastBackupType"          , "<html>Cloud: AUTOMATED or ON_DEMAND. Tools: full, diff, incr, delta</html>");
+			mtd.addColumn(CM_NAME, "LastBackupDurationSec"   , "<html>How long the newest successful backup took, in seconds</html>");
+			mtd.addColumn(CM_NAME, "LastFullBackupTime"      , "<html>When the newest SUCCESSFUL FULL backup ended</html>");
 			mtd.addColumn(CM_NAME, "LastFullBackupAgeInHours", "<html>Hours since the newest SUCCESSFUL FULL backup ended. -1 = none found</html>");
-			mtd.addColumn(CM_NAME, "LastFinishedStatus"   , "<html>Status of the newest backup that ended: SUCCESSFUL or FAILED</html>");
-			mtd.addColumn(CM_NAME, "LastFinishedTime"     , "<html>When the newest backup that ended, ended</html>");
-			mtd.addColumn(CM_NAME, "LastFinishedError"    , "<html>The error message, if the newest backup that ended FAILED</html>");
-			mtd.addColumn(CM_NAME, "CheckFailedCount"     , "<html>How many times in a row the backup status could not be read ('message' says why). 0 = the last check worked.<br>Not counted for a source that was only found (not configured) and has not worked since the collector started: it is not set up yet</html>");
-			mtd.addColumn(CM_NAME, "FailedLast24h"        , "<html>Number of FAILED backups in the last 24 hours</html>");
-			mtd.addColumn(CM_NAME, "WalMissingCount"      , "<html>WAL files missing in the archive since the newest base backup started: a restore can't get past the first one. 'problems' says which.<br>NULL = not checked: only your own script can check it (sample: <code>pg_backup_status.sh -a archivedir</code>)</html>");
-			mtd.addColumn(CM_NAME, "PitrEnabled"          , "<html>1 = point in time recovery is ON (transaction logs are kept)</html>");
-			mtd.addColumn(CM_NAME, "BackupStartTimeUtc"   , "<html>Start of the automated backup window (HH:MM, UTC)</html>");
-			mtd.addColumn(CM_NAME, "RetainedBackups"      , "<html>How many automated backups are kept</html>");
-			mtd.addColumn(CM_NAME, "RunsRead"             , "<html>Number of backups read (cloud: the last few days; tool: all in its retention)</html>");
-			mtd.addColumn(CM_NAME, "principal"            , "<html>The GCP account DbxTune reads the backups as (from the credentials file, blank if not known)</html>");
-			mtd.addColumn(CM_NAME, "message"              , "<html>Why the backups (or the backup configuration) could not be read</html>");
-			mtd.addColumn(CM_NAME, "problems"             , "<html>What the backup tool itself reports: pgBackRest stanza/repository status, 'barman check' items that are not OK</html>");
-			mtd.addColumn(CM_NAME, "command"              , "<html>The backup tool command that was run on the DB host (through the Host Monitor)</html>");
+			mtd.addColumn(CM_NAME, "LastFinishedStatus"      , "<html>Status of the newest backup that ended: SUCCESSFUL or FAILED</html>");
+			mtd.addColumn(CM_NAME, "LastFinishedTime"        , "<html>When the newest backup that ended, ended</html>");
+			mtd.addColumn(CM_NAME, "LastFinishedError"       , "<html>The error message, if the newest backup that ended FAILED</html>");
+			mtd.addColumn(CM_NAME, "CheckFailedCount"        , "<html>How many times in a row the backup status could not be read ('message' says why). 0 = the last check worked.<br>Not counted for a source that was only found (not configured) and has not worked since the collector started: it is not set up yet</html>");
+			mtd.addColumn(CM_NAME, "FailedLast24h"           , "<html>Number of FAILED backups in the last 24 hours</html>");
+			mtd.addColumn(CM_NAME, "WalMissingCount"         , "<html>WAL files missing in the archive since the newest base backup started: a restore can't get past the first one. 'problems' says which.<br>NULL = not checked: only your own script can check it (sample: <code>pg_backup_status.sh -a archivedir</code>)</html>");
+			mtd.addColumn(CM_NAME, "PitrEnabled"             , "<html>1 = point in time recovery is ON (transaction logs are kept)</html>");
+			mtd.addColumn(CM_NAME, "BackupStartTimeUtc"      , "<html>Start of the automated backup window (HH:MM, UTC)</html>");
+			mtd.addColumn(CM_NAME, "RetainedBackups"         , "<html>How many automated backups are kept</html>");
+			mtd.addColumn(CM_NAME, "RunsRead"                , "<html>Number of backups read (cloud: the last few days; tool: all in its retention)</html>");
+			mtd.addColumn(CM_NAME, "principal"               , "<html>The GCP account DbxTune reads the backups as (from the credentials file, blank if not known)</html>");
+			mtd.addColumn(CM_NAME, "message"                 , "<html>Why the backups (or the backup configuration) could not be read</html>");
+			mtd.addColumn(CM_NAME, "problems"                , "<html>What the backup tool itself reports: pgBackRest stanza/repository status, 'barman check' items that are not OK</html>");
+			mtd.addColumn(CM_NAME, "command"                 , "<html>The backup tool command that was run on the DB host (through the Host Monitor)</html>");
 		}
 		catch (NameNotFoundException e)
 		{

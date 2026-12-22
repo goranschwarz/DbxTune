@@ -42,6 +42,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.backup.BackupCatalog.AccessStatus;
 import com.dbxtune.backup.BackupCatalog.BackupRun;
 import com.dbxtune.hostmon.HostMonitorConnection;
+import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.propdoc.PropDoc;
@@ -403,6 +404,16 @@ public class PgBackupToolReader
 		int    timeout  = conf.getIntProperty(PROPKEY_timeoutSec, DEFAULT_timeoutSec);
 
 		boolean useSudo = "archive_command".equals(d.detectedFrom) && StringUtil.hasValue(sudoUser) && ! sudoUser.equals(hostMonConn.getUsername());
+		if (useSudo)
+		{
+			// Also when the value comes from a config file: it becomes a part of the OS command
+			try { new CmSettingsHelper.OsUserInputValidator().isValid(null, sudoUser); }
+			catch (CmSettingsHelper.ValidationException ex)
+			{
+				cat.setAccess(AccessStatus.ERROR, 0, "Property '" + PROPKEY_sudoUser + "': " + ex.getMessage(), "", "");
+				return cat;
+			}
+		}
 		String  runCmd  = (useSudo ? "sudo -n -u " + sudoUser + " " : "") + d.command;
 		cat.setToolCommand(runCmd);
 

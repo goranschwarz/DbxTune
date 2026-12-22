@@ -7855,6 +7855,9 @@ implements Cloneable, ITableTooltip
 
 			for (CmSettingsHelper cmSettingsHelper : localSettings)
 			{
+				if (cmSettingsHelper.isReadOnly())
+					continue;
+
 				String propName = cmSettingsHelper.getPropName();
 				String defVal   = cmSettingsHelper.getDefaultValue();
 				

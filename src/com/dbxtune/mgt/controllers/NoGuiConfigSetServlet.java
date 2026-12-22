@@ -688,6 +688,9 @@ extends HttpServlet
 		if (cfgEntry == null && !isLocalSettings)
 			cfgEntry = CmSettingsHelper.getByName(name, localSettings);
 
+		if (cfgEntry != null && cfgEntry.isReadOnly())
+			return ResolvedChange.failed("Not allowed", "Setting '" + name + "' can only be changed in the collector's config file (property '" + cfgEntry.getPropName() + "').");
+
 		if (cfgEntry != null)
 		{
 			try

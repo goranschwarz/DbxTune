@@ -65,6 +65,7 @@ public class CmSettingsHelper
 	private String   _stringValue  = null;
 	private String   _defaultValue = null;
 	private String   _description  = null;
+	private boolean  _isReadOnly   = false; // can only be changed in the config file, not from the Web UI
 	
 	private InputValidator _inputValidator = null;
 
@@ -183,6 +184,35 @@ public class CmSettingsHelper
 		{
 			try { Integer.parseInt(val); }
 			catch(NumberFormatException ex) { throw new ValidationException("The value '" + val + "' is not a valid Integer: " + ex.getMessage()); }
+			return true;
+		}
+	}
+
+	/** Integer, 1 or more - Input validator */
+	public static class PositiveIntegerInputValidator
+	extends IntegerInputValidator
+	{
+		@Override
+		public boolean isValid(CmSettingsHelper sh, String val) throws ValidationException
+		{
+			super.isValid(sh, val);
+			if (Integer.parseInt(val) < 1)
+				throw new ValidationException("The value '" + val + "' must be 1 or more.");
+			return true;
+		}
+	}
+
+	/** OS user name, or blank - Input validator. Strict: the name becomes a part of an OS command */
+	public static class OsUserInputValidator
+	implements InputValidator
+	{
+		private static final Pattern OS_USER = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
+
+		@Override
+		public boolean isValid(CmSettingsHelper sh, String val) throws ValidationException
+		{
+			if (StringUtil.hasValue(val) && ! OS_USER.matcher(val).matches())
+				throw new ValidationException("The value '" + val + "' is not an OS user name: only letters, digits, '_', '-' and '.' can be used.");
 			return true;
 		}
 	}
@@ -385,6 +415,10 @@ public class CmSettingsHelper
 	public String getStringValue()    { return _stringValue; }
 	public String getDefaultValue()   { return _defaultValue; }
 	public String getDescription()    { return _description; }
+
+	/** true = shown in the Web UI, but it can only be changed in the config file (for example an OS command) */
+	public boolean isReadOnly()       { return _isReadOnly; }
+	public CmSettingsHelper setReadOnly(boolean readOnly) { _isReadOnly = readOnly; return this; }
 
 	public void setType(Type type)                   { _type         = type; }
 	public void setName(String name)                 { _name         = name; }

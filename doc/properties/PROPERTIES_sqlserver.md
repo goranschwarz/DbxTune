@@ -7,6 +7,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 ## Configuration properties (.conf / .properties files)
 
+### BackupHistoryExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupHistoryExtractor.history.days` | `30` | How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.<br>*since 2026-12-22* |
+
 ### CmActiveStatements
 
 | Property | Default | Description |
