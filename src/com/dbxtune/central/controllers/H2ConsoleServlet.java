@@ -699,7 +699,7 @@ extends WebServlet
 		try
 		{
 			Configuration conf = new Configuration(infoFile.getAbsolutePath());
-			return trimToNull(conf.getProperty("pcs.h2.jdbc.url", null));
+			return trimToNull(conf.getProperty("pcs.h2.jdbc.url", null)); // propdoc:ignore: collector info file
 		}
 		catch (Exception ex)
 		{

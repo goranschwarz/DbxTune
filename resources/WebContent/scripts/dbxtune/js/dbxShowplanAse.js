@@ -210,7 +210,30 @@ window.AseShowplan = (function () {
 			postamble = body.slice(endIdx).trim();
 			body = body.slice(0, endIdx);
 		}
-		return { xml: body.trim(), preamble: preamble, postamble: postamble };
+		return { xml: repairXml(body.trim()), preamble: preamble, postamble: postamble };
+	}
+
+	// ASE cuts long <value>/<sqlText> strings at a fixed byte length without caring about XML
+	// escaping, so a cut-off "&lt;" leaves a bare '&' (seen: "...&lt;/mottà&Pj</value>") and the
+	// browser rejects the whole plan ("EntityRef: expecting ';'"). Escape every '&' that doesn't
+	// start one of the 5 XML entities or a character reference, and drop control characters that
+	// aren't allowed in XML. A valid plan passes through unchanged.
+	function repairXml(s) {
+		return s
+			.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
+			.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+	}
+
+	// The SQL statement of an XML plan: <query><text><![CDATA[SQL Text: select ...]]></text>.
+	// Returns '' when the text isn't an XML plan or has no <text>.
+	function extractSqlText(rawText) {
+		var extracted = extractXml(rawText);
+		if (!extracted) return '';
+		var xmlDoc;
+		try { xmlDoc = $.parseXML(extracted.xml); } catch (ex) { return ''; }
+		var textEl = $(xmlDoc).find('query > text').first();
+		if (!textEl.length) textEl = $(xmlDoc).find('text').first();
+		return (textEl.text() || '').replace(/^\s*SQL Text:\s*/i, '').trim();
 	}
 
 	// ASE can cache several distinct compiled plans for the very same statement (e.g. one compiled
@@ -226,7 +249,7 @@ window.AseShowplan = (function () {
 		lastParseError = null;
 		if (!xmlString || !xmlString.trim()) { lastParseError = 'Plan text is empty'; return null; }
 		var extracted = extractXml(xmlString);
-		var cleanXml  = extracted ? extracted.xml : xmlString.trim();
+		var cleanXml  = extracted ? extracted.xml : repairXml(xmlString.trim());
 		try {
 			var xmlDoc = $.parseXML(cleanXml);
 			var $doc   = $(xmlDoc);
@@ -370,13 +393,15 @@ window.AseShowplan = (function () {
 		// match wins) so a reformatting STORE's worktable is flagged via props.reformatWorktable,
 		// not just given a plain props.objName like any other worktable-creating operator.
 		{ re: /^(Worktable#?\s*\d+)\s+created,?\s+in\s+\w+\s+locking mode,?\s+for\s+reformatting\.?$/i,
-			handlerRe: function (node, m) { node.props.objName = m[1].replace(/\s+/g, ''); node.props.reformatWorktable = node.props.objName; } },
-		{ re: /^(Worktable#?\s*\d+)\s+created\b.*$/i,              handlerRe: function (node, m) { node.props.objName = m[1].replace(/\s+/g, ''); } },
+			handlerRe: function (node, m) { node.props.objName = m[1].replace(/\s+/g, ''); node.props.reformatWorktable = node.props.objName; node._wtCreated = true; } },
+		{ re: /^(Worktable#?\s*\d+)\s+created\b.*$/i,              handlerRe: function (node, m) { node.props.objName = m[1].replace(/\s+/g, ''); node._wtCreated = true; } },
 		{ re: /^Table Scan\.?$/i,                                  set: { scanType: 'TableScan' } },
 		{ re: /^(Forward|Backward) Scan\.?$/i,                     handlerRe: function (node, m) { node.props.scanOrder = m[1] + 'Scan'; } },
 		{ re: /^Positioning at start of table\.?$/i,               set: { positioning: 'StartOfTable' } },
 		{ re: /^Positioning at end of table\.?$/i,                 set: { positioning: 'EndOfTable' } },
 		{ re: /^Positioning by key\.?$/i,                          set: { positioning: 'ByKey' } },
+		// The text-showplan form of the XML plan's <scanCoverage>Covered</scanCoverage>
+		{ re: /^Index contains all needed columns\.\s*Base table will not be read\.?$/i, set: { scanCoverage: 'Covered' } },
 		{ re: /^Using Clustered Index\.?$/i,                       set: { scanType: 'ClusteredIndexScan' } },
 		{ re: /^Index\s*:\s*(.+)$/i,                                handlerRe: function (node, m) { node.props.indexName = m[1].trim(); } },
 		{ re: /^\(Total Rows:\s*(\d+)\)$/i,                         handlerRe: function (node, m) { node.props.statTotalRows = m[1]; } },
@@ -881,6 +906,29 @@ window.AseShowplan = (function () {
 		+ '.ase-plan-metric-pct-warn { color: var(--sp-err); font-weight: 700; }'
 		+ '.ase-plan-detail-pct-warn { color: var(--sp-err); font-weight: 700; }'
 		+ '.ase-plan-metric-filter { color: var(--sp-blue-2); font-size: 0.85em; white-space: nowrap; }'
+		// Worktable links - see collectWorktables(). One colour per worktable (light, then dark theme).
+		+ '.ase-plan-wt-tag { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 9px; border: 1px solid; font-size: 0.85em; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }'
+		+ '.ase-plan-wt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; margin-bottom: 6px; border: 1px solid var(--sp-border); border-radius: 4px; background: var(--sp-bg); font-size: 11px; color: var(--sp-text-1); }'
+		+ '.ase-plan-wt-lbl { font-size: 10px; color: var(--sp-text-4); margin-right: 2px; white-space: nowrap; }'
+		+ '.ase-plan-wt-item { padding: 1px 8px; border-radius: 10px; border: 1px solid; }'
+		+ '.ase-plan-wt-name { font-weight: 600; cursor: pointer; }'
+		+ '.ase-plan-wt-va { text-decoration: underline; cursor: pointer; }'
+		+ '.ase-plan-box { transition: opacity 0.12s ease; }'
+		+ '.ase-plan-wt-dimmed .ase-plan-box:not(.ase-plan-wt-hl) { opacity: 0.35; }'
+		+ '.ase-plan-box.ase-plan-wt-hl { outline: 2px solid var(--sp-sel); outline-offset: 2px; }'
+		+ '.ase-plan-wt-c0 { background: #EEEDFE; color: #3C3489; border-color: #AFA9EC; }'
+		+ '.ase-plan-wt-c1 { background: #FAECE7; color: #712B13; border-color: #F0997B; }'
+		+ '.ase-plan-wt-c2 { background: #E1F5EE; color: #085041; border-color: #5DCAA5; }'
+		+ '.ase-plan-wt-c3 { background: #FBEAF0; color: #72243E; border-color: #ED93B1; }'
+		+ '.ase-plan-wt-c4 { background: #E6F1FB; color: #0C447C; border-color: #85B7EB; }'
+		+ '.ase-plan-wt-c5 { background: #FAEEDA; color: #633806; border-color: #EF9F27; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c0 { background: #2b2856; color: #CECBF6; border-color: #534AB7; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c1 { background: #4A1B0C; color: #F5C4B3; border-color: #993C1D; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c2 { background: #04342C; color: #9FE1CB; border-color: #0F6E56; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c3 { background: #4B1528; color: #F4C0D1; border-color: #993556; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c4 { background: #042C53; color: #B5D4F4; border-color: #185FA5; }'
+		+ ':root.dbx-sp-dark .ase-plan-wt-c5 { background: #412402; color: #FAC775; border-color: #854F0B; }'
+		+ '.ase-plan-metric-covered { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 9px; background: var(--sp-ok-chip-bg); color: var(--sp-ok-chip-text); border: 1px solid var(--sp-ok-chip-border); }'
 		// position:fixed and attached to <body> (see the shared panel system in dbxShowplanGraph.js)
 		// so the panel is never clipped by the diagram's own overflow:auto viewport - JS supplies
 		// left/top. z-index clears Bootstrap's modal (1050) and its backdrop, since this also renders
@@ -1045,7 +1093,7 @@ window.AseShowplan = (function () {
 		var label = node.label;
 		if (scanType) {
 			if (/cluster/i.test(scanType))     label = 'Clustered Index Scan';
-			else if (/index/i.test(scanType))  label = 'Index Scan';
+			else if (/index/i.test(scanType))  label = isCoveringIndexScan(node) ? 'Covering Index Scan' : 'Index Scan';
 			else if (/table/i.test(scanType))  label = 'Table Scan';
 			if (label !== node.label) {
 				var positioning = node.props && node.props.positioning;
@@ -1057,6 +1105,167 @@ window.AseShowplan = (function () {
 		// Plan Analysis section, so it's visible right on the box like the "Large table/index" mark.
 		if (node.props && node.props.reformatWorktable) label += ' (Reformatting)';
 		return label;
+	}
+
+	// A non-clustered index scan where the index holds every column the query needs, so ASE never
+	// reads the base table (XML <scanCoverage>Covered</scanCoverage>, or the text-showplan line
+	// "Index contains all needed columns. Base table will not be read."). Not for a clustered index:
+	// its leaf level IS the data pages, so "covering" means nothing there.
+	function isCoveringIndexScan(node) {
+		var cov = node.props && node.props.scanCoverage;
+		if (!cov || !/^covered$/i.test(cov.trim())) return false;
+		var scanType = effectiveScanType(node);
+		return !!scanType && /index/i.test(scanType) && !/cluster/i.test(scanType);
+	}
+
+	// ─────────────────────────────────────────────────────────────────────────
+	// Worktable links - every operator touching the same WorktableN (the one that creates it, the
+	// INSERT that fills it, the SCAN that reads it back - possibly in a later STEP - and SORT/HASH
+	// operators using one internally) gets a tag in that worktable's colour. Hovering a tag (or the
+	// worktable's entry in the "Worktables:" bar) highlights all of them; clicking jumps to the next.
+	// Worktable numbers restart per statement, so they are grouped per statement.
+	// ─────────────────────────────────────────────────────────────────────────
+	var WT_NAME_RE    = /^work\s*table\s*#?\s*(\d+)$/i;
+	var WT_ROLES      = ['creates', 'fills', 'internal', 'reads', 'uses']; // also the sort order within a step
+	var WT_ROLE_TAG   = { creates: 'creates', fills: 'fills', internal: 'internal', reads: 'reads', uses: 'uses' };
+	var WT_ROLE_BAR   = { creates: 'created by', fills: 'filled by', internal: 'used internally by', reads: 'read by', uses: 'used by' };
+	var WT_COLORS     = 6;
+
+	function worktableRole(node, viaObjName) {
+		if (!viaObjName) return 'internal';            // props.workTable: "Using Worktable3 for internal storage."
+		var op = node.op || '';
+		if (node._wtCreated || /store/i.test(op)) return 'creates';
+		if (/insert|update|delete/i.test(op)) return 'fills';
+		if (/scan/i.test(op)) return 'reads';
+		return 'uses';
+	}
+
+	// Returns [{ name, stmtLabel, color, users: [{ node, role, step, stepLabel }] }] and sets
+	// node._worktables = [{ group, index }] on every user (reset first, so a re-render of the same
+	// parsed plan doesn't stack tags).
+	function collectWorktables(parsed) {
+		var groups = [];
+		var multiStatement = parsed.statements.length > 1;
+		parsed.statements.forEach(function (stmt, si) {
+			var byNum = {};
+			var multiStep = stmt.steps.length > 1;
+			stmt.steps.forEach(function (step, sti) {
+				var seq = 0;
+				DbxShowplanGraph.walkPlanNodes(step.root, function (n) {
+					n._worktables = null;
+					seq++;
+					// An XML <WorkTable> element is folded into its owner's props.workTable - not a user itself
+					if (/^worktable$/i.test(n.op || '')) return;
+					var p = n.props || {};
+					var refs = [];
+					if (p.objName   && WT_NAME_RE.test(String(p.objName).trim()))   refs.push({ name: String(p.objName).trim(),   viaObjName: true  });
+					if (p.workTable && WT_NAME_RE.test(String(p.workTable).trim())) refs.push({ name: String(p.workTable).trim(), viaObjName: false });
+					refs.forEach(function (r) {
+						var num = r.name.match(WT_NAME_RE)[1];
+						var g = byNum[num];
+						if (!g) {
+							g = byNum[num] = { name: 'Worktable' + num, stmtLabel: multiStatement ? 'Stmt ' + (si + 1) : null, users: [] };
+							groups.push(g);
+						}
+						for (var i = 0; i < g.users.length; i++) if (g.users[i].node === n) return;
+						g.users.push({ node: n, role: worktableRole(n, r.viaObjName), step: sti, seq: seq,
+							stepLabel: multiStep ? step.label : null });
+					});
+				});
+			});
+		});
+		groups.forEach(function (g, gi) {
+			g.color = gi % WT_COLORS;
+			g.users.sort(function (a, b) {
+				return (a.step - b.step) || (WT_ROLES.indexOf(a.role) - WT_ROLES.indexOf(b.role)) || (a.seq - b.seq);
+			});
+			g.users.forEach(function (u, i) {
+				(u.node._worktables = u.node._worktables || []).push({ group: g, index: i });
+			});
+		});
+		return groups;
+	}
+
+	function worktableUserLabel(u) {
+		var va = u.node.props && u.node.props.va;
+		return (va !== undefined && va !== null && va !== '' ? 'VA ' + va : (u.node.op || 'operator'))
+			+ (u.stepLabel ? ' (' + u.stepLabel + ')' : '');
+	}
+
+	function worktableTip(g) {
+		return (g.stmtLabel ? g.stmtLabel + ' - ' : '') + g.name + ':\n' + g.users.map(function (u) {
+			return '  ' + WT_ROLE_BAR[u.role] + ' ' + worktableUserLabel(u) + ' ' + displayLabelFor(u.node);
+		}).join('\n');
+	}
+
+	function highlightWorktable(g, $inside, on) {
+		$inside.closest('.ase-plan-wrap').toggleClass('ase-plan-wt-dimmed', on);
+		g.users.forEach(function (u) { if (u.node._$box) u.node._$box.toggleClass('ase-plan-wt-hl', on); });
+	}
+
+	function bindWorktableHover($el, g) {
+		$el.on('mouseenter', function () { highlightWorktable(g, $el, true);  });
+		$el.on('mouseleave', function () { highlightWorktable(g, $el, false); });
+	}
+
+	function jumpToWorktableUser(u) {
+		DbxShowplanGraph.jumpToNode(u.node, 'ase-plan', selectNode);
+	}
+
+	// The tags inside one operator box (an operator can touch two worktables, e.g. a SORT reading
+	// one and using another internally).
+	function appendWorktableTags($box, node) {
+		if (!node._worktables) return;
+		node._worktables.forEach(function (w) {
+			var g = w.group, n = g.users.length;
+			var $tag = $('<div class="ase-plan-wt-tag"></div>').addClass('ase-plan-wt-c' + g.color)
+				.text(g.name + ' \u00B7 ' + WT_ROLE_TAG[g.users[w.index].role] + (n > 1 ? ' (' + (w.index + 1) + '/' + n + ')' : ''))
+				.attr('title', worktableTip(g) + (n > 1 ? '\n\nClick to jump to the next one' : ''));
+			bindWorktableHover($tag, g);
+			// The box's own hover panel would sit on top of the boxes being highlighted
+			$tag.on('mouseenter', function () { if (!_panels.isPinned($box[0])) _panels.close($box[0]); });
+			$tag.on('click', function (e) {
+				e.stopPropagation();
+				if (n > 1) jumpToWorktableUser(g.users[(w.index + 1) % n]);
+			});
+			$box.append($tag);
+		});
+	}
+
+	// "Worktables:" bar above the trees - one entry per worktable with who creates/fills/reads it,
+	// each VA clickable. Placed right after the "Where to look:" bar when that one is inside $wrap.
+	function renderWorktableBar(groups, $wrap) {
+		if (!groups.length) return;
+		var $bar = $('<div class="ase-plan-wt-bar"></div>');
+		$bar.append($('<span class="ase-plan-wt-lbl"></span>').text('Worktables:'));
+		groups.forEach(function (g) {
+			var $item = $('<span class="ase-plan-wt-item"></span>').addClass('ase-plan-wt-c' + g.color);
+			var cycle = 0;
+			$item.append($('<span class="ase-plan-wt-name"></span>')
+				.text((g.stmtLabel ? g.stmtLabel + ': ' : '') + g.name)
+				.attr('title', worktableTip(g) + '\n\nClick to jump & cycle through them')
+				.on('click', function (e) {
+					e.stopPropagation();
+					jumpToWorktableUser(g.users[cycle % g.users.length]);
+					cycle++;
+				}));
+			WT_ROLES.forEach(function (role) {
+				var users = g.users.filter(function (u) { return u.role === role; });
+				if (!users.length) return;
+				$item.append(document.createTextNode(' \u00B7 ' + WT_ROLE_BAR[role] + ' '));
+				users.forEach(function (u, i) {
+					if (i > 0) $item.append(document.createTextNode(', '));
+					$item.append($('<span class="ase-plan-wt-va"></span>')
+						.text(worktableUserLabel(u))
+						.attr('title', displayLabelFor(u.node) + ' - click to jump to it')
+						.on('click', function (e) { e.stopPropagation(); jumpToWorktableUser(u); }));
+				});
+			});
+			bindWorktableHover($item, g);
+			$bar.append($item);
+		});
+		var $hs = $wrap.children('.ase-plan-hs-bar');
+		if ($hs.length) $hs.first().after($bar); else $wrap.prepend($bar);
 	}
 
 	// Plain-English "what does this operator actually do" text for the detail panel, sourced from
@@ -1203,9 +1412,13 @@ window.AseShowplan = (function () {
 		return (Math.round(n * 100) / 100).toString();
 	}
 
+	// A negative Est (ASE writes -1) means the optimizer made no estimate for this operator - nothing to compare.
+	// Below 100 rows on both sides a big ratio is noise (ASE rounds tiny estimates down to 0: Est 0 / Act 1) -
+	// same limit as the other vendors' renderers.
 	function isEstActWarn(m) {
-		if (m.estRows === undefined || m.actRows === undefined) return false;
-		if (m.estRows <= 0) return m.actRows > 0;
+		if (m.estRows === undefined || m.actRows === undefined || m.estRows < 0) return false;
+		if (Math.max(m.estRows, m.actRows) < 100) return false;
+		if (m.estRows === 0) return m.actRows > 0;
 		var ratio = m.actRows / m.estRows;
 		return ratio > 10 || ratio < 0.1;
 	}
@@ -1213,8 +1426,8 @@ window.AseShowplan = (function () {
 	// Act as a percentage of Est - undefined when either side is missing (nothing to compare),
 	// Infinity when Est is 0 but Act isn't (no meaningful ratio, but still clearly "way off").
 	function estActPercent(m) {
-		if (m.estRows === undefined || m.actRows === undefined) return undefined;
-		if (m.estRows <= 0) return m.actRows > 0 ? Infinity : undefined;
+		if (m.estRows === undefined || m.actRows === undefined || m.estRows < 0) return undefined;
+		if (m.estRows === 0) return m.actRows > 0 ? Infinity : undefined;
 		return (m.actRows / m.estRows) * 100;
 	}
 
@@ -1788,6 +2001,12 @@ window.AseShowplan = (function () {
 			$box.append($metric);
 		}
 
+		if (isCoveringIndexScan(node)) {
+			$box.append($('<div class="ase-plan-metric ase-plan-metric-covered"></div>')
+				.attr('title', 'Index contains all needed columns. Base table will not be read.')
+				.text('\u2713 Covered: no table read'));
+		}
+
 		// Separate from the Est/Act line above: how much of what flowed INTO this node it discarded,
 		// not what it itself output - see the comment on inputRowReductionPercent() for why the two
 		// aren't the same thing. Only shown once it's discarding a clear majority of its input (>=50%
@@ -1800,6 +2019,8 @@ window.AseShowplan = (function () {
 			$filter.text('↓ ' + fmtReductionPct(reduction, (node.metrics || {}).actRows) + '% of input rows filtered');
 			$box.append($filter);
 		}
+
+		appendWorktableTags($box, node);
 
 		if (heatCtx && node.metrics) {
 			var hv = node.metrics[heatCtx.mode];
@@ -2615,6 +2836,7 @@ window.AseShowplan = (function () {
 		var treesForLineDrawing  = []; // arrows drawn after everything is live/laid-out by the browser
 		var treesForCompactTuck  = []; // leaves tucked near their parent after the natural table layout
 		var stepRoots = []; // every step's root node - walked afterward for the table-info lookup below
+		var worktables = collectWorktables(parsed); // before renderNode(), which draws the tags
 
 		parsed.statements.forEach(function (stmt) {
 			if (multiStatement && stmt.label) {
@@ -2655,6 +2877,7 @@ window.AseShowplan = (function () {
 		var aseHotspots = collectAseHotspots(stepRoots);
 		DbxShowplanGraph.applyOperatorMarkers('ase-plan', aseHotspots);
 		DbxShowplanGraph.renderHotspotBar(opts && opts.summaryTarget, $wrap, 'ase-plan', aseHotspots, selectNode);
+		renderWorktableBar(worktables, $wrap);
 
 		// Whole-plan findings (deferred updates, reformatting, runtime plan adjustments, optimizer
 		// timeouts, ...) - reported into the dialog's separate "Plan Analysis" section (dbxShowplan.js),
@@ -2694,6 +2917,7 @@ window.AseShowplan = (function () {
 
 	return {
 		extractXml: extractXml,
+		extractSqlText: extractSqlText,
 		parseXml: parseXml,
 		parseText: parseText,
 		render: render,

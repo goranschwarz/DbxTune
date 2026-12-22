@@ -71,12 +71,21 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 public class PersistReader
 implements Runnable, ConnectionProvider
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Offline view: keep checking the recording for new sessions, while it is still written by a collector.")
+	public static final String PROPKEY_checkForNewSessions = "pcs.read.checkForNewSessions";
+	public static final boolean DEFAULT_checkForNewSessions = false;
+
 
 	private static final String CMD_loadTimelineSlider      = "loadTimelineSlider";
 	private static final String CMD_loadSessionGraphs       = "loadSessionGraphs";
@@ -560,7 +569,7 @@ implements Runnable, ConnectionProvider
 		_running = true;
 
 		Configuration conf = Configuration.getCombinedConfiguration();
-		boolean checkforNewSamples = conf.getBooleanProperty("pcs.read.checkForNewSessions", false);
+		boolean checkforNewSamples = conf.getBooleanProperty(PROPKEY_checkForNewSessions, DEFAULT_checkForNewSessions);
 
 		while(_running)
 		{

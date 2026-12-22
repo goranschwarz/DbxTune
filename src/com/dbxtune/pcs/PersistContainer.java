@@ -52,6 +52,7 @@ import com.dbxtune.cm.JsonCmWriterOptions;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
@@ -61,6 +62,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class PersistContainer
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: write the JSON of each sample to this file (or `STDOUT`).")
+	public static final String PROPKEY_debug_toJson_writeToFile = "PersistContainer.debug.toJson.writeToFile";
+	public static final String DEFAULT_debug_toJson_writeToFile = "";
+
 
 	
 	/*---------------------------------------------------
@@ -526,7 +535,7 @@ public class PersistContainer
 		Configuration conf = Configuration.getInstance(DbxTune.DBXTUNE_NOGUI_INFO_CONFIG);
 		if (conf != null)
 		{
-			collectorCurrentUrl = conf.getProperty("pcs.h2.jdbc.url");
+			collectorCurrentUrl = conf.getProperty("pcs.h2.jdbc.url"); // propdoc:ignore: collector info file
 			collectorInfoFile   = conf.getFilename();
 			
 //			collectorMgtHostname = conf.getProperty   ("dbxtune.management.host", null);
@@ -800,12 +809,12 @@ public class PersistContainer
 		String jsonStr = sw.toString();
 		
 		// Debug write to a file, if property is set
-		if (Configuration.getCombinedConfiguration().hasProperty("PersistContainer.debug.toJson.writeToFile"))
+		if (Configuration.getCombinedConfiguration().hasProperty(PROPKEY_debug_toJson_writeToFile))
 		{
 			//-------------------------------------------------------------------------------------------------------------------
 			// Property example: PersistWriterToHttpJson.debug.writeToFile = c:\tmp\PersistWriterToHttpJson.tmp.json
 			//-------------------------------------------------------------------------------------------------------------------
-			String debugToFileNameStr = Configuration.getCombinedConfiguration().getProperty("PersistContainer.debug.toJson.writeToFile", "");
+			String debugToFileNameStr = Configuration.getCombinedConfiguration().getProperty(PROPKEY_debug_toJson_writeToFile, DEFAULT_debug_toJson_writeToFile);
 			if (StringUtil.hasValue(debugToFileNameStr))
 			{
 				if ("STDOUT".equalsIgnoreCase(debugToFileNameStr))

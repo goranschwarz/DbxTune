@@ -25,6 +25,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.util.ArrayList;
@@ -62,6 +63,7 @@ import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
+import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
@@ -238,6 +240,98 @@ extends CountersModel
 //
 //		return pkCols;
 		return null;
+	}
+
+	@Override
+	public boolean checkDependsOnVersion(DbxConnection conn)
+	{
+		DbmsVersionInfoSqlServer versionInfo = (DbmsVersionInfoSqlServer) conn.getDbmsVersionInfo();
+		if (versionInfo.isAzureDb() || versionInfo.isAzureSynapseAnalytics())
+		{
+			_logger.warn("When trying to initialize Counters Model '" + getName() + "', named '" + getDisplayName() + "'. SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+
+			setActive(false, "SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+
+			TabularCntrPanel tcp = getTabPanel();
+			if (tcp != null)
+			{
+				tcp.setToolTipText("SQL Server Agent / msdb is NOT available on Azure SQL Database / Synapse Analytics.");
+			}
+			return false;
+		}
+
+		return super.checkDependsOnVersion(conn);
+	}
+
+	@Override
+	public boolean checkDependsOnRole(DbxConnection conn)
+	{
+		if ( ! super.checkDependsOnRole(conn) )
+			return false;
+
+		String username = conn.getConnProp() != null ? conn.getConnProp().getUsername() : "<user>";
+
+		// 1. Check that msdb exists and is accessible
+		String sqlAccess = "SELECT HAS_DBACCESS('msdb')";
+		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sqlAccess))
+		{
+			int hasAccess = 0;
+			if (rs.next())
+			{
+				Object val = rs.getObject(1);
+				if (val instanceof Number)
+					hasAccess = ((Number) val).intValue();
+			}
+
+			if (hasAccess != 1)
+			{
+				String msg = "The login '" + username + "' does not have access to database 'msdb' (HAS_DBACCESS('msdb') != 1). "
+						+ "Grant access with: USE msdb; CREATE USER [" + username + "] FOR LOGIN [" + username + "]; ALTER ROLE SQLAgentReaderRole ADD MEMBER [" + username + "];";
+				_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+				setActive(false, msg);
+
+				TabularCntrPanel tcp = getTabPanel();
+				if (tcp != null)
+					tcp.setToolTipText(msg);
+
+				return false;
+			}
+		}
+		catch (SQLException ex)
+		{
+			String msg = "Failed checking msdb access for '" + getName() + "'. Caught: " + ex.getMessage();
+			_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+			setActive(false, msg);
+			return false;
+		}
+
+		// 2. Probe SELECT permission on the msdb SQL Agent tables used by this CM
+		String sqlProbe = ""
+				+ "SELECT 1 FROM msdb.dbo.sysjobhistory   WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobsteps     WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobactivity  WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobs         WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysjobschedules WHERE 1 = 2; \n"
+				+ "SELECT 1 FROM msdb.dbo.sysschedules    WHERE 1 = 2; \n"
+				+ "";
+		try (Statement stmnt = conn.createStatement())
+		{
+			stmnt.execute(sqlProbe);
+			return true;
+		}
+		catch (SQLException ex)
+		{
+			String msg = "The login '" + username + "' lacks SELECT permission on msdb SQL Server Agent tables (" + ex.getMessage() + "). "
+					+ "Grant access with: USE msdb; ALTER ROLE SQLAgentReaderRole ADD MEMBER [" + username + "];";
+			_logger.warn("Disabling Counters Model '" + getName() + "': " + msg);
+			setActive(false, msg);
+
+			TabularCntrPanel tcp = getTabPanel();
+			if (tcp != null)
+				tcp.setToolTipText(msg);
+
+			return false;
+		}
 	}
 
 	@Override
@@ -934,6 +1028,11 @@ extends CountersModel
 
 					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipSrvRegExp) || ! dbmsSrvName.matches(skipSrvRegExp))); // NO match in the SKIP Srv regexp
 					doAlarm = (doAlarm && (StringUtil.isNullOrBlank(skipJobRegExp) || ! job_name   .matches(skipJobRegExp))); // NO match in the SKIP Job regexp
+
+					// Only alarm if the job has been running for a minimum time (a job that normally runs for seconds is not worth an alarm)
+					int minRuntimeSec     = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_RUNNING_LONG_MinRuntimeSec, DEFAULT_alarm_RUNNING_LONG_MinRuntimeSec);
+					int currentRuntimeSec = cm.getAbsValueAsInteger(r, "current_runtime_seconds", 0);
+					doAlarm = (doAlarm && currentRuntimeSec >= minRuntimeSec);
 					
 					if (doAlarm)
 					{
@@ -1168,6 +1267,8 @@ extends CountersModel
 	public static final String  DEFAULT_alarm_RUNNING_LONG_ForJobName     = "";
 	public static final String  PROPKEY_alarm_RUNNING_LONG_SkipJobName    = CM_NAME + ".alarm.system.if.status.eq.RUNNING_LONG.skip.jobName";
 	public static final String  DEFAULT_alarm_RUNNING_LONG_SkipJobName    = "";
+	public static final String  PROPKEY_alarm_RUNNING_LONG_MinRuntimeSec  = CM_NAME + ".alarm.system.if.status.eq.RUNNING_LONG.min.runtime.seconds";
+	public static final int     DEFAULT_alarm_RUNNING_LONG_MinRuntimeSec  = 120;
 	
 	public static final String  PROPKEY_alarm_MISSED                      = CM_NAME + ".alarm.system.if.status.eq.MISSED";
 	public static final boolean DEFAULT_alarm_MISSED                      = true;
@@ -1204,6 +1305,7 @@ extends CountersModel
 		list.add(new CmSettingsHelper("RUNNING_LONG SkipSrv",           PROPKEY_alarm_RUNNING_LONG_SkipSrv       , String .class, conf.getProperty       (PROPKEY_alarm_RUNNING_LONG_SkipSrv          , DEFAULT_alarm_RUNNING_LONG_SkipSrv          ), DEFAULT_alarm_RUNNING_LONG_SkipSrv          , "If 'RUNNING_LONG'; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                          new RegExpInputValidator()));
 		list.add(new CmSettingsHelper("RUNNING_LONG ForJobName",        PROPKEY_alarm_RUNNING_LONG_ForJobName    , String .class, conf.getProperty       (PROPKEY_alarm_RUNNING_LONG_ForJobName       , DEFAULT_alarm_RUNNING_LONG_ForJobName       ), DEFAULT_alarm_RUNNING_LONG_ForJobName       , "If 'RUNNING_LONG'; Only for the JobName listed (regexp is used, blank=for-all-jobs). After this rule the 'skip' rule is evaluated.",     new RegExpInputValidator()));
 		list.add(new CmSettingsHelper("RUNNING_LONG SkipJobName",       PROPKEY_alarm_RUNNING_LONG_SkipJobName   , String .class, conf.getProperty       (PROPKEY_alarm_RUNNING_LONG_SkipJobName      , DEFAULT_alarm_RUNNING_LONG_SkipJobName      ), DEFAULT_alarm_RUNNING_LONG_SkipJobName      , "If 'RUNNING_LONG'; Discard JobName listed (regexp is used). Before this rule the 'for/keep' rule is evaluated",                          new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("RUNNING_LONG MinRuntimeSec",     PROPKEY_alarm_RUNNING_LONG_MinRuntimeSec , Integer.class, conf.getIntProperty    (PROPKEY_alarm_RUNNING_LONG_MinRuntimeSec    , DEFAULT_alarm_RUNNING_LONG_MinRuntimeSec    ), DEFAULT_alarm_RUNNING_LONG_MinRuntimeSec    , "If 'RUNNING_LONG'; Only send Alarm if the job has been running for at least this many seconds (0 = no minimum). The 'status' column still shows 'RUNNING_LONG'." ));
 
 		list.add(new CmSettingsHelper("MISSED",          isAlarmSwitch, PROPKEY_alarm_MISSED                     , Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_MISSED                        , DEFAULT_alarm_MISSED                        ), DEFAULT_alarm_MISSED                        , "If 'status' is 'MISSED' send Alarm." ));
 		list.add(new CmSettingsHelper("MISSED ForSrv",                  PROPKEY_alarm_MISSED_ForSrv              , String .class, conf.getProperty       (PROPKEY_alarm_MISSED_ForSrv                 , DEFAULT_alarm_MISSED_ForSrv                 ), DEFAULT_alarm_MISSED_ForSrv                 , "If 'MISSED'; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.",            new RegExpInputValidator()));

@@ -1,5 +1,5 @@
 /**
- * dbxGraphSettings.js — user settings for the graphs on graph.html (tooltip behaviour)
+ * dbxGraphSettings.js — user settings for the graphs on graph.html (tooltip behaviour, lines hidden at start)
  *
  * Settings are global for all graphs on the page, stored per browser (localStorage), and can be
  * overridden by URL parameters (the URL wins, and is NOT saved):
@@ -7,6 +7,7 @@
  *   ttFmt=iso|isoday|time|locale|<moment fmt>  Tooltip timestamp format
  *   ttSort=true|false                          Sort tooltip lines by value (highest first)
  *   ttHideZero=true|false                      Hide lines with value 0 in the tooltip
+ *   hideIdle=true|false                        CPU idle lines (idlePct, % Idle Time, cpu_id) start hidden
  *
  * Holding SHIFT while hovering a graph temporarily switches between "all lines" and "closest line".
  *
@@ -28,11 +29,17 @@ var DbxGraphSettings = (function () {
 		locale: { label: 'Browser locale', fmt: null                        }
 	};
 
+	// CPU idle line names (legend labels) per OS:
+	//   idlePct     - CmOsMpstat (mpstat) on Linux/Solaris/AIX (from column idlePct/idl/id)
+	//   % Idle Time - CmOsMpstat (typeperf) on Windows
+	//   cpu_id      - CmOsVmstat (vmstat)
 	var DEFAULTS = {
-		mode:     'closest',  // 'closest' or 'all'
-		sort:     true,
-		hideZero: false,
-		tsFormat: 'isoday'    // a key in TS_FORMATS, or a custom moment.js format string
+		mode:       'closest',  // 'closest' or 'all'
+		sort:       true,
+		hideZero:   false,
+		tsFormat:   'isoday',   // a key in TS_FORMATS, or a custom moment.js format string
+		hideIdle:   true,       // lines in 'idleLabels' start hidden
+		idleLabels: 'idlePct, % Idle Time, cpu_id'  // comma separated, exact legend labels
 	};
 
 	var _saved     = load();     // what the user saved (or defaults)
@@ -59,11 +66,13 @@ var DbxGraphSettings = (function () {
 		var fmt  = getParameter('ttFmt',      '');
 		var sort = getParameter('ttSort',     '');
 		var zero = getParameter('ttHideZero', '');
+		var idle = getParameter('hideIdle',   '');
 
 		if (mode === 'all' || mode === 'closest') o.mode     = mode;
 		if (fmt  !== '')                          o.tsFormat = fmt;
 		if (sort !== '')                          o.sort     = (sort === 'true');
 		if (zero !== '')                          o.hideZero = (zero === 'true');
+		if (idle !== '')                          o.hideIdle = (idle === 'true');
 		return o;
 	}
 
@@ -76,6 +85,27 @@ var DbxGraphSettings = (function () {
 		} catch (e) {
 			console.log('DbxGraphSettings: problems saving settings. Caught: ' + e);
 		}
+
+		// Hide/show the idle lines in the graphs already on the page (a legend click or the URL line list sets the
+		// dataset meta 'hidden', which wins over 'dataset.hidden', so those choices are kept)
+		if (typeof _graphMap !== 'undefined')
+		{
+			_graphMap.forEach(function (dbxGraph) {
+				var chart = dbxGraph._chartObject;
+				if ( ! chart )
+					return;
+				chart.data.datasets.forEach(function (ds) { ds.hidden = isHiddenByDefault(ds.label); });
+				chart.update();
+			});
+		}
+	}
+
+	/** true if a graph line with this legend label should start hidden (CPU idle lines) */
+	function isHiddenByDefault(label)
+	{
+		if ( ! _settings.hideIdle )
+			return false;
+		return (_settings.idleLabels || '').split(',').some(function (name) { return name.trim() === label; });
 	}
 
 	/** moment.js format for a 'tsFormat' setting, or null for "browser locale" */
@@ -172,6 +202,14 @@ var DbxGraphSettings = (function () {
 				+ '        <select class="form-select form-select-sm" id="dbx-gs-tsfmt">' + fmtOptions + '</select>'
 				+ '        <input type="text" class="form-control form-control-sm mt-1" id="dbx-gs-tsfmt-custom" placeholder="moment.js format, for example: YYYY-MM-DD HH:mm:ss.SSS">'
 				+ '        <div class="form-text">Preview: <span id="dbx-gs-tsfmt-preview"></span></div>'
+				+ '        <h6 class="mt-3">Lines</h6>'
+				+ '        <div class="form-check">'
+				+ '          <input class="form-check-input" type="checkbox" id="dbx-gs-hideidle">'
+				+ '          <label class="form-check-label" for="dbx-gs-hideidle">Hide CPU idle lines (click the legend entry to show it)</label>'
+				+ '        </div>'
+				+ '        <input type="text" class="form-control form-control-sm mt-1" id="dbx-gs-idlelabels" placeholder="' + DEFAULTS.idleLabels + '">'
+				+ '        <div class="form-text">Line names (exact legend labels), comma separated. Default: <code>' + DEFAULTS.idleLabels + '</code><br>'
+				+ '          <code>idlePct</code> = mpstat on Linux/Solaris/AIX, <code>% Idle Time</code> = Windows, <code>cpu_id</code> = vmstat</div>'
 				+ '        <div class="alert alert-warning py-1 px-2 mt-2 mb-0 small" id="dbx-gs-url-note" style="display:none;"></div>'
 				+ '        <div class="form-text mt-auto pt-3">'
 				+ '          <hr class="mt-0">'
@@ -230,6 +268,8 @@ var DbxGraphSettings = (function () {
 		$('#dbx-gs-mode-' + (s.mode === 'all' ? 'all' : 'closest')).prop('checked', true);
 		$('#dbx-gs-sort')    .prop('checked', !!s.sort);
 		$('#dbx-gs-hidezero').prop('checked', !!s.hideZero);
+		$('#dbx-gs-hideidle').prop('checked', !!s.hideIdle);
+		$('#dbx-gs-idlelabels').val(s.idleLabels);
 
 		var isPreset = TS_FORMATS.hasOwnProperty(s.tsFormat);
 		$('#dbx-gs-tsfmt')       .val(isPreset ? s.tsFormat : 'custom');
@@ -244,10 +284,12 @@ var DbxGraphSettings = (function () {
 			fmt = ($('#dbx-gs-tsfmt-custom').val() || '').trim() || DEFAULTS.tsFormat;
 
 		return {
-			mode:     $('input[name="dbx-gs-mode"]:checked').val(),
-			sort:     $('#dbx-gs-sort')    .is(':checked'),
-			hideZero: $('#dbx-gs-hidezero').is(':checked'),
-			tsFormat: fmt
+			mode:       $('input[name="dbx-gs-mode"]:checked').val(),
+			sort:       $('#dbx-gs-sort')    .is(':checked'),
+			hideZero:   $('#dbx-gs-hidezero').is(':checked'),
+			tsFormat:   fmt,
+			hideIdle:   $('#dbx-gs-hideidle').is(':checked'),
+			idleLabels: ($('#dbx-gs-idlelabels').val() || '').trim() || DEFAULTS.idleLabels
 		};
 	}
 
@@ -263,6 +305,7 @@ var DbxGraphSettings = (function () {
 		tooltipFilter:   tooltipFilter,
 		tooltipItemSort: tooltipItemSort,
 		tooltipTitle:    tooltipTitle,
+		isHiddenByDefault: isHiddenByDefault,
 		openDialog:      openDialog,
 		get:             function () { return $.extend({}, _settings); }
 	};

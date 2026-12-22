@@ -64,6 +64,7 @@ import com.dbxtune.utils.HttpUtils;
 import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Connect to a URL and check if there are later software versions available.
@@ -93,6 +94,14 @@ import com.dbxtune.utils.TimeUtils;
 public abstract class CheckForUpdates
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: log a stack trace with the proxy lookup (proxy-vole) log messages.")
+	public static final String PROPKEY_proxyvole_debug_stacktaceOnLogMessages = "proxyvole.debug.stacktaceOnLogMessages";
+	public static final boolean DEFAULT_proxyvole_debug_stacktaceOnLogMessages = false;
+
 
 //	private static final boolean _printDevTrace = false;
 
@@ -1925,7 +1934,7 @@ public abstract class CheckForUpdates
 						}
 					}
 					Configuration conf = Configuration.getCombinedConfiguration();
-					if ( ! conf.getBooleanProperty("proxyvole.debug.stacktaceOnLogMessages", false) )
+					if ( ! conf.getBooleanProperty(PROPKEY_proxyvole_debug_stacktaceOnLogMessages, DEFAULT_proxyvole_debug_stacktaceOnLogMessages) )
 						t = null;
 
 					String logMsg = msg + tMsg;

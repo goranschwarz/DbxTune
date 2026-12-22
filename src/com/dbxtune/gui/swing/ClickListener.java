@@ -34,7 +34,7 @@ public class ClickListener extends MouseAdapter
 implements ActionListener
 {
 	// 500 is the default on Windows, so if the value isn't found, use that
-	private final static int clickInterval = Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") == null ? 500 : (Integer) Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval");
+	private final static int clickInterval = Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") == null ? 500 : (Integer) Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval"); // propdoc:ignore: AWT desktop property
 
 	MouseEvent lastEvent;
 	Timer      timer;

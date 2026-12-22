@@ -242,7 +242,8 @@
 
 	// Index of the first match of re (global regex) at paren depth 0 of the masked line, or -1.
 	// Depth never goes below 0, so a line starting with the ')' that closes an earlier line still counts.
-	function _findDepth0(m, re) {
+	// accept (optional): a match it returns false for is skipped.
+	function _findDepth0(m, re, accept) {
 		var depth = [], d = 0;
 		for (var i = 0; i < m.length; i++) {
 			depth.push(d);
@@ -253,7 +254,7 @@
 		re.lastIndex = 0;
 		var mt;
 		while ((mt = re.exec(m)) !== null) {
-			if (depth[mt.index] === 0) return { index: mt.index, text: mt[0] };
+			if (depth[mt.index] === 0 && (!accept || accept(mt[0]))) return { index: mt.index, text: mt[0] };
 			if (mt[0].length === 0) re.lastIndex++;
 		}
 		return null;
@@ -366,7 +367,10 @@
 		return { conds: conds, end: i };
 	}
 
-	var CMP_RE = /<>|!=|<=|>=|=|<|>/g;
+	// A whole run of operator characters, so '->', '->>', '@>', '#>>', '<@', '=>' ... are never taken for '>', '<' or '='
+	var CMP_RE  = /[-+*\/<>=~!@#%^&|?]+/g;
+	var CMP_OPS = { '<>': 1, '!=': 1, '<=': 1, '>=': 1, '=': 1, '<': 1, '>': 1, '<=>': 1 }; // <=> = MySQL null-safe equal
+	function _isCmpOp(op) { return CMP_OPS.hasOwnProperty(op); }
 	var ALIGN_MAX_LHS = 40;
 
 	// Pads the left side of single-line "lhs <op> rhs" conditions so the operators share one column.
@@ -375,7 +379,7 @@
 		var cand = [];
 		conds.forEach(function (c, k) {
 			if (c.nested.length) return;
-			var f = _findDepth0(_mask(c.text), CMP_RE);
+			var f = _findDepth0(_mask(c.text), CMP_RE, _isCmpOp);
 			if (!f) return;
 			var lhs = c.text.substring(0, f.index).replace(/\s+$/, '');
 			if (lhs === '' || lhs.length > ALIGN_MAX_LHS) return;

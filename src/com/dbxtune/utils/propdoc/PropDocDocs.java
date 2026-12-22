@@ -179,6 +179,7 @@ public class PropDocDocs
 	{
 		List<String> notes = new ArrayList<>();
 		if (e.unit != null && ! e.unit.isEmpty() && (e.defaultValue == null || e.defaultValue.isEmpty())) notes.add("unit: " + e.unit);
+		if (e.deprecated)      notes.add(e.replacedBy != null ? "deprecated, use `" + e.replacedBy + "`" : "deprecated");
 		if (e.restartRequired) notes.add("restart required");
 		if (e.sensitive)       notes.add("secret");
 		if (e.since != null)   notes.add("since " + e.since);
@@ -236,6 +237,7 @@ public class PropDocDocs
 			if (e.since != null) m.put("s", e.since);
 			if (e.restartRequired) m.put("r", true);
 			if (e.sensitive) m.put("x", true);
+			if (e.deprecated) m.put("o", e.replacedBy != null ? e.replacedBy : "");
 			rows.add(m);
 		}
 		// "</" inside a <script> would end it
@@ -321,6 +323,7 @@ public class PropDocDocs
 		"        if (e.v !== undefined) meta.push('default: <b>' + esc(e.v) + '</b>' + (e.u ? ' ' + esc(e.u) : ''));",
 		"        else if (e.u) meta.push('unit: ' + esc(e.u));",
 		"        meta.push(e.t.length ? 'tools: ' + e.t.map(t => esc(t)).join(', ') : 'all tools');",
+		"        if (e.o !== undefined) meta.push('<b>deprecated</b>' + (e.o ? ', use <span class=\"k\">' + esc(e.o) + '</span>' : ''));",
 		"        if (e.r) meta.push('restart required');",
 		"        if (e.x) meta.push('secret');",
 		"        if (e.s) meta.push('since ' + esc(e.s));",

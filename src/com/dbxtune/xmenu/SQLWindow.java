@@ -143,7 +143,7 @@ extends XmenuActionBase
 			if (props != null)
 			{
 				noExec = props.getProperty("noexec",  noExec + "").equalsIgnoreCase("true");
-				goPsql = props.getProperty("go.psql", goPsql + "").equalsIgnoreCase("true");
+				goPsql = props.getProperty("go.psql", goPsql + "").equalsIgnoreCase("true"); // propdoc:ignore: xmenu entry parameter
 			}
 			
 			QueryWindow qf = new QueryWindow(newConn, sql, false, null, closeConnOnExit, WindowType.JFRAME, getConfiguration());

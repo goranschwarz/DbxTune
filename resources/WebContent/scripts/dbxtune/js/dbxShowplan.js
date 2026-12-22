@@ -911,6 +911,18 @@
 			"					</div>",
 			"				</details>",
 
+			// Oracle only: the bind values in the plan text (Peeked Binds, Captured Binds, the Binds of a SQL Monitor report). See _oraShowplanFillParams()
+			"				<!-- ▶ Parameters -->",
+			"				<details id='dbx-osp-sect-params' style='display:none;border:1px solid var(--sp-border);border-radius:3px;background:var(--sp-bg-2);margin-bottom:4px;'>",
+			"					<summary style='cursor:pointer;padding:5px 10px;font-size:0.85em;font-weight:600;list-style:none;user-select:none;'>&#9881;&#65039; Parameters<span id='dbx-osp-params-summary-info' style='font-weight:normal;color:var(--sp-text-5);'></span></summary>",
+			"					<div style='padding:4px 8px 8px 8px;'>",
+			"						<div id='dbx-osp-params-table' style='overflow-x:auto;'></div>",
+			"						<button type='button' id='dbx-osp-params-compileBtn' class='btn btn-outline-secondary btn-sm' style='margin:4px 4px 0 0;' onclick=\"oraShowplanSetParametersInSql('compile');\">Apply compile-time values to SQL Text</button>",
+			"						<button type='button' id='dbx-osp-params-runtimeBtn' class='btn btn-outline-secondary btn-sm' style='margin:4px 4px 0 0;' onclick=\"oraShowplanSetParametersInSql('runtime');\">Apply run-time values to SQL Text</button>",
+			"						<div id='dbx-osp-params-note' style='font-size:0.8em;color:var(--sp-text-5);margin-top:6px;'></div>",
+			"					</div>",
+			"				</details>",
+
 			// What the collector has stored about the tables of the plan (columns, statistics, indexes, sizes). The names are taken from
 			// the plan that is drawn: the tables AND the indexes (the server finds the table of an index).
 			"				<!-- ▶ Table Information (lazy-loaded on first expand) -->",
@@ -2088,8 +2100,10 @@
 			}
 		}
 
-		if (queryPlanHashArr.length > 0 && $('#dbx-view-ssShowplan-objectName').text() === '') {
-			$('#dbx-view-ssShowplan-objectName').text('QueryHash=' + queryHashArr[0] + ', QueryPlanHash=' + queryPlanHashArr[0]);
+		// The first statement WITH a hash: in a batch/procedure plan the first one is often e.g. SET NOCOUNT ON (no hash)
+		var hashIdx = queryHashArr.findIndex(function (h) { return !!h; });
+		if (hashIdx >= 0 && $('#dbx-view-ssShowplan-objectName').text() === '') {
+			$('#dbx-view-ssShowplan-objectName').text('QueryHash=' + queryHashArr[hashIdx] + ', QueryPlanHash=' + queryPlanHashArr[hashIdx]);
 		}
 
 		// When the XML plan carries no StatementText, fall back to the lastKnownSql-derived message
@@ -2136,6 +2150,15 @@
 	function _aseStripDynamicSqlWrapper(text) {
 		if (!text) return text;
 		return text.replace(DYNAMIC_SQL_WRAPPER_RE, '');
+	}
+
+	// No SQL text given, or only comments (e.g. "-- SQL text not sampled ..." from Top SQL Explorer):
+	// use the statement in the XML plan (<text><![CDATA[SQL Text: ...]]></text>) instead
+	function _aseSqlTextOrPlanSql(sqlText, planText, isXml) {
+		var given = (_aseStripHtmlWrapper(sqlText) || '').trim();
+		var onlyComments = given.split('\n').every(function (l) { return !l.trim() || l.trim().indexOf('--') === 0; });
+		if (!isXml || !onlyComments || typeof AseShowplan === 'undefined' || !AseShowplan.extractSqlText) return sqlText;
+		return AseShowplan.extractSqlText(planText) || sqlText;
 	}
 
 	var _aseShowplanZoom = undefined;
@@ -2749,6 +2772,7 @@
 				? Boolean(AseShowplan.extractXml(planText))
 				: /(?:<\?xml\b|<query(?:\s|>))/i.test(planText);
 		}
+		sqlText = _aseSqlTextOrPlanSql(sqlText, planText, isXml);
 
 		$('#dbx-view-aseShowplan-objectName', $dlg).text(objectName || '');
 		$('#dbx-view-aseShowplan-plan-summary', $dlg).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
@@ -2994,6 +3018,7 @@
 					onFindingsChanged: renderOraAnalysisSection
 				});
 				_oraShowplanApplyPropsVisibility();
+				_oraShowplanFillParams(parsed);
 				graphEl.style.display = '';
 				if (fallbackEl) fallbackEl.style.display = 'none';
 				return;
@@ -3005,6 +3030,7 @@
 
 		// Nothing to draw: say why, and show the text
 		_oraShowplanLastParsed = null;
+		_oraShowplanFillParams(null);
 		var oraSumClear = document.getElementById('dbx-view-oraShowplan-summaryBar');
 		if (oraSumClear) { oraSumClear.innerHTML = ''; oraSumClear.style.display = 'none'; }
 		$(graphEl).empty();
@@ -3018,6 +3044,100 @@
 		var rawSect = document.getElementById('dbx-osp-sect-plan');
 		if (rawSect) rawSect.open = true;
 	}
+
+	/** The bind values of the (first) Oracle plan that is drawn: [ { pos, name, type, compile, runtime } ] (dbxShowplanOracle.js) */
+	function _oraShowplanBinds(parsed) {
+		if (!parsed || _oraShowplanVendor === 'MySQL' || _oraShowplanVendor === 'DB2/') return [];
+		var pi = parsed.statements[0].steps[0].root._planInfo || {};
+		return pi.binds || [];
+	}
+
+	/**
+	 * The "Parameters" section of the Oracle dialog: the bind values in the plan text, as the SQL Server dialog shows its parameters.
+	 * Compile-time = 'Peeked Binds' (what the plan was made for). Run-time = the 'Binds' of a SQL Monitor report (this execution),
+	 * or 'Captured Binds' (V$SQL_BIND_CAPTURE, which the collector adds below the plan: a recent execution, captured at most every 15 minutes).
+	 */
+	function _oraShowplanFillParams(parsed) {
+		var sect  = document.getElementById('dbx-osp-sect-params');
+		if (!sect) return;
+		var binds = _oraShowplanBinds(parsed);
+		if (!binds.length) { sect.style.display = 'none'; return; }
+
+		var pi = parsed.statements[0].steps[0].root._planInfo;
+		var capturedTitle = Object.keys(pi.sections || {}).filter(function (t) { return /^Captured Binds/i.test(t); })[0];
+		var runtimeFrom   = pi.monitor ? 'this execution (SQL Monitor report)'
+		                  : capturedTitle ? 'V$SQL_BIND_CAPTURE: the values of a recent execution, captured at most every 15 minutes'
+		                    + ((/last captured ([^)]+)/.exec(capturedTitle) || [])[1] ? ', last at ' + /last captured ([^)]+)/.exec(capturedTitle)[1] : '') : '';
+		var hasCompile = binds.some(function (b) { return b.compile !== undefined; });
+		var hasRuntime = binds.some(function (b) { return b.runtime !== undefined; });
+
+		var th = 'style="text-align:left;padding:2px 10px 2px 0;border-bottom:1px solid var(--sp-border-2);"';
+		var td = 'style="padding:2px 10px 2px 0;vertical-align:top;"';
+		var html = '<table style="font-size:0.8em;border-collapse:collapse;"><tr><th ' + th + '>Pos</th><th ' + th + '>Name</th><th ' + th + '>Type</th>'
+			+ (hasCompile ? '<th ' + th + '>Compile-time value (Peeked Binds)</th>' : '') + (hasRuntime ? '<th ' + th + '>Run-time value</th>' : '') + '</tr>';
+		binds.forEach(function (b) {
+			html += '<tr><td ' + td + '>' + b.pos + '</td><td ' + td + '><code>' + escapeHtml(b.name || '') + '</code></td><td ' + td + '>' + escapeHtml(b.type || '') + '</td>'
+				+ (hasCompile ? '<td ' + td + '><code>' + escapeHtml(b.compile === undefined ? '' : b.compile) + '</code></td>' : '')
+				+ (hasRuntime ? '<td ' + td + '><code>' + escapeHtml(b.runtime === undefined ? '' : b.runtime) + '</code></td>' : '') + '</tr>';
+		});
+		html += '</table>';
+		document.getElementById('dbx-osp-params-table').innerHTML = html;
+		document.getElementById('dbx-osp-params-compileBtn').style.display = hasCompile ? '' : 'none';
+		document.getElementById('dbx-osp-params-runtimeBtn').style.display = hasRuntime ? '' : 'none';
+		document.getElementById('dbx-osp-params-note').textContent = hasRuntime ? 'Run-time values: from ' + runtimeFrom + '.' : '';
+
+		var info = [];
+		if (hasCompile) info.push('compile');
+		if (hasRuntime) info.push('runtime');
+		document.getElementById('dbx-osp-params-summary-info').textContent = ' (' + binds.length + ' bind' + (binds.length === 1 ? '' : 's') + ': ' + info.join(', ') + ')';
+		sect.style.display = '';
+		sect.open = false;
+	}
+
+	/**
+	 * Put the bind values into the SQL text: ":N" becomes "42", followed by a comment with ":N". A bind is found by its name, and when the plan does not have the
+	 * names (Peeked Binds alone: "1 - (NUMBER): 42") by its position: the Nth bind in the text. Binds in strings and comments are left alone.
+	 */
+	window.oraShowplanSetParametersInSql = function (kind) {
+		var binds = _oraShowplanBinds(_oraShowplanLastParsed);
+		if (!binds.length) return;
+		var byName = {}, byPos = {};
+		binds.forEach(function (b) { if (b.name) byName[b.name.toUpperCase()] = b; byPos[b.pos] = b; });
+
+		// A value as SQL: Peeked Binds prints NULL as '(null)', and a DATE / TIMESTAMP unquoted in the session's NLS format
+		function sqlValue(b) {
+			var v = b[kind];
+			if (v === undefined || v === '') return undefined;
+			if (v === '(null)' || v === 'NULL') return 'NULL';
+			if (/^(DATE|TIMESTAMP)/i.test(b.type || '') && !/^(TO_|')/i.test(v)) return "'" + v.replace(/'/g, "''") + "'";
+			return v;
+		}
+
+		var $sql = $('#dbx-view-oraShowplan-sqlContent');
+		var src = $sql.text(), out = '', i = 0, nth = 0;
+		while (i < src.length) {
+			var ch = src[i], nx = src[i + 1], end = undefined;   // (explicitly: a 'var' in a loop keeps the value of the previous round)
+			if (ch === '-' && nx === '-')       { end = src.indexOf('\n', i); end = end < 0 ? src.length : end; }
+			else if (ch === '/' && nx === '*')  { end = src.indexOf('*/', i + 2); end = end < 0 ? src.length : end + 2; }
+			else if (ch === '\'' || ch === '"') { end = i + 1; while (end < src.length && src[end] !== ch) end++; end++; }
+			else if (ch === ':' && !/[\w$#:]/.test(src[i - 1] || '')) {
+				var bm = /^:("[^"]+"|[\w$#]+)/.exec(src.substring(i));
+				if (bm) {
+					nth++;
+					var b = byName[bm[0].toUpperCase()] || byPos[nth];
+					var v = b ? sqlValue(b) : undefined;
+					out += v === undefined ? bm[0] : v + ' /* ' + bm[0] + ' */';
+					i += bm[0].length;
+					continue;
+				}
+			}
+			if (end !== undefined) { out += src.substring(i, end); i = end; continue; }
+			out += ch;
+			i++;
+		}
+		$sql.text(out);
+		if (typeof Prism !== 'undefined') Prism.highlightAll();
+	};
 
 	window.oraShowplanFormatSql = function (silent) {
 		_formatSqlBlock('dbx-view-oraShowplan-sqlContent', _oraShowplanVendor === 'MySQL' ? 'mysql' : _oraShowplanVendor === 'DB2/' ? 'db2' : 'plsql', silent === true);
@@ -4002,6 +4122,7 @@ function _initGlobalEscClose() {
 			if (!e.relatedTarget) return;
 			var data = $(e.relatedTarget).data();
 			var isXml = data.planisxml === true || data.planisxml === 'true';
+			var aseSqlText = _aseSqlTextOrPlanSql(data.sqltext, data.plan, isXml);
 
 			$('#dbx-view-aseShowplan-objectName', this).text(data.objectname || '');
 			$('#dbx-view-aseShowplan-plan-summary', this).html(isXml ? '&#128202; Graphical Plan (Cached Plan XML)' : '&#128202; Graphical Plan (sp_showplan)');
@@ -4011,7 +4132,7 @@ function _initGlobalEscClose() {
 			$planEl.text(displayedPlanText);
 			$planEl.attr('class', isXml ? 'language-xml line-numbers dbx-view-sqltext-content' : 'line-numbers dbx-view-sqltext-content');
 			_aseUpdateRawPlanInfo(displayedPlanText, isXml, null);
-			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(data.sqltext) || '');
+			$('#dbx-view-aseShowplan-sqlContent', this).text(_aseStripHtmlWrapper(aseSqlText) || '');
 			_autoFormatSql(aseShowplanFormatSql);
 			// NOT rendered here - show.bs.modal fires before the modal is actually visible (still
 			// display:none / mid-transition), so #dbx-view-aseShowplan-graphContent measures as
@@ -4034,7 +4155,7 @@ function _initGlobalEscClose() {
 				var tiDb  = data.dbname || '';
 				tiBody.setAttribute('data-srv',     tiSrv);
 				tiBody.setAttribute('data-dbname',  tiDb);
-				tiBody.setAttribute('data-sqltext', data.sqltext || '');
+				tiBody.setAttribute('data-sqltext', aseSqlText || '');
 				// Not supplied on this path - clear what a previous programmatic open may have left behind,
 				// so the LLM sections never pick up another statement's (or server's) values
 				tiBody.setAttribute('data-workloaddata', '');

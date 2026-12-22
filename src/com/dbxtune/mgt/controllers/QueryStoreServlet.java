@@ -53,8 +53,7 @@ import com.dbxtune.CounterController;
 import com.dbxtune.ExtractionType;
 import com.dbxtune.ICounterController;
 import com.dbxtune.central.controllers.Helper;
-import com.dbxtune.pcs.PersistentCounterHandler;
-import com.dbxtune.pcs.PersistWriterJdbc;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.pcs.report.content.sqlserver.SqlServerAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.DbUtils;
@@ -2476,9 +2475,7 @@ extends HttpServlet
 
 	private static DbxConnection getConnectionForTimestamp(Timestamp ts)
 	{
-		if (!PersistentCounterHandler.hasInstance())
-			return null;
-		PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
+		RecordingFileSet writer = RecordingFileSet.getActive();
 		if (writer == null)
 			return null;
 		return CmDataServlet.getConnectionForTimestamp(ts, writer);

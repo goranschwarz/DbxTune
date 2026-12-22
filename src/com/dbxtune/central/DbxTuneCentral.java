@@ -95,10 +95,13 @@ import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.cleanup.DsrPriorityFileWriter;
 import com.dbxtune.central.lmetrics.LocalMetricsCollectorThread;
 import com.dbxtune.central.lmetrics.LocalMetricsCounterController;
+import com.dbxtune.central.lmetrics.LocalMetricsSpool;
 import com.dbxtune.central.pcs.CentralPcsDirectoryReceiver;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.central.pcs.CentralPersistWriterJdbc;
+import com.dbxtune.central.pcs.CentralPersistWriterJdbc.H2ShutdownType;
+import com.dbxtune.central.pcs.ICentralPersistWriter;
 import com.dbxtune.central.pcs.H2CentralDbAutoUpgrade;
 import com.dbxtune.central.pcs.DbxCentralRealm;
 import com.dbxtune.central.pcs.H2WriterStatCronTask;
@@ -110,9 +113,12 @@ import com.dbxtune.cm.os.CmOsUptime;
 import com.dbxtune.cm.os.CmOsVmstat;
 import com.dbxtune.gui.GuiLogAppender;
 import com.dbxtune.gui.Log4jTableModel;
+import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistReader;
+import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.pcs.report.senders.ReportSenderToMail;
+import com.dbxtune.sql.conn.ConnectionProp;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.CronUtils;
 import com.dbxtune.utils.DbxEnvironment;
@@ -134,6 +140,30 @@ import it.sauronsoftware.cron4j.Scheduler;
 public class DbxTuneCentral
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's TCP server for DbxCentral's database (so other programs can read it while DbxCentral runs).")
+	public static final String  PROPKEY_h2TcpStartServer = "h2.tcp.startServer";
+	public static final boolean DEFAULT_h2TcpStartServer = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's web console for DbxCentral's database.")
+	public static final String  PROPKEY_h2WebStartServer = "h2.web.startServer";
+	public static final boolean DEFAULT_h2WebStartServer = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Start H2's PostgreSQL protocol server for DbxCentral's database.")
+	public static final String  PROPKEY_h2PgStartServer  = "h2.pg.startServer";
+	public static final boolean DEFAULT_h2PgStartServer  = true;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's TCP server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2TcpPort = "h2.tcp.port";
+	public static final int     DEFAULT_h2TcpPort = 9092;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's web console; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2WebPort = "h2.web.port";
+	public static final int     DEFAULT_h2WebPort = 8082;
+
+	@PropDoc(tools = "central", level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2PgPort  = "h2.pg.port";
+	public static final int     DEFAULT_h2PgPort  = 5435;
 
 	@PropDoc(tools = "central", restartRequired = true, desc = "DbxCentral's web server port (HTTP) on Linux/Unix. The collectors send their samples to this port too.")
 	public static final String  PROPKEY_WEB_PORT = "DbxTuneCentral.web.http.port";
@@ -574,6 +604,14 @@ public class DbxTuneCentral
 			Configuration.setInstance(Configuration.SYSTEM_CONF, appProps);
 		}
 
+		// Deprecated property name: 'DbxCentral.baseUrl' --> 'DbxCentral.public.base.url'
+		String deprecatedBaseUrl = Configuration.getCombinedConfiguration().getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated, "");
+		if (StringUtil.hasValue(deprecatedBaseUrl))
+		{
+			boolean publicIsSet = StringUtil.hasValue(Configuration.getCombinedConfiguration().getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, ""));
+			_logger.warn("The property '" + DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated + "' is deprecated, use '" + DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl + "' instead."
+					+ (publicIsSet ? " Both are set, so '" + DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated + "' is ignored." : ""));
+		}
 
 		_logger.info("getHomeDir(): " + getAppHomeDir());
 		_logger.info("getDataDir(): " + getAppDataDir());
@@ -875,10 +913,17 @@ public class DbxTuneCentral
 			stepStartTime = System.currentTimeMillis(); stopLocalPcsDirectoryReceiver(); logCloseStepTime("stopLocalPcsDirectoryReceiver", stepStartTime);
 			stepStartTime = System.currentTimeMillis(); stopWebServer();                 logCloseStepTime("stopWebServer",                 stepStartTime);
 			stepStartTime = System.currentTimeMillis(); stopReceiverAlarmChecker();      logCloseStepTime("stopReceiverAlarmChecker",      stepStartTime); // Do not send any "missing data from xxxTune collector"
-			stepStartTime = System.currentTimeMillis(); stopAlarmHandler();              logCloseStepTime("stopAlarmHandler",              stepStartTime); // No more Alarms will be sent
 			stepStartTime = System.currentTimeMillis(); stopScheduler();                 logCloseStepTime("stopScheduler",                 stepStartTime); // No more "cron" jobs
-			stepStartTime = System.currentTimeMillis(); stopLocalMetricsMonitor();       logCloseStepTime("stopLocalMetricsMonitor",       stepStartTime);
+
+			// With H2 'shutdown defrag/compact' (can take hours), Local Metrics keeps running during stopCentralPcs(), saving to a spool database.
+			// On any other shutdown (or if the spool can't be used), Local Metrics is stopped here, as before.
+			stepStartTime = System.currentTimeMillis(); switchLocalMetricsToSpool();     logCloseStepTime("switchLocalMetricsToSpool",     stepStartTime);
+
 			stepStartTime = System.currentTimeMillis(); stopCentralPcs();                logCloseStepTime("stopCentralPcs",                stepStartTime); // if it's a H2 DB, it might take time to stop (if defrag/compress is requested)
+			stepStartTime = System.currentTimeMillis(); stopLocalMetricsMonitor();       logCloseStepTime("stopLocalMetricsMonitor",       stepStartTime); // also closes the spool database
+
+			// Stopped after Local Metrics, so its alarms (disk full, CPU...) are still sent during the 'shutdown defrag'
+			stepStartTime = System.currentTimeMillis(); stopAlarmHandler();              logCloseStepTime("stopAlarmHandler",              stepStartTime); // No more Alarms will be sent
 
 			stepStartTime = System.currentTimeMillis(); sendCounterUsageInfo();          logCloseStepTime("sendCounterUsageInfo",          stepStartTime);
 		}
@@ -1308,13 +1353,13 @@ public class DbxTuneCentral
 				List<String> webSwitches = new ArrayList<>();
 				List<String> pgSwitches  = new ArrayList<>();
 
-				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.tcp.startServer", true);
-				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.web.startServer", true);
-				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty("h2.pg.startServer",  true);
+				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2TcpStartServer, DEFAULT_h2TcpStartServer);
+				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2WebStartServer, DEFAULT_h2WebStartServer);
+				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2PgStartServer,  DEFAULT_h2PgStartServer);
 
-				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.tcp.port", 9092);
-				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.web.port", 8082);
-				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty("h2.pg.port",  5435);
+				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2TcpPort, DEFAULT_h2TcpPort);
+				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2WebPort, DEFAULT_h2WebPort);
+				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2PgPort,  DEFAULT_h2PgPort);
 
 				tcpBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(tcpBasePortNumber);
 				webBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(webBasePortNumber);
@@ -1694,13 +1739,61 @@ public class DbxTuneCentral
 		}
 	}
 
-	public static void stopLocalMetricsMonitor() 
+	public static void stopLocalMetricsMonitor()
 	throws Exception
 	{
+		// Close the spool first: it waits for a save in progress (an interrupt while H2 writes could harm the spool file)
+		LocalMetricsSpool.close();
+
 		if (_localMetrics != null)
 		{
 			_logger.info("Stopping Local Metrics Monitoring thread.");
 			_localMetrics.shutdown();
+			_localMetrics = null;
+		}
+	}
+
+	/**
+	 * At shutdown with H2 'SHUTDOWN DEFRAG' or 'SHUTDOWN COMPACT' (which can take hours): let Local Metrics save to a spool database while DBX_CENTRAL is stopped.<br>
+	 * The spool is copied into DBX_CENTRAL after the restart, see {@link LocalMetricsSpool}.<br>
+	 * On any other shutdown, or if the spool can't be opened, Local Metrics is stopped now (as before).
+	 */
+	private static void switchLocalMetricsToSpool()
+	throws Exception
+	{
+		if (_localMetrics == null)
+			return;
+
+		ConnectionProp mainConnProp = null;
+		if (CentralPcsWriterHandler.hasInstance())
+		{
+			for (ICentralPersistWriter pw : CentralPcsWriterHandler.getInstance().getWriters())
+			{
+				if (pw instanceof CentralPersistWriterJdbc)
+					mainConnProp = ((CentralPersistWriterJdbc) pw).getStorageConnectionProps();
+			}
+		}
+
+		// Only a long H2 shutdown needs the spool (a normal 'SHUTDOWN' takes seconds)
+		boolean isH2 = mainConnProp != null && mainConnProp.getUrl() != null && mainConnProp.getUrl().startsWith("jdbc:h2:");
+		H2ShutdownType h2ShutdownType = CentralPersistWriterJdbc.getRequestedH2ShutdownType();
+		boolean longShutdown = isH2 && (h2ShutdownType == H2ShutdownType.DEFRAG || h2ShutdownType == H2ShutdownType.COMPACT);
+
+		if ( ! longShutdown || ! LocalMetricsSpool.open(mainConnProp) )
+		{
+			stopLocalMetricsMonitor();
+			return;
+		}
+
+		// Samples still waiting in the queue would be discarded when the writer stops: save them to the spool
+		if (CentralPcsWriterHandler.hasInstance())
+		{
+			List<PersistContainer> queued = CentralPcsWriterHandler.getInstance().drainLocalMetricsQueue();
+			for (PersistContainer pc : queued)
+				LocalMetricsSpool.save(pc);
+
+			if ( ! queued.isEmpty() )
+				_logger.info("Local Metrics spool: saved " + queued.size() + " queued samples to the spool.");
 		}
 	}
 
@@ -1817,6 +1910,33 @@ public class DbxTuneCentral
 		else
 		{
 			_logger.info("Note: The Local PCS Directory Receiver was NOT started. To start this: create the directory '" + receiveDir + "' or set property '" + CentralPcsDirectoryReceiver.PROPKEY_forceStart + " = true'.");
+
+			// The directory may be created later: a collector with 'PersistWriterToDbxCentral.writer.type = file' creates it at its start
+			// (for example after a reboot that emptied /tmp, when DbxCentral starts before the collectors).
+			// Check now and then, and start the receiver when it exists. The files written meanwhile are read when it starts.
+			int checkMinutes = Configuration.getCombinedConfiguration().getIntProperty(CentralPcsDirectoryReceiver.PROPKEY_checkDirIntervalMinutes, CentralPcsDirectoryReceiver.DEFAULT_checkDirIntervalMinutes);
+			if (checkMinutes > 0)
+			{
+				_logger.info("The Local PCS Directory Receiver will be started when the directory '" + receiveDir + "' exists. Checking every " + checkMinutes + " minutes (property '" + CentralPcsDirectoryReceiver.PROPKEY_checkDirIntervalMinutes + "', 0 = do not check).");
+
+				Thread checkThread = new Thread(() ->
+				{
+					while (true)
+					{
+						try { Thread.sleep(checkMinutes * 60_000L); }
+						catch (InterruptedException ex) { return; }
+
+						if (FileUtils.isDirectoryCreated(receiveDir))
+						{
+							_logger.info("The directory '" + receiveDir + "' has been created. Starting the Local PCS Directory Receiver.");
+							CentralPcsDirectoryReceiver.startWatcher(receiveDir);
+							return;
+						}
+					}
+				}, "PcsDirectoryReceiverStarter");
+				checkThread.setDaemon(true);
+				checkThread.start();
+			}
 		}
 	}
 

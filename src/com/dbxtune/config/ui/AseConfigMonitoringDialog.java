@@ -76,10 +76,12 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the ASE monitoring configuration dialog (what to do on exit, ...).")
 public class AseConfigMonitoringDialog
     extends JDialog
     implements ActionListener

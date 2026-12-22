@@ -32,10 +32,30 @@ import com.dbxtune.pcs.report.DailySummaryReportFactory;
 import com.dbxtune.pcs.report.IDailySummaryReport;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class DailyCentralSummaryReport
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DbxCentral's own Daily Summary Report (of the DbxCentral machine): set the report period with the `dsr.reporting.period.*` settings. false = the report's own default period.")
+	public static final String  PROPKEY_periodSet         = "dsr.reporting.period.set";
+	public static final boolean DEFAULT_periodSet         = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, unit = "days", desc = "DbxCentral's own Daily Summary Report: how many days before today the period starts (0 = today).")
+	public static final String  PROPKEY_periodDays        = "dsr.reporting.period.days";
+	public static final int     DEFAULT_periodDays        = 0;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DbxCentral's own Daily Summary Report: the hour (0-23) the period starts.")
+	public static final String  PROPKEY_periodStartHour   = "dsr.reporting.period.start.hour";
+	public static final int     DEFAULT_periodStartHour   = 0;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DbxCentral's own Daily Summary Report: the minute (0-59) the period starts.")
+	public static final String  PROPKEY_periodStartMinute = "dsr.reporting.period.start.minute";
+	public static final int     DEFAULT_periodStartMinute = 0;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DbxCentral's own Daily Summary Report: the hour (0-23) the period ends (today).")
+	public static final String  PROPKEY_periodEndHour     = "dsr.reporting.period.end.hour";
+	public static final int     DEFAULT_periodEndHour     = 23;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DbxCentral's own Daily Summary Report: the minute (0-59) the period ends.")
+	public static final String  PROPKEY_periodEndMinute   = "dsr.reporting.period.end.minute";
+	public static final int     DEFAULT_periodEndMinute   = 59;
 
 	//---------------------------------------------
 	// NOTE -- NOTE -- NOTE -- NOTE -- NOTE -- NOTE --
@@ -121,16 +141,16 @@ public class DailyCentralSummaryReport
 	private static void setReportingPeriod(IDailySummaryReport report)
 	{
 		Configuration conf = Configuration.getCombinedConfiguration();
-		boolean setReportingPeriod = conf.getBooleanProperty("dsr.reporting.period.set", true);
+		boolean setReportingPeriod = conf.getBooleanProperty(PROPKEY_periodSet, DEFAULT_periodSet);
 		if (setReportingPeriod)
 		{
 			// (Nearly 2 days) -->> 1 days 23 hours and 59 seconds
 			// (Nearly 1 days) -->> 0 days 23 hours and 59 seconds
-			int days            = conf.getIntProperty("dsr.reporting.period.days"        , 0); 
-			int beginTimeHour   = conf.getIntProperty("dsr.reporting.period.start.hour"  , 0);
-			int beginTimeMinute = conf.getIntProperty("dsr.reporting.period.start.minute", 0);
-			int endTimeHour     = conf.getIntProperty("dsr.reporting.period.end.hour"    , 23);
-			int endTimeMinute   = conf.getIntProperty("dsr.reporting.period.end.minute"  , 59);
+			int days            = conf.getIntProperty(PROPKEY_periodDays       , DEFAULT_periodDays); 
+			int beginTimeHour   = conf.getIntProperty(PROPKEY_periodStartHour  , DEFAULT_periodStartHour);
+			int beginTimeMinute = conf.getIntProperty(PROPKEY_periodStartMinute, DEFAULT_periodStartMinute);
+			int endTimeHour     = conf.getIntProperty(PROPKEY_periodEndHour    , DEFAULT_periodEndHour);
+			int endTimeMinute   = conf.getIntProperty(PROPKEY_periodEndMinute  , DEFAULT_periodEndMinute);
 
 			LocalDateTime now = LocalDateTime.now();
 			

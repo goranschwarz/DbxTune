@@ -46,7 +46,9 @@ import com.dbxtune.alarm.events.AlarmEventLastBackupFailed;
 import com.dbxtune.alarm.events.AlarmEventLastDbBackupFailed;
 import com.dbxtune.alarm.events.AlarmEventLastWalBackupFailed;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventStackDump;
+import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cm.CmSettingsHelper;
+import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
 import com.dbxtune.cm.CountersModel;
@@ -54,6 +56,8 @@ import com.dbxtune.cm.CountersModelAppend;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.gui.TabularCntrPanelAppend;
+import com.dbxtune.hostmon.HostMonitorConnectionCloud;
+import com.dbxtune.hostmon.HostMonitorConnectionGcp;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoSqlServer;
@@ -131,7 +135,14 @@ extends CountersModelAppend
 	//------------------------------------------------------------
 	// Implementation
 	//------------------------------------------------------------
-	
+	private boolean _useCloudLogging = false;
+
+	private boolean isCloudLoggingEnabled()
+	{
+		return getCounterController() != null
+			&& getCounterController().getHostMonConnection() instanceof HostMonitorConnectionCloud;
+	}
+
 	private void addTrendGraphs()
 	{
 	}
@@ -178,6 +189,12 @@ extends CountersModelAppend
 	@Override
 	public String getSqlForVersion(DbxConnection conn, DbmsVersionInfo versionInfo)
 	{
+		if (_useCloudLogging || isCloudLoggingEnabled())
+		{
+			// Return a 0-row schema-defining query; rows are populated from Cloud Logging in localCalculation()
+			return "SELECT CAST(NULL AS datetime) AS LogDate, CAST(NULL AS varchar(64)) AS ProcessInfo, CAST(NULL AS nvarchar(4000)) AS Text WHERE 1 = 2";
+		}
+
 		return "exec master.dbo.xp_readerrorlog 0, 1, NULL, NULL, ${prevSampleTs}, NULL"; 
 	}
 
@@ -190,6 +207,21 @@ extends CountersModelAppend
 	@Override
 	public boolean checkDependsOnRole(DbxConnection conn)
 	{
+		// When connected via Cloud HostMon (e.g. GCP Cloud SQL), read the SQL Server error log from Cloud Logging
+		// instead of xp_readerrorlog (which requires sysadmin and is unavailable on Cloud SQL).
+		if (isCloudLoggingEnabled())
+		{
+			_useCloudLogging = true;
+			if (getCounterController().getHostMonConnection() instanceof HostMonitorConnectionGcp)
+			{
+				HostMonitorConnectionGcp gcpConn = (HostMonitorConnectionGcp) getCounterController().getHostMonConnection();
+				if (gcpConn.getLoggingClient() != null)
+					gcpConn.getLoggingClient().setLogName(com.dbxtune.cloud.GcpLoggingClient.LOG_NAME_SQLSERVER);
+			}
+			_logger.info("CmErrorLog: Cloud HostMon detected; will read SQL Server error log via Cloud Logging ('cloudsql.googleapis.com/sqlserver.err') instead of xp_readerrorlog.");
+			return true;
+		}
+
 		String sql = "exec xp_readerrorlog 0, 1, null, null, '20500101' /* ${cmCollectorName} */ "; // a long time in the future
 		try (Statement stmnt = conn.createStatement())
 		{
@@ -247,6 +279,9 @@ extends CountersModelAppend
 	@Override
 	public String getSql()
 	{
+		if (_useCloudLogging)
+			return super.getSql();
+
 		// xp_readerrorlog parameters:
 		// 1 - Value of error log file you want to read: 0 = current, 1 = Archive #1, 2 = Archive #2, etc...
 		// 2 - Log file type: 1 or NULL = error log, 2 = SQL Agent log
@@ -272,6 +307,30 @@ extends CountersModelAppend
 			
 //			return "master.dbo.xp_readerrorlog 0, 1, NULL, NULL, '" + prevSample + "', NULL"; 
 			return sqlText.replace("${prevSampleTs}", "'" + prevSample.toString() + "'");
+		}
+	}
+
+	@Override
+	public void localCalculation(CounterSample newSample)
+	{
+		if (_useCloudLogging && isCloudLoggingEnabled())
+		{
+			HostMonitorConnectionCloud cloudConn = (HostMonitorConnectionCloud) getCounterController().getHostMonConnection();
+			try
+			{
+				List<CloudLogEntry> entries = cloudConn.fetchNewLogEntries();
+				if (entries != null && !entries.isEmpty())
+				{
+					for (CloudLogEntry entry : entries)
+					{
+						newSample.addRow(this, entry.toSqlServerCmErrorLogRow());
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				_logger.warn("CmErrorLog: Failed fetching SQL Server error log entries from Cloud Logging: " + ex.getMessage());
+			}
 		}
 	}
 

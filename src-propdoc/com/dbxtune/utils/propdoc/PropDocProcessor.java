@@ -164,6 +164,8 @@ extends AbstractProcessor
 		if ( ! pd.since().isEmpty() )      sb.append(",\"since\":").append(q(pd.since()));
 		if (pd.restartRequired())          sb.append(",\"restartRequired\":true");
 		if (pd.related().length > 0)       sb.append(",\"related\":").append(arr(pd.related()));
+		if (pd.deprecated() || ! pd.replacedBy().isEmpty()) sb.append(",\"deprecated\":true");
+		if ( ! pd.replacedBy().isEmpty() ) sb.append(",\"replacedBy\":").append(q(pd.replacedBy()));
 		sb.append(",\"src\":").append(q(topLevelClassName(field)));
 		sb.append('}');
 		return sb.toString();

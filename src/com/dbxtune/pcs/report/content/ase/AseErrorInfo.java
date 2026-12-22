@@ -48,10 +48,18 @@ import com.dbxtune.pcs.report.content.SparklineHelper.SparkLineParams;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AseErrorInfo extends AseAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(desc = "Daily Summary Report, SQL Errors: error numbers to leave out (comma separated, like `2601, 2627`).")
+	public static final String PROPKEY_skipErrors          = "AseErrorInfo.skip.errors";
+	public static final String DEFAULT_skipErrors          = "";
+	@PropDoc(desc = "Daily Summary Report, SQL Errors: do not list the SQL Text of an error number that happened more times than this.")
+	public static final String PROPKEY_skipErrorCountAbove = "AseErrorInfo.skip.ErrorCountAbove";
+	public static final int    DEFAULT_skipErrorCountAbove = 100;
 	
 	private ResultSetTableModel _shortRstm;
 	private ResultSetTableModel _sqlTextRstm;
@@ -188,7 +196,7 @@ public class AseErrorInfo extends AseAbstract
 	@Override
 	public void create(DbxConnection conn, String srvName, Configuration pcsSavedConf, Configuration localConf)
 	{
-		Set<String> skipErrorNumbers = StringUtil.parseCommaStrToSet( localConf.getProperty("AseErrorInfo.skip.errors", "") );
+		Set<String> skipErrorNumbers = StringUtil.parseCommaStrToSet( localConf.getProperty(PROPKEY_skipErrors, DEFAULT_skipErrors) );
 		
 		String skipErrorsWhereClause = "";
 		if ( ! skipErrorNumbers.isEmpty() )
@@ -200,8 +208,8 @@ public class AseErrorInfo extends AseAbstract
 			_logger.info("Skipping error numbers " + skipErrorNumbers + " for server '" + srvName + "'.");
 		}
 
-		int skipErrorCountAbove = localConf.getIntProperty("AseErrorInfo.skip.ErrorCountAbove", 100);
-		_messages.add("Skipping SQL Errors: SQL Text, if 'ErrorCount' is above " + skipErrorCountAbove + ". This can be changed with property <code>AseErrorInfo.skip.ErrorCountAbove = ####</code>");
+		int skipErrorCountAbove = localConf.getIntProperty(PROPKEY_skipErrorCountAbove, DEFAULT_skipErrorCountAbove);
+		_messages.add("Skipping SQL Errors: SQL Text, if 'ErrorCount' is above " + skipErrorCountAbove + ". This can be changed with property <code>" + PROPKEY_skipErrorCountAbove + " = ####</code>");
 		
 		String sql = "-- source table: MonSqlCapStatements \n"
 			    + "select \n"

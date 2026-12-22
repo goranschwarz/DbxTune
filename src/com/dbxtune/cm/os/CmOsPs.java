@@ -320,10 +320,14 @@ extends CounterModelHostMonitor
 			{
 				for (int r = 0; r < thisSample.getRowCount(); r++)
 				{
-					long prevCpuMs = (long) (1000 * prevSample.getValueAsDouble(r, pos_cpuSec, 0d));
+					// Rows are sorted by CPU, so find the previous row by PK (the PID), not by row number
+					// A PID not in the previous sample is a new process (or had 0 CPU then): its CPU time was all used since then
+					int  prevRow   = prevSample.getRowNumberForPkValue(thisSample.getPkValue(r));
+					long prevCpuMs = prevRow == -1 ? 0 : (long) (1000 * prevSample.getValueAsDouble(prevRow, pos_cpuSec, 0d));
 					long thisCpuMs = (long) (1000 * thisSample.getValueAsDouble(r, pos_cpuSec, 0d));
 
-					long diffCpuMs = thisCpuMs - prevCpuMs;
+					// Less CPU time than last sample: the PID was reused by a new process
+					long diffCpuMs = thisCpuMs < prevCpuMs ? thisCpuMs : thisCpuMs - prevCpuMs;
 
 					double cpuPct    = diffCpuMs * 100.0 / getSampleInterval();
 					double cpuAdjPct = cpuPct / coreCount;

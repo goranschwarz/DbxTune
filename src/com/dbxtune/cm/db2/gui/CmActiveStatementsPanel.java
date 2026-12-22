@@ -57,6 +57,9 @@ extends TabularCntrPanel
 
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("HAS_EXEC_PLAN", "EXEC_PLAN", "SQL_TEXT", null, "db2"); // one database per connection
+
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;
 

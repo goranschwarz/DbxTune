@@ -22,6 +22,7 @@
 package com.dbxtune.cm.oracle;
 
 import java.lang.invoke.MethodHandles;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -34,6 +35,8 @@ import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
+import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
 
@@ -229,5 +232,86 @@ public class OracleCmUtils
 		}
 
 		return null;
+	}
+
+	/**
+	 * The execution plan of a cursor in the shared pool, as text: what DBMS_XPLAN.DISPLAY_CURSOR prints, and below it the bind values
+	 * that V$SQL_BIND_CAPTURE has for the cursor. None of it needs an extra-cost license.
+	 * <p>
+	 * The format is 'TYPICAL ALLSTATS +PEEKED_BINDS +ADAPTIVE':
+	 * <ul>
+	 *   <li>ALLSTATS: the run-time statistics, of all executions added up. The memory of sorts and hash joins (OMem, 1Mem, O/1/M) is always
+	 *       there. Starts, A-Rows, A-Time and Buffers only when row source statistics were collected (the hint gather_plan_statistics, or
+	 *       statistics_level = ALL): otherwise Oracle says so in a Note.</li>
+	 *   <li>+PEEKED_BINDS: the bind values the plan was compiled for ("Peeked Binds")</li>
+	 *   <li>+ADAPTIVE (12.1 and above): both alternatives of an adaptive plan, the one that is not used marked '-'</li>
+	 * </ul>
+	 * "Captured Binds" is ours, in the layout of "Peeked Binds": the bind values of a recent execution, with the names of the binds
+	 * (Peeked Binds often has only the position). Oracle captures them at most every 15 minutes, and only for the binds in WHERE / HAVING.
+	 * A DATE or TIMESTAMP is written as TO_DATE() / TO_TIMESTAMP(), so the SQL text is still valid when the values are put into it.
+	 *
+	 * @return the text ("" when DBMS_XPLAN returned nothing)
+	 * @throws SQLException when DBMS_XPLAN fails
+	 */
+	public static String getExecutionPlanText(DbxConnection conn, String sqlId, long childNumber, int queryTimeoutSec)
+	throws SQLException
+	{
+		String format = conn.getDbmsVersionInfo().getLongVersion() >= Ver.ver(12,1) ? "TYPICAL ALLSTATS +PEEKED_BINDS +ADAPTIVE" : "TYPICAL ALLSTATS +PEEKED_BINDS";
+
+		StringBuilder sb = new StringBuilder();
+		try (PreparedStatement pstmnt = conn.prepareStatement("select PLAN_TABLE_OUTPUT from table(DBMS_XPLAN.DISPLAY_CURSOR(?, ?, '" + format + "'))"))
+		{
+			pstmnt.setQueryTimeout(queryTimeoutSec);
+			pstmnt.setString(1, sqlId);
+			pstmnt.setLong  (2, childNumber);
+			try (ResultSet rs = pstmnt.executeQuery())
+			{
+				while (rs.next())
+					sb.append(rs.getString(1)).append("\n");
+			}
+		}
+		if (sb.indexOf("Plan hash value") == -1)   // "cannot be found": no binds to add
+			return sb.toString();
+
+		String sql = ""
+			+ "select POSITION, NAME, DATATYPE_STRING, to_char(LAST_CAPTURED, 'YYYY-MM-DD HH24:MI:SS'), \n"
+			+ "       case when VALUE_ANYDATA is null            then 'NULL' \n"   // (a NULL bind has VALUE_STRING 'NULL', so it can't tell)
+			+ "            when DATATYPE_STRING = 'DATE'      then 'TO_DATE('''      || to_char(ANYDATA.AccessDate     (VALUE_ANYDATA), 'YYYY-MM-DD HH24:MI:SS')    || ''', ''YYYY-MM-DD HH24:MI:SS'')' \n"
+			+ "            when DATATYPE_STRING = 'TIMESTAMP' then 'TO_TIMESTAMP(''' || to_char(ANYDATA.AccessTimestamp(VALUE_ANYDATA), 'YYYY-MM-DD HH24:MI:SS.FF') || ''', ''YYYY-MM-DD HH24:MI:SS.FF'')' \n"
+			+ "            when DATATYPE_STRING like '%CHAR%' then '''' || replace(VALUE_STRING, '''', '''''') || '''' \n"
+			+ "            else VALUE_STRING \n"
+			+ "       end \n"
+			+ "from V$SQL_BIND_CAPTURE \n"
+			+ "where SQL_ID = ? and CHILD_NUMBER = ? and WAS_CAPTURED = 'YES' \n"
+			+ "order by POSITION";
+		StringBuilder binds = new StringBuilder();
+		String lastCaptured = null;
+		try (PreparedStatement pstmnt = conn.prepareStatement(sql))
+		{
+			pstmnt.setQueryTimeout(queryTimeoutSec);
+			pstmnt.setString(1, sqlId);
+			pstmnt.setLong  (2, childNumber);
+			try (ResultSet rs = pstmnt.executeQuery())
+			{
+				while (rs.next())
+				{
+					String captured = rs.getString(4);
+					if (captured != null && (lastCaptured == null || captured.compareTo(lastCaptured) > 0))
+						lastCaptured = captured;
+					binds.append(String.format("%4d - %s (%s): %s%n", rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(5) == null ? "NULL" : rs.getString(5)));
+				}
+			}
+		}
+		catch (SQLException ex)
+		{
+			// Not a problem: just a plan without the captured binds
+			_logger.debug("Problems getting the captured binds for SQL_ID='" + sqlId + "', childNumber=" + childNumber + ". Caught: " + ex);
+		}
+		if (binds.length() > 0)
+		{
+			String title = "Captured Binds (V$SQL_BIND_CAPTURE, identified by position" + (lastCaptured == null ? "" : ", last captured " + lastCaptured) + "):";
+			sb.append("\n").append(title).append("\n").append(StringUtil.replicate("-", title.length())).append("\n\n").append(binds);
+		}
+		return sb.toString();
 	}
 }

@@ -20,6 +20,7 @@
  ******************************************************************************/
 package com.dbxtune.cm.sqlserver;
 
+import java.awt.event.MouseEvent;
 import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -219,7 +220,8 @@ extends CountersModel
 	private static final String  PROP_PREFIX                      = CM_NAME;
 
 	public static final String  PROPKEY_sample_extraWhereClause   = PROP_PREFIX + ".sample.extraWhereClause";
-	public static final String  DEFAULT_sample_extraWhereClause   = "qs.last_logical_reads > 100";
+//	public static final String  DEFAULT_sample_extraWhereClause   = "qs.last_logical_reads > 100";
+	public static final String  DEFAULT_sample_extraWhereClause   = "qs.max_logical_reads > 100";
 
 	public static final String  PROPKEY_sample_afterPrevSample    = PROP_PREFIX + ".sample.afterPrevSample";
 	public static final boolean DEFAULT_sample_afterPrevSample    = false;
@@ -229,7 +231,8 @@ extends CountersModel
 
 	public static final String  PROPKEY_sample_lastXminutesTime   = PROP_PREFIX + ".sample.lastXminutes.time";
 //	public static final int     DEFAULT_sample_lastXminutesTime   = 30;
-	public static final int     DEFAULT_sample_lastXminutesTime   = 6 * 60; // 6 hours
+//	public static final int     DEFAULT_sample_lastXminutesTime   = 6 * 60; // 6 hours
+	public static final int     DEFAULT_sample_lastXminutesTime   = 60; // 1 hour: rows (memory) grow with the window; a statement idle longer than this is counted with its 'last_xxx' values (see localCalculation)
 
 
 	@Override
@@ -472,11 +475,23 @@ extends CountersModel
 	 * sample interval. So those rows are valid diff rows, and we clear the "new" flag.
 	 * <p>
 	 * This matters a lot on DW/ETL systems, where most heavy statements are only seen in one sample:
-	 * executed once, recompiled after statistics updates (new plan_generation_num/plan_handle), OPTION(RECOMPILE), etc.
+	 * executed once, recompiled after statistics updates (new plan_generation_num/plan_handle), etc.<br>
+	 * Note: statements with OPTION(RECOMPILE) and executions cancelled by a client timeout are NOT in 'dm_exec_query_stats' at all (only in Query Store).
 	 * <p>
 	 * Note: The sample time is 'getdate()' on the same server as 'creation_time', so there is no clock drift.<br>
 	 * Note: A row that has been saved in any earlier sample, has a 'creation_time' before that sample, so it will never be re-classified (no double counting).<br>
 	 * Note: The upper bound (creation_time &lt;= this sample time) protects against most DST (fall back) issues.
+	 * <p>
+	 * A row with ONE execution that completed after the previous sample is also a valid diff row, even if 'creation_time' is
+	 * before the previous sample. A row is added to 'dm_exec_query_stats' when the statement completes, but 'creation_time' is
+	 * the compile time (at the start). So a long statement that was running when the previous sample was taken (for example a
+	 * 5 minute ETL insert, recompiled on every run) would otherwise be lost: all executions that span a sample.<br>
+	 * Completion time = last_execution_time + last_elapsed_time (microseconds).
+	 * <p>
+	 * A row with SEVERAL executions, where the last one completed after the previous sample, is counted as ONE execution
+	 * with the 'last_xxx' values (total_xxx = last_xxx). Typically a statement that was idle for longer than 'lastXminutes'
+	 * (so it was not in the previous sample) and executed again. Exact when it ran once in this interval, otherwise too low
+	 * (but not lost). The next sample is a normal diff against this sample's absolute values, so nothing is counted twice.
 	 */
 	@Override
 	public void localCalculation(CounterSample prevSample, CounterSample newSample, CounterSample diffData)
@@ -489,32 +504,85 @@ extends CountersModel
 		if (prevSampleTime == null || thisSampleTime == null)
 			return;
 
-		int pos_creation_time = diffData.findColumn("creation_time");
+		int pos_creation_time       = diffData.findColumn("creation_time");
+		int pos_execution_count     = diffData.findColumn("execution_count");
+		int pos_last_execution_time = diffData.findColumn("last_execution_time");
+		int pos_last_elapsed_time   = diffData.findColumn("last_elapsed_time");
 		if (pos_creation_time == -1)
 			return;
 
-		int reclassifiedCount = 0;
+		int reclassifiedCount        = 0;
+		int reclassifiedOneExecCount = 0;
+		int reclassifiedLastExecCount = 0;
 		for (int r = 0; r < diffData.getRowCount(); r++)
 		{
 			if ( ! isNewDeltaOrRateRow(r) )
 				continue;
 
+			// Compiled after the previous sample: all counters belong to this sample interval
 			Timestamp creation_time = diffData.getValueAsTimestamp(r, pos_creation_time);
-			if (creation_time == null)
-				continue;
-
-			if ( ! creation_time.before(prevSampleTime) && ! creation_time.after(thisSampleTime) )
+			if (creation_time != null && ! creation_time.before(prevSampleTime) && ! creation_time.after(thisSampleTime) )
 			{
 				setNewDeltaOrRateRow(r, false);
 				reclassifiedCount++;
+				continue;
+			}
+
+			// One execution that completed after the previous sample (it may have started before it)
+			// NOTE: for a "new" row, the diff values are the absolute values
+			if (pos_execution_count != -1 && pos_last_execution_time != -1 && pos_last_elapsed_time != -1)
+			{
+				Long      execution_count     = diffData.getValueAsLong     (r, pos_execution_count);
+				Timestamp last_execution_time = diffData.getValueAsTimestamp(r, pos_last_execution_time);
+				Long      last_elapsed_time   = diffData.getValueAsLong     (r, pos_last_elapsed_time);
+
+				if (execution_count != null && last_execution_time != null && last_elapsed_time != null)
+				{
+					long completionTime = last_execution_time.getTime() + (last_elapsed_time / 1000);
+					if (completionTime > prevSampleTime.getTime() && completionTime <= thisSampleTime.getTime())
+					{
+						// More than one execution: the older ones may be from before the previous sample (the row was not in it,
+						// since it had not been executed within 'lastXminutes', or did not pass the filter).
+						// The last execution is in this interval: use it as a one execution delta: total_xxx = last_xxx
+						if (execution_count > 1)
+						{
+							for (int c = 0; c < diffData.getColumnCount(); c++)
+							{
+								String colName = diffData.getColumnName(c);
+								if (colName.startsWith("total_"))
+								{
+									int pos_last = diffData.findColumn("last_" + colName.substring("total_".length()));
+									if (pos_last != -1)
+										diffData.setValueAt(diffData.getValueAsObject(r, pos_last), r, c);
+								}
+							}
+							diffData.setValueAt(Long.valueOf(1), r, pos_execution_count);
+							reclassifiedLastExecCount++;
+						}
+						else
+						{
+							reclassifiedOneExecCount++;
+						}
+						setNewDeltaOrRateRow(r, false);
+					}
+				}
 			}
 		}
 
 		if (_logger.isDebugEnabled())
-			_logger.debug(getName() + ": localCalculation(): Re-classified " + reclassifiedCount + " 'new' rows as diff rows, since 'creation_time' is after previous sample time '" + prevSampleTime + "'.");
+			_logger.debug(getName() + ": localCalculation(): Re-classified 'new' rows as diff rows: " + reclassifiedCount + " with 'creation_time' after previous sample time '" + prevSampleTime + "', " + reclassifiedOneExecCount + " with one execution that completed after it, " + reclassifiedLastExecCount + " with the last execution (last_xxx values) that completed after it.");
 	}
 
 	
+	@Override
+	public String getToolTipTextOnTableCell(MouseEvent e, String colName, Object cellValue, int modelRow, int modelCol)
+	{
+		if ("plan_handle".equals(colName) && cellValue != null)
+			return "<html>" + cellValue + "<br><i>Double-click to open the plan (from the plan cache) in the browser plan viewer.</i></html>";
+
+		return super.getToolTipTextOnTableCell(e, colName, cellValue, modelRow, modelCol);
+	}
+
 	/** 
 	 * Get number of rows to save/request ddl information for 
 	 * if 0 is return no lookup will be done.

@@ -175,8 +175,8 @@ extends CountersModel
 
 	public static final boolean  NEGATIVE_DIFF_COUNTERS_TO_ZERO = true; // entries for 'tempdb' will vary since objects are dropped (which cases negative diff-values)
 	public static final boolean  IS_SYSTEM_CM                   = true;
-	public static final int      DEFAULT_POSTPONE_TIME          = 0;
-//	public static final int      DEFAULT_POSTPONE_TIME          = 300; // 5m -- If we want to align more to CmIndexOpStat & CmExecQueryStatPerDb
+//	public static final int      DEFAULT_POSTPONE_TIME          = 0;
+	public static final int      DEFAULT_POSTPONE_TIME          = 300; // 5m -- If we want to align more to CmIndexOpStat & CmExecQueryStatPerDb
 	public static final int      DEFAULT_QUERY_TIMEOUT          = CountersModel.DEFAULT_sqlQueryTimeout;;
 
 	@Override public int     getDefaultPostponeTime()                 { return DEFAULT_POSTPONE_TIME; }

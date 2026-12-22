@@ -107,20 +107,23 @@ extends ReportChartAbstract
 	/**
 	 * A stacked bar chart from a chart data table (CmName_GraphName, one column per series): each series summed per <code>dataGroupMinutes</code>.
 	 * The series keep the order of the columns (not sorted). <code>skipSeries</code>: comma separated series (columns) to leave out, or null.
+	 * <code>average</code>: the average per time slot instead of the sum, for "per second" charts (the sum of per second values means nothing).
 	 */
-	public ReportChartTimeSeriesStackedBar(ReportEntryAbstract reportEntry, DbxConnection conn, String schemaName, String cmName, String graphName, int dataGroupMinutes, String skipSeries, String graphTitle)
+	public ReportChartTimeSeriesStackedBar(ReportEntryAbstract reportEntry, DbxConnection conn, String schemaName, String cmName, String graphName, int dataGroupMinutes, boolean average, String skipSeries, String graphTitle)
 	{
 		super(reportEntry, conn, schemaName, ChartType.STACKED_BAR, cmName, graphName, graphTitle, -1, false);
 
 		_dataGroupMinutes = dataGroupMinutes;
 		_dataTableName    = cmName + "_" + graphName;
 		_fromGraphTable   = true;
+		_average          = average;
 		_keepGroupSet     = StringUtil.parseCommaStrToSet(null);
 		_skipGroupSet     = StringUtil.parseCommaStrToSet(skipSeries);
 
 		create();
 	}
 	private boolean _fromGraphTable;
+	private boolean _average;
 
 	/**
 	 * A stacked bar chart that COUNTS rows in a table (for example CmErrorLog_abs), per group and per <code>dataGroupMinutes</code> of <code>timeColumn</code> (the time the event happened, not the sample time).
@@ -245,12 +248,15 @@ extends ReportChartAbstract
 					if ( ! _skipGroupSet.contains(md.getColumnLabel(c)) )
 						series.add(md.getColumnLabel(c));
 			}
-			if (series.isEmpty())
+			if (series.isEmpty()) // for example only a "_Total" (skipped): nothing had a value in the recording
+			{
+				setProblem("<p><b>" + getGraphTitle() + ":</b> no values in this period (all 0).</p>");
 				return null;
+			}
 
 			StringBuilder sums = new StringBuilder();
 			for (String s : series)
-				sums.append("      ,sum([").append(s).append("]) \n");
+				sums.append("      ,").append(_average ? "avg" : "sum").append("([").append(s).append("]) \n");
 			String sql = "select " + bucket + " as [SamplePeriod] \n"
 					+ sums
 					+ "from " + getSchemaNameSqlPrefix() + "[" + getTableName() + "] \n"
@@ -269,6 +275,8 @@ extends ReportChartAbstract
 					for (int s = 0; s < series.size(); s++)
 					{
 						double val = rs.getDouble(s + 2);
+						if (_average)
+							val = Math.round(val * 1000) / 1000.0; // not 0.033333333333 in the page
 						dataset.addValue(val, series.get(s), ts);
 						total += val;
 					}

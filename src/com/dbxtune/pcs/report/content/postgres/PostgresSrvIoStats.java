@@ -27,6 +27,7 @@ import java.io.Writer;
 import com.dbxtune.cm.postgres.CmPgIo;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.pcs.report.content.IReportChart;
+import com.dbxtune.pcs.report.content.ReportChartTimeSeriesLine;
 import com.dbxtune.pcs.report.content.ase.AseAbstract;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
@@ -123,29 +124,46 @@ extends AseAbstract
 	{
 
 		String schema = getReportingInstance().getDbmsSchemaName();
-		boolean sort = true;
+		int    m      = 10; // minutes per bar
+		String SN     = CmPgIo.SHORT_NAME;
 
-		_CmPgIo_IoCacheHitNormalPct = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_CACHE_HIT_NORMAL_PCT,  -1, sort, null, "Buffer 'Cache Hit' By 'Client Table Access' in Percent (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoCacheHitAllPct    = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_CACHE_HIT_ALL_PCT,     -1, sort, null, "Buffer 'Cache Hit' By 'backend_type:object:context' in Percent (" + CmPgIo.SHORT_NAME + ")");
+		// Percent and ms per operation: lines. A 0 is "no operations in the sample" (older collectors sent 0 for no value), the line spans it
+		_CmPgIo_IoCacheHitNormalPct = lineChart(conn, schema, CmPgIo.GRAPH_NAME_CACHE_HIT_NORMAL_PCT, 100, "Buffer 'Cache Hit' By 'Client Table Access' in Percent (" + SN + ")");
+		_CmPgIo_IoCacheHitAllPct    = lineChart(conn, schema, CmPgIo.GRAPH_NAME_CACHE_HIT_ALL_PCT,    100, "Buffer 'Cache Hit' By 'backend_type:object:context' in Percent (" + SN + ")");
 
-		_CmPgIo_IoHits              = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_HITS,                  -1, sort, null, "Buffer 'Hits' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoEvections         = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_EVICTIONS,             -1, sort, null, "Buffer 'Evictions' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoReuses            = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_REUSES,                -1, sort, null, "Buffer 'Reuses' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
+		// per Second: stacked bars, average per 10 minutes, one part per 'backend_type:object:context' (the "_Total" is the bar height)
+		_CmPgIo_IoHits              = barChart (conn, schema, CmPgIo.GRAPH_NAME_HITS,      m, "Buffer 'Hits' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoEvections         = barChart (conn, schema, CmPgIo.GRAPH_NAME_EVICTIONS, m, "Buffer 'Evictions' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoReuses            = barChart (conn, schema, CmPgIo.GRAPH_NAME_REUSES,    m, "Buffer 'Reuses' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
 
-		_CmPgIo_IoReads             = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_READS,                 -1, sort, null, "IO 'Reads' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoReadTime          = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_READ_TIME,             -1, sort, null, "IO 'Read Time' in ms By 'backend_type:object:context' per Operation (" + CmPgIo.SHORT_NAME + ")");
+		_CmPgIo_IoReads             = barChart (conn, schema, CmPgIo.GRAPH_NAME_READS,          m,  "IO 'Reads' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoReadTime          = lineChart(conn, schema, CmPgIo.GRAPH_NAME_READ_TIME,      -1, "IO 'Read Time' in ms By 'backend_type:object:context' per Operation (" + SN + ")");
 
-		_CmPgIo_IoWrites            = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_WRITES,                -1, sort, null, "IO 'Writes' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoWriteTime         = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_WRITE_TIME,            -1, sort, null, "IO 'Write Time' in ms By 'backend_type:object:context' per Operation (" + CmPgIo.SHORT_NAME + ")");
+		_CmPgIo_IoWrites            = barChart (conn, schema, CmPgIo.GRAPH_NAME_WRITES,         m,  "IO 'Writes' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoWriteTime         = lineChart(conn, schema, CmPgIo.GRAPH_NAME_WRITE_TIME,     -1, "IO 'Write Time' in ms By 'backend_type:object:context' per Operation (" + SN + ")");
 
-		_CmPgIo_IoWritebacks        = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_WRITEBACKS,            -1, sort, null, "IO 'Writebacks' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoWritebackTime     = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_WRITEBACK_TIME,        -1, sort, null, "IO 'Writeback Time' in ms By 'backend_type:object:context' per Operation (" + CmPgIo.SHORT_NAME + ")");
+		_CmPgIo_IoWritebacks        = barChart (conn, schema, CmPgIo.GRAPH_NAME_WRITEBACKS,     m,  "IO 'Writebacks' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoWritebackTime     = lineChart(conn, schema, CmPgIo.GRAPH_NAME_WRITEBACK_TIME, -1, "IO 'Writeback Time' in ms By 'backend_type:object:context' per Operation (" + SN + ")");
 
-		_CmPgIo_IoExtends           = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_EXTENDS,               -1, sort, null, "IO 'Extends' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoExtendTime        = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_EXTEND_TIME,           -1, sort, null, "IO 'Extend Time' in ms By 'backend_type:object:context' per Operation (" + CmPgIo.SHORT_NAME + ")");
+		_CmPgIo_IoExtends           = barChart (conn, schema, CmPgIo.GRAPH_NAME_EXTENDS,        m,  "IO 'Extends' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoExtendTime        = lineChart(conn, schema, CmPgIo.GRAPH_NAME_EXTEND_TIME,    -1, "IO 'Extend Time' in ms By 'backend_type:object:context' per Operation (" + SN + ")");
 
-		_CmPgIo_IoFsyncs            = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_FSYNCS,                -1, sort, null, "IO 'FSyncs' By 'backend_type:object:context' per Second (" + CmPgIo.SHORT_NAME + ")");
-		_CmPgIo_IoFsyncTime         = createTsLineChart(conn, schema, CmPgIo.CM_NAME, CmPgIo.GRAPH_NAME_FSYNC_TIME,            -1, sort, null, "IO 'FSync Time' in ms By 'backend_type:object:context' per Operation (" + CmPgIo.SHORT_NAME + ")");
+		_CmPgIo_IoFsyncs            = barChart (conn, schema, CmPgIo.GRAPH_NAME_FSYNCS,         m,  "IO 'FSyncs' By 'backend_type:object:context' per Second, average per " + m + " minutes (" + SN + ")");
+		_CmPgIo_IoFsyncTime         = lineChart(conn, schema, CmPgIo.GRAPH_NAME_FSYNC_TIME,     -1, "IO 'FSync Time' in ms By 'backend_type:object:context' per Operation (" + SN + ")");
+	}
+
+	private IReportChart barChart(DbxConnection conn, String schema, String graphName, int minutes, String title)
+	{
+		if ( ! doTableExist(conn, schema, CmPgIo.CM_NAME + "_" + graphName) )
+			return null;
+		return createTsStackedBarChartFromGraph(conn, schema, CmPgIo.CM_NAME, graphName, minutes, true, "_Total", title);
+	}
+
+	private IReportChart lineChart(DbxConnection conn, String schema, String graphName, int maxValue, String title)
+	{
+		if ( ! doTableExist(conn, schema, CmPgIo.CM_NAME + "_" + graphName) )
+			return null;
+		return new ReportChartTimeSeriesLine(this, conn, schema, CmPgIo.CM_NAME, graphName, maxValue, true, null, true, title);
 	}
 
 	private IReportChart _CmPgIo_IoCacheHitNormalPct;

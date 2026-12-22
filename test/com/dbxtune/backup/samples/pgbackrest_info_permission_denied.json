@@ -1,0 +1,1 @@
+[{"archive":[],"backup":[],"cipher":"none","db":[],"name":"main","repo":[{"cipher":"none","key":1,"status":{"code":99,"message":"[PathOpenError] unable to list file info for path '/var/lib/pgbackrest/backup': [13] Permission denied"}}],"status":{"code":99,"lock":{"backup":{"held":false},"restore":{"held":false}},"message":"other"}}]

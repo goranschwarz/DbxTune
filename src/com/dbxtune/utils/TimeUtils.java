@@ -457,6 +457,20 @@ public class TimeUtils
 	}
 
 	/**
+	 * A duration as "[#d] [#h] #m #s", for example "33d 15h 21m 4s", "1d 0h 0m 5s", "2h 3m 0s" or "4m 7s" (no "(HH:MM:SS)" needed)<br>
+	 * Days only from 24 hours, hours when there are hours or days.
+	 * @param duration in milliseconds (a negative value is made positive)
+	 */
+	public static String msToDurationStr(long duration)
+	{
+		long sec = Math.abs(duration) / 1000;
+		long d = sec / 86400;
+		long h = sec % 86400 / 3600;
+		long m = sec % 3600 / 60;
+		return (d > 0 ? d + "d " : "") + (d > 0 || h > 0 ? h + "h " : "") + m + "m " + (sec % 60) + "s";
+	}
+
+	/**
 	 * Returns [days] HH:MM:SS
 	 * @param duration in milliseconds
 	 * @return

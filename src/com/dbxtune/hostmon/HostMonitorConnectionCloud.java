@@ -32,6 +32,7 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.backup.BackupCatalog;
 import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
@@ -104,6 +105,22 @@ extends HostMonitorConnection
 	public CloudQueryPlanProvider getQueryPlanProvider()
 	{
 		return null;
+	}
+
+	/**
+	 * Backup history and backup configuration of the instance, read from the cloud provider's control plane.
+	 * Never throws for missing permissions: see {@link BackupCatalog#getAccessStatus()}.
+	 * <p>
+	 * This default is for providers not implemented yet (AWS, Azure): it returns {@link BackupCatalog.AccessStatus#NOT_SUPPORTED}.
+	 *
+	 * @param sinceDays  Backups of the last N days
+	 * @param maxPages   Max number of API pages to read (a guard)
+	 */
+	public BackupCatalog fetchBackupHistory(int sinceDays, int maxPages)
+	{
+		BackupCatalog hist = new BackupCatalog(_config.getProvider() == null ? null : _config.getProvider().getCode(), _config.getProjectId(), _config.getInstanceId());
+		hist.setAccess(BackupCatalog.AccessStatus.NOT_SUPPORTED, 0, "Reading the backup history is not yet implemented for " + _config.getProvider().getDisplayName() + ".", "", "");
+		return hist;
 	}
 
 	/**

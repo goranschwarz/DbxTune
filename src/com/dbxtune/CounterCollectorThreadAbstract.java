@@ -170,7 +170,10 @@ extends Thread
 				{
 					try
 					{
-						serverName = conn.getDbmsServerName();							
+						// The alias (-A) first: the name from the DBMS may be an IP (for example GCP Cloud SQL), which is of no help in an Alarm mail
+						serverName = getCounterController().getServerAliasName();
+						if (StringUtil.isNullOrBlank(serverName))
+							serverName = conn.getDbmsServerName();
 						jdbcUrl    = conn.getMetaData().getURL();
 						
 						// If it's a long URL, simply strip off all the various options, and just keep the BASE url
@@ -248,6 +251,11 @@ extends Thread
 				{
 					_logger.info("Problems parsing JDBC URL '" + jdbcUrl + "', this will be ignored.");
 				}
+
+				// No host in the URL (for example 'unknown-url' when we never had a connection): use the alias (-A) or the server name
+				// A NULL 'onHostname' would fail the insert into DbxCentralSessions (OnHostname is NOT NULL)
+				if (StringUtil.isNullOrBlank(onHost)) onHost = getCounterController().getServerAliasName();
+				if (StringUtil.isNullOrBlank(onHost)) onHost = serverName;
 
 				headerInfo = new HeaderInfo(sessionSampleTime, serverName, onHost, null);
 			}

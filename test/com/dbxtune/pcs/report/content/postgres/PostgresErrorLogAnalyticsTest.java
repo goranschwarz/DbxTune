@@ -335,7 +335,7 @@ public class PostgresErrorLogAnalyticsTest
 		entry.setMessage(message);
 		entry.setQueryId(queryId);
 		entry.setLogfile("postgres.log");
-		return entry.toCmErrorLogRow();
+		return entry.toPostgresCmErrorLogRow();
 	}
 
 	public static void testCmErrorLogLiveTrendGraphs()

@@ -38,6 +38,7 @@ import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.cm.oracle.OracleCmUtils;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.DdlDetails;
 import com.dbxtune.pcs.ObjectLookupQueueEntry;
@@ -227,18 +228,8 @@ extends ObjectLookupInspectorAbstract
 		}
 
 		// The plan, as Oracle prints it
-		StringBuilder planText = new StringBuilder();
-		try (PreparedStatement pstmt = conn.prepareStatement("select PLAN_TABLE_OUTPUT from table(DBMS_XPLAN.DISPLAY_CURSOR(?, ?, 'TYPICAL'))"))
-		{
-			pstmt.setQueryTimeout(QUERY_TIMEOUT_SEC);
-			pstmt.setString(1, sqlId);
-			pstmt.setLong  (2, childNumber);
-			try (ResultSet rs = pstmt.executeQuery())
-			{
-				while (rs.next())
-					planText.append(rs.getString(1)).append("\n");
-			}
-		}
+		// (with run-time statistics and bind values: see OracleCmUtils.getExecutionPlanText())
+		String planText = OracleCmUtils.getExecutionPlanText(conn, sqlId, childNumber, QUERY_TIMEOUT_SEC);
 
 		// "SQL_ID: xxx, child number: n cannot be found": the cursor went away between the two statements
 		if (planText.indexOf("Plan hash value") == -1)

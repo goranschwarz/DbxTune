@@ -28,8 +28,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,6 +45,7 @@ import com.dbxtune.cache.ExecPlanCache;
 import com.dbxtune.cache.ExecPlanCachePostgres;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.cm.CountersModel;
+import com.dbxtune.cm.backup.CmBackupStatus;
 import com.dbxtune.cm.os.CmOsDiskSpace;
 import com.dbxtune.cm.os.CmOsIostat;
 import com.dbxtune.cm.os.CmOsMeminfo;
@@ -91,14 +97,17 @@ import com.dbxtune.cm.postgres.PostgresCmHelper;
 import com.dbxtune.cm.postgres.PostgresCmUtils;
 import com.dbxtune.config.dict.PostgresWaitTypeDictionary;
 import com.dbxtune.gui.MainFrame;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
+import com.dbxtune.sql.JdbcUrlParser;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoPostgres;
 import com.dbxtune.utils.AseConnectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
@@ -209,6 +218,7 @@ extends CounterControllerAbstract
 		CmOsNwInfo          .create(counterController, guiController);
 		CmOsDiskSpace       .create(counterController, guiController);
 		CmOsPs              .create(counterController, guiController);
+		CmBackupStatus      .create(counterController, guiController);   // only active for managed cloud databases (GCP Cloud SQL)
 
 		// USER DEFINED COUNTERS
 		createUserDefinedCounterModels(counterController, guiController);
@@ -371,7 +381,10 @@ extends CounterControllerAbstract
 
 //		String sql = "select current_timestamp, sys_context('USERENV','INSTANCE_NAME') as Instance, sys_context('USERENV','SERVER_HOST') as onHost from dual";
 //		String sql = "select current_timestamp, 'DUMMY_INSTANCE' as Instance, 'DUMMY_HOSTNAME' as onHost";
-		String sql = "select current_timestamp, inet_server_addr() as onIp, inet_server_port() as portNum";
+		// 'cluster_name': current_setting(name, missing_ok) exists from 9.6 (current_setting('cluster_name') throws below 9.5, where the parameter is unknown)
+		DbxConnection monConn = getMonConnection();
+		String clusterNameSql = (monConn != null && monConn.getDbmsVersionNumber() >= Ver.ver(9,6)) ? "current_setting('cluster_name', true)" : "null";
+		String sql = "select current_timestamp, inet_server_addr() as onIp, inet_server_port() as portNum, " + clusterNameSql + " as clusterName";
 
 		try
 		{
@@ -385,6 +398,7 @@ extends CounterControllerAbstract
 				Timestamp ts   = rs.getTimestamp(1);
 				String    ip   = rs.getString(2).trim();
 				String    port = rs.getString(3).trim();
+				String    clusterName = StringUtil.trim(rs.getString(4));
 //				counterClearTime = rs.getTimestamp(4);
 
 				String hostname = ip;
@@ -427,9 +441,40 @@ extends CounterControllerAbstract
 					}
 				}
 
+				// No name from reverse DNS (getHostName() returns the IP itself, or the lookup failed), for example
+				// GCP Cloud SQL where inet_server_addr() is a link-local 169.254.x.x address. An IP is of no help in an
+				// Alarm mail, so use (in order): cluster_name, the server alias (-A), the host from the JDBC URL, the IP
+				// NOTE: A name from DNS is kept, since without an alias it's the DbxCentral schema name
+				String urlHost = null;
+				String urlPort = port;
+				if (hostname.equals(ip))
+				{
+					try
+					{
+						JdbcUrlParser url = JdbcUrlParser.parse(getMonConnection().getMetaData().getURL());
+						String  host = url.getHost();
+						boolean isIpOrLocal = host == null || host.matches("[0-9.]+") || host.contains(":") || host.equalsIgnoreCase("localhost");
+						if (StringUtil.hasValue(host) && ! isIpOrLocal)
+						{
+							urlHost = host;
+							if (url.getPort() > 0)
+								urlPort = Integer.toString(url.getPort()); // The port we connected to (may differ from inet_server_port(), for example a Docker port mapping)
+						}
+					}
+					catch (Exception ex)
+					{
+						_logger.debug("createPcsHeaderInfo(): Problems getting the host from the JDBC URL. Caught: " + ex);
+					}
+				}
+				String aliasName = getServerAliasName();
+
 				mainSampleTime   = ts;
-				dbmsServerName   = DbxTune.stripSrvName(hostname + ":" + port);
-				dbmsHostname     = hostname;
+				if      ( ! hostname.equals(ip)           ) dbmsServerName = DbxTune.stripSrvName(hostname + ":" + port);
+				else if (StringUtil.hasValue(clusterName) ) dbmsServerName = clusterName;
+				else if (StringUtil.hasValue(aliasName)   ) dbmsServerName = aliasName;
+				else if (urlHost != null                  ) dbmsServerName = DbxTune.stripSrvName(urlHost + ":" + urlPort);
+				else                                        dbmsServerName = DbxTune.stripSrvName(ip + ":" + port);
+				dbmsHostname     = urlHost != null ? urlHost : hostname;
 				
 				_logger.debug("createPcsHeaderInfo(): dbmsServerName='" + dbmsServerName + "', dbmsHostname='" + dbmsHostname + "', mainSampleTime='" + mainSampleTime + "'.");
 			}
@@ -651,7 +696,19 @@ extends CounterControllerAbstract
 
 		// Populate Object ID Cache
 		if (DbmsObjectIdCache.hasInstance() && DbmsObjectIdCache.getInstance().isBulkLoadOnStartEnabled())
-			DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+		{
+			// The bulk load uses a second connection, which can fail while the server is still starting (the first connection worked).
+			// Do not let that stop the collector: the collector loop retries it later (until then objects are looked up one by one).
+			try
+			{
+				DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+			}
+			catch (RuntimeException ex)
+			{
+				DbmsObjectIdCache.getInstance().setBulkLoadDeferred();
+				_logger.warn("BULK load of ObjectId's at noGuiConnect() failed, it will be retried in 60 seconds. Caught: " + ex);
+			}
+		}
 		else
 			_logger.info("Skipping BULK load of ObjectId's at noGuiConnect(), isBulkLoadOnStartEnabled() was NOT enabled. Property '" + DbmsObjectIdCachePostgres.PROPKEY_BulkLoadOnStart + "=true|false'.");
 
@@ -697,5 +754,45 @@ extends CounterControllerAbstract
 		{
 			throw new Exception("The error message suggest that the wrong USER '" + dbmsUsername + "' or PASSWORD to DBMS server '" + dbmsServer + "' was entered. This is a non-recovarable error. DBMS Error Message='" + ex.getMessage() + "'.", ex);
 		}
+	}
+
+	//------------------------------------------------------------------
+	// Backup History: managed cloud databases (GCP Cloud SQL) keep it in the cloud provider's API
+	// On-prem only a status row is written, so the DSR can say why there is no history
+	//------------------------------------------------------------------
+	private final BackupHistoryExtractor.OnDemand _backupHistoryOnDemand = new BackupHistoryExtractor.OnDemand();
+
+	@Override
+	public void doLastRecordingActionBeforeDatabaseRollover(DbxConnection pcsConn)
+	{
+		BackupHistoryExtractor.extract(this, pcsConn);
+	}
+
+	@Override
+	public Set<ExtractionType> getSupportedExtractionTypes()
+	{
+		return Collections.unmodifiableSet(EnumSet.of(ExtractionType.BACKUP_HISTORY));
+	}
+
+	@Override
+	public void triggerExtractionOf(ExtractionType type)
+	{
+		if (type != ExtractionType.BACKUP_HISTORY)
+			throw new UnsupportedOperationException("Extraction type " + type + " is not supported by " + getClass().getSimpleName());
+
+		_backupHistoryOnDemand.trigger(this, getMonConnection() == null ? "" : getMonConnection().getDbmsServerNameNoThrow());
+	}
+
+	@Override
+	public Map<String, Object> getExtractionStatus(ExtractionType type)
+	{
+		if (type == ExtractionType.BACKUP_HISTORY)
+			return _backupHistoryOnDemand.getStatus();
+
+		Map<String, Object> ns = new LinkedHashMap<>();
+		ns.put("running",    false);
+		ns.put("lastRun",    null);
+		ns.put("lastStatus", "not-supported");
+		return ns;
 	}
 }

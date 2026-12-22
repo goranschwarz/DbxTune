@@ -27,11 +27,31 @@ import com.dbxtune.sql.FilterPredicate;
 import com.dbxtune.ssh.SshConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class MonitorDiskSpaceAllOs
 extends HostMonitor
 {
 //	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(desc = "Host monitor, disk space (`df`): leave out the loop devices (`/dev/loop*`).")
+	public static final String  PROPKEY_skipLoopDevices     = "hostmon.MonitorDiskSpace.skip.loop.devices";
+	public static final boolean DEFAULT_skipLoopDevices     = true;
+	@PropDoc(desc = "Host monitor, disk space (`df`): leave out the `tmpfs` and `devtmpfs` file systems.")
+	public static final String  PROPKEY_skipTmpfsDevices    = "hostmon.MonitorDiskSpace.skip.tmpfs.devices";
+	public static final boolean DEFAULT_skipTmpfsDevices    = true;
+	@PropDoc(desc = "Host monitor, disk space (`df`): leave out the `efivarfs` file system (the UEFI variables).")
+	public static final String  PROPKEY_skipEfivarfsDevices = "hostmon.MonitorDiskSpace.skip.efivarfs.devices";
+	public static final boolean DEFAULT_skipEfivarfsDevices = true;
+	@PropDoc(desc = "Host monitor, disk space (`df`): leave out the file systems mounted below `/boot/`.")
+	public static final String  PROPKEY_skipMountedOnBoot   = "hostmon.MonitorDiskSpace.skip.mountedOn.boot";
+	public static final boolean DEFAULT_skipMountedOnBoot   = true;
+	@PropDoc(desc = "Host monitor, disk space (`df`): leave out the file systems mounted below `/sys/`.")
+	public static final String  PROPKEY_skipMountedOnSys    = "hostmon.MonitorDiskSpace.skip.mountedOn.sys";
+	public static final boolean DEFAULT_skipMountedOnSys    = true;
+	@PropDoc(unit = "MB", desc = "Host monitor, disk space (`df`): leave out the file systems smaller than this. 0 = list all.")
+	public static final String  PROPKEY_skipSizeMbLt        = "hostmon.MonitorDiskSpace.skip.sizeMb.lt";
+	public static final int     DEFAULT_skipSizeMbLt        = 500;
 
 	public MonitorDiskSpaceAllOs()
 	{
@@ -228,14 +248,14 @@ extends HostMonitor
 		md.setDiffCol( "Used-KB", "Available-KB", "Used-MB", "Available-MB" );
 
 		// Skip "loop" devices
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorDiskSpace.skip.loop.devices", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipLoopDevices, DEFAULT_skipLoopDevices))
 		{
 //			md.addSkipRows("Filesystem", "^loop[0-9]+");
 			md.addSkipRows("Filesystem", "^/dev/loop[0-9]+");
 		}
 
 		// Skip "tmpfs" devices
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorDiskSpace.skip.tmpfs.devices", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipTmpfsDevices, DEFAULT_skipTmpfsDevices))
 		{
 			md.addSkipRows("Filesystem", "^devtmpfs");
 			md.addSkipRows("Filesystem", "^tmpfs");
@@ -244,25 +264,25 @@ extends HostMonitor
 		// skip "efivarfs" -- (U)EFI Variable Filesystem
 		// It is a Linux kernel pseudo-filesystem that exposes Unified Extensible Firmware Interface (UEFI) variables�stored in motherboard NVRAM�as files, 
 		// allowing userspace tools to create, delete, and modify variables, such as boot entries or security keys, by interacting with files in /sys/firmware/efi/efivars
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorDiskSpace.skip.efivarfs.devices", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipEfivarfsDevices, DEFAULT_skipEfivarfsDevices))
 		{
 			md.addSkipRows("Filesystem", "^efivarfs");
 		}
 
 		// Skip "/boot/" mountedOn
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorDiskSpace.skip.mountedOn.boot", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipMountedOnBoot, DEFAULT_skipMountedOnBoot))
 		{
 			md.addSkipRows("MountedOn", "^/boot/.*");
 		}
 
 		// Skip "/sys/" mountedOn
-		if (Configuration.getCombinedConfiguration().getBooleanProperty("hostmon.MonitorDiskSpace.skip.mountedOn.sys", true))
+		if (Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_skipMountedOnSys, DEFAULT_skipMountedOnSys))
 		{
 			md.addSkipRows("MountedOn", "^/sys/.*");
 		}
 
 		// Skip any "disks" smaller than # MB
-		int skipSizeMbLessThan = Configuration.getCombinedConfiguration().getIntProperty("hostmon.MonitorDiskSpace.skip.sizeMb.lt", 500);
+		int skipSizeMbLessThan = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_skipSizeMbLt, DEFAULT_skipSizeMbLt);
 		if (skipSizeMbLessThan > 0)
 		{
 			int sizeKb = skipSizeMbLessThan * 1024; // Just convert to KB

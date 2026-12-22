@@ -132,6 +132,26 @@ public class PostgresConnection extends DbxConnection
 	@Override
 	public boolean isInTransaction() throws SQLException
 	{
+		// The JDBC driver knows the transaction state without asking the server: the server sends it after each statement ('ReadyForQuery': idle, in a transaction, or in a failed transaction)
+		// org.postgresql.core.BaseConnection.getTransactionState() returns TransactionState IDLE, OPEN or FAILED
+		// (by reflection: the driver is not on the compile class path)
+		try
+		{
+			Class<?> baseConnClass = Class.forName("org.postgresql.core.BaseConnection", false, _conn.getClass().getClassLoader());
+			if (_conn.isWrapperFor(baseConnClass))
+			{
+				Object txState = baseConnClass.getMethod("getTransactionState").invoke(_conn.unwrap(baseConnClass));
+				if (txState != null)
+					return ! "IDLE".equals(txState.toString());
+			}
+		}
+		catch (ReflectiveOperationException | RuntimeException ex)
+		{
+			// Not the pgjdbc driver (or an old one): ask the server (below)
+			if (_logger.isDebugEnabled())
+				_logger.debug("isInTransaction(): Could not get the transaction state from the JDBC driver, asking the server instead. Caught: " + ex);
+		}
+
 		// Before Version 13, check if we have Exclusive locks
 		if (getDbmsVersionNumber() < Ver.ver(13))
 		{

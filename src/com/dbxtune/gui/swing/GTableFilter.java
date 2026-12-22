@@ -62,6 +62,7 @@ import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 import net.sf.jsqlparser.JSQLParserException;
@@ -191,6 +192,14 @@ public class GTableFilter
 extends JPanel
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Table filter: treat the value as a regular expression also for the `=` and `!=` operators on strings.")
+	public static final String PROPKEY_useRegExpForStringIn_EQ_NEQ = "GTableFilter.where.useRegExpForStringIn_EQ_NEQ";
+	public static final boolean DEFAULT_useRegExpForStringIn_EQ_NEQ = false;
+
 	private static final long serialVersionUID = 1L;
 
 	public static final int ROW_COUNT_LAYOUT_RIGHT = 1;
@@ -1674,7 +1683,7 @@ extends JPanel
 
 		/** Should we use RegExp for String values when operator is EQ or NEQ */
 //		private boolean    _useRegExpForStringIn_EQ_NEQ = false;
-		private boolean    _useRegExpForStringIn_EQ_NEQ = Configuration.getCombinedConfiguration().getBooleanProperty("GTableFilter.where.useRegExpForStringIn_EQ_NEQ", false);
+		private boolean    _useRegExpForStringIn_EQ_NEQ = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_useRegExpForStringIn_EQ_NEQ, DEFAULT_useRegExpForStringIn_EQ_NEQ);
 
 		/** In Case, the DataCell in the table is NO String, we need to 
 		 * create a object of the same type as the object DataCell. Then use

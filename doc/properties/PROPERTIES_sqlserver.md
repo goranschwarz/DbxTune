@@ -7,6 +7,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 ## Configuration properties (.conf / .properties files)
 
+### BackupHistoryExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupHistoryExtractor.history.days` | `30` | How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.<br>*since 2026-12-22* |
+
 ### CmActiveStatements
 
 | Property | Default | Description |
@@ -52,6 +58,19 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmAlwaysOn.sample.live.remoteData.perfCounters`<br>**ADVANCED** | `true` | Fetch live Performance Counters from the SECONDARY servers, so remote performance counters can be evaluated on the local side. Also needs `CmAlwaysOn.sample.live.remoteData`.<br>*since 2026-11-29* |
 | `CmAlwaysOn.update.primary` | `true` | Update Active DB<br>*since 2026-11-15* |
 | `CmAlwaysOn.update.primary.intervalInSec` | `300` | Update Active DB, Every X second.<br>*since 2026-11-15* |
+
+### CmBackupStatus
+
+| Property | Default | Description |
+|---|---|---|
+| `CmBackupStatus.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventAutoBackupDisabled'.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.CheckFailedCount.gt`<br>**ADVANCED** | `2` | If the backup status could not be read (script missing, no permission, timeout, SSH down, API error) more than ## times in a row then send 'AlarmEventBackupCheckFailed'. Only for a command you have configured, or when the check has worked since the collector started.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful backup, any kind: full, diff, incr) is greater than ## then send 'AlarmEventNoRecentBackup'. Also when no successful backup is found.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest backup that ended has status FAILED then send 'AlarmEventLastBackupFailed' (cloud, Barman, barman-cloud, own script: pgBackRest and WAL-G list complete backups only).<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastFullBackupAgeInHours.gt`<br>**ADVANCED** | `0` | If 'LastFullBackupAgeInHours' (the newest successful FULL backup) is greater than ## then send 'AlarmEventNoRecentBackup'. 0 = off. For a weekly full backup, for example 192 (8 days). Uses the same for/skip srv rules as 'LastBackupAgeInHours'.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.WalMissingCount.gt`<br>**ADVANCED** | `0` | If 'WalMissingCount' (WAL files missing in the archive) is greater than ## then send 'AlarmEventPgWalMissing'. Only when your own script checks the WAL archive (sample: pg_backup_status.sh -a archivedir).<br>*since 2026-12-22* |
 
 ### CmChattyStatements
 
@@ -134,6 +153,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmDatabases.sample.locks` | `true` | For the SPID with the oldest open transaction in a database: also get a summary of the locks it holds.<br>*since 2020-03-06* |
 | `CmDatabases.sample.monSqltext` | `true` | Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction<br>*since 2022-11-28* |
 | `CmDatabases.sample.showplan` | `true` | Get sp_showplan on on SPID's that has an open transaction.<br>*since 2022-11-28* |
+| `CmDatabases.sql.use.recompile.database_query_store_options` | `false` | When composing SQL for 'database_query_store_options' use OPTION (RECOMPILE)<br>*since 2026-12-15* |
 
 ### CmDeadlocks
 
@@ -176,6 +196,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmExecProcedureStats.sample.extraWhereClause` |  | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2026-11-15* |
 | `CmExecProcedureStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 10 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: Number of minutes can be changed using the property: `CmExecProcedureStats.sample.lastXminutes.time`<br>*since 2026-11-15* |
 | `CmExecProcedureStats.sample.lastXminutes.time` | `1500` | Number of minutes to show if this is enabled (default is 30 minutes).<br>*since 2026-11-15* |
+| `CmExecProcedureStats.sample.tempProcSqlText` | `true` | Get the SQL Text of temporary procedures (#name in tempdb), from `sys.dm_exec_sql_text(sql_handle)`.<br>Other procedures get their text from the DDL Storage, which can't look up a temporary procedure (it belongs to a session, and may be gone).<br>Turn it off if it uses too much resources (many temporary procedures). The column SqlText is then always NULL.<br>*since 2026-12-16* |
 
 ### CmExecQueryStatPerDb
 
@@ -190,9 +211,9 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | Property | Default | Description |
 |---|---|---|
 | `CmExecQueryStats.sample.afterPrevSample` | `false` | Only show executions that has accured after the previous sample.<br>Note: Diff calculations will only be accurate if a row/record is present in previous samples.<br>If previous record was not present diff counters will be the same as the absolute value, and rate is simply calculated by taking the diff counter divided by sample time<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.extraWhereClause` | `qs.last_logical_reads > 100` | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 10 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: Number of minutes can be changed using the property: `CmExecQueryStats.sample.lastXminutes.time`<br>*since 2018-07-05* |
-| `CmExecQueryStats.sample.lastXminutes.time` | `360` | Number of minutes to show if this is enabled (default is 30 minutes).<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.extraWhereClause` | `qs.max_logical_reads > 100` | Add extra where clause to the query that fetches information.<br>To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.lastXminutes` | `true` | Only show executions that has accured at the last X minutes (default is 60 minutes).<br>Note: This will just restrict number or rows a bit, It's probably better than 'Show only SQL executed since last sample time' but same rules applies.<br>Note: A statement that was idle for longer than X minutes, and is executed again, is counted as one execution (the 'last_xxx' values).<br>Note: Number of minutes can be changed using the property: `CmExecQueryStats.sample.lastXminutes.time`<br>*since 2018-07-05* |
+| `CmExecQueryStats.sample.lastXminutes.time` | `60` | Number of minutes to show if this is enabled (default is 60 minutes).<br>A longer time = more rows in every sample (more memory, and more rows saved).<br>*since 2018-07-05* |
 
 ### CmExecTriggerStats
 
@@ -227,6 +248,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG`<br>**ADVANCED** | `true` | If 'status' is 'RUNNING_LONG' send Alarm.<br>*since 2026-05-29* |
 | `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG.for.jobName`<br>**ADVANCED** |  | If 'RUNNING_LONG'; Only for the JobName listed (regexp is used, blank=for-all-jobs). After this rule the 'skip' rule is evaluated.<br>*since 2026-05-29* |
 | `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG.for.srv`<br>**ADVANCED** |  | If 'RUNNING_LONG'; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-05-29* |
+| `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG.min.runtime.seconds`<br>**ADVANCED** | `120` | If 'RUNNING_LONG'; Only send Alarm if the job has been running for at least this many seconds (0 = no minimum). The 'status' column still shows 'RUNNING_LONG'.<br>*since 2026-12-15* |
 | `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG.skip.jobName`<br>**ADVANCED** |  | If 'RUNNING_LONG'; Discard JobName listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-05-29* |
 | `CmJobScheduler.alarm.system.if.status.eq.RUNNING_LONG.skip.srv`<br>**ADVANCED** |  | If 'RUNNING_LONG'; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-05-29* |
 | `CmJobScheduler.when.status.FAILED_LAST_RUN.force.normal.html.table`<br>**ADVANCED** | `false` | Show the last run errors of a failed job as one normal HTML table also without a GUI. false = without a GUI one small table per row (easier to read in alarm mails on a phone).<br>*since 2026-05-29* |
@@ -420,6 +442,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `DailySummaryReport.SqlServerWaitStats.selected.wait_types` | `ASYNC_NETWORK_IO, LCK_M_S, LCK_M_U, LCK_M_IX, LCK_M_X, LATCH_SH, LATCH_EX, PAGEIOLATCH_SH, PAGEIOLATCH_EX, PAGELATCH_SH, PAGELATCH_EX, SOS_SCHEDULER_YIELD, ASYNC_IO_COMPLETION, WRITELOG, TDC, OLEDB, RESOURCE_SEMAPHORE` | Daily Summary Report, SQL Server wait statistics: comma separated wait types shown in the pre-selected wait types chart.<br>*since 2020-11-03* |
 | `DailySummaryReport.SqlServerWaitStats.top.count` | `20` | Daily Summary Report, SQL Server wait statistics: number of wait types in the top list for the whole period.<br>*since 2020-11-03* |
 
+### DbmsConfig
+
+| Property | Default | Description |
+|---|---|---|
+| `DbmsConfig.SpBlitz.param.checkServerInfo`<br>**ADVANCED** | `1` | DBMS Config, sp_Blitz: the `@CheckServerInfo` parameter (1 = also list server information).<br>*since 2023-08-18* |
+| `DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects`<br>**ADVANCED** | `0` | DBMS Config, sp_Blitz: the `@CheckUserDatabaseObjects` parameter (1 = also check the objects in the user databases: slower).<br>*since 2023-08-18* |
+
 ### DbmsConfigIssue
 
 | Property | Default | Description |
@@ -484,6 +513,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `SqlServerTune.CmAny.context_info_str.enable`<br>**ADVANCED** | `true` | Add the column context_info_str (the binary `context_info` of the session as a string) in the session/statement Counter Models. Turn off if it causes problems.<br>*since 2023-05-17* |
 | `SqlServerTune.CmAny.resolve.sqlAgent.programName.enable`<br>**ADVANCED** | `true` | Replace the SQL Agent job/step ids in program_name ('SQLAgent - TSQL JobStep (Job 0x... : Step n)') with the job and step names.<br>*since 2023-11-02* |
+| `SqlServerTune.jdbc.socketTimeout`<br>**ADVANCED** | `60000` ms | JDBC `socketTimeout` of the collector's connection to SQL Server: a query that gets no answer for this long fails (instead of hanging the collector).<br>*since 2018-07-05* |
 | `SqlServerTune.nogui.autoEnable.traceflag.lastQueryPlanStats`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2019 and later: when neither trace flag 2451 nor `LAST_QUERY_PLAN_STATS` is enabled, run `dbcc traceon(2451, -1)` at connect to get Actual-Query-Plans (lost when SQL Server restarts).<br>*since 2021-10-08* |
 | `SqlServerTune.nogui.autoEnable.traceflag.liveQueryPlans`<br>**ADVANCED** | `false` | No-GUI, SQL Server 2016 SP1 up to 2019: when trace flag 7412 is missing, run `dbcc traceon(7412, -1)` at connect to get Live-Query-Plans of other sessions (lost when SQL Server restarts).<br>*since 2021-10-08* |
 | `SqlServerTune.nogui.onConnect.enable.conn.prop.encrypt`<br>**ADVANCED** | `true` | No-GUI: add `encrypt=true` to the JDBC URL options when connecting to SQL Server, unless `encrypt` is already given.<br>*since 2022-11-27* |
@@ -501,4 +531,10 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `SqlServerTune.onRefresh.setDirtyReads`<br>**ADVANCED** | `true` | Before each sample: `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` on the monitor connection, so the collector's queries are not blocked by locks.<br>*since 2020-11-03* |
 | `SqlServerTune.onRefresh.setLockTimeout`<br>**ADVANCED** | `false` | Before each sample: `SET LOCK_TIMEOUT` (`SqlServerTune.onRefresh.setLockTimeout.ms`) on the monitor connection, so a blocked query gives up instead of waiting.<br>*since 2021-02-14* |
 | `SqlServerTune.onRefresh.setLockTimeout.ms`<br>**ADVANCED** | `3000` ms | The lock timeout used when `SqlServerTune.onRefresh.setLockTimeout` is true.<br>*since 2021-02-14* |
+
+### SqlServerUtils
+
+| Property | Default | Description |
+|---|---|---|
+| `SqlServerUtils.getLockSummaryForSpid.timeout.seconds`<br>**ADVANCED** | `3` seconds | Query timeout for the lock summary of a session (the locks it holds and the sessions waiting for it), used by the blocking details.<br>*since 2024-07-02* |
 

@@ -67,7 +67,7 @@ import com.dbxtune.cm.CountersModelAppend;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.gui.swing.ColumnHeaderPropsEntry;
 import com.dbxtune.pcs.PersistWriterJdbc;
-import com.dbxtune.pcs.PersistentCounterHandler;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
@@ -154,8 +154,8 @@ extends HttpServlet
 	// We keep one read-only DbxConnection per historical date key alive for
 	// HIST_CONN_TTL_MS of idle time, then close it automatically.
 	//
-	// The cache is keyed by the date string produced by PersistWriterJdbc
-	// (e.g. "2026-03-14" for a daily-rolling database).
+	// The cache is keyed by the recording's URL + the date string (e.g. "2026-03-14" for a
+	// daily-rolling database): the GUI may open another recording (offline) with the same dates.
 	// -------------------------------------------------------------------------
 
 	/** Idle timeout for cached historical connections (default: 10 minutes). */
@@ -194,6 +194,14 @@ extends HttpServlet
 				CmDataServlet::reapExpiredHistoricalConns, 1, 1, TimeUnit.MINUTES);
 	}
 
+	/** Close all cached historical connections: the GUI closed the offline recording they belong to */
+	public static void closeHistoricalConnections()
+	{
+		for (HistConnEntry entry : _histConnCache.values())
+			entry.conn.closeNoThrow();
+		_histConnCache.clear();
+	}
+
 	private static void reapExpiredHistoricalConns()
 	{
 		for (Iterator<Map.Entry<String, HistConnEntry>> it = _histConnCache.entrySet().iterator(); it.hasNext(); )
@@ -219,10 +227,10 @@ extends HttpServlet
 	 * Returns {@code null} if no suitable connection is available.
 	 *
 	 * @param ts      the requested sample timestamp
-	 * @param writer  the active PersistWriterJdbc instance
+	 * @param writer  the active recording (live writer, or the offline recording opened in the GUI)
 	 * @return        a DbxConnection, or null
 	 */
-	static DbxConnection getConnectionForTimestamp(Timestamp ts, PersistWriterJdbc writer)
+	static DbxConnection getConnectionForTimestamp(Timestamp ts, RecordingFileSet writer)
 	{
 		// When date-rolling is not configured there is only one database; always use the live conn.
 		if (!writer.isH2DateRolling())
@@ -237,7 +245,8 @@ extends HttpServlet
 		// Historical date — try the cache first
 		if (dateKey != null)
 		{
-			HistConnEntry cached = _histConnCache.get(dateKey);
+			String cacheKey = writer.getRecordingUrl() + "|" + dateKey;
+			HistConnEntry cached = _histConnCache.get(cacheKey);
 			if (cached != null)
 			{
 				try
@@ -249,7 +258,7 @@ extends HttpServlet
 					}
 				}
 				catch (Exception ex) { /* fall through and re-open */ }
-				_histConnCache.remove(dateKey);
+				_histConnCache.remove(cacheKey);
 			}
 
 			// Not cached (or was closed) — open a fresh historical connection
@@ -258,7 +267,7 @@ extends HttpServlet
 				DbxConnection histConn = writer.openHistoricalConnection(new Date(ts.getTime()));
 				if (histConn != null)
 				{
-					_histConnCache.put(dateKey, new HistConnEntry(histConn, dateKey));
+					_histConnCache.put(cacheKey, new HistConnEntry(histConn, dateKey));
 					_logger.info("CmDataServlet: opened historical H2 connection for dateKey='" + dateKey + "'");
 					return histConn;
 				}
@@ -273,7 +282,7 @@ extends HttpServlet
 	}
 
 	/** True when {@code ts} belongs to the collector's active recording database (today), false for rolled historical H2 files. */
-	static boolean isLiveRecording(Timestamp ts, PersistWriterJdbc writer)
+	static boolean isLiveRecording(Timestamp ts, RecordingFileSet writer)
 	{
 		if (writer == null)
 			return false;
@@ -285,7 +294,7 @@ extends HttpServlet
 	}
 
 	/** Descriptive error message when {@link #getConnectionForTimestamp} returns {@code null}. */
-	static String buildNoConnectionMessage(Timestamp ts, PersistWriterJdbc writer)
+	static String buildNoConnectionMessage(Timestamp ts, RecordingFileSet writer)
 	{
 		if (writer != null && writer.isH2DateRolling())
 		{
@@ -635,16 +644,13 @@ extends HttpServlet
 		DbxConnection conn      = null;
 		boolean       isLive    = true;
 		String        noConnMsg = "No storage connection available";
-		if (PersistentCounterHandler.hasInstance())
+		RecordingFileSet writer = RecordingFileSet.getActive();
+		if (writer != null)
 		{
-			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
-			if (writer != null)
-			{
-				isLive = isLiveRecording(ts, writer);
-				conn   = getConnectionForTimestamp(ts, writer);
-				if (conn == null)
-					noConnMsg = buildNoConnectionMessage(ts, writer);
-			}
+			isLive = isLiveRecording(ts, writer);
+			conn   = getConnectionForTimestamp(ts, writer);
+			if (conn == null)
+				noConnMsg = buildNoConnectionMessage(ts, writer);
 		}
 
 		if (conn == null)

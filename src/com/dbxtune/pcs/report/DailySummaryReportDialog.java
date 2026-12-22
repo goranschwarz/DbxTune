@@ -64,6 +64,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.CounterController;
+import com.dbxtune.ExtractionType;
+import com.dbxtune.ICounterController;
 import com.dbxtune.Version;
 import com.dbxtune.gui.swing.GTabbedPane;
 import com.dbxtune.pcs.IPersistWriter;
@@ -1205,6 +1208,34 @@ implements ActionListener, FocusListener, KeyListener, ChangeListener
 
 			report.setConnection(conn);
 			report.setServerName(reportSrvName);
+
+			// The CURRENT recording of this (connected) collector: run the extraction it normally does at midnight (Backup History), and wait for it
+			// A problem, or a timeout, just means the report is created with the data already stored
+			if (DailySummaryReportDialog.TAB_CONNECTED.equals(inTabName) && _dsrd._pcsJdbcWriterConnProps != null && CounterController.hasInstance())
+			{
+				ICounterController cc = CounterController.getInstance();
+				if (cc.isMonConnected() && cc.getSupportedExtractionTypes().contains(ExtractionType.BACKUP_HISTORY))
+				{
+					publish(new ProgressEntry(null, "Extracting " + ExtractionType.BACKUP_HISTORY + "...", 0));
+					try
+					{
+						cc.triggerExtractionOf(ExtractionType.BACKUP_HISTORY);
+					}
+					catch (IllegalStateException ex)
+					{
+						// already running: wait for it below
+						_logger.info("Daily Summary Report: " + ex.getMessage());
+					}
+					catch (RuntimeException ex)
+					{
+						_logger.warn("Daily Summary Report: problems starting the " + ExtractionType.BACKUP_HISTORY + " extraction, the report is created with the data stored so far. Caught: " + ex);
+					}
+
+					long startTime = System.currentTimeMillis();
+					while (Boolean.TRUE.equals(cc.getExtractionStatus(ExtractionType.BACKUP_HISTORY).get("running")) && System.currentTimeMillis() - startTime < 60_000 && ! isCancelled())
+						Thread.sleep(500);
+				}
+			}
 
 			if (DailySummaryReportDialog.TAB_CONNECTED.equals(inTabName))
 			{

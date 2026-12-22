@@ -24,6 +24,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -75,6 +76,8 @@ import com.dbxtune.utils.propdoc.PropertyCatalog;
 public class DbxCentralConfTemplateWriter
 {
 	private static final int    WIDTH = 120;
+	/** No line break when the rest of the paragraph ends within this many characters after WIDTH (no short tail lines) */
+	private static final int    SLACK = 30;
 	private static final String TOOL  = "central";
 
 	private final PropertyCatalog _pc = PropertyCatalog.getInstance();
@@ -556,31 +559,34 @@ public class DbxCentralConfTemplateWriter
 		return "[default: " + e.defaultValue + (e.unit != null && ! e.unit.isEmpty() ? " " + e.unit : "") + "]";
 	}
 
-	/** Word wrap at WIDTH, each line prefixed with "## " (a newline in the text is kept); the note is never split */
+	/**
+	 * Word wrap at WIDTH, each line prefixed with "## " (a newline in the text is kept), but no break when the rest of the
+	 * paragraph ends within SLACK characters after WIDTH. The note (the default) is on a line of its own.
+	 */
 	private void wrap(String text, String note)
 	{
 		for (String para : text.split("\n"))
 		{
+			String[] words = para.trim().split(" +");
 			StringBuilder line = new StringBuilder("##");
-			for (String word : para.trim().split(" +"))
+			for (int w = 0; w < words.length; w++)
 			{
+				String word = words[w];
 				if (line.length() > 2 && line.length() + 1 + word.length() > WIDTH)
 				{
-					_out.add(line.toString());
-					line = new StringBuilder("##");
+					int restLen = String.join(" ", Arrays.copyOfRange(words, w, words.length)).length();
+					if (line.length() + 1 + restLen > WIDTH + SLACK)
+					{
+						_out.add(line.toString());
+						line = new StringBuilder("##");
+					}
 				}
 				line.append(' ').append(word);
 			}
 			_out.add(line.toString());
 		}
 		if ( ! note.isEmpty() )
-		{
-			int last = _out.size() - 1;
-			if (_out.get(last).length() + 2 + note.length() <= WIDTH)
-				_out.set(last, _out.get(last) + "  " + note);
-			else
-				_out.add("## " + note);
-		}
+			_out.add("## " + note);
 	}
 
 	/** DbxCentral's PUBLIC keys that the template does not have (printed: add them above, or leave them out on purpose) */

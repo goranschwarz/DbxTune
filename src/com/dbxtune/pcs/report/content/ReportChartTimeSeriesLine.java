@@ -79,15 +79,26 @@ extends ReportChartAbstract
 
 	public ReportChartTimeSeriesLine(ReportEntryAbstract reportEntry, DbxConnection conn, String schemaName, String cmName, String graphName, int maxValue, boolean sorted, String skipNames, String graphTitle)
 	{
+		this(reportEntry, conn, schemaName, cmName, graphName, maxValue, sorted, skipNames, false, graphTitle);
+	}
+
+	/**
+	 * @param zeroIsNoValue  A stored 0 is "no value in this sample" (a gap in the line), not 0.<br>
+	 *                       For older recordings of percent charts, where the collector sent 0 for "no value" (for example a cache hit percent of no reads)
+	 */
+	public ReportChartTimeSeriesLine(ReportEntryAbstract reportEntry, DbxConnection conn, String schemaName, String cmName, String graphName, int maxValue, boolean sorted, String skipNames, boolean zeroIsNoValue, String graphTitle)
+	{
 		super(reportEntry, conn, schemaName, ChartType.LINE, cmName, graphName, graphTitle, maxValue, sorted);
-		
+
 		_graphName       = graphName;
 		_maxValue        = maxValue;
 		_isSorted        = sorted;
 		_skipNames       = skipNames;
+		_zeroIsNoValue   = zeroIsNoValue;
 
 		create();
 	}
+	private boolean _zeroIsNoValue;
 
 	@Override
 	protected Dataset createDataset()
@@ -397,7 +408,9 @@ extends ReportChartAbstract
 					for (int c=4, ca=0; c<=colCount; c+=2, ca++)
 					{
 						labels[ca] = rs.getString(c);
-						datapt[ca] = Double.valueOf(rs.getDouble(c+1));					
+						datapt[ca] = Double.valueOf(rs.getDouble(c+1));
+						if (rs.wasNull() || (_zeroIsNoValue && datapt[ca] == 0)) // NULL = no value in this sample: a gap, not 0
+							datapt[ca] = null;
 					}
 
 					for (int ca=0; ca<datapt.length; ca++)
@@ -425,7 +438,7 @@ extends ReportChartAbstract
 							if (label.equals(entry.getKey()))
 							{
 								// is GREATER than
-								if (dataValue > entry.getValue())
+								if (dataValue != null && dataValue > entry.getValue())
 								{
 									_logger.info("Skipping value in graphName='" + tabName + "', label='" + label + "' with dataValue=" + dataValue + ", is ABOVE threshold=" + entry.getValue());
 									addEntry = false;
@@ -438,7 +451,7 @@ extends ReportChartAbstract
 							if (label.equals(entry.getKey()))
 							{
 								// is LESS than
-								if (dataValue < entry.getValue())
+								if (dataValue != null && dataValue < entry.getValue())
 								{
 									_logger.info("Skipping value in graphName='" + tabName + "', label='" + label + "' with dataValue=" + dataValue + ", is BELOW threshold=" + entry.getValue());
 									addEntry = false;
@@ -576,6 +589,8 @@ extends ReportChartAbstract
 						String label = labelNames.get(l);
 //						double dataValue = rs.getDouble(c);
 						Double dataValue = rs.getDouble(c);
+						if (rs.wasNull() || (_zeroIsNoValue && dataValue == 0)) // NULL = no value in this sample: a gap, not 0
+							dataValue = null;
 
 						boolean addEntry = true;
 
@@ -591,7 +606,7 @@ extends ReportChartAbstract
 							if (label.equals(entry.getKey()))
 							{
 								// is GREATER than
-								if (dataValue > entry.getValue())
+								if (dataValue != null && dataValue > entry.getValue())
 								{
 									_logger.info("Skipping value in graphName='" + tabName + "', label='" + label + "' with dataValue=" + dataValue + ", is ABOVE threshold=" + entry.getValue());
 									addEntry = false;
@@ -604,7 +619,7 @@ extends ReportChartAbstract
 							if (label.equals(entry.getKey()))
 							{
 								// is LESS than
-								if (dataValue < entry.getValue())
+								if (dataValue != null && dataValue < entry.getValue())
 								{
 									_logger.info("Skipping value in graphName='" + tabName + "', label='" + label + "' with dataValue=" + dataValue + ", is BELOW threshold=" + entry.getValue());
 									addEntry = false;

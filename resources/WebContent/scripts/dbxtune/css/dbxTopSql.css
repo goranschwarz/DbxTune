@@ -31,8 +31,8 @@
 	--tsq-err-bg:       #f8d7da;
 	--tsq-err-fg:       #842029;
 	--tsq-row-even:     #fafbfc;
-	--tsq-row-hover:    #eef4ff;
-	--tsq-row-sel:      #e0ecff;
+	--tsq-row-hover:    #f1f3f5;
+	--tsq-row-sel:      #cfe2ff;
 	--tsq-code-bg:      #f6f8fa;
 	--tsq-tt-bg:        rgba(24, 28, 34, 0.95);
 	--tsq-tt-fg:        #f0f4f8;
@@ -72,8 +72,8 @@
 	--tsq-err-bg:       #491c21;
 	--tsq-err-fg:       #ff9da4;
 	--tsq-row-even:     #252a30;
-	--tsq-row-hover:    #2d3540;
-	--tsq-row-sel:      #1f3654;
+	--tsq-row-hover:    #2b3036;
+	--tsq-row-sel:      #1d3b66;
 	--tsq-code-bg:      #161b22;
 	--tsq-tt-bg:        rgba(15, 18, 22, 0.96);
 	--tsq-tt-fg:        #f0f4f8;
@@ -279,6 +279,35 @@
 	color: #9ec5fe;
 	margin-bottom: 5px;
 	word-break: break-word;
+}
+
+.tsq-src-tip-metric {
+	font-size: 11px;
+	color: #b5e3b0;
+	margin-bottom: 5px;
+	word-break: break-word;
+}
+
+/* Statement ID / object names: a long name without spaces wraps instead of widening the list or the inspector */
+.tsq-name-wrap {
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+/* "Source: Plan Cache" in the list header, right-aligned up to the filter box (details on hover) */
+.tsq-list-src {
+	margin-left: auto;
+	white-space: nowrap;
+	cursor: help;
+	font-size: 11.5px;
+	color: var(--tsq-muted);
+}
+.tsq-list-src b {
+	color: var(--tsq-fg);
+	font-weight: 600;
+}
+.tsq-list-src .fa-info-circle {
+	opacity: 0.7;
 }
 
 .tsq-src-tip-desc {
@@ -744,6 +773,11 @@
 	color: var(--tsq-fg);
 }
 
+/* A bar on the left of the selected row: easy to find, also next to the (grey) hover row */
+.tsq-table tbody tr.tsq-row-selected td:first-child {
+	box-shadow: inset 4px 0 0 var(--tsq-primary);
+}
+
 .tsq-tabular {
 	font-variant-numeric: tabular-nums;
 }
@@ -762,9 +796,10 @@
 /* The Workbench / Chatty / Gone table: the number columns keep one width whatever the tab shows
    (the Statement cell takes the rest, so without a min-width they shrink to their text and wrap "31.16M (237.72 GB)") */
 .tsq-wb-table th:nth-child(1), .tsq-wb-table td:nth-child(1) { width: 32px;  min-width: 32px; }
-.tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 180px; min-width: 180px; }
+.tsq-wb-table th:nth-child(3), .tsq-wb-table td:nth-child(3) { width: 210px; min-width: 210px; }
 .tsq-wb-table th:nth-child(4), .tsq-wb-table td:nth-child(4) { width: 78px;  min-width: 78px; }
-.tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 130px; min-width: 130px; } /* room for the compare period's "then 3.71 ms · 1.1x" */
+.tsq-wb-table th:nth-child(5), .tsq-wb-table td:nth-child(5) { width: 96px;  min-width: 96px; }
+.tsq-wb-table:has(.tsq-then) th:nth-child(5), .tsq-wb-table:has(.tsq-then) td:nth-child(5) { width: 136px; min-width: 136px; } /* only with a Compare period: room for "then 6m 28.7s · 1.1x" */
 .tsq-wb-table th:nth-child(6), .tsq-wb-table td:nth-child(6) { width: 104px; min-width: 104px; }
 .tsq-wb-table td:nth-child(3) > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -1068,6 +1103,31 @@
 	text-align: right;
 }
 
+/* Per-exec value of a total (or total of an average) under the card's value */
+.tsq-kv-sub {
+	color: var(--tsq-muted);
+	font-size: 11px;
+	white-space: nowrap;
+	text-align: right;
+	margin-top: -4px;
+}
+
+/* The card of the selected Ranking Angle */
+.tsq-kv-box.tsq-kv-sel {
+	border-color: var(--tsq-primary);
+	box-shadow: inset 0 0 0 1px var(--tsq-primary);
+}
+
+/* List, metric cell: the per-exec value (Total mode) or the total (Avg / Exec mode), right in the cell */
+.tsq-cell-note {
+	float: right;
+	margin-left: 10px;
+	color: var(--tsq-muted);
+	font-size: 11px;
+	font-weight: 400;
+	white-space: nowrap;
+}
+
 .tsq-kv-spark {
 	display: block;
 	width: 100%;
@@ -1092,6 +1152,24 @@
 	white-space: pre-wrap;
 	word-break: break-word;
 	margin: 0;
+}
+
+/* Table Information body: as wide as the widest table (the body scrolls sideways), text still wraps */
+.tsq-ti-fit {
+	width: fit-content;
+	min-width: 100%;
+}
+
+/* Plain-text DDL & Index Context: as wide as the Table Information tables (width 0 = does not widen them),
+ * ASCII tables, so keep each line whole and scroll sideways when a line is wider still */
+.tsq-ddl-details {
+	width: 0;
+	min-width: 100%;
+}
+.tsq-sql-box.tsq-ddl-box {
+	white-space: pre;
+	word-break: normal;
+	overflow-wrap: normal;
 }
 
 .tsq-empty {
@@ -1830,3 +1908,15 @@
 .tsq-flt-rm, .tsq-flt-add { border: none; background: none; color: var(--tsq-muted); cursor: pointer; font-size: 14px; padding: 0 4px; }
 .tsq-flt-add { color: var(--tsq-primary); font-size: 12px; padding: 2px 0; }
 .tsq-flt-cond + .tsq-flt-row, .tsq-flt-body > .tsq-flt-row:first-child { align-items: baseline; }
+
+/* A recording opened offline in the GUI (no live DBMS): no live-only buttons/labels, the offline wording instead */
+.tsq-offline-only { display: none; }
+.dbx-offline-recording .tsq-offline-only { display: inline; }
+.dbx-offline-recording .tsq-live-only { display: none !important; }
+
+/* Served by a DbxTune GUI (no DbxCentral): no Server Load card (DbxCentral's graph data) and no graph.html links */
+.dbx-local-mode .tsq-sl-card,
+.dbx-local-mode .tsq-sl-hidden,
+.dbx-local-mode a[href^="/graph.html"] {
+	display: none !important;
+}

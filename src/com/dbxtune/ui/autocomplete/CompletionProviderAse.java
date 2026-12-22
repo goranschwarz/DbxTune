@@ -55,11 +55,32 @@ import com.dbxtune.utils.CollectionUtils;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class CompletionProviderAse
 extends CompletionProviderAbstractSql
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL code completion: width of the completion list.")
+	public static final String PROPKEY_choicesWindowSize_width = "completionProvider.setChoicesWindowSize.width";
+	public static final int DEFAULT_choicesWindowSize_width = 600;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL code completion: height of the completion list.")
+	public static final String PROPKEY_choicesWindowSize_height = "completionProvider.setChoicesWindowSize.height";
+	public static final int DEFAULT_choicesWindowSize_height = 600;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL code completion: width of the description window.")
+	public static final String PROPKEY_descriptionWindowSize_width = "completionProvider.setDescriptionWindowSize.width";
+	public static final int DEFAULT_descriptionWindowSize_width = 600;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL code completion: height of the description window.")
+	public static final String PROPKEY_descriptionWindowSize_height = "completionProvider.setDescriptionWindowSize.height";
+	public static final int DEFAULT_descriptionWindowSize_height = 600;
+
 
 	protected Map<String, String> _aseMonTableDesc = new HashMap<String, String>();
 
@@ -76,11 +97,11 @@ extends CompletionProviderAbstractSql
 		ac.install(textPane);
 		DbxAutoCompleteDescWindow.install(ac); // enable the "extra" descriptive window to the right of completion.
 		ac.setChoicesWindowSize(
-				Configuration.getCombinedConfiguration().getIntProperty("completionProvider.setChoicesWindowSize.width", 600), 
-				Configuration.getCombinedConfiguration().getIntProperty("completionProvider.setChoicesWindowSize.height", 600));
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_choicesWindowSize_width, DEFAULT_choicesWindowSize_width), 
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_choicesWindowSize_height, DEFAULT_choicesWindowSize_height));
 		ac.setDescriptionWindowSize(
-				Configuration.getCombinedConfiguration().getIntProperty("completionProvider.setDescriptionWindowSize.width", 600), 
-				Configuration.getCombinedConfiguration().getIntProperty("completionProvider.setDescriptionWindowSize.height", 600));
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_descriptionWindowSize_width, DEFAULT_descriptionWindowSize_width), 
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_descriptionWindowSize_height, DEFAULT_descriptionWindowSize_height));
 
 		textPane.addParser(new QueryWindowMessageParser(scroll));
 		

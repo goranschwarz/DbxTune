@@ -147,6 +147,8 @@ import com.dbxtune.pcs.InMemoryCounterHandler;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistReader;
 import com.dbxtune.pcs.PersistWriterStatistics;
+import com.dbxtune.mgt.controllers.CmDataServlet;
+import com.dbxtune.pcs.OfflineRecording;
 import com.dbxtune.pcs.PersistentCounterHandler;
 import com.dbxtune.pcs.report.DailySummaryReportDialog;
 import com.dbxtune.sql.JdbcUrlParser;
@@ -480,6 +482,8 @@ public abstract class MainFrame
 	private JMenuItem           _wizardCrUdCm_mi;
 	private JMenuItem           _doGc_mi;
 	private JMenuItem           _pcsAddDdlObject_mi;
+	private JMenuItem           _localWebTopSql_mi;
+	private JMenuItem           _localWebInfo_mi;
 
 	// Help
 	private JMenu               _help_m;
@@ -617,6 +621,9 @@ public abstract class MainFrame
 
 		// ADD this to the out of memory listener, which is started in AseTune.java
 		Memory.addMemoryListener(this);
+
+		// Temporary recordings left by a crashed DbxTune (Top SQL Explorer in the browser)
+		LocalWebDialog.deleteScratchLeftovers();
 		
 		//--------------------------
 		// Do some post processing... (after initialization is DONE) open the Connection dialog
@@ -1585,6 +1592,8 @@ public abstract class MainFrame
 					CounterController.getInstance().shutdown();
 
 				action_disconnect(null, false);
+
+				LocalWebDialog.stopServer();
 				
 //				dispose();
 				System.exit(0);
@@ -1909,6 +1918,17 @@ public abstract class MainFrame
 		menu.add(_wizardCrUdCm_mi);
 		menu.add(_doGc_mi);
 		menu.add(_pcsAddDdlObject_mi);
+
+		// Top SQL Explorer (and the plan viewers) in the browser, served by this GUI (no DbxCentral needed)
+		_localWebTopSql_mi             = new JMenuItem("Top SQL Explorer (in browser)...");
+		_localWebInfo_mi               = new JMenuItem("Web Server Address and Token...");
+		_localWebTopSql_mi            .setToolTipText("<html>Top SQL Explorer for the recorded data of this session, in your web browser.<br>The first time, a small web server is started (you choose where it listens).</html>");
+		_localWebInfo_mi              .setToolTipText("<html>The address and access token of the web server, to open the pages from another browser (or machine).</html>");
+		_localWebTopSql_mi            .addActionListener(e -> LocalWebDialog.openTopSqlExplorer(this));
+		_localWebInfo_mi              .addActionListener(e -> LocalWebDialog.showAddressAndToken(this));
+		menu.addSeparator();
+		menu.add(_localWebTopSql_mi);
+		menu.add(_localWebInfo_mi);
 		
 		return menu;
 	}
@@ -3741,6 +3761,10 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 					getWaitDialog().setState("Stopping Offline Reader Handler.");
 					PersistReader.getInstance().shutdown();
 					PersistReader.setInstance(null);
+
+					// The web pages' own connections to the recording (Top SQL Explorer in the browser)
+					OfflineRecording.close();
+					CmDataServlet.closeHistoricalConnections();
 				}
 				
 		//FIXME: need much more work
@@ -3790,6 +3814,9 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 			}
 		};
 		wait.execAndWait(terminateConnectionTask);
+
+		// A temporary recording (Top SQL Explorer in the browser) was stopped above: keep or delete it
+		LocalWebDialog.scratchRecordingStopped(this);
 	}
 	
 
@@ -5443,7 +5470,8 @@ _cmNavigatorPrevStack.addFirst(selectedTabTitle);
 			}
 		}
 	});
-	private void startPcsConsumeMonitor()
+	/** package: also used by {@link LocalWebDialog} when it starts a temporary recording */
+	void startPcsConsumeMonitor()
 	{
 		_pcsConsumeInfoTimer.start();
 	}

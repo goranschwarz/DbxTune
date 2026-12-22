@@ -74,6 +74,7 @@ import org.w3c.dom.ls.DOMImplementationLS;
 import org.w3c.dom.ls.LSOutput;
 import org.w3c.dom.ls.LSSerializer;
 import org.xml.sax.InputSource;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * A String utility class.
@@ -83,6 +84,14 @@ import org.xml.sax.InputSource;
 public class StringUtil
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: print the input and output when a number string is cleaned up.")
+	public static final String PROPKEY_cleanupNumberStr_debug = "StringUtil.cleanupNumberStr.debug";
+	public static final boolean DEFAULT_cleanupNumberStr_debug = false;
+
 	
 	// https://stackoverflow.com/questions/18893390/splitting-on-comma-outside-quotes
 	private static final String REGEX_SPLIT_COMMA_RESPECT_QUOTES = ",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)";
@@ -2236,7 +2245,7 @@ public class StringUtil
 		if (StringUtil.isNullOrBlank(str))
 			return str;
 
-		boolean debugInput = Configuration.getCombinedConfiguration().getBooleanProperty("StringUtil.cleanupNumberStr.debug", false);
+		boolean debugInput = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_cleanupNumberStr_debug, DEFAULT_cleanupNumberStr_debug);
 		//debugInput = true;
 		if (debugInput)
 			System.out.println("\nStringUtil.cleanupNumberStr.debug: inputStr=|" + str + "|");

@@ -94,6 +94,10 @@ implements ICounterController
 	public static final String PROPKEY_isClosed_timeout = "CounterController.isClosed.timeout";
 	public static final int    DEFAULT_isClosed_timeout = 3;
 	
+	@PropDoc(tools = "sqlserver", level = PropDoc.Level.ADVANCED, unit = "ms", desc = "JDBC `socketTimeout` of the collector's connection to SQL Server: a query that gets no answer for this long fails (instead of hanging the collector).")
+	public static final String PROPKEY_sqlServerJdbcSocketTimeout = "SqlServerTune.jdbc.socketTimeout";
+	public static final int    DEFAULT_sqlServerJdbcSocketTimeout = 60 * 1000;
+
 //	protected Thread   _thread  = null;
 //	protected boolean  _running = false;
 	private boolean _hasGui;
@@ -2552,7 +2556,7 @@ implements ICounterController
 		// NOTE: Maybe we should try to do this somewhere in DbxConnection by parsing the URL Start...
 		if ("SqlServerTune" .equalsIgnoreCase(dbxTune)) 
 		{
-			int socketTimeout = Configuration.getCombinedConfiguration().getIntProperty("SqlServerTune.jdbc.socketTimeout", 60*1000);
+			int socketTimeout = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_sqlServerJdbcSocketTimeout, DEFAULT_sqlServerJdbcSocketTimeout);
 			jdbcProps.put("socketTimeout", socketTimeout + "");
 			
 			_logger.info("Adding SQL-Server JDBC connection property 'socketTimeout=" + socketTimeout + "'");

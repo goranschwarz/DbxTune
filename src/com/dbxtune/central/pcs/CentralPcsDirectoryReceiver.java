@@ -78,6 +78,10 @@ public class CentralPcsDirectoryReceiver
 	public static final String  PROPKEY_forceStart = "CentralPcsDirectoryReceiver.forceStart";
 	public static final boolean DEFAULT_forceStart = false;
 
+	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "If the directory receiver did not start (the directory `CentralPcsDirectoryReceiver.storage.dir` did not exist when DbxCentral started, for example since /tmp was emptied at a reboot), check this often (in minutes) if the directory has been created, and then start the receiver. 0 = do not check.")
+	public static final String  PROPKEY_checkDirIntervalMinutes = "CentralPcsDirectoryReceiver.checkDir.intervalMinutes";
+	public static final int     DEFAULT_checkDirIntervalMinutes = 5;
+
 
 
 	public static String getResolvedStorageDir()

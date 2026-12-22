@@ -146,11 +146,11 @@ extends HttpServlet
 				continue;
 
 			Configuration conf = new Configuration(filePath);
-			mgtHost = conf.getProperty   ("dbxtune.management.host", null);
-			mgtPort = conf.getIntProperty("dbxtune.management.port", -1);
+			mgtHost = conf.getProperty   ("dbxtune.management.host", null); // propdoc:ignore: collector info file
+			mgtPort = conf.getIntProperty("dbxtune.management.port", -1); // propdoc:ignore: collector info file
 
 			// Optional bearer / Basic auth stored in management.info JSON
-			String mgtInfo = conf.getProperty("dbxtune.management.info", null);
+			String mgtInfo = conf.getProperty("dbxtune.management.info", null); // propdoc:ignore: collector info file
 			if (StringUtil.hasValue(mgtInfo))
 			{
 				try

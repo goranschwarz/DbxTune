@@ -35,6 +35,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.central.oauth.OAuthProvider;
 import com.dbxtune.central.oauth.OAuthProviderRegistry;
+import com.dbxtune.pcs.report.DailySummaryReportAbstract;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 
@@ -107,16 +108,16 @@ extends HttpServlet
 	 * Builds the absolute callback URL for the current request's scheme/host/port.
 	 * Example: {@code https://myserver.example.com/oauth/callback}
 	 * <p>
-	 * If {@code DbxCentral.baseUrl} is set in the config it is used instead of
+	 * If {@code DbxCentral.public.base.url} (or the old {@code DbxCentral.baseUrl}) is set in the config it is used instead of
 	 * auto-detection (useful when running behind a reverse proxy).
 	 */
 	static String buildRedirectUri(HttpServletRequest req)
 	{
-//		String baseUrl = Configuration.getCombinedConfiguration().getProperty("DbxCentral.baseUrl", "").trim();
-
-		// First get property 'DbxCentral.public.base.url', override with 'DbxCentral.baseUrl'
-		String baseUrl = Configuration.getCombinedConfiguration().getProperty("DbxCentral.public.base.url", "");
-		baseUrl        = Configuration.getCombinedConfiguration().getProperty("DbxCentral.baseUrl"        , baseUrl);
+		// 'DbxCentral.public.base.url', or the deprecated 'DbxCentral.baseUrl' when that is not set
+		Configuration conf = Configuration.getCombinedConfiguration();
+		String baseUrl = conf.getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralPublicBaseUrl, "");
+		if (baseUrl.isEmpty())
+			baseUrl = conf.getProperty(DailySummaryReportAbstract.PROPKEY_DbxCentralBaseUrl_deprecated, "");
 
 		if (!baseUrl.isEmpty())
 		{

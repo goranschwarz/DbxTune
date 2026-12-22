@@ -31,12 +31,14 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 
+import com.dbxtune.CounterController;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.sqlserver.CmExecProcedureStats;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.ui.rsyntaxtextarea.AsetuneSyntaxConstants;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 
@@ -68,7 +70,15 @@ extends TabularCntrPanel
 			+ "Number of minutes to show if this is enabled (default is 30 minutes).<br>"
 			+ "</html>";
 				
-	public static final String  TOOLTIP_sample_extraWhereClause = 
+	public static final String  TOOLTIP_sample_tempProcSqlText =
+			"<html>"
+			+ "Get the SQL Text of temporary procedures (#name in tempdb), from <code>sys.dm_exec_sql_text(sql_handle)</code>.<br>"
+			+ "Other procedures get their text from the DDL Storage, which can't look up a temporary procedure (it belongs to a session, and may be gone).<br>"
+			+ "<br>"
+			+ "Turn it off if it uses too much resources (many temporary procedures). The column SqlText is then always NULL.<br>"
+			+ "</html>";
+
+	public static final String  TOOLTIP_sample_extraWhereClause =
 		"<html>" +
 		"Add extra where clause to the query that fetches information.<br>" +
 		"To check SQL statement that are used: Right click on the 'tab', and choose 'Properties'<br>" +
@@ -100,6 +110,14 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Double-click plan_handle -> the plan from the plan cache in the browser plan viewer
+		addPlanClickColumn("plan_handle", planHandle ->
+		{
+			if ( ! CounterController.hasInstance() || ! CounterController.getInstance().isMonConnected() )
+				throw new Exception("Getting the plan needs a connection to the server (it is read from the plan cache).");
+			return SqlServerUtils.getXmlQueryPlan(CounterController.getInstance().getMonConnection(), planHandle);
+		}, "SqlText", "DbName", "sqlserver");
+
 //		Configuration conf = Configuration.getCombinedConfiguration();
 //		String colorStr = null;
 //
@@ -163,6 +181,7 @@ extends TabularCntrPanel
 	private JTextField       _sampleLastXminutes_txt;
 	private JLabel           _sampleLastXminutes_lbl;
 	private JCheckBox        _sampleAfterPrevSample_chk;
+	private JCheckBox        _sampleTempProcSqlText_chk;
 	private RSyntaxTextAreaX _sampleExtraWhereClause_txt;
 	private JButton          _sampleExtraWhereClause_but;
 	private JButton          _sampleExtraWhereToDef_but;
@@ -183,8 +202,9 @@ extends TabularCntrPanel
 //				list.add(new CmSettingsHelper("Show only SQL exected last ## minutes",        PROPKEY_sample_lastXminutesTime , Integer.class, conf.getIntProperty    (PROPKEY_sample_lastXminutesTime , DEFAULT_sample_lastXminutesTime ), DEFAULT_sample_lastXminutesTime, CmExecFunctionStatsPanel.TOOLTIP_sample_lastXminutesTime ));
 
 				_sampleLastXminutes_chk     .setSelected(conf.getBooleanProperty(CmExecProcedureStats.PROPKEY_sample_lastXminutes,     CmExecProcedureStats.DEFAULT_sample_lastXminutes));
-				_sampleLastXminutes_txt     .setText("" + conf.getIntProperty    (CmExecProcedureStats.PROPKEY_sample_lastXminutesTime, CmExecProcedureStats.DEFAULT_sample_lastXminutesTime));
+				_sampleLastXminutes_txt     .setText("" +conf.getIntProperty    (CmExecProcedureStats.PROPKEY_sample_lastXminutesTime, CmExecProcedureStats.DEFAULT_sample_lastXminutesTime));
 				_sampleAfterPrevSample_chk  .setSelected(conf.getBooleanProperty(CmExecProcedureStats.PROPKEY_sample_afterPrevSample,  CmExecProcedureStats.DEFAULT_sample_afterPrevSample));
+				_sampleTempProcSqlText_chk  .setSelected(conf.getBooleanProperty(CmExecProcedureStats.PROPKEY_sample_tempProcSqlText,  CmExecProcedureStats.DEFAULT_sample_tempProcSqlText));
 				_sampleExtraWhereClause_txt .setText(    conf.getProperty       (CmExecProcedureStats.PROPKEY_sample_extraWhereClause, CmExecProcedureStats.DEFAULT_sample_extraWhereClause));
 
 				// ReInitialize the SQL
@@ -209,6 +229,7 @@ extends TabularCntrPanel
 		_sampleLastXminutes_txt     = new JTextField("" +                                             (conf == null ? CmExecProcedureStats.DEFAULT_sample_lastXminutesTime: conf.getIntProperty    (CmExecProcedureStats.PROPKEY_sample_lastXminutesTime, CmExecProcedureStats.DEFAULT_sample_lastXminutesTime)), 3);
 		_sampleLastXminutes_lbl     = new JLabel("minutes");
 		_sampleAfterPrevSample_chk  = new JCheckBox("Show only SQL executed since last sample time",  conf == null ? CmExecProcedureStats.DEFAULT_sample_afterPrevSample : conf.getBooleanProperty(CmExecProcedureStats.PROPKEY_sample_afterPrevSample,  CmExecProcedureStats.DEFAULT_sample_afterPrevSample));
+		_sampleTempProcSqlText_chk  = new JCheckBox("Get SQL Text for temporary procedures",          conf == null ? CmExecProcedureStats.DEFAULT_sample_tempProcSqlText : conf.getBooleanProperty(CmExecProcedureStats.PROPKEY_sample_tempProcSqlText,  CmExecProcedureStats.DEFAULT_sample_tempProcSqlText));
 		_sampleExtraWhereClause_txt = new RSyntaxTextAreaX();
 		_sampleExtraWhereClause_but = new JButton("Apply Extra Where Clause");
 		_sampleExtraWhereToDef_but  = new JButton("To Default");
@@ -217,6 +238,7 @@ extends TabularCntrPanel
 		_sampleLastXminutes_txt    .setToolTipText(TOOLTIP_sample_lastXminutes);
 		_sampleLastXminutes_lbl    .setToolTipText(TOOLTIP_sample_lastXminutes);
 		_sampleAfterPrevSample_chk .setToolTipText(TOOLTIP_sample_afterPrevSample);
+		_sampleTempProcSqlText_chk .setToolTipText(TOOLTIP_sample_tempProcSqlText);
 		_sampleExtraWhereClause_but.setToolTipText(TOOLTIP_sample_extraWhereClause);
 		_sampleExtraWhereClause_txt.setToolTipText(TOOLTIP_sample_extraWhereClause);
 
@@ -233,6 +255,7 @@ extends TabularCntrPanel
 		panel.add(_sampleLastXminutes_lbl,     "wrap");
 
 		panel.add(_sampleAfterPrevSample_chk,  "wrap");
+		panel.add(_sampleTempProcSqlText_chk,  "wrap");
 
 		panel.add(_sampleExtraWhereClause_txt, "grow, push, wrap");
 		panel.add(_sampleExtraWhereClause_but, "split");
@@ -320,7 +343,23 @@ extends TabularCntrPanel
 				if (conf == null) return;
 				conf.setProperty(CmExecProcedureStats.PROPKEY_sample_afterPrevSample, ((JCheckBox)e.getSource()).isSelected());
 				conf.save();
-				
+
+				// ReInitialize the SQL
+				getCm().setSql(null);
+			}
+		});
+
+		_sampleTempProcSqlText_chk.addActionListener(new ActionListener()
+		{
+			@Override
+			public void actionPerformed(ActionEvent e)
+			{
+				// Need TMP since we are going to save the configuration somewhere
+				Configuration conf = Configuration.getInstance(Configuration.USER_TEMP);
+				if (conf == null) return;
+				conf.setProperty(CmExecProcedureStats.PROPKEY_sample_tempProcSqlText, ((JCheckBox)e.getSource()).isSelected());
+				conf.save();
+
 				// ReInitialize the SQL
 				getCm().setSql(null);
 			}

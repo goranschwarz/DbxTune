@@ -34,9 +34,10 @@ Ensure the following APIs are enabled in the project(s) hosting the Cloud SQL in
 1. **Cloud Monitoring API** (`monitoring.googleapis.com`) — *Host/OS metrics*
 2. **Cloud Logging API** (`logging.googleapis.com`) — *Postgres ErrorLog & `auto_explain` plans*
 3. **Cloud Trace API** (`cloudtrace.googleapis.com`) — *Optional: GCP Query Insights execution plans*
+4. **Cloud SQL Admin API** (`sqladmin.googleapis.com`) — *Backup history, backup configuration and the "old backup" alarm (usually already enabled on projects that use Cloud SQL)*
 
 ```bash
-gcloud services enable monitoring.googleapis.com logging.googleapis.com cloudtrace.googleapis.com \
+gcloud services enable monitoring.googleapis.com logging.googleapis.com cloudtrace.googleapis.com sqladmin.googleapis.com \
   --project=<TARGET_PROJECT_ID>
 ```
 
@@ -59,6 +60,7 @@ Grant the following **read-only** IAM roles on every GCP project that contains C
 | **Monitoring Viewer** *(Mandatory)* | `roles/monitoring.viewer` | Reads `cloudsql.googleapis.com/database/*` time-series metrics (CPU, Memory, Disk I/O, Disk Space, Network, Uptime). |
 | **Logs Viewer** *(Mandatory)* | `roles/logging.viewer` | Reads `cloudsql.googleapis.com/postgres.log` entries for `CmErrorLog`, deadlock/error alarms, and Daily Summary Report analytics. |
 | **Cloud Trace User** *(Recommended)* | `roles/cloudtrace.user` | Reads sampled execution plans captured by **Cloud SQL Query Insights** (`cloudtrace.traces.list` / `cloudtrace.traces.get`). |
+| **Cloud SQL Viewer** *(Recommended)* | `roles/cloudsql.viewer` | Reads the **backup history** and the **backup configuration** (`cloudsql.backupRuns.list` / `cloudsql.instances.get`) for the Daily Summary Report section "Backup History" and the `CmBackupStatus` alarms (old backup, failed backup, backups disabled). Without it the report says that the history cannot be read. |
 | **Cloud SQL Instance User** *(For IAM DB Login)* | `roles/cloudsql.instanceUser` | Required **only if** using the `dbxtune-monitor` Service Account to log into PostgreSQL directly without a SQL password (Cloud SQL IAM Database Auth). |
 | **Cloud SQL Client** *(For IAM DB Login / Proxy)* | `roles/cloudsql.client` | Required alongside `roles/cloudsql.instanceUser` for IAM DB authentication or Cloud SQL Auth Proxy. |
 
@@ -78,6 +80,11 @@ gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudtrace.user"
 
+# Backup history + backup configuration (Daily Summary Report, old/failed backup alarms):
+gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/cloudsql.viewer"
+
 # If also using 'dbxtune-monitor' for passwordless PostgreSQL login (Cloud SQL IAM DB Auth):
 gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
@@ -86,6 +93,12 @@ gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
 gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudsql.client"
+
+# Least privilege alternative to 'roles/cloudsql.viewer': a custom role with only the two permissions DbxTune uses
+# gcloud iam roles create dbxtuneBackupReader --project=<TARGET_PROJECT_ID> \
+#   --title="DbxTune Backup Reader" --permissions=cloudsql.backupRuns.list,cloudsql.instances.get
+# gcloud projects add-iam-policy-binding <TARGET_PROJECT_ID> \
+#   --member="serviceAccount:${SA_EMAIL}" --role="projects/<TARGET_PROJECT_ID>/roles/dbxtuneBackupReader"
 
 # And register the Service Account as an IAM user on each Cloud SQL instance
 # (Note: Cloud SQL automatically omits '.gserviceaccount.com' from the Postgres role name):
@@ -183,18 +196,22 @@ Connect to the Cloud SQL instance as `postgres` (or another login with `cloudsql
 ```sql
 -- =====================================================================
 -- 1. REQUIRED: Grant 'pg_monitor' to the monitoring login
---    (Sees all sessions, SQL text, settings, and stats views,
---     but CANNOT read any user table data or modify anything)
+--    RECOMMENDED (PG 14+): Also grant 'pg_read_all_data' so CmPgTableBloat
+--    can estimate Table & B-Tree Index bloat from pg_stats with ZERO
+--    heap/index disk I/O (pg_stats only shows columns the login may SELECT).
+--    SECURITY: it gives SELECT on ALL data, see the note below this block.
 --    Choose EITHER Way 1A (IAM Service Account) OR Way 1B (SQL Password):
 -- =====================================================================
 
 -- Way 1A (Recommended on Cloud SQL): Use the 'dbxtune-monitor' GCP Service Account (NO SQL password!)
 --   Prerequisite: 'cloudsql.iam_authentication = on' and 'gcloud sql users create ... --type=CLOUD_IAM_SERVICE_ACCOUNT'
-GRANT pg_monitor TO "dbxtune-monitor@<PROJECT_ID>.iam";
+GRANT pg_monitor       TO "dbxtune-monitor@<PROJECT_ID>.iam";
+GRANT pg_read_all_data TO "dbxtune-monitor@<PROJECT_ID>.iam";  -- Recommended (PG 14+): Table & B-Tree Index bloat via pg_stats (zero disk I/O)
 
 -- Way 1B (Alternative): Built-in PostgreSQL login with a password
 -- CREATE ROLE dbxtune LOGIN PASSWORD 'the-long-and-arbitrary-password';
--- GRANT pg_monitor TO dbxtune;
+-- GRANT pg_monitor       TO dbxtune;
+-- GRANT pg_read_all_data TO dbxtune;  -- Recommended (PG 14+): Table & B-Tree Index bloat via pg_stats (zero disk I/O)
 
 -- =====================================================================
 -- 2. RECOMMENDED EXTENSIONS (in the 'postgres' database)
@@ -215,19 +232,7 @@ CREATE EXTENSION IF NOT EXISTS pg_buffercache;
 -- GRANT EXECUTE ON FUNCTION pg_wait_sampling_reset_profile() TO "dbxtune-monitor@<PROJECT_ID>.iam"; -- (or TO dbxtune)
 
 -- =====================================================================
--- 3. RECOMMENDED IN *EVERY* USER DATABASE: 'pgstattuple'
---    Measures actual table bloat ('Table Bloat' tab, TableBloat alarm,
---    and DSR 'Table Bloat'). 'pg_monitor' already includes permission
---    to call pgstattuple_approx(), which only scans non-all-visible pages.
--- =====================================================================
-\c <your_app_database_1>
-CREATE EXTENSION IF NOT EXISTS pgstattuple;
-
-\c <your_app_database_2>
-CREATE EXTENSION IF NOT EXISTS pgstattuple;
-
--- =====================================================================
--- 4. OPTIONAL (Only on a Primary instance that has Read Replicas):
+-- 3. OPTIONAL (Only on a Primary instance that has Read Replicas):
 --    Allows PostgresTune to measure replica replay lag even when the
 --    primary is otherwise idle (updated once every 5 minutes).
 -- =====================================================================
@@ -241,10 +246,16 @@ CREATE TABLE IF NOT EXISTS public.postgrestune_ha_dummy_update (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.postgrestune_ha_dummy_update TO "dbxtune-monitor@<PROJECT_ID>.iam"; -- (or TO dbxtune)
 ```
 
+> [!IMPORTANT]
+> **Security: what `pg_read_all_data` gives the login.**
+> - It gives the monitoring login **SELECT on every table, view and sequence in every database** (Postgres 14+). PostgresTune itself never selects from user tables: it only reads `avg_width` and `null_frac` from `pg_stats` to estimate bloat. But the login *could* read all data, so treat its credentials (or the `dbxtune-monitor` service account) accordingly.
+> - `pg_stats` itself holds **sample data values**: the columns `most_common_vals` and `histogram_bounds` contain real values from the tables. They become visible to the login with this grant.
+> - Decide with your security team whether this is acceptable. **Without the grant only the bloat numbers are missing** (the 'Table Bloat' tab, the TableBloat alarm and the DSR section 'Table & Index Bloat' show `missing_stats = true`); everything else works with `pg_monitor` alone.
+
 > [!NOTE]
 > **What is NOT needed on GCP Cloud SQL:**
 > - You do **not** need `GRANT pg_read_server_files TO dbxtune;` or `CREATE EXTENSION file_fdw;` on Cloud SQL, because `CmErrorLog` reads the server log via the **GCP Cloud Logging API** (`roles/logging.viewer`).
-> - You do **not** need `pg_read_all_data` or `cloudsqlsuperuser` for the `dbxtune` user once the extensions above are created by an admin.
+> - You do **not** need `CREATE EXTENSION pgstattuple;` in every database (bloat is estimated purely from `pg_stats` + `pg_class` with zero heap/index disk I/O once `pg_read_all_data` is granted), and you do **not** need `cloudsqlsuperuser`.
 > - *(Note on On-Premises / Self-Managed Postgres VM: If monitoring a self-managed Postgres server via SQL instead of Cloud Logging, also run `GRANT pg_read_server_files TO dbxtune;` and set `logging_collector = on` and `log_destination = 'stderr,jsonlog'`.)*
 
 ---
@@ -282,15 +293,15 @@ On Cloud SQL, `ALTER SYSTEM` is not allowed; server parameters are configured vi
 
 #### 3. Verify the `dbxtune` SQL Login
 
-Connect as `dbxtune` and run these 5 checks:
+Connect as `dbxtune` and run these checks:
 
 ```sql
 psql --username dbxtune --host <cloudsql-ip> --port 5432 --dbname postgres
 
 SELECT pg_has_role('pg_monitor', 'member');                                      -- Expected: t
+SELECT pg_has_role('pg_read_all_data', 'member');                                -- Expected: t (Recommended: Table & Index bloat via pg_stats)
 SELECT count(*) FROM pg_stat_activity WHERE query = '<insufficient privilege>';  -- Expected: 0 (all SQL text visible)
 SELECT count(*) FROM pg_stat_statements;                                         -- Expected: > 0
-SELECT count(*) FROM pg_extension WHERE extname = 'pgstattuple';                 -- Expected: 1 (check in each database)
 ```
 
 ---
@@ -444,4 +455,8 @@ curl -s -X POST "https://logging.googleapis.com/v2/entries:list" \
     \"pageSize\": 5,
     \"orderBy\": \"timestamp desc\"
   }" | head -n 30
+
+# 3. Verify Cloud SQL Admin API access to the backup history (should return "items" with backup runs, not 403):
+curl -s -H "Authorization: Bearer ${TOKEN}" \
+  "https://sqladmin.googleapis.com/v1/projects/<PROJECT_ID>/instances/<INSTANCE_ID>/backupRuns?maxResults=5" | head -n 40
 ```

@@ -35,10 +35,15 @@ import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class UserDefinedNormalizerManager
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL text normalization: the built-in normalizers (for statements the parser can't handle) to turn off, by name (comma separated). `all` = turn them all off.")
+	public static final String PROPKEY_removeList = "UserDefinedNormalizerManager.remove.list";
+	public static final String DEFAULT_removeList = "";
 
 	private Set<IUserDefinedNormalizer> _userDefinedNormalizeEntries = new LinkedHashSet<>();
 
@@ -277,7 +282,7 @@ public class UserDefinedNormalizerManager
 		//------------------------------------------------------------
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		List<String> removeList = StringUtil.parseCommaStrToList(conf.getProperty("UserDefinedNormalizerManager.remove.list", ""));
+		List<String> removeList = StringUtil.parseCommaStrToList(conf.getProperty(PROPKEY_removeList, DEFAULT_removeList));
 		for (String name : removeList)
 		{
 			if ("all".equalsIgnoreCase(name))

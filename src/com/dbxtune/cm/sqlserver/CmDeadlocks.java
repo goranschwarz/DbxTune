@@ -200,7 +200,9 @@ extends CountersModelAppend
 	@Override
 	protected TabularCntrPanel createGui()
 	{
-		return new TabularCntrPanelAppend(this);
+		TabularCntrPanelAppend panel = new TabularCntrPanelAppend(this);
+		panel.addDeadlockClickColumn("DeadlockXml", "sqlserver"); // double-click: the browser deadlock viewer (the GUI's local web server)
+		return panel;
 	}
 
 	@Override
@@ -258,7 +260,7 @@ extends CountersModelAppend
 			mtd.addColumn(cmName, "IsolationLevels" , "<html>Transaction isolation levels of the sessions.</html>");
 			mtd.addColumn(cmName, "MaxWaitTimeMs"   , "<html>Longest wait (ms) of the sessions when the deadlock was detected.</html>");
 			mtd.addColumn(cmName, "ShapeKey"        , "<html>Deadlocks with the same objects and procedures/statements have the same key (used to group them).</html>");
-			mtd.addColumn(cmName, "DeadlockXml"     , "<html>The deadlock report XML (without native call stacks). Save it as a <code>.xdl</code> file to open it in SSMS.</html>");
+			mtd.addColumn(cmName, "DeadlockXml"     , "<html>The deadlock report XML (without native call stacks). Save it as a <code>.xdl</code> file to open it in SSMS.<br><i>Double-click to open it in the browser deadlock viewer.</i></html>");
 		}
 		catch (NameNotFoundException e)
 		{

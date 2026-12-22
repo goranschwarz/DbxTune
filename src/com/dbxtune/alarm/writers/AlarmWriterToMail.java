@@ -42,6 +42,7 @@ import com.dbxtune.cm.CmSettingsHelper.UrlInputValidator;
 import com.dbxtune.pcs.report.senders.MailHelper;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class AlarmWriterToMail
 extends AlarmWriterAbstract
@@ -466,8 +467,8 @@ extends AlarmWriterAbstract
 		_smtpConnectTimeout     = conf.getIntProperty    (PROPKEY_connectionTimeout,      DEFAULT_connectionTimeout);
 
 		// Fix for backward Compatibility: both properties below was named as 'smpt' instead of 'smtp' (so if not found in the 'smtp' go back and check for the *faulty* property)
-		if (StringUtil.isNullOrBlank(_password)) _password = conf.getProperty   ("AlarmWriterToMail.smpt.password", _password);
-		if (_smtpPort == DEFAULT_smtpPort)       _smtpPort = conf.getIntProperty("AlarmWriterToMail.smpt.port"    , _smtpPort);
+		if (StringUtil.isNullOrBlank(_password)) _password = conf.getProperty   (PROPKEY_oldName_password, _password);
+		if (_smtpPort == DEFAULT_smtpPort)       _smtpPort = conf.getIntProperty(PROPKEY_oldName_smtpPort, _smtpPort);
 
 		
 		//------------------------------------------
@@ -590,6 +591,13 @@ extends AlarmWriterAbstract
                                                                
 	public static final String  PROPKEY_smtpPort               = "AlarmWriterToMail.smtp.port";
 	public static final int     DEFAULT_smtpPort               = -1;
+
+	// The old (misspelled) names: still read when the 'smtp' key is not set
+	@PropDoc(level = PropDoc.Level.ADVANCED, sensitive = true, desc = "The old (misspelled) name of `AlarmWriterToMail.smtp.password`, still read when that one is not set.", replacedBy = "AlarmWriterToMail.smtp.password")
+	public static final String  PROPKEY_oldName_password       = "AlarmWriterToMail.smpt.password";
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "The old (misspelled) name of `AlarmWriterToMail.smtp.port`, still read when that one is not set.", replacedBy = "AlarmWriterToMail.smtp.port")
+	public static final String  PROPKEY_oldName_smtpPort       = "AlarmWriterToMail.smpt.port";
                                                                
 	public static final String  PROPKEY_sslPort                = "AlarmWriterToMail.ssl.port";
 	public static final int     DEFAULT_sslPort                = -1;

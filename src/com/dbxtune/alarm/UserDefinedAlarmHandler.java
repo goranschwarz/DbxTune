@@ -43,6 +43,14 @@ public class UserDefinedAlarmHandler
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.SYSTEM_PROPERTY, desc = "Debug: print what the user defined alarm handler compiles.")
+	public static final String PROPKEY_debug = "UserDefinedAlarmHandler.debug";
+	public static final String DEFAULT_debug = "false";
+
+
 	@PropDoc(level = PropDoc.Level.ADVANCED, restartRequired = true, desc = "Directory with the Java source files of the User Defined Alarms (compiled at runtime). Environment variables are resolved; `DBXTUNE_UD_ALARM_SOURCE_DIR` defaults to the DbxTune user home directory.")
 	public final static String PROPKEY_sourceDir         = "UserDefinedAlarmHandler.source.dir";
 //	public final static String DEFAULT_sourceDir         = "resources/alarm-handler-src";
@@ -216,7 +224,7 @@ public class UserDefinedAlarmHandler
 //		String className = _packetBaseName + "." + dbmsPkg + "." + cm.getName();
 		String className = getJavaClassName(cm.getName());
 
-		if (System.getProperty("UserDefinedAlarmHandler.debug", "false").equalsIgnoreCase("true"))
+		if (System.getProperty(PROPKEY_debug, DEFAULT_debug).equalsIgnoreCase("true"))
 			System.out.println("UserDefinedAlarmHandler: Trying to compile object '" + className + "' for CM '" + cm.getName() + "'. Using source directory '" + getSourceDir() + "'.");
 
 		_logger.debug("Trying to compile object '" + className + "' for CM '" + cm.getName() + "'. Using source directory '" + getSourceDir() + "'.");

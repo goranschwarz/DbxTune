@@ -51,6 +51,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.DbxTune;
 import com.dbxtune.Version;
 import com.dbxtune.cache.ExecPlanCache;
+import com.dbxtune.cm.CountersModel;
 import com.dbxtune.config.dict.AseErrorMessageDictionary;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
@@ -1828,7 +1829,7 @@ extends SqlCaptureBrokerAbstract
 			if ( doReconfigure )
 			{
 //				Configuration conf = Configuration.getInstance(Configuration.PCS);
-				doReconfigure = getBooleanProperty("offline.configuration.fix", false);
+				doReconfigure = getBooleanProperty(CountersModel.PROPKEY_offlineConfigurationFix, false);
 
 				// CHECK IF WE HAVE "sa role", so we can re-configure
 				if (doReconfigure)

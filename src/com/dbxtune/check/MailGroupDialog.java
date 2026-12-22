@@ -56,10 +56,12 @@ import com.dbxtune.gui.MainFrame;
 import com.dbxtune.tools.sqlw.QueryWindow;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved 'show this message again' choice of the mail group dialog.")
 public class MailGroupDialog
 	extends JDialog 
 	implements ActionListener, HyperlinkListener

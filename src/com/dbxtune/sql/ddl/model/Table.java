@@ -21,7 +21,9 @@
  ******************************************************************************/
 package com.dbxtune.sql.ddl.model;
 
+import java.lang.invoke.MethodHandles;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -32,13 +34,18 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.ddl.model.Index.IndexType;
+import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 
 public class Table
 {
+	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
 	private Catalog _catalog;
 	private Schema  _schema;
 	
@@ -312,7 +319,38 @@ public class Table
 		//    13 - FILTER_CONDITION String => Filter condition, if any. (may be null)
 		//--------------------
 		Map<String, Index> tmpIndexMap = new LinkedHashMap<>();
-		rs = dbmd.getIndexInfo(t._catalogName, t._schemaName, t._tableName, false, true); // unique=false, approximate=true
+		try
+		{
+			rs = dbmd.getIndexInfo(t._catalogName, t._schemaName, t._tableName, false, true); // unique=false, approximate=true
+		}
+		catch (SQLException ex)
+		{
+			// H2 getIndexInfo() reads the index pages to compute PAGES, so a corrupt page fails it.
+			// The index definitions in INFORMATION_SCHEMA (H2 2.x) do not touch the pages: use them instead.
+			if ( ! conn.isDatabaseProduct(DbUtils.DB_PROD_NAME_H2) )
+				throw ex;
+
+			_logger.warn("getIndexInfo() failed for table '" + t._schemaName + "." + t._tableName + "', reading the index definitions from INFORMATION_SCHEMA instead. The database may be corrupt. Caught: " + ex);
+
+			String sql = ""
+				+ "select case when i.INDEX_TYPE_NAME like 'PRIMARY KEY%' or i.INDEX_TYPE_NAME like 'UNIQUE%' then false else true end as NON_UNIQUE \n"
+				+ "     , i.INDEX_NAME \n"
+				+ "     , case when i.INDEX_TYPE_NAME like '%HASH%' then " + DatabaseMetaData.tableIndexHashed + " else " + DatabaseMetaData.tableIndexOther + " end as TYPE \n"
+				+ "     , c.ORDINAL_POSITION \n"
+				+ "     , c.COLUMN_NAME \n"
+				+ "     , case when c.ORDERING_SPECIFICATION = 'DESC' then 'D' else 'A' end as ASC_OR_DESC \n"
+				+ "from INFORMATION_SCHEMA.INDEXES i \n"
+				+ "join INFORMATION_SCHEMA.INDEX_COLUMNS c on c.INDEX_SCHEMA = i.INDEX_SCHEMA and c.INDEX_NAME = i.INDEX_NAME \n"
+				+ "where i.TABLE_SCHEMA = ? \n"
+				+ "  and i.TABLE_NAME   = ? \n"
+				+ "order by NON_UNIQUE, i.INDEX_NAME, c.ORDINAL_POSITION \n"
+				;
+			PreparedStatement pstmt = conn.prepareStatement(sql);
+			pstmt.closeOnCompletion(); // closed when 'rs' is closed below
+			pstmt.setString(1, t._schemaName);
+			pstmt.setString(2, t._tableName);
+			rs = pstmt.executeQuery();
+		}
 		while(rs.next())
 		{
 			boolean isUnique  = ! rs.getBoolean("NON_UNIQUE");

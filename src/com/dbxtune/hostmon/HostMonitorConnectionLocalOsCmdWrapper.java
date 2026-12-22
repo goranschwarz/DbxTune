@@ -42,11 +42,24 @@ import com.dbxtune.ssh.SshConnection.LinuxUtilType;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.VersionShort;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class HostMonitorConnectionLocalOsCmdWrapper 
 extends HostMonitorConnectionLocalOsCmd
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Host monitoring through a local wrapper command: write the OS command to a temp file, that the wrapper command can use as `${hostMonCmdFile}`.")
+	public static final String PROPKEY_writeCommandToFile = "HostMonitorConnectionLocalOsCmdWrapper.writeCommandToFile";
+	public static final boolean DEFAULT_writeCommandToFile = true;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Host monitoring through a local wrapper command: send the OS command on the standard input of the wrapper command.")
+	public static final String PROPKEY_writeCommandToStdin = "HostMonitorConnectionLocalOsCmdWrapper.writeCommandToStdin";
+	public static final boolean DEFAULT_writeCommandToStdin = true;
+
 
 	/** This can be used to execute a "local" ssh command, which connects to the remote system and returns results */
 	private String              _wrapperCmd = null;
@@ -464,7 +477,7 @@ extends HostMonitorConnectionLocalOsCmd
 	{
 		File cmdFile = null;
 		
-		boolean writeCommandToFile = Configuration.getCombinedConfiguration().getBooleanProperty("HostMonitorConnectionLocalOsCmdWrapper.writeCommandToFile", true);
+		boolean writeCommandToFile = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_writeCommandToFile, DEFAULT_writeCommandToFile);
 		if (writeCommandToFile)
 		{
 			try 
@@ -484,7 +497,7 @@ extends HostMonitorConnectionLocalOsCmd
 	
 	private static void writeCommandToStdin(Process process, String wrapperCmd, String sendCmd)
 	{
-		boolean writeCommandToStdin = Configuration.getCombinedConfiguration().getBooleanProperty("HostMonitorConnectionLocalOsCmdWrapper.writeCommandToStdin", true);
+		boolean writeCommandToStdin = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_writeCommandToStdin, DEFAULT_writeCommandToStdin);
 		if (writeCommandToStdin)
 		{
 			System.out.println("Send Command As STDIN to wrapperCmd=|" + wrapperCmd + "|, sendCmd=|" + sendCmd + "|");

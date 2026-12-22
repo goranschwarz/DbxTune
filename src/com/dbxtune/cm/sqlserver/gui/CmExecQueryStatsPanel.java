@@ -31,12 +31,14 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 
+import com.dbxtune.CounterController;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.sqlserver.CmExecQueryStats;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.ui.rsyntaxtextarea.AsetuneSyntaxConstants;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 
@@ -57,15 +59,17 @@ extends TabularCntrPanel
 
 	public static final String  TOOLTIP_sample_lastXminutes = 
 		"<html>"
-		+ "Only show executions that has accured at the last X minutes (default is 10 minutes).<br>"
+		+ "Only show executions that has accured at the last X minutes (default is " + CmExecQueryStats.DEFAULT_sample_lastXminutesTime + " minutes).<br>"
 		+ "<br>"
 		+ "<b>Note:</b> This will just restrict number or rows a bit, It's probably better than <i>'Show only SQL executed since last sample time'</i> but same rules applies.<br>"
+		+ "<b>Note:</b> A statement that was idle for longer than X minutes, and is executed again, is counted as one execution (the 'last_xxx' values).<br>"
 		+ "<b>Note:</b> Number of minutes can be changed using the property: <code>" + CmExecQueryStats.PROPKEY_sample_lastXminutesTime + "</code><br>"
 		+ "</html>";
 			
 	public static final String  TOOLTIP_sample_lastXminutesTime = 
 			"<html>"
-			+ "Number of minutes to show if this is enabled (default is 30 minutes).<br>"
+			+ "Number of minutes to show if this is enabled (default is " + CmExecQueryStats.DEFAULT_sample_lastXminutesTime + " minutes).<br>"
+			+ "A longer time = more rows in every sample (more memory, and more rows saved).<br>"
 			+ "</html>";
 				
 	public static final String  TOOLTIP_sample_extraWhereClause = 
@@ -100,6 +104,14 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Double-click plan_handle -> the plan from the plan cache in the browser plan viewer
+		addPlanClickColumn("plan_handle", planHandle ->
+		{
+			if ( ! CounterController.hasInstance() || ! CounterController.getInstance().isMonConnected() )
+				throw new Exception("Getting the plan needs a connection to the server (it is read from the plan cache).");
+			return SqlServerUtils.getXmlQueryPlan(CounterController.getInstance().getMonConnection(), planHandle);
+		}, "SqlText", "dbname", "sqlserver");
+
 //		Configuration conf = Configuration.getCombinedConfiguration();
 //		String colorStr = null;
 //

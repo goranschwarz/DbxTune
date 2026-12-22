@@ -35,8 +35,7 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.pcs.PersistentCounterHandler;
-import com.dbxtune.pcs.PersistWriterJdbc;
+import com.dbxtune.pcs.RecordingFileSet;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.dbxtune.central.controllers.Helper;
@@ -80,16 +79,7 @@ extends HttpServlet
 
 		try
 		{
-			if (!PersistentCounterHandler.hasInstance())
-			{
-				root.put("dateRollingEnabled", false);
-				root.put("currentDateKey",     null);
-				root.put("availableDates",     new java.util.ArrayList<>());
-				om.writeValue(out, root);
-				return;
-			}
-
-			PersistWriterJdbc writer = PersistentCounterHandler.getInstance().getPersistWriterJdbc();
+			RecordingFileSet writer = RecordingFileSet.getActive();
 			if (writer == null || !writer.isH2DateRolling())
 			{
 				root.put("dateRollingEnabled", false);

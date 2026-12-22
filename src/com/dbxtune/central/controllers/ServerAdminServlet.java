@@ -65,6 +65,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.CounterCollectorThreadNoGui;
 import com.dbxtune.DbxTune;
 import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler;
@@ -127,6 +128,10 @@ extends HttpServlet
 	@PropDoc(level = Level.ADVANCED, desc = "URL of the DbxStarter service (Windows): when it is reachable, the server admin page asks it to start the collectors.")
 	public static final String  PROPKEY_starterUrl = "DbxTuneCentral.starter.url";
 	public static final String  DEFAULT_starterUrl = "http://localhost:8055";
+
+	@PropDoc(level = Level.ADVANCED, unit = "ms", desc = "Restart/stop of a collector from the server admin page: how long to wait for the collector to stop.")
+	public static final String  PROPKEY_collectorStopTimeout = "collector.stop.timeout";
+	public static final long    DEFAULT_collectorStopTimeout = 65 * 1000;
 
 	private static final Pattern SAFE_SCRIPT_NAME = Pattern.compile("^start_[A-Za-z0-9_.-]+\\.(sh|bat)$");
 
@@ -701,7 +706,7 @@ extends HttpServlet
 		{
 			Configuration conf = new Configuration(f.getAbsolutePath());
 			conf.load();
-			long pid = conf.getLongProperty("dbxtune.pid", -1);
+			long pid = conf.getLongProperty("dbxtune.pid", -1); // propdoc:ignore: collector info file
 			if (pid <= 0)
 				return -1;
 			return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) ? pid : -1;
@@ -1643,9 +1648,9 @@ extends HttpServlet
 		}
 		if (info != null && info.containsKey("dbxtune.passwdFile.dbms.user") && ! "gcpIam".equals(d.passwdFrom))
 		{
-			d.user  = info.getProperty("dbxtune.passwdFile.dbms.user");
-			d.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.dbms.server")) ? info.getProperty("dbxtune.passwdFile.dbms.server") : null;
-			d.found = "true".equals(info.getProperty("dbxtune.passwdFile.dbms.found"));
+			d.user  = info.getProperty("dbxtune.passwdFile.dbms.user"); // propdoc:ignore: collector info file
+			d.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.dbms.server")) ? info.getProperty("dbxtune.passwdFile.dbms.server") : null; // propdoc:ignore: collector info file
+			d.found = "true".equals(info.getProperty("dbxtune.passwdFile.dbms.found")); // propdoc:ignore: collector info file
 			d.passwdFrom = "passwordFile";
 		}
 		String[] dm = new String[1];
@@ -1655,7 +1660,7 @@ extends HttpServlet
 		list.add(d);
 
 		// ---- SSH (only when the collector does Host Monitoring over SSH)
-		boolean local   = (cmd != null && cmd.hasOption("localHostMon")) || "true".equalsIgnoreCase(conf.getProperty("conn.hostmon.local"));
+		boolean local   = (cmd != null && cmd.hasOption("localHostMon")) || "true".equalsIgnoreCase(conf.getProperty(CounterCollectorThreadNoGui.PROPKEY_conn_hostmonLocal));
 		String  sshUser = cmd != null && cmd.hasOption('u') ? cmd.getOptionValue('u') : conf.getProperty("conn.sshUsername");
 		if (local || StringUtil.isNullOrBlank(sshUser))
 			return list;
@@ -1709,11 +1714,11 @@ extends HttpServlet
 		else                                                                                s.passwdFrom = "passwordFile";
 		if (info != null && info.containsKey("dbxtune.passwdFile.ssh.user"))
 		{
-			s.user  = info.getProperty("dbxtune.passwdFile.ssh.user");
-			s.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.ssh.server")) ? info.getProperty("dbxtune.passwdFile.ssh.server") : s.host;
-			s.found = "true".equals(info.getProperty("dbxtune.passwdFile.ssh.found"));
-			if (StringUtil.hasValue(info.getProperty("dbxtune.ssh.user")))
-				s.loginUser = info.getProperty("dbxtune.ssh.user");
+			s.user  = info.getProperty("dbxtune.passwdFile.ssh.user"); // propdoc:ignore: collector info file
+			s.host  = StringUtil.hasValue(info.getProperty("dbxtune.passwdFile.ssh.server")) ? info.getProperty("dbxtune.passwdFile.ssh.server") : s.host; // propdoc:ignore: collector info file
+			s.found = "true".equals(info.getProperty("dbxtune.passwdFile.ssh.found")); // propdoc:ignore: collector info file
+			if (StringUtil.hasValue(info.getProperty("dbxtune.ssh.user"))) // propdoc:ignore: collector info file
+				s.loginUser = info.getProperty("dbxtune.ssh.user"); // propdoc:ignore: collector info file
 			if ( ! "keyFile".equals(s.passwdFrom) )
 				s.passwdFrom = "passwordFile";
 		}
@@ -2337,7 +2342,7 @@ extends HttpServlet
 		{
 			Configuration conf = new Configuration(f.getAbsolutePath());
 			conf.load();
-			String val = conf.getProperty("dbxtune.cmdline", null);
+			String val = conf.getProperty("dbxtune.cmdline", null); // propdoc:ignore: collector info file
 			return StringUtil.hasValue(val) ? val : null;
 		}
 		catch (Exception ex)
@@ -2429,7 +2434,7 @@ extends HttpServlet
 		if (getRunningPid(collectorName(l)) > 0)
 		{
 			msgs.add((String) opStop(name, actor).get("message"));
-			long timeout = Configuration.getCombinedConfiguration().getLongProperty("collector.stop.timeout", 65 * 1000);
+			long timeout = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_collectorStopTimeout, DEFAULT_collectorStopTimeout);
 			long t0 = System.currentTimeMillis();
 			while (getRunningPid(collectorName(l)) > 0)
 			{
@@ -2495,7 +2500,7 @@ extends HttpServlet
 
 			case "waitStop":
 			{
-				long timeout = Configuration.getCombinedConfiguration().getLongProperty("collector.stop.timeout", 65 * 1000);
+				long timeout = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_collectorStopTimeout, DEFAULT_collectorStopTimeout);
 				long t0 = System.currentTimeMillis();
 				long pid;
 				while ((pid = getRunningPid(cname)) > 0)

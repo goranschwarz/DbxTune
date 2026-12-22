@@ -56,9 +56,11 @@ import com.dbxtune.utils.RepServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved login of the Replication Server resume/suspend dialog (RepAgent user, password if 'save password' is checked).")
 public class RsResumeSuspendDialog
 extends JDialog
 implements ActionListener, FocusListener

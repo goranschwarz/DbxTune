@@ -49,9 +49,11 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.DbxConnectionPool;
 import com.dbxtune.sql.conn.DbxConnectionPoolMap;
 import com.dbxtune.utils.AseSqlScript;
+import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class CounterSampleCatalogIteratorPostgres 
 extends CounterSampleCatalogIterator
@@ -65,6 +67,11 @@ extends CounterSampleCatalogIterator
 //	private static DbxConnectionPoolMap _cpm;
 
 	private static Set<String> _dbSkipSet = ConcurrentHashMap.newKeySet();
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Per-database connections (Table Info, Index Info, ... are read in every database): check that a pooled connection is alive (a round trip) only when it was unused this many seconds. "
+			+ "Between samples it is used every sample interval, so normally there is no check; a connection that fails anyway is replaced and the database read once more. 0 = check at every use (as before), which costs 2 round trips per database and sample.")
+	public static final String PROPKEY_pool_validateWhenIdleSec = "CounterSampleCatalogIteratorPostgres.pool.validateWhenIdleSec";
+	public static final long   DEFAULT_pool_validateWhenIdleSec = 120;
 
 	/**
 	 * The admin databases of managed services (GCP Cloud SQL, AlloyDB, AWS RDS, Azure):
@@ -244,6 +251,10 @@ extends CounterSampleCatalogIterator
 		// Create a new connection pool for this DB
 		DbxConnectionPool cp = new DbxConnectionPool(CounterSampleCatalogIteratorPostgres.class.getSimpleName(), connProp, 5); // Max size = 5
 
+		// Do not check the connection (a round trip) at each get/release, only when it was idle a while: a dead connection fails the CM's SQL, and getSample() then reconnects and tries again
+		long validateWhenIdleSec = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_pool_validateWhenIdleSec, DEFAULT_pool_validateWhenIdleSec);
+		cp.setValidateWhenIdleMs(validateWhenIdleSec * 1000);
+
 		// Set status in GUI if available
 		if (cm != null && cm.hasCounterController())
 			cm.getCounterController().getRefreshStatus().setSubStatus("Connecting to db '" + dbname + "'");
@@ -382,123 +393,36 @@ extends CounterSampleCatalogIterator
 			{
 				execStartTime = System.currentTimeMillis();
 
+				int rowsBefore = _rows.size();
 				DbxConnection dbConn = null;
 				try
 				{
 					// Grab a connection (from the connection pool)
 					dbConn = getConnection(cm, srvConn, catname);
 
-					// set context to the correct database
-//					conn.setCatalog(catname);
-					if (_logger.isDebugEnabled())
-						_logger.debug("Setting database context to '" + catname + "'.");
-
-					if (cm.hasCounterController())
-						cm.getCounterController().getRefreshStatus().setSubStatus("for db '" + catname + "'");
-
-					Statement stmnt = dbConn.createStatement();
-					ResultSet rs;
-
-					stmnt.setQueryTimeout(queryTimeout); // XX seconds query timeout
-					if (_logger.isDebugEnabled())
-						_logger.debug("QUERY_TIMEOUT=" + queryTimeout + ", for SampleCnt='" + getName() + "'.");
-
-
-					// Allow 'go' in the string, then we should send multiple batches
-					// this will take care about dropping tempdb tables prior to executing a batch that depends on it.
-					// is a query batch we can't do:
-					//     if ((select object_id('#cacheInfo')) is not null) drop table #cacheInfo 
-					//     select CacheName, CacheID into #cacheInfo from master..monCachePool 
-					// The second row will fail...
-					//     Msg 12822, Level 16, State 1:
-					//     Server 'GORAN_1_DS', Line 5, Status 0, TranState 0:
-					//     Cannot create temporary table '#cacheInfo'. Prefix name '#cacheInfo' is already in use by another temporary table '#cacheInfo'.
-					// So we need to send the statemenmts in two separate batches
-					// so instead do:
-					//     if ((select object_id('#cacheInfo')) is not null) drop table #cacheInfo 
-					//     go
-					//     select CacheName, CacheID into #cacheInfo from master..monCachePool 
-					// Then it works...
-
-
-					// treat each 'go' rows as a individual execution
-					// readCommand(), does the job
-					//int batchCount = AseSqlScript.countSqlGoBatches(sendSql);
-					int batchCounter = 0;
-					BufferedReader br = new BufferedReader( new StringReader(sendSql) );
-					for(String sqlBatch=AseSqlScript.readCommand(br); sqlBatch!=null; sqlBatch=AseSqlScript.readCommand(br))
+					try
 					{
-						sendSql = sqlBatch;
-
-						if (_logger.isDebugEnabled())
-						{
-							_logger.debug("##### BEGIN (send sql), batchCounter=" + batchCounter + " ############################### " + getName());
-							_logger.debug(sendSql);
-							_logger.debug("##### END   (send sql), batchCounter=" + batchCounter + " ############################### " + getName());
-							_logger.debug("");
-						}
-
-						int rsNum = 0;
-						int rowsAffected = 0;
-						boolean hasRs = stmnt.execute(sendSql);
-						checkWarnings(cm, stmnt);
-						do
-						{
-							if (hasRs)
-							{
-								// Get next result set to work with
-								rs = stmnt.getResultSet();
-								checkWarnings(cm, stmnt);
-
-//								ResultSetMetaData rsmd = rs.getMetaData();
-//								if ( ! cm.hasResultSetMetaData() )
-//									cm.setResultSetMetaData(rsmd);
-
-								ResultSetMetaData originRsmd = rs.getMetaData();
-								if ( ! cm.hasResultSetMetaData() )
-									cm.setResultSetMetaData( cm.createResultSetMetaData(originRsmd) );
-
-								// The above "remapps" some things...
-								//  - Like in Oracle 'NUMBER(0,-127)' is mapped to INTEGER
-								// So we should use this when calling readResultset()...
-								ResultSetMetaData translatedRsmd = cm.getResultSetMetaData();
-
-								if (readResultset(cm, rs, translatedRsmd, originRsmd, pkList, rsNum))
-									rs.close();
-
-								checkWarnings(cm, stmnt);
-			
-								rsNum++;
-							}
-							else
-							{
-								// Treat update/row count(s)
-								rowsAffected = stmnt.getUpdateCount();
-
-								if (rowsAffected >= 0)
-								{
-									_logger.debug("DDL or DML rowcount = " + rowsAffected);
-								}
-								else
-								{
-									_logger.debug("No more results to process.");
-								}
-							}
-			
-							// Check if we have more result sets
-							hasRs = stmnt.getMoreResults();
-			
-							_logger.trace( "--hasRs=" + hasRs + ", rsNum=" + rsNum + ", rowsAffected=" + rowsAffected );
-						}
-						while (hasRs || rowsAffected != -1);
-			
-						checkWarnings(cm, stmnt);
-						batchCounter++;
+						readDatabase(cm, dbConn, catname, sql, pkList, queryTimeout);
 					}
-					br.close();
+					catch (SQLException ex)
+					{
+						// The connection was lost (Cloud SQL maintenance, a network glitch, a killed backend...). The pool does not check a connection at every use (a round trip per database)
+						// So: drop this connection, connect again, and read this database once more
+						// Only when no rows were read from this database yet (the usual case: the error comes at execute). Rows are also in the key maps (by readResultset), so they can't just be removed: then the sample fails, as before.
+						if ( ! isConnectionError(ex, dbConn) || _rows.size() != rowsBefore )
+							throw ex;
 
-					// Close the statement
-					stmnt.close();
+						_logger.info("CounterSample(" + getName() + "): Lost the connection to database '" + catname + "' (ErrorCode=" + ex.getErrorCode() + ", SqlState=" + ex.getSQLState() + ", Message=|" + ex.getMessage() + "|). Connecting again and reading this database once more.");
+						dbConn.closeNoThrow();
+						releaseConnection(cm, dbConn, catname); // a closed connection is dropped by the pool
+						dbConn = null;
+						if (DbxConnectionPoolMap.hasInstance())
+							DbxConnectionPoolMap.getInstance().validateFreeAtNextGet(); // the idle connections to the other databases were most likely lost too: check them (at most 1 second each) instead of waiting for a time out
+
+						execStartTime = System.currentTimeMillis();
+						dbConn = getConnection(cm, srvConn, catname);
+						readDatabase(cm, dbConn, catname, sql, pkList, queryTimeout);
+					}
 				}
 				finally 
 				{
@@ -545,6 +469,162 @@ extends CounterSampleCatalogIterator
 			
 			if (cm.hasCounterController())
 				cm.getCounterController().getRefreshStatus().setSubStatus("");
+		}
+	}
+
+	/**
+	 * Is this a lost connection (and not an error in the SQL)?<br>
+	 * SQLState 08xxx = connection exception, 57P01/57P02/57P03 = the backend was terminated / the server shuts down / is starting; or the driver closed the connection
+	 */
+	private static boolean isConnectionError(SQLException ex, DbxConnection conn)
+	{
+		String sqlState = ex.getSQLState();
+		if (sqlState != null && (sqlState.startsWith("08") || sqlState.startsWith("57P")))
+			return true;
+
+		try { return conn != null && conn.isClosed(); }
+		catch (SQLException ignore) { return true; }
+	}
+
+	/**
+	 * Execute the CM's SQL in one database, the rows are added to _rows (by readResultset)
+	 */
+	private void readDatabase(CountersModel cm, DbxConnection dbConn, String catname, String sql, List<String> pkList, int queryTimeout)
+	throws SQLException, IOException
+	{
+		// A connection that was silently lost (no reset from the network, for example a moved cloud endpoint) would wait for an answer forever: the query timeout's cancel can't reach the server either.
+		// A network timeout makes it fail (SQLState 08006), and getSample() connects again. Set on the client only (no round trip), and only while we read (others use the pooled connection too).
+		int origNetworkTimeoutMs = dbConn.getNetworkTimeout();
+		int networkTimeoutMs     = queryTimeout > 0 ? (queryTimeout + 10) * 1000 : 0;
+		if (networkTimeoutMs > 0)
+			dbConn.setNetworkTimeout(Runnable::run, networkTimeoutMs);
+
+		try
+		{
+			String sendSql = sql;
+
+			// set context to the correct database
+	//					conn.setCatalog(catname);
+			if (_logger.isDebugEnabled())
+				_logger.debug("Setting database context to '" + catname + "'.");
+
+			if (cm.hasCounterController())
+				cm.getCounterController().getRefreshStatus().setSubStatus("for db '" + catname + "'");
+
+			Statement stmnt = dbConn.createStatement();
+			ResultSet rs;
+
+			stmnt.setQueryTimeout(queryTimeout); // XX seconds query timeout
+
+			if (_logger.isDebugEnabled())
+				_logger.debug("QUERY_TIMEOUT=" + queryTimeout + ", for SampleCnt='" + getName() + "'.");
+
+
+			// Allow 'go' in the string, then we should send multiple batches
+			// this will take care about dropping tempdb tables prior to executing a batch that depends on it.
+			// is a query batch we can't do:
+			//     if ((select object_id('#cacheInfo')) is not null) drop table #cacheInfo 
+			//     select CacheName, CacheID into #cacheInfo from master..monCachePool 
+			// The second row will fail...
+			//     Msg 12822, Level 16, State 1:
+			//     Server 'GORAN_1_DS', Line 5, Status 0, TranState 0:
+			//     Cannot create temporary table '#cacheInfo'. Prefix name '#cacheInfo' is already in use by another temporary table '#cacheInfo'.
+			// So we need to send the statemenmts in two separate batches
+			// so instead do:
+			//     if ((select object_id('#cacheInfo')) is not null) drop table #cacheInfo 
+			//     go
+			//     select CacheName, CacheID into #cacheInfo from master..monCachePool 
+			// Then it works...
+
+
+			// treat each 'go' rows as a individual execution
+			// readCommand(), does the job
+			//int batchCount = AseSqlScript.countSqlGoBatches(sendSql);
+			int batchCounter = 0;
+			BufferedReader br = new BufferedReader( new StringReader(sendSql) );
+			for(String sqlBatch=AseSqlScript.readCommand(br); sqlBatch!=null; sqlBatch=AseSqlScript.readCommand(br))
+			{
+				sendSql = sqlBatch;
+
+				if (_logger.isDebugEnabled())
+				{
+					_logger.debug("##### BEGIN (send sql), batchCounter=" + batchCounter + " ############################### " + getName());
+					_logger.debug(sendSql);
+					_logger.debug("##### END   (send sql), batchCounter=" + batchCounter + " ############################### " + getName());
+					_logger.debug("");
+				}
+
+				int rsNum = 0;
+				int rowsAffected = 0;
+				boolean hasRs = stmnt.execute(sendSql);
+				checkWarnings(cm, stmnt);
+				do
+				{
+					if (hasRs)
+					{
+						// Get next result set to work with
+						rs = stmnt.getResultSet();
+						checkWarnings(cm, stmnt);
+
+	//								ResultSetMetaData rsmd = rs.getMetaData();
+	//								if ( ! cm.hasResultSetMetaData() )
+	//									cm.setResultSetMetaData(rsmd);
+
+						ResultSetMetaData originRsmd = rs.getMetaData();
+						if ( ! cm.hasResultSetMetaData() )
+							cm.setResultSetMetaData( cm.createResultSetMetaData(originRsmd) );
+
+						// The above "remapps" some things...
+						//  - Like in Oracle 'NUMBER(0,-127)' is mapped to INTEGER
+						// So we should use this when calling readResultset()...
+						ResultSetMetaData translatedRsmd = cm.getResultSetMetaData();
+
+						if (readResultset(cm, rs, translatedRsmd, originRsmd, pkList, rsNum))
+							rs.close();
+
+						checkWarnings(cm, stmnt);
+
+						rsNum++;
+					}
+					else
+					{
+						// Treat update/row count(s)
+						rowsAffected = stmnt.getUpdateCount();
+
+						if (rowsAffected >= 0)
+						{
+							_logger.debug("DDL or DML rowcount = " + rowsAffected);
+						}
+						else
+						{
+							_logger.debug("No more results to process.");
+						}
+					}
+
+					// Check if we have more result sets
+					hasRs = stmnt.getMoreResults();
+
+					_logger.trace( "--hasRs=" + hasRs + ", rsNum=" + rsNum + ", rowsAffected=" + rowsAffected );
+				}
+				while (hasRs || rowsAffected != -1);
+
+				checkWarnings(cm, stmnt);
+				batchCounter++;
+			}
+			br.close();
+
+			// Close the statement
+			stmnt.close();
+		}
+		finally
+		{
+			// Never hide the exception from the read (if any)
+			try 
+			{ 
+				if (networkTimeoutMs > 0 && ! dbConn.isClosed()) 
+					dbConn.setNetworkTimeout(Runnable::run, origNetworkTimeoutMs); 
+			}
+			catch (SQLException ignore) {}
 		}
 	}
 }

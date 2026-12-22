@@ -25,6 +25,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `AlarmEventPgSystemError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres System Error (SQLSTATE class 58, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
 
+### BackupHistoryExtractor
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupHistoryExtractor.history.days` | `30` | How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.<br>*since 2026-12-22* |
+
 ### CmActiveStatements
 
 | Property | Default | Description |
@@ -49,6 +55,19 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename.for.srv`<br>**ADVANCED** |  | Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-11-14* |
 | `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
 | `CmActiveStatements.sample.pidLocks` | `true` | Do 'select &lt;i&gt;someCols&lt;/i&gt; from pg_locks where pid = ?' on every row in the table. This will help us to diagnose what the current SQL statement is locking.<br>*since 2026-10-22* |
+
+### CmBackupStatus
+
+| Property | Default | Description |
+|---|---|---|
+| `CmBackupStatus.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventAutoBackupDisabled'.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.CheckFailedCount.gt`<br>**ADVANCED** | `2` | If the backup status could not be read (script missing, no permission, timeout, SSH down, API error) more than ## times in a row then send 'AlarmEventBackupCheckFailed'. Only for a command you have configured, or when the check has worked since the collector started.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful backup, any kind: full, diff, incr) is greater than ## then send 'AlarmEventNoRecentBackup'. Also when no successful backup is found.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest backup that ended has status FAILED then send 'AlarmEventLastBackupFailed' (cloud, Barman, barman-cloud, own script: pgBackRest and WAL-G list complete backups only).<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastFullBackupAgeInHours.gt`<br>**ADVANCED** | `0` | If 'LastFullBackupAgeInHours' (the newest successful FULL backup) is greater than ## then send 'AlarmEventNoRecentBackup'. 0 = off. For a weekly full backup, for example 192 (8 days). Uses the same for/skip srv rules as 'LastBackupAgeInHours'.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.WalMissingCount.gt`<br>**ADVANCED** | `0` | If 'WalMissingCount' (WAL files missing in the archive) is greater than ## then send 'AlarmEventPgWalMissing'. Only when your own script checks the WAL archive (sample: pg_backup_status.sh -a archivedir).<br>*since 2026-12-22* |
 
 ### CmErrorLog
 
@@ -198,8 +217,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CmPgTableBloat.alarm.system.if.TableBloat.pct.gt`<br>**ADVANCED** | `50.0` | If the estimated bloat ('bloat_pct') of a table is above this percent (and the table is bigger than 'TableBloat TableSizeMb'), send 'AlarmEventPgTableBloat'.<br>*since 2026-11-14* |
 | `CmPgTableBloat.alarm.system.if.TableBloat.tableSizeMb.gt`<br>**ADVANCED** | `1024.0` | Only tables bigger than this (MB, 'real_size_mb') are checked for 'TableBloat'.<br>*since 2026-11-14* |
-| `CmPgTableBloat.approx.maxScanMb`<br>**ADVANCED** | `1024` MB | Measured bloat: skip a table (in this sample) when `pgstattuple_approx()` would have to read more than this (the pages the visibility map does not mark all-visible).<br>*since 2026-11-14* |
-| `CmPgTableBloat.approx.minTableMb`<br>**ADVANCED** | `100` MB | Measured bloat (`pgstattuple_approx()`, extension pgstattuple): only measure tables of at least this size. Smaller tables use the estimate from pg_stats.<br>*since 2026-11-14* |
+| `CmPgTableBloat.minSizeMb`<br>**ADVANCED** | `1` MB | Minimum size (MB) of a table or B-Tree index to include in `CmPgTableBloat` (0 = include all).<br>*since 2026-12-17* |
 
 ### CmPgTables
 
@@ -250,6 +268,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `CounterControllerPostgres.ipToHostCache.ttl.ms`<br>**ADVANCED** | `600000` ms | How long the host name of the Postgres server (DNS lookup of `inet_server_addr()`) is cached before it is looked up again.<br>*restart required, since 2022-11-26* |
 
+### CounterSampleCatalogIteratorPostgres
+
+| Property | Default | Description |
+|---|---|---|
+| `CounterSampleCatalogIteratorPostgres.pool.validateWhenIdleSec`<br>**ADVANCED** | `120` | Per-database connections (Table Info, Index Info, ... are read in every database): check that a pooled connection is alive (a round trip) only when it was unused this many seconds. Between samples it is used every sample interval, so normally there is no check; a connection that fails anyway is replaced and the database read once more. 0 = check at every use (as before), which costs 2 round trips per database and sample.<br>*since 2026-12-21* |
+
 ### DailySummaryReport
 
 | Property | Default | Description |
@@ -280,6 +304,16 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `<APP_NAME>.ObjectLookupInspectorPostgres.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
 | `<APP_NAME>.onMonConnect.set.dbms.option.`<br>**ADVANCED** |  | Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.<br>*since 2022-02-07* |
 
+### PgBackupToolReader
+
+| Property | Default | Description |
+|---|---|---|
+| `PgBackupToolReader.command` |  | Postgres on-prem: the command that lists the backups as JSON (pgbackrest ... info, barman -f json list-backups, barman-cloud-backup-list --format json, wal-g backup-list --json --detail). Blank = found from 'archive_command'. Runs on the DB host through the Host Monitor connection, as written (no sudo is added).<br>*since 2026-12-22* |
+| `PgBackupToolReader.enabled` | `true` | Postgres on-prem: read the backup history from the backup tool (pgBackRest, Barman, barman-cloud, WAL-G) found in 'archive_command'.<br>*since 2026-12-22* |
+| `PgBackupToolReader.sudo.user` | `postgres` | Postgres on-prem: the OS user the backup tool runs as (the command found from 'archive_command' is run with 'sudo -n -u &lt;user&gt;'). Blank = no sudo. Not used when the Host Monitor already logs in as this user.<br>*since 2026-12-22* |
+| `PgBackupToolReader.timeout.seconds` | `60` seconds | Postgres on-prem: the longest a backup tool's list command may run (pgBackRest/WAL-G on object storage and Barman over ssh can be slow).<br>*since 2026-12-22* |
+| `PgBackupToolReader.user.command` |  | Postgres on-prem: your own script that prints the backup history as JSON, for backups that are not made with pgBackRest, Barman, barman-cloud or WAL-G. Exit code 0 = the JSON is valid (also when a backup has failed), not 0 = the check itself failed and the output says why. Samples and the JSON format: resources/dbxcentral/scripts/pg_backup. Runs on the DB host through the Host Monitor connection, as written (no sudo is added). Used before 'PgBackupToolReader.command' and 'archive_command'.<br>*since 2026-12-22* |
+
 ### PostgresChattyStatements
 
 | Property | Default | Description |
@@ -290,6 +324,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `PostgresTopSql.exclude.<name>.mode` | `sum` | Daily Summary Report, Postgres top SQL: what exclude rule `<name>` (see `PostgresTopSql.exclude.<name>.sqlRegex`) does with its statements. `sum`: they are summed into one row per rule (database `(excluded)`, user = the rule name), ranked like any other statement, so their load is still visible. `discard`: they are left out (the section headers still say how many, and their share of the time).<br>*since 2026-12-20* |
+| `PostgresTopSql.exclude.<name>.sqlRegex` |  | Daily Summary Report, Postgres top SQL: exclude rule `<name>` (any name without dots, for example `backup`): a regex that picks statements by their SQL text, for example `^\\s*COPY\\b` for pg_dump's COPY statements (in a properties file a backslash is written twice: a single `\s` is read as `s`). Case insensitive, searched for in the text (use `^` to match from the start). Rules are tried in name order, the first match wins. What happens to the statements is set by `PostgresTopSql.exclude.<name>.mode`. Each section lists the rules and how much they matched. The rules are also used in the Error Log section's table of logged slow statements (log_min_duration_statement / auto_explain).<br>*since 2026-12-20* |
 | `PostgresTopSql.skip.dbname.csv` |  | Daily Summary Report, Postgres top SQL: comma separated database names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
 | `PostgresTopSql.skip.username.csv` |  | Daily Summary Report, Postgres top SQL: comma separated user names whose statements are left out. Empty = none skipped.<br>*since 2022-02-07* |
 

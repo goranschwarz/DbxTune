@@ -60,10 +60,21 @@ import org.bouncycastle.crypto.paddings.PKCS7Padding;
 import org.bouncycastle.crypto.paddings.PaddedBufferedBlockCipher;
 
 import com.dbxtune.Version;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class OpenSslAesUtil
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, sensitive = true, desc = "The pass phrase that the password file (`OpenSslAesUtil.readPasswdFromFile.filename`) is encrypted with. When not set, a built-in pass phrase is used.")
+	public static final String PROPKEY_readPasswdFromFile_passPhrase = "OpenSslAesUtil.readPasswdFromFile.encyption.password";
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "The encrypted password file that passwords are read from. Default: `${HOME}/.passwd.enc`.")
+	public static final String PROPKEY_readPasswdFromFile_filename = "OpenSslAesUtil.readPasswdFromFile.filename";
+
 
 	private static final int AES_NIVBITS = 128; // CBC Initialization Vector (same as cipher block size) [16 bytes]
 
@@ -562,7 +573,7 @@ public class OpenSslAesUtil
 
 	public static String getDefaultPassPhrase()
 	{
-		String passPhrase = Configuration.getCombinedConfiguration().getProperty("OpenSslAesUtil.readPasswdFromFile.encyption.password");
+		String passPhrase = Configuration.getCombinedConfiguration().getProperty(PROPKEY_readPasswdFromFile_passPhrase);
 
 		if (passPhrase == null && "SqlServerTune".equals(Version.getAppName())) 
 			passPhrase = "mssql";
@@ -1243,7 +1254,7 @@ public class OpenSslAesUtil
 		String homeDir = System.getProperty("user.home");
 		String defFilename = homeDir + File.separatorChar + ".passwd.enc";
 
-		return Configuration.getCombinedConfiguration().getProperty("OpenSslAesUtil.readPasswdFromFile.filename", defFilename);
+		return Configuration.getCombinedConfiguration().getProperty(PROPKEY_readPasswdFromFile_filename, defFilename);
 	}
 
 	

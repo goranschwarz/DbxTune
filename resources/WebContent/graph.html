@@ -681,52 +681,7 @@ at pc:
 			padding: 2px 4px;
 		}
 
-		/* ── Alarm Panel (bottom drawer) ── */
-		#alarm-panel {
-			position: fixed;
-			bottom: 0;
-			left: 0;
-			width: 100%;
-			height: 20%;
-			min-height: 120px;
-			background: #fff;
-			border-top: 2px solid rgba(200, 110, 0, 0.6);
-			box-shadow: 0 -4px 12px rgba(0,0,0,0.15);
-			z-index: 910;
-			display: flex;
-			flex-direction: column;
-			overflow: hidden;
-		}
-		#alarm-panel-header {
-			display: flex;
-			align-items: center;
-			cursor: move;
-			padding: 4px 8px;
-			background: rgba(255, 148, 20, 0.85);
-			color: #fff;
-			border-bottom: 2px solid rgba(200, 110, 0, 0.9);
-			flex-shrink: 0;
-			gap: 6px;
-			cursor: move;
-		}
-		#alarm-panel-header label      { color: #fff !important; }
-		#alarm-panel-header .btn-close { filter:invert(1) grayscale(100%) brightness(200%); }
-		#alarm-panel-body {
-			flex: 1;
-			overflow: auto;
-			padding: 4px 8px;
-			font-size: 0.82em;
-		}
-		/* Alarm panel — dark mode (orange header intentionally kept for visual identity) */
-		#alarm-panel.alarm-dark                                  { background:#1e1e1e; border-top-color:rgba(200,110,0,0.9); }
-		#alarm-panel.alarm-dark #alarm-history-range             { background:rgba(180,90,0,0.6) !important; color:#fff; }
-		#alarm-panel.alarm-dark #alarm-history-range input       { background:#2a1a00; color:#ffe0b0; border-color:#a06000; }
-		#alarm-panel.alarm-dark #alarm-panel-body                { background:#1e1e1e; color:#e0e0e0; }
-		#alarm-panel.alarm-dark #alarm-panel-body .table         { color:#e0e0e0; }
-		#alarm-panel.alarm-dark #alarm-panel-body .table th      { background:#2d2d2d !important; color:#ddd; border-color:#444; }
-		#alarm-panel.alarm-dark #alarm-panel-body .table td      { border-color:#3a3a3a; color:#e0e0e0; background-color:#1e1e1e; }
-		#alarm-panel.alarm-dark #alarm-panel-body .table-hover tbody tr:hover td { background-color:#2a2a2a; color:#fff; }
-		/* alarm-row-* dark colours → dbxAlarm.css */
+		/* ── Alarm Panel: CSS in dbxAlarm.css, markup injected by dbxAlarm.js (same panel as index.html) ── */
 
 		#cm-detail-panel {
 			display: none;           /* shown via JS as flex */
@@ -2104,47 +2059,7 @@ at pc:
 	Active Alarms
 	</div>
 
-	<!-- ── Alarm Panel (replaces orange bottom bar) ── -->
-	<div id="alarm-panel" class="alarm-panel-class" style="display:none;">
-		<div id="alarm-panel-header" class="alarm-panel-hdr-class">
-			<strong><i class="fa fa-bell"></i> <span id="alarm-panel-title">Active Alarms</span></strong>
-			&nbsp;
-			<label style="font-size:0.8em;font-weight:normal;margin:0 8px 0 0;cursor:pointer;" title="Include muted alarms in the list">
-				<input type="checkbox" id="alarm-show-muted-chk" onclick="alarmPanelShowMutedToggle(this);">
-				&nbsp;Show muted
-			</label>
-			<span style="font-size:0.8em;display:flex;align-items:center;gap:3px;">
-				<button style="font-size:0.85em;height:20px;padding:0 4px;cursor:pointer;" title="Clear filter" onclick="document.getElementById('alarm-filter-input').value='';alarmPanelFilterInput('');">&#x2715;</button>
-				<span id="alarm-filter-count" style="color:#fff;white-space:nowrap;flex-shrink:0;"></span>
-				<span style="white-space:nowrap;">Filter:</span>
-				<input type="text" id="alarm-filter-input" placeholder="regex  or  where col = val  (Ctrl+Space for columns)"
-					style="font-size:0.85em;height:20px;padding:0 4px;width:400px;font-family:monospace;"
-					oninput="alarmPanelFilterInput(this.value);"
-					onkeydown="alarmFilterKeydown(event);">
-			</span>
-			<span style="margin-left:auto;"></span>
-			<button type="button" class="btn btn-sm btn-light" style="font-size:0.8em;padding:1px 6px;margin-right:12px;white-space:nowrap;" onclick="cmAlarmOverviewOpen();"
-				title="List/Search all alarms in all Counters"><i class="fa fa-bell"></i> Alarms...</button>
-			<label style="font-size:0.8em;font-weight:normal;margin:0 8px 0 0;cursor:pointer;" title="Auto: Open when there are Active Alarms, Close when no alarms">
-				<input type="checkbox" id="alarm-auto-open-chk" name="alarm-auto-open-chk"
-					onclick="alarmAutoOpenChkClick(this);" value="auto-open" checked>
-				&nbsp;Auto Open
-			</label>
-			<span id="alarm-theme" style="font-size:0.8em;"></span> <!-- Auto/Light/Dark: _alarmThemeCtrl() in dbxAlarm.js -->
-			&nbsp;
-			<button type="button" class="btn-close" aria-label="Close" onclick="alarmPanelToggle();"></button>
-		</div>
-		<div id="alarm-history-range" style="display:none;padding:2px 8px;background:rgba(255,148,20,0.55);font-size:0.8em;color:#fff;flex-shrink:0;">
-			Window: &minus;<input type="number" id="alarm-panel-before" min="1" max="1440" value="30"
-				style="width:46px;font-size:0.85em;padding:0 2px;height:18px;" onchange="alarmHistoryWindowChanged();">&nbsp;min
-			&nbsp;/&nbsp;
-			+<input type="number" id="alarm-panel-after"  min="0" max="1440" value="5"
-				style="width:46px;font-size:0.85em;padding:0 2px;height:18px;" onchange="alarmHistoryWindowChanged();">&nbsp;min
-		</div>
-		<div id="alarm-panel-body">
-			<div id="alarm-panel-content"></div>
-		</div>
-	</div>
+	<!-- ── Alarm Panel: injected by dbxAlarm.js (the same panel as index.html) ── -->
 
 	<!-- Old orange alarm panel — kept for JS compat but hidden -->
 	<div id="active-alarms" class="active-alarms-class" style="display:none;">

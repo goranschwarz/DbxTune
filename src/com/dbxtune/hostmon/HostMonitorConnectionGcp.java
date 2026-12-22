@@ -26,6 +26,7 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.backup.BackupCatalog;
 import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
@@ -33,6 +34,7 @@ import com.dbxtune.cloud.CloudQueryPlanProvider;
 import com.dbxtune.cloud.GcpCredentialsHelper;
 import com.dbxtune.cloud.GcpLoggingClient;
 import com.dbxtune.cloud.GcpMonitoringClient;
+import com.dbxtune.cloud.GcpSqlAdminClient;
 import com.dbxtune.cloud.GcpTraceClient;
 import com.dbxtune.utils.StringUtil;
 
@@ -51,6 +53,7 @@ extends HostMonitorConnectionCloud
 	private final GcpMonitoringClient  _monitoringClient;
 	private final GcpLoggingClient     _loggingClient;
 	private final GcpTraceClient       _traceClient;
+	private final GcpSqlAdminClient    _sqlAdminClient;
 
 	public HostMonitorConnectionGcp(CloudConfig config)
 	{
@@ -78,6 +81,7 @@ extends HostMonitorConnectionCloud
 		_monitoringClient  = new GcpMonitoringClient(_config, _credentialsHelper);
 		_loggingClient     = new GcpLoggingClient(_config, _credentialsHelper);
 		_traceClient       = new GcpTraceClient(_config, _credentialsHelper);
+		_sqlAdminClient    = new GcpSqlAdminClient(_config, _credentialsHelper);
 	}
 
 	@Override
@@ -98,6 +102,9 @@ extends HostMonitorConnectionCloud
 			+ ", memoryQuotaGB=" + String.format("%.1f", _lastSnapshot.getMemoryQuotaBytes() / (1024.0 * 1024.0 * 1024.0))
 			+ ", region=" + _lastSnapshot.getRegion() + ").");
 
+		// Select the engine-appropriate Cloud Logging logName (e.g. sqlserver.err vs postgres.log) before testing connectivity
+		_loggingClient.configureForDatabaseVersion(_lastSnapshot.getDatabaseVersion());
+
 		try
 		{
 			String logMsg = _loggingClient.testConnection();
@@ -114,6 +121,12 @@ extends HostMonitorConnectionCloud
 	throws Exception
 	{
 		return _monitoringClient.fetchMetricsSnapshot();
+	}
+
+	@Override
+	public BackupCatalog fetchBackupHistory(int sinceDays, int maxPages)
+	{
+		return _sqlAdminClient.fetchBackupHistory(sinceDays, maxPages);
 	}
 
 	@Override

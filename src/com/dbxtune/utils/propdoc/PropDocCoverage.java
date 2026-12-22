@@ -42,7 +42,14 @@ import java.util.regex.Pattern;
  * With <code>-classes &lt;dir&gt;</code> also every <code>PROPKEY_xxx</code> constant in the compiled classes: described,
  * handled by a class level @PropDoc (UI_STATE / INTERNAL), or missing (per package).
  * <p>
- * Usage: <code>PropDocCoverage [template-dir] [-classes dir] [-v]</code> (default dir: resources/dbxcentral/scripts/conf; -v lists every missing key)
+ * With <code>-src &lt;dir&gt;</code> also the keys written as a plain string in the source, like <code>conf.getProperty("xxx.yyy", ...)</code>:
+ * they have no <code>PROPKEY_</code> constant, so the other checks never see them (test programs in <code>com.dbxtune.test</code> are skipped).
+ * A read that is not DbxTune configuration (a collector info file, a test main, ...) is skipped when the line has the marker
+ * <code>// propdoc:ignore &lt;reason&gt;</code>.
+ * <p>
+ * Every key without a description is printed as a TODO (with where it is), the goal is 0.
+ * <p>
+ * Usage: <code>PropDocCoverage [template-dir] [-classes dir] [-src dir] [-v]</code> (default dir: resources/dbxcentral/scripts/conf; -v adds a line per template file)
  */
 public class PropDocCoverage
 {
@@ -53,12 +60,14 @@ public class PropDocCoverage
 	{
 		File dir = new File("resources/dbxcentral/scripts/conf");
 		File classesDir = null;
+		File srcDir = null;
 		boolean verbose = false;
 		for (int i = 0; i < args.length; i++)
 		{
 			String a = args[i];
 			if      ("-v".equals(a))                                verbose = true;
 			else if ("-classes".equals(a) && i + 1 < args.length)   classesDir = new File(args[++i]);
+			else if ("-src".equals(a)     && i + 1 < args.length)   srcDir     = new File(args[++i]);
 			else if ( ! a.trim().isEmpty() )                         dir = new File(a);
 		}
 
@@ -107,19 +116,22 @@ public class PropDocCoverage
 				System.out.println(String.format("  %-32s %6d %10d %7.1f%%", f.getName(), keys.size(), documented, keys.isEmpty() ? 100.0 : 100.0 * documented / keys.size()));
 		}
 		System.out.println(String.format("  %-32s %6d keys, %d described (%.1f%%), in %d files", "TOTAL", totalKeys, totalDocumented, totalKeys == 0 ? 100.0 : 100.0 * totalDocumented / totalKeys, files.length));
-		System.out.println("  Distinct keys without a description: " + missingAll.size());
+		System.out.println("  TODO (distinct keys without a description): " + missingAll.size());
 
 		if ( ! missingAll.isEmpty() )
-			printMissingTemplateKeys(missingAll, verbose);
+			printMissingTemplateKeys(missingAll);
 
 		if (classesDir != null)
-			constantsCoverage(pc, classesDir, verbose);
+			constantsCoverage(pc, classesDir);
+
+		if (srcDir != null)
+			literalKeysCoverage(pc, srcDir);
 
 		// Loading the classes may have started threads (static initializers)
 		System.exit(0);
 	}
 
-	private static void printMissingTemplateKeys(Map<String, TreeSet<String>> missingAll, boolean verbose)
+	private static void printMissingTemplateKeys(Map<String, TreeSet<String>> missingAll)
 	{
 		// Group by the first word (the CM / writer / module), so the list is readable
 		Map<String, List<String>> byPrefix = new TreeMap<>();
@@ -129,15 +141,12 @@ public class PropDocCoverage
 			byPrefix.computeIfAbsent(dot > 0 ? key.substring(0, dot) : key, k -> new ArrayList<>()).add(key);
 		}
 		System.out.println();
-		System.out.println("Keys without a description, per first word" + (verbose ? "" : " (use -v to list them all)") + ":");
+		System.out.println("TODO: template keys without a description, per first word:");
 		for (Map.Entry<String, List<String>> e : byPrefix.entrySet())
 		{
 			System.out.println(String.format("  %-40s %4d", e.getKey(), e.getValue().size()));
-			if (verbose)
-			{
-				for (String key : e.getValue())
-					System.out.println("      " + key + "    [" + String.join(", ", missingAll.get(key)) + "]");
-			}
+			for (String key : e.getValue())
+				System.out.println("      TODO: " + key + "    [" + String.join(", ", missingAll.get(key)) + "]");
 		}
 	}
 
@@ -163,7 +172,7 @@ public class PropDocCoverage
 	 * Every static String PROPKEY_xxx in the compiled classes (the value read with reflection, so CM keys like
 	 * <code>CM_NAME + ".xxx"</code> are known too). Skipped: PROPKEY_PART_xxx and values without a dot (parts of keys).
 	 */
-	private static void constantsCoverage(PropertyCatalog pc, File classesDir, boolean verbose)
+	private static void constantsCoverage(PropertyCatalog pc, File classesDir)
 	throws Exception
 	{
 		Path root = classesDir.toPath();
@@ -209,7 +218,7 @@ public class PropDocCoverage
 
 		int missing = total - described - byClass;
 		System.out.println();
-		System.out.println(String.format("PROPKEY_ constants: %d, described %d (%.1f%%), handled by a class level @PropDoc %d, WITHOUT a description %d",
+		System.out.println(String.format("PROPKEY_ constants: %d, described %d (%.1f%%), handled by a class level @PropDoc %d, TODO %d",
 				total, described, total == 0 ? 100.0 : 100.0 * described / total, byClass, missing));
 		if (missing == 0)
 			return;
@@ -220,9 +229,84 @@ public class PropDocCoverage
 			if (miss == null)
 				continue;
 			System.out.println(String.format("  %-40s %6d %6d", e.getKey(), e.getValue()[0], miss.size()));
-			if (verbose)
-				for (String m : miss)
-					System.out.println("      " + m);
+			for (String m : miss)
+				System.out.println("      TODO: " + m);
+		}
+	}
+
+	/** A key as a plain string in a property read: <code>getProperty("a.b"</code>, <code>getIntProperty("a.b"</code>, <code>hasProperty("a.b"</code>, ... */
+	private static final Pattern LITERAL_KEY = Pattern.compile("\\b(?:get\\w*Property\\w*|hasProperty)\\s*\\(\\s*\"([A-Za-z][\\w\\-]*(?:\\.[\\w\\-]+)+)\"");
+	/** On a line that reads a key which is not DbxTune configuration (a collector info file, a test main, ...): the line is skipped */
+	private static final String IGNORE_MARKER = "propdoc:ignore";
+	/** JVM / library system properties, not ours */
+	private static final String[] FOREIGN_PREFIXES = { "java.", "javax.", "jdk.", "sun.", "com.sun.", "os.", "user.", "file.", "line.", "path.", "http.", "https.", "log4j" };
+
+	/**
+	 * Every key written as a plain string in a property read in the source (not a <code>PROPKEY_</code> constant): described,
+	 * handled by a class level @PropDoc (UI_STATE / INTERNAL), or missing (per package). Commented out lines are skipped.
+	 */
+	private static void literalKeysCoverage(PropertyCatalog pc, File srcDir)
+	throws Exception
+	{
+		Path root = srcDir.toPath();
+		List<Path> javaFiles = new ArrayList<>();
+		try (java.util.stream.Stream<Path> st = Files.walk(root.resolve("com/dbxtune")))
+		{
+			st.filter(p -> p.toString().endsWith(".java")).forEach(javaFiles::add);
+		}
+		java.util.Collections.sort(javaFiles);
+
+		// package -> key -> "Class:line" (every place it is read)
+		Map<String, Map<String, List<String>>> missingPerPkg = new TreeMap<>();
+		TreeSet<String> allKeys = new TreeSet<>(), described = new TreeSet<>(), byClass = new TreeSet<>();
+		int ignored = 0;
+		for (Path p : javaFiles)
+		{
+			String className = root.relativize(p).toString().replace(File.separatorChar, '.').replace('/', '.');
+			className = className.substring(0, className.length() - ".java".length());
+			if (className.startsWith("com.dbxtune.test."))
+				continue;
+			String pkg = className.substring(0, className.lastIndexOf('.'));
+			pkg = pkg.startsWith("com.dbxtune.") ? pkg.substring("com.dbxtune.".length()) : pkg;
+			String simpleName = className.substring(className.lastIndexOf('.') + 1);
+
+			List<String> lines = Files.readAllLines(p, StandardCharsets.ISO_8859_1); // only ASCII is matched
+			for (int l = 0; l < lines.size(); l++)
+			{
+				String line = lines.get(l).trim();
+				if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*"))
+					continue;
+				if (line.contains(IGNORE_MARKER))
+				{
+					ignored++;
+					continue;
+				}
+				Matcher m = LITERAL_KEY.matcher(line);
+				while (m.find())
+				{
+					String key = m.group(1);
+					if (java.util.Arrays.stream(FOREIGN_PREFIXES).anyMatch(key::startsWith))
+						continue;
+					allKeys.add(key);
+					if (isDescribed(pc, key))                    described.add(key);
+					else if (pc.getClassDoc(className) != null)  byClass.add(key);
+					else missingPerPkg.computeIfAbsent(pkg, k -> new TreeMap<>()).computeIfAbsent(key, k -> new ArrayList<>()).add(simpleName + ".java:" + (l + 1));
+				}
+			}
+		}
+
+		int missing = (int) missingPerPkg.values().stream().flatMap(x -> x.keySet().stream()).distinct().count();
+		System.out.println();
+		System.out.println(String.format("Keys as plain strings in the source: %d, described %d, handled by a class level @PropDoc %d, TODO %d (reads skipped by '%s': %d)",
+				allKeys.size(), described.size(), byClass.size(), missing, IGNORE_MARKER, ignored));
+		if (missing == 0)
+			return;
+		System.out.println(String.format("  %-40s %6s", "Package", "Missing"));
+		for (Map.Entry<String, Map<String, List<String>>> e : missingPerPkg.entrySet())
+		{
+			System.out.println(String.format("  %-40s %6d", e.getKey(), e.getValue().size()));
+			for (Map.Entry<String, List<String>> k : e.getValue().entrySet())
+				System.out.println("      TODO: " + k.getKey() + "    [" + String.join(", ", k.getValue()) + "]");
 		}
 	}
 }

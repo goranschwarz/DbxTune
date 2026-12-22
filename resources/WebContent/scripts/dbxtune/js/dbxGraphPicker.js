@@ -279,6 +279,35 @@ function dbxGpRender(searchTerm) {
 // options     — see module header for supported keys
 function dbxOpenGraphPickerModal(serverName, startTime, options) {
 	_dbxGpOptions           = options || {};
+
+	// 'sessionName' can hold a Graph Profile name (e.g. graph.html?sessionName=DbxCentral, whose graphs are for 'DbxcLocalMetrics')
+	// /api/graphs knows only servers, so use the servers the profile's graphs are for
+	var profSrvs = {}; // profileName -> [srv, ...]
+	$.ajax({
+		url:      '/api/graph/profiles',
+		async:    false,
+		dataType: 'json',
+		success:  function(data) {
+			(Array.isArray(data) ? data : []).forEach(function(p) {
+				var val  = (typeof p.profileValue === 'string') ? JSON.parse(p.profileValue || '[]') : p.profileValue;
+				var srvs = (Array.isArray(val) ? val : []).map(function(e) { return e && e.srv; }).filter(function(s, i, a) { return s && a.indexOf(s) === i; });
+				if (p.profileName && srvs.length)
+					profSrvs[p.profileName] = srvs;
+			});
+		},
+		error:    function() { console.error('dbxGraphPicker: failed to load /api/graph/profiles'); }
+	});
+	var resolveSrvs = function(names) {
+		var out = [];
+		names.split(',').map(function(s) { return s.trim(); }).filter(Boolean).forEach(function(n) {
+			(profSrvs[n] || [n]).forEach(function(s) { if (out.indexOf(s) === -1) out.push(s); });
+		});
+		return out;
+	};
+	serverName = resolveSrvs(serverName)[0] || serverName;
+	if (_dbxGpOptions.sessionName)
+		_dbxGpOptions.sessionName = resolveSrvs(_dbxGpOptions.sessionName).join(',');
+
 	dbxGraphPickerServer    = serverName;
 	dbxGraphPickerStartTime = startTime;
 	dbxGraphPickerSelected  = new Set();

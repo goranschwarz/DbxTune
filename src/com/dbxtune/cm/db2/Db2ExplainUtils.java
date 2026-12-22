@@ -115,14 +115,62 @@ public class Db2ExplainUtils
 			srcVer    = cs.getString   (8);
 		}
 
+		Object[] key = { requester, explTime, srcName, srcSchema, srcVer };
+		return readPlanJson(conn, explainSchema, key, "EXPLAIN_FROM_SECTION", executableIdHex, true, queryTimeoutSec);
+	}
+
+	/**
+	 * The plan of the newest EXPLAIN statement of the current user (for example <code>EXPLAIN PLAN FOR select ...</code> in SQL Window), as JSON.
+	 * <p>
+	 * Db2 writes it into the explain tables of the current user, or into the ones in SYSTOOLS. The rows are kept (db2exfmt can still read them).
+	 *
+	 * @param conn            The connection the EXPLAIN statement was executed on
+	 * @param queryTimeoutSec Query timeout for each statement
+	 * @return The plan as JSON
+	 * @throws SQLException If there are no explain tables, or no plan of the current user in them
+	 */
+	public static String getLastExplainPlanJson(DbxConnection conn, int queryTimeoutSec)
+	throws SQLException
+	{
+		// Where the explain tables are: the schema of the current user, else SYSTOOLS (the order Db2 looks for them)
+		String[] schema = { null };
+		queryRows(conn, queryTimeoutSec, "select TABSCHEMA from SYSCAT.TABLES where TABNAME = 'EXPLAIN_INSTANCE' and TABSCHEMA in (CURRENT USER, 'SYSTOOLS') order by case when TABSCHEMA = 'SYSTOOLS' then 1 else 0 end fetch first 1 row only", new Object[0], rs -> {
+			schema[0] = trim(rs.getString(1));
+		});
+		if (schema[0] == null)
+			throw new SQLException("There are no explain tables (EXPLAIN_INSTANCE) in the schema of the current user, or in SYSTOOLS. They can be created with: CALL SYSPROC.SYSINSTALLOBJECTS('EXPLAIN', 'C', 'USERSPACE1', CURRENT USER)");
+
+		// The newest plan of the current user
+		Object[][] key = { null };
+		queryRows(conn, queryTimeoutSec, "select EXPLAIN_REQUESTER, EXPLAIN_TIME, SOURCE_NAME, SOURCE_SCHEMA, SOURCE_VERSION from " + schema[0] + ".EXPLAIN_INSTANCE where EXPLAIN_REQUESTER = CURRENT USER order by EXPLAIN_TIME desc fetch first 1 row only", new Object[0], rs -> {
+			key[0] = new Object[] { rs.getString(1), rs.getTimestamp(2), rs.getString(3), rs.getString(4), rs.getString(5) };
+		});
+		if (key[0] == null)
+			throw new SQLException("There is no plan of the current user in " + schema[0] + ".EXPLAIN_INSTANCE.");
+
+		return readPlanJson(conn, schema[0], key[0], "EXPLAIN", null, false, queryTimeoutSec);
+	}
+
+	/**
+	 * Read one plan from the explain tables into JSON.
+	 *
+	 * @param key             EXPLAIN_REQUESTER, EXPLAIN_TIME, SOURCE_NAME, SOURCE_SCHEMA, SOURCE_VERSION of the plan
+	 * @param source          What wrote the plan (EXPLAIN_FROM_SECTION or EXPLAIN)
+	 * @param executableIdHex The EXECUTABLE_ID of the statement, or null if not known
+	 * @param deleteRows      Delete the plan from the explain tables afterwards
+	 */
+	private static String readPlanJson(DbxConnection conn, String explainSchema, Object[] key, String source, String executableIdHex, boolean deleteRows, int queryTimeoutSec)
+	throws SQLException
+	{
 		String schema = explainSchema.trim();
 		String keyWhere = " where EXPLAIN_REQUESTER = ? and EXPLAIN_TIME = ? and SOURCE_NAME = ? and SOURCE_SCHEMA = ? and SOURCE_VERSION = ?";
-		Object[] key = { requester, explTime, srcName, srcSchema, srcVer };
+		Object explTime = key[1];
 
 		Map<String, Object> plan = new LinkedHashMap<>();
 		plan.put("planFormat",   PLAN_FORMAT);
-		plan.put("source",       "EXPLAIN_FROM_SECTION");
-		plan.put("executableId", executableIdHex);
+		plan.put("source",       source);
+		if (executableIdHex != null)
+			plan.put("executableId", executableIdHex);
 		plan.put("explainTime",  explTime == null ? null : explTime.toString());
 
 		try
@@ -231,16 +279,19 @@ public class Db2ExplainUtils
 		finally
 		{
 			// Remove our own rows (the other explain tables cascade from EXPLAIN_INSTANCE). A failure here is not a reason to lose the plan
-			try (PreparedStatement ps = conn.prepareStatement("delete from " + schema + ".EXPLAIN_INSTANCE" + keyWhere))
+			if (deleteRows)
 			{
-				ps.setQueryTimeout(queryTimeoutSec);
-				for (int i = 0; i < key.length; i++)
-					ps.setObject(i + 1, key[i]);
-				ps.executeUpdate();
-			}
-			catch (SQLException ex)
-			{
-				_logger.info("Problems deleting the explain rows from '" + schema + ".EXPLAIN_INSTANCE' (they stay in the table). Caught: " + ex);
+				try (PreparedStatement ps = conn.prepareStatement("delete from " + schema + ".EXPLAIN_INSTANCE" + keyWhere))
+				{
+					ps.setQueryTimeout(queryTimeoutSec);
+					for (int i = 0; i < key.length; i++)
+						ps.setObject(i + 1, key[i]);
+					ps.executeUpdate();
+				}
+				catch (SQLException ex)
+				{
+					_logger.info("Problems deleting the explain rows from '" + schema + ".EXPLAIN_INSTANCE' (they stay in the table). Caught: " + ex);
+				}
 			}
 		}
 

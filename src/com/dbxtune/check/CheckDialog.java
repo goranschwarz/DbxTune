@@ -67,10 +67,12 @@ import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the 'check for updates' dialog (do not show again, last shown/feedback time, open the browser).")
 public class CheckDialog
 	extends JDialog 
 	implements ActionListener, HyperlinkListener

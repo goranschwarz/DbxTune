@@ -26,6 +26,7 @@ package com.dbxtune.central.pcs;
 
 import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -1566,6 +1567,18 @@ implements Runnable
 	public void addLocalMetrics(PersistContainer pc)
 	{
 		_localMetricsQueue.add(pc);
+	}
+
+	/**
+	 * Take all Local Metrics entries that are still waiting in the queue (not yet saved).<br>
+	 * Used when Local Metrics switches to the spool database at shutdown, so these samples are not lost.
+	 */
+	public List<PersistContainer> drainLocalMetricsQueue()
+	{
+		List<PersistContainer> list = new ArrayList<>();
+		_localMetricsQueue.drainTo(list);
+		fireQueueSizeChange();
+		return list;
 	}
 	
 //	private int getLocalMetricsStorageEntries()

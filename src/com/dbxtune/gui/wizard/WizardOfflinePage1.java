@@ -178,7 +178,7 @@ implements ActionListener
 		{
 			try 
 			{
-				String interfacesFile = System.getProperty("interfaces.file");
+				String interfacesFile = System.getProperty(AseConnectionFactory.PROPKEY_interfacesFile);
 				if (interfacesFile != null)
 				{
 					_interfacesDriver = new SyInterfacesDriver(interfacesFile);

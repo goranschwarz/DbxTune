@@ -688,6 +688,9 @@ extends HttpServlet
 		if (cfgEntry == null && !isLocalSettings)
 			cfgEntry = CmSettingsHelper.getByName(name, localSettings);
 
+		if (cfgEntry != null && cfgEntry.isReadOnly())
+			return ResolvedChange.failed("Not allowed", "Setting '" + name + "' can only be changed in the collector's config file (property '" + cfgEntry.getPropName() + "').");
+
 		if (cfgEntry != null)
 		{
 			try
@@ -778,16 +781,17 @@ extends HttpServlet
 
 		try
 		{
-			if      (CountersModel.PROPKEY_sampleDataIsPaused        .equals(keyPart)) cm.setPauseDataPolling          (Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_postponeTime              .equals(keyPart)) cm.setPostponeTime              (Integer.parseInt    (newValue), false);
-			else if (CountersModel.PROPKEY_postponeIsEnabled         .equals(keyPart)) cm.setPostponeIsEnabled         (Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_queryTimeout              .equals(keyPart)) cm.setQueryTimeout              (Integer.parseInt    (newValue), false);
-			else if (CountersModel.PROPKEY_negativeDiffCountersToZero.equals(keyPart)) cm.setNegativeDiffCountersToZero(Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_persistCounters           .equals(keyPart)) cm.setPersistCounters           (Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_persistCounters_abs       .equals(keyPart)) cm.setPersistCountersAbs        (Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_persistCounters_diff      .equals(keyPart)) cm.setPersistCountersDiff       (Boolean.parseBoolean(newValue), false);
-			else if (CountersModel.PROPKEY_persistCounters_rate      .equals(keyPart)) cm.setPersistCountersRate       (Boolean.parseBoolean(newValue), false);
-//			else if (CountersModel.PROPKEY_isEnabled                 .equals(keyPart)) cm.setEnabledByUser             (Boolean.parseBoolean(newValue), false);
+			if      (CountersModel.PROPKEY_sampleDataIsPaused            .equals(keyPart)) cm.setPauseDataPolling            (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_postponeTime                  .equals(keyPart)) cm.setPostponeTime                (Integer.parseInt    (newValue), false);
+			else if (CountersModel.PROPKEY_postponeIsEnabled             .equals(keyPart)) cm.setPostponeIsEnabled           (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_queryTimeout                  .equals(keyPart)) cm.setQueryTimeout                (Integer.parseInt    (newValue), false);
+			else if (CountersModel.PROPKEY_negativeDiffCountersToZero    .equals(keyPart)) cm.setNegativeDiffCountersToZero  (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_persistCounters               .equals(keyPart)) cm.setPersistCounters             (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_persistCounters_abs           .equals(keyPart)) cm.setPersistCountersAbs          (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_persistCounters_diff          .equals(keyPart)) cm.setPersistCountersDiff         (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_persistCounters_rate          .equals(keyPart)) cm.setPersistCountersRate         (Boolean.parseBoolean(newValue), false);
+			else if (CountersModel.PROPKEY_persistCounters_save_unchanged.equals(keyPart)) cm.setPersistCountersSaveUnchanged(Boolean.parseBoolean(newValue), false);
+//			else if (CountersModel.PROPKEY_isEnabled                     .equals(keyPart)) cm.setEnabledByUser               (Boolean.parseBoolean(newValue), false);
 			else
 				throw new SaveConfigException("Unknown collector option propName '" + propName + "' (keyPart='" + keyPart + "').");
 		}

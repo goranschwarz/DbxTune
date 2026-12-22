@@ -47,6 +47,8 @@ import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
@@ -54,6 +56,7 @@ import java.lang.invoke.MethodHandles;
 import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -140,6 +143,7 @@ import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.xmenu.TablePopupFactory;
 
 import net.miginfocom.swing.MigLayout;
@@ -156,6 +160,26 @@ implements
 	ClipboardOwner
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: use the colour from `table.setSelectionBackground.r/.g/.b` for selected rows (false = the Look and Feel colour).")
+	public static final String PROPKEY_table_setSelectionBackground = "table.setSelectionBackground";
+	public static final boolean DEFAULT_table_setSelectionBackground = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: red part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_r = "table.setSelectionBackground.r";
+	public static final int DEFAULT_table_setSelectionBackground_r = 178;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: green part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_g = "table.setSelectionBackground.g";
+	public static final int DEFAULT_table_setSelectionBackground_g = 180;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: blue part (0-255) of the selected rows colour.")
+	public static final String PROPKEY_table_setSelectionBackground_b = "table.setSelectionBackground.b";
+	public static final int DEFAULT_table_setSelectionBackground_b = 191;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "CM tables: draw a small bar in percent columns.")
+	public static final String PROPKEY_table_graph_percent = "TabularCntrPanel.table.graph.percent";
+	public static final boolean DEFAULT_table_graph_percent = true;
+
 
 	private static final long		serialVersionUID					= 1L;
 
@@ -448,6 +472,141 @@ implements
 	protected GTable getDataTable()
 	{
 		return _dataTable;
+	}
+
+	/** Gets a plan from the DBMS, with the value of the clicked cell (for example a plan handle). Runs outside the Swing thread. */
+	public interface PlanFetcher
+	{
+		String fetchPlan(String cellValue) throws Exception;
+	}
+
+	/** clickColumn -> what to open (planColumn, or fetcher when the row has no plan column) */
+	private static class PlanClick
+	{
+		String planColumn, sqlColumn, dbColumn, vendor;
+		PlanFetcher fetcher;
+		boolean deadlock; // the cell is a deadlock report: open it in the deadlock viewer
+	}
+	private Map<String, PlanClick> _planClickColumns = null;
+
+	/**
+	 * Clicking a checked <code>clickColumn</code> box opens the plan in <code>planColumn</code> in the browser plan viewer
+	 * <code>/showplan/&lt;vendor&gt;</code> (served by the GUI's local web server, started if needed).
+	 * @param sqlColumn  SQL text shown with the plan (null = none)
+	 * @param dbColumn   database name (null = none)
+	 */
+	protected void addPlanClickColumn(String clickColumn, String planColumn, String sqlColumn, String dbColumn, String vendor)
+	{
+		addPlanClickColumn(clickColumn, planColumn, null, sqlColumn, dbColumn, vendor);
+	}
+
+	/**
+	 * Double-clicking a <code>clickColumn</code> cell (for example a plan handle) gets the plan with <code>fetcher</code>
+	 * (in the background) and opens it in the browser plan viewer <code>/showplan/&lt;vendor&gt;</code>.
+	 * @param sqlColumn  SQL text shown with the plan (null = none)
+	 * @param dbColumn   database name (null = none)
+	 */
+	protected void addPlanClickColumn(String clickColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
+	{
+		addPlanClickColumn(clickColumn, null, fetcher, sqlColumn, dbColumn, vendor);
+	}
+
+	/**
+	 * Double-clicking a <code>reportColumn</code> cell (a deadlock report: XML, trace or log text) opens it in the browser
+	 * deadlock viewer <code>/deadlock/&lt;vendor&gt;</code> (served by the GUI's local web server, started if needed).
+	 */
+	public void addDeadlockClickColumn(String reportColumn, String vendor)
+	{
+		addPlanClickColumn(reportColumn, null, null, null, null, vendor);
+		_planClickColumns.get(reportColumn).deadlock = true;
+	}
+
+	private void addPlanClickColumn(String clickColumn, String planColumn, PlanFetcher fetcher, String sqlColumn, String dbColumn, String vendor)
+	{
+		if (_planClickColumns == null)
+		{
+			_planClickColumns = new HashMap<>();
+			_dataTable.addMouseListener(new MouseAdapter()
+			{
+				@Override
+				public void mouseClicked(MouseEvent e)
+				{
+					JTable t = (JTable) e.getSource();
+					int vRow = t.rowAtPoint(e.getPoint());
+					int vCol = t.columnAtPoint(e.getPoint());
+					if ( ! SwingUtilities.isLeftMouseButton(e) || vRow < 0 || vCol < 0 )
+						return;
+
+					CountersModel cm = getCm();
+					int       mCol = t.convertColumnIndexToModel(vCol);
+					PlanClick pc   = _planClickColumns.get(cm.getColumnName(mCol));
+					if (pc == null)
+						return;
+
+					int    mRow   = t.convertRowIndexToModel(vRow);
+					Object cell   = cm.getValueAt(mRow, mCol);
+					int    posSql = pc.sqlColumn == null ? -1 : cm.findColumn(pc.sqlColumn);
+					int    posDb  = pc.dbColumn  == null ? -1 : cm.findColumn(pc.dbColumn);
+					Object sqlObj = posSql < 0 ? null : cm.getValueAt(mRow, posSql);
+					Object dbObj  = posDb  < 0 ? null : cm.getValueAt(mRow, posDb);
+					String sql    = sqlObj == null ? null : sqlObj.toString();
+					String dbname = dbObj  == null ? null : dbObj .toString();
+
+					// Deadlock report: a double-click on a cell with a value (a single click just selects the row)
+					if (pc.deadlock)
+					{
+						if (e.getClickCount() == 2 && cell != null && StringUtil.hasValue(cell.toString()))
+							LocalWebDialog.openDeadlockInBrowser(t, pc.vendor, cell.toString());
+						return;
+					}
+
+					// Fetched plan: a double-click on a cell with a value (a single click just selects the row)
+					if (pc.fetcher != null)
+					{
+						if (e.getClickCount() != 2 || cell == null || StringUtil.isNullOrBlank(cell.toString()))
+							return;
+
+						String cellValue = cell.toString();
+						t.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+						new Thread(() ->
+						{
+							String plan  = null;
+							String error = null;
+							try                { plan = pc.fetcher.fetchPlan(cellValue); }
+							catch (Exception ex) { error = ex.getMessage(); }
+
+							String fPlan  = plan;
+							String fError = StringUtil.isNullOrBlank(plan) && error == null ? "No plan was found for '" + cellValue + "' (it may no longer be in the plan cache)." : error;
+							SwingUtilities.invokeLater(() ->
+							{
+								t.setCursor(Cursor.getDefaultCursor());
+								if (fError != null)
+									SwingUtils.showInfoMessage(t, "Open the plan in the browser", fError);
+								else
+									LocalWebDialog.openPlanInBrowser(t, pc.vendor, fPlan, sql, dbname);
+							});
+						}, "PlanFetch-" + getName()).start();
+						return;
+					}
+
+					// Only a checked box: the plan column can hold a note when there is no plan ("This was disabled", ...)
+					if ( ! (Boolean.TRUE.equals(cell) || (cell instanceof Number && ((Number) cell).intValue() != 0)) )
+						return;
+
+					int    posPlan = cm.findColumn(pc.planColumn);
+					Object plan    = posPlan < 0 ? null : cm.getValueAt(mRow, posPlan);
+					if (plan != null && StringUtil.hasValue(plan.toString()))
+						LocalWebDialog.openPlanInBrowser(t, pc.vendor, plan.toString(), sql, dbname);
+				}
+			});
+		}
+		PlanClick pc = new PlanClick();
+		pc.planColumn = planColumn;
+		pc.fetcher    = fetcher;
+		pc.sqlColumn  = sqlColumn;
+		pc.dbColumn   = dbColumn;
+		pc.vendor     = vendor;
+		_planClickColumns.put(clickColumn, pc);
 	}
 
 	public void setGraphTimeLineMarker(CountersModel cm)
@@ -3136,9 +3295,9 @@ implements
 		Configuration conf = Configuration.getCombinedConfiguration();
 		if ( conf != null )
 		{
-			if ( conf.getBooleanProperty("table.setSelectionBackground", true) )
+			if ( conf.getBooleanProperty(PROPKEY_table_setSelectionBackground, DEFAULT_table_setSelectionBackground) )
 			{
-				Color newBg = new Color(conf.getIntProperty("table.setSelectionBackground.r", 178), conf.getIntProperty("table.setSelectionBackground.g", 180), conf.getIntProperty("table.setSelectionBackground.b", 191));
+				Color newBg = new Color(conf.getIntProperty(PROPKEY_table_setSelectionBackground_r, DEFAULT_table_setSelectionBackground_r), conf.getIntProperty(PROPKEY_table_setSelectionBackground_g, DEFAULT_table_setSelectionBackground_g), conf.getIntProperty(PROPKEY_table_setSelectionBackground_b, DEFAULT_table_setSelectionBackground_b));
 
 				_logger.debug("table.setSelectionBackground(" + newBg + ").");
 				_dataTable.setSelectionBackground(newBg);
@@ -4952,7 +5111,7 @@ implements
 	extends AbstractPainter<Object>
 	{
 		double  _pctValue   = 0;
-		boolean _doPctGraph = Configuration.getCombinedConfiguration().getBooleanProperty("TabularCntrPanel.table.graph.percent", true);
+		boolean _doPctGraph = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_table_graph_percent, DEFAULT_table_graph_percent);
 
 		public void setPctValue(double pctValue)
 		{

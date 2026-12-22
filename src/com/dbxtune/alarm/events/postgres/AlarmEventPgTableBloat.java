@@ -36,24 +36,33 @@ extends AlarmEvent
 
 	public AlarmEventPgTableBloat(CountersModel cm, String dbname, String schemaName, String tableName, double bloatPct, double bloatMb, double thresholdPct)
 	{
+		this(cm, dbname, schemaName, tableName, "table", bloatPct, bloatMb, thresholdPct);
+	}
+
+	public AlarmEventPgTableBloat(CountersModel cm, String dbname, String schemaName, String objectName, String relationType, double bloatPct, double bloatMb, double thresholdPct)
+	{
 		super(
 				Version.getAppName(),                            // serviceType
 				cm.getServerName(),                              // serviceName
 				cm.getName(),                                    // serviceInfo
-				dbname + "." + schemaName + "." + tableName,     // extraInfo
+				dbname + "." + schemaName + "." + objectName + ("index".equalsIgnoreCase(relationType) ? " (index)" : ""), // extraInfo
 				AlarmEvent.Category.SPACE,
 				AlarmEvent.Severity.INFO,
 				AlarmEvent.ServiceState.UP,
-				"Table '" + schemaName + "." + tableName + "' in database '" + dbname + "' at Server '" + cm.getServerName() + "' is " + Math.round(bloatPct) + "% unused space ("
-				  + Math.round(bloatMb) + " MB). Scans read the empty space too. Vacuum makes the space reusable, but does not give it back: that needs a rewrite of the table, "
-				  + (cm.getServerVersion() >= Ver.ver(19)
-				      ? "without blocking reads and writes: REPACK (CONCURRENTLY) " + schemaName + "." + tableName + "; (Postgres 19; it needs a primary key or a replica identity index, else plain REPACK, which locks the table). "
-				      : "with VACUUM FULL or CLUSTER (they lock the table while they run), or the extension pg_repack (only a short lock). ")
-				  + "Check the autovacuum settings of the table first. (thresholdPct=" + thresholdPct + ")",
+				("index".equalsIgnoreCase(relationType)
+				  ? "Index '" + schemaName + "." + objectName + "' in database '" + dbname + "' at Server '" + cm.getServerName() + "' is " + Math.round(bloatPct) + "% unused space ("
+				    + Math.round(bloatMb) + " MB). Scans read the empty pages too. Rebuild without blocking reads/writes: REINDEX INDEX CONCURRENTLY " + schemaName + "." + objectName + "; "
+				    + "Check the autovacuum settings of the parent table first. (thresholdPct=" + thresholdPct + ")"
+				  : "Table '" + schemaName + "." + objectName + "' in database '" + dbname + "' at Server '" + cm.getServerName() + "' is " + Math.round(bloatPct) + "% unused space ("
+				    + Math.round(bloatMb) + " MB). Scans read the empty space too. Vacuum makes the space reusable, but does not give it back: that needs a rewrite of the table, "
+				    + (cm.getServerVersion() >= Ver.ver(19)
+				        ? "without blocking reads and writes: REPACK (CONCURRENTLY) " + schemaName + "." + objectName + "; (Postgres 19; it needs a primary key or a replica identity index, else plain REPACK, which locks the table). "
+				        : "with VACUUM FULL or CLUSTER (they lock the table while they run), or the extension pg_repack (only a short lock). ")
+				    + "Check the autovacuum settings of the table first. (thresholdPct=" + thresholdPct + ")"),
 				thresholdPct
 				);
 
 		setTimeToLive(cm);
-		setData("table=" + dbname + "." + schemaName + "." + tableName + ", bloatPct=" + bloatPct + ", bloatMb=" + bloatMb);
+		setData(("index".equalsIgnoreCase(relationType) ? "index=" : "table=") + dbname + "." + schemaName + "." + objectName + ", bloatPct=" + bloatPct + ", bloatMb=" + bloatMb);
 	}
 }

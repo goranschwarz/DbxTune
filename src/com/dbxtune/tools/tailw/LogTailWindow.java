@@ -110,9 +110,11 @@ import com.dbxtune.utils.JavaVersion;
 import com.dbxtune.utils.Memory;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
+@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Swing GUI: saved settings of the Log Tail window (window, servers, file and SSH connection per server).")
 public class LogTailWindow
 //extends JDialog
 extends JFrame

@@ -251,6 +251,8 @@ extends CountersModel
 		setLocalToolTipTextOnTableColumnHeader("ExecTimeHms",               "<html>Same as 'ExecTimeInMs' but in a more readable format</html>");
 		setLocalToolTipTextOnTableColumnHeader("UsefullExecTime",           "<html>More or less same thing as the column 'ExecTimeInMs' but it subtracts the 'wait_time'...<br>The idea is to display <i>time</i> used on something <i>usefull</i>, e.g. Not in sleep mode.</html>");
 		setLocalToolTipTextOnTableColumnHeader("UsefullExecTimeHms",        "<html>Same as 'UsefullExecTime' but in a more readable format</html>");
+		setLocalToolTipTextOnTableColumnHeader("query_hash",                "<html>Hash of the current statement with its literals left out (sys.dm_exec_requests.query_hash), the same as query_hash in CmExecQueryStats and the Query Store.<br>Used by the Top SQL Explorer to match a running statement to its row. NULL for BLOCKER and HOLDING-LOCKS rows.</html>");
+		setLocalToolTipTextOnTableColumnHeader("query_plan_hash",           "<html>Hash of the current statement's plan (sys.dm_exec_requests.query_plan_hash). NULL for BLOCKER and HOLDING-LOCKS rows.</html>");
 		setLocalToolTipTextOnTableColumnHeader("lastKnownSql",              "<html>"
 		                                                                  + "  Last SQL Statement executed by this session_id.<br>"
 		                                                                  + "  If 'monSource' is in status:<br>"
@@ -409,6 +411,12 @@ extends CountersModel
 
 		// Always deliver the columns (same table layout for all versions), below 2014 they are "empty"
 		String HasBufferSqlText_1  = "    ,HasBufferSqlText    = convert(bit,0) \n";
+		// query_hash / query_plan_hash: SQL Server 2008 and above (used by the Top SQL Explorer to match a running statement to its row)
+		String queryHash_1 = "    ,query_hash = convert(binary(8), NULL) \n" + "    ,query_plan_hash = convert(binary(8), NULL) \n";
+		String queryHash_2 = queryHash_1;
+		if (srvVersion >= Ver.ver(2008))
+			queryHash_1 = "    ,der.query_hash \n" + "    ,der.query_plan_hash \n";
+
 		String LastBufferSqlText_1 = "    ,LastBufferSqlText = convert(nvarchar(max), null) /* 'dm_exec_input_buffer(...)' is only available in 2014 and above */ \n";
 		String HasBufferSqlText_2  = HasBufferSqlText_1;
 		String LastBufferSqlText_2 = LastBufferSqlText_1;
@@ -639,6 +647,7 @@ extends CountersModel
 			"                             END \n" +
 //			"    ,OBJECT_NAME(dest.objectid, der.database_id) AS OBJECT_NAME \n" +
 			"    ,der.sql_handle \n" +
+			queryHash_1 +
 			LastBufferSqlText_1 +
 			"    ,SUBSTRING(dest.text, der.statement_start_offset / 2,  \n" +
 			"        ( CASE WHEN der.statement_end_offset = -1  \n" +
@@ -787,6 +796,7 @@ extends CountersModel
 			"    ,estimated_compl_time_dhms = NULL \n" +
 			"    ,estimated_finish_time     = NULL \n" + 
 			"    ,p1.sql_handle \n" +
+			queryHash_2 +
 			LastBufferSqlText_2 +
 			"    ,dest.text \n" +
 			"    ,SpidLocks        = convert(varchar(max),null) \n" +
@@ -956,8 +966,7 @@ extends CountersModel
 				if (o_ShowPlanText instanceof String)
 				{
 					String xmlPlan = (String)o_ShowPlanText;
-					//return (String) cellVal;
-					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan);
+					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan).replaceFirst("<html>", "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<br>");
 				}
 			}
 		}
@@ -973,7 +982,7 @@ extends CountersModel
 				if (o_LiveQueryPlanText instanceof String)
 				{
 					String xmlPlan = (String)o_LiveQueryPlanText;
-					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan);
+					return ToolTipSupplierSqlServer.createXmlPlanTooltip(xmlPlan).replaceFirst("<html>", "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<br>");
 				}
 			}
 		}

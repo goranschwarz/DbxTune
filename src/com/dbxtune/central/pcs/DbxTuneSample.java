@@ -41,6 +41,7 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.NumberUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.TimeUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -50,6 +51,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 public class DbxTuneSample
 {
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: print the JSON received from the collector for this server name.")
+	public static final String PROPKEY_debug_parseJson_srvName = "DbxTuneSample.debug.parseJson.srvName";
+	public static final String DEFAULT_debug_parseJson_srvName = "";
+
 	private final static Logger _logger = LoggerFactory.getLogger(DbxTuneSample.class);
 
 	String _appName;
@@ -375,7 +384,10 @@ public class DbxTuneSample
 //					w.writeStringField("label",     label);
 //					w.writeNumberField("dataPoint", data);
 //					w.writeEndObject();
-					gen.writeNumberField(label, data);
+					if (data == null)
+						gen.writeNullField(label);
+					else
+						gen.writeNumberField(label, data);
 				}
 				
 //				w.writeEndArray(); 
@@ -617,7 +629,7 @@ public class DbxTuneSample
 			_visibleAtStart = visibleAtStart;
 		}
 
-		public void add(String label, double value)
+		public void add(String label, Double value)
 		{
 			if (StringUtil.hasValue(label))
 				_labelValue.put(label, value);
@@ -1345,7 +1357,7 @@ public class DbxTuneSample
 			}
 
 			boolean debugPrint = false;
-			String debugSrvName = Configuration.getCombinedConfiguration().getProperty("DbxTuneSample.debug.parseJson.srvName", "");
+			String debugSrvName = Configuration.getCombinedConfiguration().getProperty(PROPKEY_debug_parseJson_srvName, DEFAULT_debug_parseJson_srvName);
 			if (debugSrvName.equals(serverName))
 				debugPrint = true;
 
@@ -1646,7 +1658,7 @@ public class DbxTuneSample
 								Map.Entry<String, JsonNode> entry = fields.next();
 
 								String  label     = entry.getKey();
-								double  dataPoint = entry.getValue().asDouble();
+								Double  dataPoint = entry.getValue().isNull() ? null : entry.getValue().asDouble(); // null = no value in this sample, stored as NULL
 								
 								graphEntry.add(label, dataPoint);
 							}

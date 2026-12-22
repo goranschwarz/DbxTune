@@ -79,9 +79,17 @@ implements IDailySummaryReport
 	@PropDoc(level = Level.ADVANCED, desc = "Base URL (like `http://dbxtune-vm.acme.internal:8080`) the Daily Summary Report and the LLM client use to call DbxCentral's REST API (skip entries, space forecasts, LLM config). Empty = built from `PersistWriterToHttpJson.url`, or this host and DbxCentral's web port.")
 	public static final String PROPKEY_DbxCentralInternalBaseUrl = "DbxCentral.internal.base.url";
 	public static final String DEFAULT_DbxCentralInternalBaseUrl = "";
-	
+
+	@PropDoc(desc = "The address users open DbxCentral with (like `https://dbxtune.acme.com`). Set it when DbxCentral runs behind a load balancer or proxy, or when the host name the collectors see is not the one users use. "
+			+ "Used for the links in the Daily Summary Report, `${dbxCentralUrl}` in the Alarm Writer templates, the active alarms summary of the Alarm Writers, the OAuth login redirect and the MCP address. "
+			+ "Empty = built from the host DbxCentral runs on (or from the web request).",
+			related = { "DbxCentral.internal.base.url", "DbxCentral.baseUrl" })
 	public static final String PROPKEY_DbxCentralPublicBaseUrl   = "DbxCentral.public.base.url";
 	public static final String DEFAULT_DbxCentralPublicBaseUrl   = "";
+
+	@PropDoc(level = Level.ADVANCED, tools = "central", desc = "The old name of `DbxCentral.public.base.url`, still read by the OAuth login redirect and the MCP address when `DbxCentral.public.base.url` is not set. DbxCentral logs a warning at start when it is set.",
+			replacedBy = "DbxCentral.public.base.url")
+	public static final String PROPKEY_DbxCentralBaseUrl_deprecated = "DbxCentral.baseUrl";
 
 
 	private DbxConnection _conn = null;

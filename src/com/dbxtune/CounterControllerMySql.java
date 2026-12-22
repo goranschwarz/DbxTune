@@ -26,6 +26,11 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 
 import org.apache.logging.log4j.LogManager;
@@ -51,6 +56,7 @@ import com.dbxtune.cm.mysql.CmSysTableStats;
 import com.dbxtune.cm.mysql.CmTableSize;
 import com.dbxtune.cm.mysql.CmUserStatus;
 import com.dbxtune.cm.mysql.CmWaits;
+import com.dbxtune.cm.backup.CmBackupStatus;
 import com.dbxtune.cm.os.CmOsDiskSpace;
 import com.dbxtune.cm.os.CmOsIostat;
 import com.dbxtune.cm.os.CmOsMeminfo;
@@ -60,6 +66,7 @@ import com.dbxtune.cm.os.CmOsPs;
 import com.dbxtune.cm.os.CmOsUptime;
 import com.dbxtune.cm.os.CmOsVmstat;
 import com.dbxtune.gui.MainFrame;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
 import com.dbxtune.sql.conn.DbxConnection;
@@ -145,6 +152,7 @@ extends CounterControllerAbstract
 		CmOsNwInfo          .create(counterController, guiController);
 		CmOsDiskSpace       .create(counterController, guiController);
 		CmOsPs              .create(counterController, guiController);
+		CmBackupStatus      .create(counterController, guiController);   // only active for managed cloud databases (GCP Cloud SQL)
 
 		// USER DEFINED COUNTERS
 		createUserDefinedCounterModels(counterController, guiController);
@@ -392,5 +400,45 @@ extends CounterControllerAbstract
 		{
 			throw new Exception("The error message suggest that the wrong USER '" + dbmsUsername + "' or PASSWORD to DBMS server '" + dbmsServer + "' was entered. This is a non-recovarable error. DBMS Error Message='" + ex.getMessage() + "'.", ex);
 		}
+	}
+
+	//------------------------------------------------------------------
+	// Backup History: managed cloud databases (GCP Cloud SQL) keep it in the cloud provider's API
+	// On-prem only a status row is written, so the DSR can say why there is no history
+	//------------------------------------------------------------------
+	private final BackupHistoryExtractor.OnDemand _backupHistoryOnDemand = new BackupHistoryExtractor.OnDemand();
+
+	@Override
+	public void doLastRecordingActionBeforeDatabaseRollover(DbxConnection pcsConn)
+	{
+		BackupHistoryExtractor.extract(this, pcsConn);
+	}
+
+	@Override
+	public Set<ExtractionType> getSupportedExtractionTypes()
+	{
+		return Collections.unmodifiableSet(EnumSet.of(ExtractionType.BACKUP_HISTORY));
+	}
+
+	@Override
+	public void triggerExtractionOf(ExtractionType type)
+	{
+		if (type != ExtractionType.BACKUP_HISTORY)
+			throw new UnsupportedOperationException("Extraction type " + type + " is not supported by " + getClass().getSimpleName());
+
+		_backupHistoryOnDemand.trigger(this, getMonConnection() == null ? "" : getMonConnection().getDbmsServerNameNoThrow());
+	}
+
+	@Override
+	public Map<String, Object> getExtractionStatus(ExtractionType type)
+	{
+		if (type == ExtractionType.BACKUP_HISTORY)
+			return _backupHistoryOnDemand.getStatus();
+
+		Map<String, Object> ns = new LinkedHashMap<>();
+		ns.put("running",    false);
+		ns.put("lastRun",    null);
+		ns.put("lastStatus", "not-supported");
+		return ns;
 	}
 }

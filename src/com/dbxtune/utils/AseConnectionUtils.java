@@ -84,6 +84,14 @@ public class AseConnectionUtils
 	public static final int CE_SYSTEM_VIEW_INSTANCE = 2;
 
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ASE: the `level_of_detail` argument (0-6) to `show_cached_plan_in_xml()` when a cached plan is fetched.")
+	public static final String PROPKEY_showCachedPlanInXml_levelOfDetail = "AseConnectionUtil.getObjectText.show_cached_plan_in_xml.level_of_detail";
+	public static final int DEFAULT_showCachedPlanInXml_levelOfDetail = 0;
+
 	private static String SQL_VERSION     = "select @@version";
 //	private static String SQL_VERSION_NUM = "select @@version_number";
 //	private static String SQL_SP_VERSION  = "sp_version 'installmontables'";
@@ -3952,7 +3960,7 @@ public class AseConnectionUtils
 				// 5                     YES             YES
 				// 6                     YES    YES      YES
 				//-----------------------------------------------------------
-				int levelOfDetail = Configuration.getCombinedConfiguration().getIntProperty("AseConnectionUtil.getObjectText.show_cached_plan_in_xml.level_of_detail", 0);
+				int levelOfDetail = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_showCachedPlanInXml_levelOfDetail, DEFAULT_showCachedPlanInXml_levelOfDetail);
 				
 				String sql = "select show_cached_plan_in_xml(" + ssqlid + ", " + planId + ", " + levelOfDetail + ")";
 

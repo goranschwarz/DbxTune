@@ -40,6 +40,7 @@ import org.eclipse.jetty.websocket.api.annotations.WebSocket;
 import com.dbxtune.central.pcs.DbxTuneSample;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 
 //@ServerEndpoint("/clock")
@@ -47,6 +48,14 @@ import com.dbxtune.utils.StringUtil;
 public class ChartBroadcastWebSocket
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: print the JSON sent to the web browsers for this server name.")
+	public static final String PROPKEY_debug_sendJson_srvName = "ChartBroadcastWebSocket.debug.sendJson.srvName";
+	public static final String DEFAULT_debug_sendJson_srvName = "";
+
 
 //	private static ScheduledExecutorService	_timer = null;
 
@@ -234,7 +243,7 @@ public class ChartBroadcastWebSocket
 				payload = sample.getJsonForWebSubscribers(graphNameList, countersNameList);
 				
 				// DEBUG PRINT
-				String debugSrvName = Configuration.getCombinedConfiguration().getProperty("ChartBroadcastWebSocket.debug.sendJson.srvName", "");
+				String debugSrvName = Configuration.getCombinedConfiguration().getProperty(PROPKEY_debug_sendJson_srvName, DEFAULT_debug_sendJson_srvName);
 				if (debugSrvName.equals(sample.getServerName()))
 				{
 					System.out.println("ChartBroadcastWebSocket.debug.sendJson.srvName='" + sample.getServerName() + "', JSON: " + payload);

@@ -373,6 +373,11 @@ window.SqlServerShowplan = (function () {
 		node.metrics.tableCardinality = num(relOpEl, 'TableCardinality');
 		node.metrics.estRebinds       = num(relOpEl, 'EstimateRebinds');
 		node.metrics.estRewinds       = num(relOpEl, 'EstimateRewinds');
+		// EstimateRows is PER EXECUTION, ActualRows is the total of ALL executions (the inner side of a
+		// Nested Loops runs once per outer row) - so compare against this, SSMS's "Estimated Number of
+		// Rows for All Executions", or a perfect estimate of 1 row x 273 executions reads as "273x" off.
+		if (node.metrics.estRows !== undefined)
+			node.metrics.estRowsAll = node.metrics.estRows * ((node.metrics.estRebinds || 0) + (node.metrics.estRewinds || 0) + 1);
 
 		parseBodyProps(bodyElementOf(relOpEl), node);
 		parseRunTimeInfo(relOpEl, node);
@@ -1866,9 +1871,14 @@ window.SqlServerShowplan = (function () {
 	}
 
 	/** Actual rows as a percentage of estimated, e.g. 1533 for a 15x underestimate. */
+	// Estimated rows for all executions (see estRowsAll in the parser) - the statement node has only estRows.
+	function estRowsAllOf(m) {
+		return (m.estRowsAll !== undefined) ? m.estRowsAll : m.estRows;
+	}
+
 	function estActPercent(m) {
-		if (!m || m.estRows === undefined || m.actRows === undefined || !m.estRows) return undefined;
-		return (m.actRows / m.estRows) * 100;
+		if (!m || estRowsAllOf(m) === undefined || m.actRows === undefined || !estRowsAllOf(m)) return undefined;
+		return (m.actRows / estRowsAllOf(m)) * 100;
 	}
 
 	function fmtPercent(p) {
@@ -1906,9 +1916,11 @@ window.SqlServerShowplan = (function () {
 	 * starts changing which operators/indexes the optimizer would have picked.
 	 */
 	function isEstActWarn(m) {
-		if (!m || m.estRows === undefined || m.actRows === undefined) return false;
-		if (m.estRows <= 0) return m.actRows > 0;
-		var ratio = m.actRows / m.estRows;
+		var est = m ? estRowsAllOf(m) : undefined;
+		if (est === undefined || m.actRows === undefined) return false;
+		if (Math.max(est, m.actRows) < 100) return false;   // a big ratio on a handful of rows is noise
+		if (est <= 0) return m.actRows > 0;
+		var ratio = m.actRows / est;
 		return ratio > 10 || ratio < 0.1;
 	}
 
@@ -2101,6 +2113,7 @@ window.SqlServerShowplan = (function () {
 		// tint in renderNode() and the Cardinality Estimate finding in collectTreeFindings().
 		var warn = isEstActWarn(m) && !node._neverExecuted && !node._planIncomplete;
 		row('Est Rows',      fmtNum(m.estRows));
+		if (m.estRowsAll !== undefined && m.estRowsAll !== m.estRows) row('Est Rows (all executions)', fmtNum(m.estRowsAll));
 		row('Act Rows',      fmtNum(m.actRows));
 		var pct = fmtEstActDiff(m);
 		if (pct !== undefined) row('Act % of Est', pct, warn ? 'ss-plan-detail-pct-warn' : '');
@@ -2749,7 +2762,8 @@ window.SqlServerShowplan = (function () {
 			$box.append($cost);
 		}
 
-		var est = fmtNum(m.estRows), act = fmtNum(m.actRows);
+		// With actuals, Est is for all executions - the same number Act (a total) and the % compare against.
+		var act = fmtNum(m.actRows), est = fmtNum(act !== undefined ? estRowsAllOf(m) : m.estRows);
 		if (est !== undefined || act !== undefined) {
 			var pct    = fmtEstActDiff(m);
 			var estTxt = 'Est ' + (est === undefined ? '?' : est);
@@ -2916,17 +2930,17 @@ window.SqlServerShowplan = (function () {
 				// operator that has not emitted its first row yet (a Hash Match, and the DML operator
 				// above it, while the hash build input is still being read) would otherwise be reported
 				// as a 'zero-rows' cardinality ERROR on a query that is running perfectly well.
-				if (!n.isStatement && !n._neverExecuted && !n._planIncomplete && isEstActWarn(m)
-				 && (m.actRows >= 100 || m.estRows >= 100)) {
+				if (!n.isStatement && !n._neverExecuted && !n._planIncomplete && isEstActWarn(m)) {
+					var estAll = estRowsAllOf(m);
 					var diff = fmtEstActDiff(m);
 					var diffTitle = diff === 'zero-rows'
-						? 'Estimated ' + fmtNum(m.estRows) + ' rows, but produced none'
+						? 'Estimated ' + fmtNum(estAll) + ' rows, but produced none'
 						: 'Estimated vs actual rows off by ' + (diff === 'huge-diff' ? 'a huge margin' : diff);
 					findings.push({
-						severity: (m.actRows > m.estRows * 100 || m.actRows * 100 < m.estRows) ? 'error' : 'warning',
+						severity: (m.actRows > estAll * 100 || m.actRows * 100 < estAll) ? 'error' : 'warning',
 						category: 'Cardinality Estimate',
 						title:    diffTitle,
-						detail:   n.op + (p.objName ? ' on ' + p.objName : '') + ' estimated ' + fmtNum(m.estRows)
+						detail:   n.op + (p.objName ? ' on ' + p.objName : '') + ' estimated ' + fmtNum(estAll)
 						          + ' rows but produced ' + fmtNum(m.actRows) + '. A wrong estimate here can lead the '
 						          + 'optimizer to pick the wrong join type, join order or memory grant.',
 						nodeId:   p.nodeId,
@@ -3286,11 +3300,12 @@ window.SqlServerShowplan = (function () {
 						text: tag + ' \u00B7 ' + (n.warnings[0].text || n.warnings[0].kind || 'Warning') });
 				}
 				if (isEstActWarn(m)) {
-					var ratio = (m.estRows > 0 && m.actRows > 0) ? Math.max(m.actRows / m.estRows, m.estRows / m.actRows) : 1e9;
+					var eAll = estRowsAllOf(m);
+					var ratio = (eAll > 0 && m.actRows > 0) ? Math.max(m.actRows / eAll, eAll / m.actRows) : 1e9;
 					var eLvl = ratio >= 1000 ? 3 : ratio >= 100 ? 2 : 1;
 					var ediff = fmtEstActDiff(m) || 'mismatch';
 					badEst.push({ node: n, idLabel: id, score: ratio, markerLevel: eLvl,
-						markerTip: 'Bad row estimate: ' + ediff + ' (est ' + fmtNum(m.estRows) + ', act ' + fmtNum(m.actRows) + ')',
+						markerTip: 'Bad row estimate: ' + ediff + ' (est ' + fmtNum(eAll) + ', act ' + fmtNum(m.actRows) + ')',
 						text: tag + ' \u00B7 ' + ediff });
 				}
 				var red = inputRowReductionPercent(n);

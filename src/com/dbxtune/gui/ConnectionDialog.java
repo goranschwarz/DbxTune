@@ -188,6 +188,17 @@ public class ConnectionDialog
 	implements ActionListener, KeyListener, TableModelListener, ChangeListener, FocusListener
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Connection dialog: the last used host name(s).")
+	public static final String PROPKEY_conn_hostname = "conn.hostname";
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Connection dialog: the last used port number(s).")
+	public static final String PROPKEY_conn_port = "conn.port";
+	@PropDoc(level = PropDoc.Level.UI_STATE, desc = "Connection dialog: the last used user name.")
+	public static final String PROPKEY_conn_username = "conn.username";
+
 	private static final long serialVersionUID = -7782953767666701933L;
 	
 	public static final String   PROPKEY_RECONNECT_ON_FAILURE        = "conn.reconnectOnFailure";
@@ -4457,7 +4468,7 @@ public class ConnectionDialog
 				String privateInterfacesFile = AseConnectionFactory.getPrivateInterfacesFile(true);
 				_logger.info("Trying to open the local " + Version.getAppName() + " Name/Directory Service file '" + privateInterfacesFile + "'.");
 				AseConnectionFactory.createPrivateInterfacesFile(privateInterfacesFile); // if it exists, this does nothing...
-				System.setProperty("interfaces.file", privateInterfacesFile);
+				System.setProperty(AseConnectionFactory.PROPKEY_interfacesFile, privateInterfacesFile);
 
 				String htmlMsg = "<html>" + 
 						"The Name Service file '" + file + "' doesn't exists.<br>" +
@@ -8570,10 +8581,10 @@ if ( ! jdbcSshTunnelUse )
 		conf.setProperty("conn.interfaces",                     _aseIfile_txt.getText());
 		conf.setProperty("conn.serverName",                     StringUtil.getSelectedItemString(_aseServer_cbx) );
 
-		conf.setProperty("conn.hostname",                       _aseHost_txt.getText());
-		conf.setProperty("conn.port",                           _asePort_txt.getText());
+		conf.setProperty(PROPKEY_conn_hostname,                       _aseHost_txt.getText());
+		conf.setProperty(PROPKEY_conn_port,                           _asePort_txt.getText());
 
-		conf.setProperty("conn.username",                       _aseUsername_txt.getText());
+		conf.setProperty(PROPKEY_conn_username,                       _aseUsername_txt.getText());
 		conf.setProperty("conn.username." + hostPort,             _aseUsername_txt.getText());
 		if (_aseOptionSavePwd_chk.isSelected())
 		{
@@ -8787,11 +8798,11 @@ if ( ! jdbcSshTunnelUse )
 		if (str != null)
 			loadNewInterfaces(str);
 
-		str = conf.getProperty("conn.hostname");
+		str = conf.getProperty(PROPKEY_conn_hostname);
 		if (str != null)
 			_aseHost_txt.setText(str);
 
-		str = conf.getProperty("conn.port");
+		str = conf.getProperty(PROPKEY_conn_port);
 		if (str != null)
 			_asePort_txt.setText(str);
 
@@ -9186,7 +9197,7 @@ if ( ! jdbcSshTunnelUse )
 		}
 		else
 		{
-			str = conf.getProperty("conn.username");
+			str = conf.getProperty(PROPKEY_conn_username);
 			if (str != null)
 				_aseUsername_txt.setText(str);
 		}

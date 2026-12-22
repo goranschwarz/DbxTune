@@ -63,11 +63,22 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class SqlStatementCmdUtf8Length 
 extends SqlStatementAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL Window `\\utf8len`: colour of the issue count columns (a colour name or `r,g,b`). Default: orange.")
+	public static final String PROPKEY_hasIssues_color = "utf8Length.hasIssues.color";
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL Window `\\utf8len`: colour of the max UTF-8 length columns (a colour name or `r,g,b`). Default: yellow.")
+	public static final String PROPKEY_maxUtf8Len_color = "utf8Length.maxUtf8Len.color";
+
 
 	private String[] _args = null;
 	private String _originCmd = null;
@@ -669,7 +680,7 @@ extends SqlStatementAbstract
 			rstm.addColumn("colUtf8GrowCount", col++, Types.INTEGER, "int",     "int"         ,   0, 0, -1, Integer.class);
 			
 			String colorStr;
-			colorStr = Configuration.getCombinedConfiguration().getProperty("utf8Length.hasIssues.color");
+			colorStr = Configuration.getCombinedConfiguration().getProperty(PROPKEY_hasIssues_color);
 			rstm.addHighlighter(new ColorHighlighter(new HighlightPredicate()
 			{
 				@Override
@@ -688,7 +699,7 @@ extends SqlStatementAbstract
 				}
 			}, SwingUtils.parseColor(colorStr, Color.ORANGE), null));
 
-			colorStr = Configuration.getCombinedConfiguration().getProperty("utf8Length.maxUtf8Len.color");
+			colorStr = Configuration.getCombinedConfiguration().getProperty(PROPKEY_maxUtf8Len_color);
 			rstm.addHighlighter(new ColorHighlighter(new HighlightPredicate()
 			{
 				@Override
@@ -767,7 +778,7 @@ extends SqlStatementAbstract
 			rstm.addColumn("maxUtf8Len"   , col++, Types.INTEGER, "int",     "int"         ,   0, 0, -1, Integer.class);
 			
 			String colorStr;
-			colorStr = Configuration.getCombinedConfiguration().getProperty("utf8Length.hasIssues.color");
+			colorStr = Configuration.getCombinedConfiguration().getProperty(PROPKEY_hasIssues_color);
 			rstm.addHighlighter(new ColorHighlighter(new HighlightPredicate()
 			{
 				@Override
@@ -786,7 +797,7 @@ extends SqlStatementAbstract
 				}
 			}, SwingUtils.parseColor(colorStr, Color.ORANGE), null));
 			
-			colorStr = Configuration.getCombinedConfiguration().getProperty("utf8Length.maxUtf8Len.color");
+			colorStr = Configuration.getCombinedConfiguration().getProperty(PROPKEY_maxUtf8Len_color);
 			rstm.addHighlighter(new ColorHighlighter(new HighlightPredicate()
 			{
 				@Override

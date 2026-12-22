@@ -70,11 +70,20 @@ import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.ConnectionProvider;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 public class PipeCommandBcp
 extends PipeCommandAbstract
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "SQL Window bcp to ASE with slow bcp: use the jConnect URL option `DYNAMIC_PREPARE=true` instead of `ENABLE_BULK_LOAD=true`.")
+	public static final String PROPKEY_slowBcp_DYNAMIC_PREPARE = "PipeCommandBcp.slowBcp.DYNAMIC_PREPARE";
+	public static final boolean DEFAULT_slowBcp_DYNAMIC_PREPARE = true;
+
 
 	private String[] _args = null;
 
@@ -665,7 +674,7 @@ extends PipeCommandAbstract
 					// Sybase ASE
 					if (true)
 					{
-						boolean slowBcpDoDynamicPrepare = Configuration.getCombinedConfiguration().getBooleanProperty("PipeCommandBcp.slowBcp.DYNAMIC_PREPARE", true);
+						boolean slowBcpDoDynamicPrepare = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_slowBcp_DYNAMIC_PREPARE, DEFAULT_slowBcp_DYNAMIC_PREPARE);
 						if (slowBcpDoDynamicPrepare)
 						{
 							String msg = "Slow BCP has been enabled. Instead of jConnect URL option 'ENABLE_BULK_LOAD=true', lets use 'DYNAMIC_PREPARE=true' (note this can be disabled with property 'PipeCommandBcp.slowBcp.DYNAMIC_PREPARE=false')";

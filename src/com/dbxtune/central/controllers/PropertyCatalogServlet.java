@@ -118,6 +118,7 @@ extends HttpServlet
 		out.println("    if (r.unit) meta.push('unit: ' + esc(r.unit));");
 		out.println("    if (r.tools) meta.push('tools: ' + esc(r.tools.join(', ')));");
 		out.println("    if (r.since) meta.push('since ' + esc(r.since));");
+		out.println("    if (r.deprecated) meta.push('<b>deprecated</b>' + (r.replacedBy ? ', use <code>' + esc(r.replacedBy) + '</code>' : ''));");
 		out.println("    if (r.restartRequired) meta.push('read at start');");
 		out.println("    if (r.sensitive) meta.push('secret');");
 		out.println("    html.push('<tr><td class=\"key\">' + esc(r.key) + (r.level === 'ADVANCED' ? ' <span class=\"badge text-bg-secondary\">advanced</span>' : '') + '</td>'");

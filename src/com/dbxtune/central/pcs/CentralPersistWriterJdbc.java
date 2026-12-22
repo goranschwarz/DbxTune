@@ -56,6 +56,7 @@ import com.dbxtune.central.DbxTuneCentral;
 import com.dbxtune.central.cleanup.CentralH2Defrag;
 import com.dbxtune.central.cleanup.DataDirectoryCleaner;
 import com.dbxtune.central.lmetrics.LocalMetricsPersistWriterJdbc;
+import com.dbxtune.central.lmetrics.LocalMetricsSpool;
 import com.dbxtune.central.mcp.McpUsageLog;
 import com.dbxtune.central.pcs.CentralPcsWriterHandler.NotificationType;
 import com.dbxtune.central.pcs.objects.DbxCentralUser;
@@ -83,6 +84,7 @@ import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.pcs.PersistWriterJdbc;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
 
@@ -430,7 +432,7 @@ extends CentralPersistWriterBase
 				// If we want to bump up the cache... Default is 64M per GB the JVM has
 				if ( ! urlMap.containsKey("CACHE_SIZE") )
 				{
-					int h2CacheInMb = getConfig().getIntProperty("dbxtune.h2.cacheSizeInMb", -1);
+					int h2CacheInMb = getConfig().getIntProperty(PersistWriterJdbc.PROPKEY_h2CacheSizeInMb, PersistWriterJdbc.DEFAULT_h2CacheSizeInMb);
 					if (h2CacheInMb > 0)
 					{
     					int h2CacheInKb = h2CacheInMb * 1024;
@@ -469,7 +471,7 @@ extends CentralPersistWriterBase
 				if ( ! urlMap.containsKey("WRITE_DELAY") )
 				{
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", -1);
-					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 2_000);
+					int h2WriteDelay = getConfig().getIntProperty(PersistWriterJdbc.PROPKEY_h2WriteDelay, PersistWriterJdbc.DEFAULT_h2WriteDelay);
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 30_000);
 					if (h2WriteDelay > -1) // set to -1 to disable this option
 					{
@@ -480,7 +482,7 @@ extends CentralPersistWriterBase
 				}
 
 				// Check 'dbxtune.h2.url.extra'... and get values in the format: KEY1=val; KEY2=val
-				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty("dbxtune.h2.url.extra", null), "=", ";");
+				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty(PersistWriterJdbc.PROPKEY_h2UrlExtra, PersistWriterJdbc.DEFAULT_h2UrlExtra), "=", ";");
 				if ( ! h2UrlExtraMap.isEmpty() )
 				{
 					for (Entry<String, String> entry : h2UrlExtraMap.entrySet())
@@ -503,7 +505,7 @@ extends CentralPersistWriterBase
 //				}
 
 				// DB_CLOSE_ON_EXIT = if we have our of SHUTDOWN hook thats closing H2
-				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true");
+				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true"); // propdoc:ignore: set by the program
 				if (isShutdownHookInstalled)
 				{
 					if ( ! urlMap.containsKey("DB_CLOSE_ON_EXIT") )
@@ -2699,6 +2701,7 @@ extends CentralPersistWriterBase
 			// First check if the value exists in CENTRAL_SESSIONS... THEN do the Insert...
 			// This because if the Central Instance restarts and the collector has not been restarted, a valid session already exists
 			boolean sessionExists = false;
+			boolean sessionInsertFailed = false;
 			sbSql = new StringBuffer();
 			sbSql.append(" select * \n");
 			sbSql.append(" from ").append(getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, true)).append("\n");
@@ -2773,7 +2776,8 @@ extends CentralPersistWriterBase
 				}
 				catch(SQLException ex)
 				{
-					_logger.warn("Problems inserting values to '" + getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, false) + "'. Continuing anyway. sql='" + sql + "', Caught: " + ex);
+					_logger.warn("Problems inserting values to '" + getTableName(conn, schemaName, Table.CENTRAL_SESSIONS, null, false) + "'. Continuing anyway, the session is NOT marked as started, so the insert is retried at next sample. sql='" + sql + "', Caught: " + ex);
+					sessionInsertFailed = true;
 				}
 			}
 			
@@ -2863,8 +2867,16 @@ extends CentralPersistWriterBase
 //   				saveDbmsConfigText(conn, cont._sessionStartTime);
 
 			// Mark that this session HAS been started.
-			_logger.info("Marking the session as STARTED.");
-			setSessionStarted(sessionName, true);
+			// But NOT if the row in CENTRAL_SESSIONS could not be inserted: then the next sample calls startSession() again and retries the insert
+			if (sessionInsertFailed)
+			{
+				_logger.info("NOT marking the session as STARTED, since the insert into '" + getTableName(conn, null, Table.CENTRAL_SESSIONS, null, false) + "' failed. It will be retried at next sample.");
+			}
+			else
+			{
+				_logger.info("Marking the session as STARTED.");
+				setSessionStarted(sessionName, true);
+			}
 		}
 		catch (SQLException e)
 		{
@@ -4413,23 +4425,11 @@ return -1;
 //		if ( _jdbcDriver.equals("org.h2.Driver") && _mainConn != null)
 		if ( _jdbcUrl.startsWith("jdbc:h2:") && _mainConn != null)
 		{
-			// TODO: Probably better to use 'shutdownConfig' than the File 'H2_SHUTDOWN_WITH_DEFRAG_FILENAME'
-			Configuration shutdownConfig = ShutdownHandler.getShutdownConfiguration();
-			
-//			H2ShutdownType h2ShutdownType  = H2ShutdownType.valueOf( shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.IMMEDIATELY.toString()) );
-//			H2ShutdownType h2ShutdownType = H2ShutdownType.IMMEDIATELY;
-			H2ShutdownType h2ShutdownType = H2ShutdownType.DEFAULT;
-//			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.IMMEDIATELY.toString());
-			String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString());
-			_logger.info("Received a H2 database shutdown request with 'h2.shutdown.type' of '" + h2ShutdownTypeStr + "'.");
-			try { 
-				h2ShutdownType = H2ShutdownType.valueOf( h2ShutdownTypeStr ); 
-			} catch(RuntimeException ex) { 
-				_logger.info("Shutdown type '" + h2ShutdownTypeStr + "' is unknown value, supported values: " + StringUtil.toCommaStr(H2ShutdownType.values()) + ". ex=" + ex);
-			}
-			
+			H2ShutdownType h2ShutdownType = getRequestedH2ShutdownType();
+			_logger.info("Received a H2 database shutdown request with 'h2.shutdown.type' of '" + h2ShutdownType + "'.");
+
+			// The file is a one-time request: remove it (the type above already includes it)
 			File shutdownWithDefrag = new File(H2_SHUTDOWN_WITH_DEFRAG_FILENAME);
-			_logger.info("Checking for override of H2 shutdown type. Checking for file '" + shutdownWithDefrag + "'. exists=" + shutdownWithDefrag.exists());
 			if (shutdownWithDefrag.exists())
 			{
 				// get the reason why we shutdown
@@ -4439,13 +4439,36 @@ return -1;
 
 				shutdownWithDefrag.delete();
 				_logger.info("Found file '" + shutdownWithDefrag + "'. So 'SHUTDOWN DEFRAG' will be used to stop/shutdown H2 database. reason='" + shutdownReason + "'.");
-				
-				h2ShutdownType = H2ShutdownType.DEFRAG;
 			}
-			
+
 			h2Shutdown( h2ShutdownType );
 		}
 	}
+
+	/**
+	 * The H2 shutdown type for this shutdown: 'h2.shutdown.type' from the shutdown configuration (default DEFAULT),
+	 * or DEFRAG if the file {@link #H2_SHUTDOWN_WITH_DEFRAG_FILENAME} exists.<br>
+	 * Does not delete the file, so it can also be called before the H2 shutdown (by the Local Metrics spool).
+	 */
+	public static H2ShutdownType getRequestedH2ShutdownType()
+	{
+		// TODO: Probably better to use 'shutdownConfig' than the File 'H2_SHUTDOWN_WITH_DEFRAG_FILENAME'
+		if (new File(H2_SHUTDOWN_WITH_DEFRAG_FILENAME).exists())
+			return H2ShutdownType.DEFRAG;
+
+		Configuration shutdownConfig = ShutdownHandler.getShutdownConfiguration();
+		String h2ShutdownTypeStr = shutdownConfig.getProperty("h2.shutdown.type", H2ShutdownType.DEFAULT.toString()); // propdoc:ignore: shutdown request file
+		try
+		{
+			return H2ShutdownType.valueOf( h2ShutdownTypeStr );
+		}
+		catch(RuntimeException ex)
+		{
+			LoggerFactory.getLogger(CentralPersistWriterJdbc.class).info("Shutdown type '" + h2ShutdownTypeStr + "' is unknown value, supported values: " + StringUtil.toCommaStr(H2ShutdownType.values()) + ". Using DEFAULT. ex=" + ex);
+			return H2ShutdownType.DEFAULT;
+		}
+	}
+
 	public static final String H2_SHUTDOWN_WITH_DEFRAG_FILENAME = System.getProperty("java.io.tmpdir", "/tmp") + File.separatorChar + "dbxcentral.shutdown.with.defrag";
 
 
@@ -4645,6 +4668,9 @@ return -1;
 
 			// Let the LocalMetricsPersistWriterJdbc do the work
 			_localMetricsPersistWriter.saveLocalMetricsSample(conn, cont);
+
+			// Samples saved to the spool database during the last shutdown (for example a long 'shutdown defrag'): copy them in (only checked once)
+			LocalMetricsSpool.replayIfExists(conn);
 		}
 //		catch (SQLException e)
 //		{

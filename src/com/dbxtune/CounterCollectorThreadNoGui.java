@@ -123,6 +123,12 @@ implements Memory.MemoryListener
 	@PropDoc(unit = "seconds", desc = "Seconds between each sample (the sample interval). Same as the command line switch `-i, --interval`.")
 	public static final String    PROPKEY_offline_sampleTime   = "offline.sampleTime";
 
+	@PropDoc(desc = "Run the host monitor commands on this machine, not over SSH (the collector runs on the DBMS host). Normally the command line switch `--localHostMon`.")
+	public static final String    PROPKEY_conn_hostmonLocal           = "conn.hostmon.local";
+
+	@PropDoc(desc = "With `conn.hostmon.local`: a command that wraps the local host monitor commands (like `sudo -u user` or a container exec). Normally the command line switch `--localHostMonWrapperCmd`.")
+	public static final String    PROPKEY_conn_hostmonLocalWrapperCmd = "conn.hostmon.local.wrapper.cmd";
+
 	@PropDoc(desc = "The DBMS user the collector logs in with. Normally the command line switch `-U, --user`.")
 	public static final String    PROPKEY_conn_dbmsUsername    = "conn.dbmsUsername";
 
@@ -303,7 +309,7 @@ implements Memory.MemoryListener
 		}
 		
 		// WRITE init message, jupp a little late, but I wanted to grab the _name
-		String cmTemplateOption = _storeProps.getProperty("cmdLine.cmOptions");
+		String cmTemplateOption = _storeProps.getProperty(DbxTune.PROPKEY_cmdLine_cmOptions);
 		if (cmTemplateOption != null)
 			_logger.info("Initializing the NO-GUI sampler component. Using command line template '" + cmTemplateOption + "'.");
 		else
@@ -368,8 +374,8 @@ implements Memory.MemoryListener
 		if (_sshPortStr != null && ! _sshPortStr.equals(""))
 			_sshPort = Integer.parseInt(_sshPortStr);
 
-		_localHostMon           = _storeProps.getProperty("conn.hostmon.local", "false").trim().equalsIgnoreCase("true");
-		_localHostMonWrapperCmd = _storeProps.getProperty("conn.hostmon.local.wrapper.cmd", null);
+		_localHostMon           = _storeProps.getProperty(PROPKEY_conn_hostmonLocal, "false").trim().equalsIgnoreCase("true");
+		_localHostMonWrapperCmd = _storeProps.getProperty(PROPKEY_conn_hostmonLocalWrapperCmd, null);
 		_cloudConfig            = CloudConfig.fromConfiguration(_storeProps, _sshHostname, _sshUsername, _sshKeyFile);
 		
 		// typically faulty initialized may be: "null:-1", then unset the value
@@ -618,7 +624,7 @@ implements Memory.MemoryListener
 		
 
 		// SPECIAL things for some offline CMD LINE parameters
-		String cmOptions = _storeProps.getProperty("cmdLine.cmOptions");
+		String cmOptions = _storeProps.getProperty(DbxTune.PROPKEY_cmdLine_cmOptions);
 		if (cmOptions != null)
 		{
 			// Get a list of CM names, that should be used
@@ -1393,7 +1399,11 @@ implements Memory.MemoryListener
 					// Set the connection to be used
 					//getCounterController().setMonConnection( DbxConnection.createDbxConnection(conn) );
 					getCounterController().setMonConnection(conn);
-					
+
+					// The alias must be known before the first createPcsHeaderInfo(), which may use it as the DBMS server name (Postgres, when the IP has no DNS name)
+					if (StringUtil.hasValue(_dbmsServerAlias))
+						getCounterController().setServerAliasName(_dbmsServerAlias);
+
 					madeNewMonConnection = true;
 
 					// Check "stuff"
@@ -1483,6 +1493,10 @@ implements Memory.MemoryListener
 					continue;
 				}
 			} // end: not connected
+
+			// ObjectId cache: if the bulk load at connect failed (server still starting?), retry it now that we are connected
+			if (DbmsObjectIdCache.hasInstance())
+				DbmsObjectIdCache.getInstance().retryDeferredBulkLoad();
 
 			// HOST Monitoring connection
 			if ( ! getCounterController().isHostMonConnected() )
@@ -2318,8 +2332,11 @@ implements Memory.MemoryListener
 	 */
 	private void waitForNextSample(int sleepTimeMs)
 	{
-		String serverName = _lastKnownHeaderInfo.getServerNameOrAlias();
-		
+		// No header info yet if the first sample failed (for example initCounters() on a broken connection)
+		String serverName = _lastKnownHeaderInfo != null
+				? _lastKnownHeaderInfo.getServerNameOrAlias()
+				: StringUtil.hasValue(_dbmsServerAlias) ? _dbmsServerAlias : _dbmsServer;
+
 		long startTime = System.currentTimeMillis();
 		String interuptSleepFileName = CollectorRefreshController.REFRESH_REQUEST_FILE_NAME_TEMPLATE.replace(CollectorRefreshController.REFRESH_REQUEST_SERVERNAME_TEMPLATE, serverName);
 		File interuptSleepFile = new File(interuptSleepFileName);

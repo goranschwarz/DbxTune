@@ -336,6 +336,8 @@ extends HttpServlet
 					gen.writeBooleanField("isDefaultValue", settings.isDefaultValue());
 					gen.writeStringField ("description"   , StringUtil.stripHtmlStartEnd(settings.getDescription()));
 					gen.writeStringField ("validatorName" , settings.getInputValidatorClassName());
+					if (settings.isReadOnly())
+						gen.writeBooleanField("readOnly"  , true);
 					src.write(gen, settings.getPropName());
 					gen.writeEndObject();
 				}

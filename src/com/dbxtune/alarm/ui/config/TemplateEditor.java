@@ -73,6 +73,7 @@ import com.dbxtune.gui.swing.GLabel;
 import com.dbxtune.ui.rsyntaxtextarea.RSyntaxTextAreaX;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.SwingUtils;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -81,6 +82,26 @@ extends JDialog
 implements ActionListener, DocumentListener, CaretListener, AlarmEventSetCallback
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Alarm template editor: width of the code completion list.")
+	public static final String PROPKEY_choicesWindowSize_width = "TemplateEditor.setChoicesWindowSize.width";
+	public static final int DEFAULT_choicesWindowSize_width = 200;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Alarm template editor: height of the code completion list.")
+	public static final String PROPKEY_choicesWindowSize_height = "TemplateEditor.setChoicesWindowSize.height";
+	public static final int DEFAULT_choicesWindowSize_height = 600;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Alarm template editor: width of the code completion description window.")
+	public static final String PROPKEY_descriptionWindowSize_width = "TemplateEditor.setDescriptionWindowSize.width";
+	public static final int DEFAULT_descriptionWindowSize_width = 600;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Alarm template editor: height of the code completion description window.")
+	public static final String PROPKEY_descriptionWindowSize_height = "TemplateEditor.setDescriptionWindowSize.height";
+	public static final int DEFAULT_descriptionWindowSize_height = 600;
+
 
 	private static final long	serialVersionUID	= -1L;
 	
@@ -320,11 +341,11 @@ implements ActionListener, DocumentListener, CaretListener, AlarmEventSetCallbac
 
 		DbxAutoCompleteDescWindow.install(ac); // enable the "extra" descriptive window to the right of completion.
 		ac.setChoicesWindowSize(
-				Configuration.getCombinedConfiguration().getIntProperty("TemplateEditor.setChoicesWindowSize.width", 200), 
-				Configuration.getCombinedConfiguration().getIntProperty("TemplateEditor.setChoicesWindowSize.height", 600));
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_choicesWindowSize_width, DEFAULT_choicesWindowSize_width), 
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_choicesWindowSize_height, DEFAULT_choicesWindowSize_height));
 		ac.setDescriptionWindowSize(
-				Configuration.getCombinedConfiguration().getIntProperty("TemplateEditor.setDescriptionWindowSize.width", 600), 
-				Configuration.getCombinedConfiguration().getIntProperty("TemplateEditor.setDescriptionWindowSize.height", 600));
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_descriptionWindowSize_width, DEFAULT_descriptionWindowSize_width), 
+				Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_descriptionWindowSize_height, DEFAULT_descriptionWindowSize_height));
 
 		panel.add(scroll,            "grow, push, wrap");
 		panel.add(_editorRowCol_lbl, "split, hidemode 3");

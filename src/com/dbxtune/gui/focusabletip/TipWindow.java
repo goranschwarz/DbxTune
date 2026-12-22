@@ -74,6 +74,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.html.HTMLDocument;
 
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.jidesoft.swing.Resizable;
 import com.jidesoft.swing.ResizablePanel;
 
@@ -85,6 +86,14 @@ import com.jidesoft.swing.ResizablePanel;
  * @version 1.0
  */
 class TipWindow extends JWindow implements ActionListener, HyperlinkListener {
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, kind = PropDoc.Kind.SYSTEM_PROPERTY, desc = "Tooltip window: class name of a JEditorPane replacement that renders the HTML (empty = the standard JEditorPane).")
+	public static final String PROPKEY_JEditorPane_replacement = "TipWindow.JEditorPane.replacement";
+	public static final String DEFAULT_JEditorPane_replacement = "";
+
 	private static final long serialVersionUID = 1L;
 	private FocusableTip ft;
 	private JEditorPane textArea;
@@ -100,7 +109,7 @@ class TipWindow extends JWindow implements ActionListener, HyperlinkListener {
 	private int               historyIndex = -1;
 	
 //	private final static String PRIMARY_JEditorPane_class = System.getProperty("TipWindow.JEditorPane.replacement", "org.fit.cssbox.swingbox.BrowserPane");
-	private final static String PRIMARY_JEditorPane_class = System.getProperty("TipWindow.JEditorPane.replacement", "");
+	private final static String PRIMARY_JEditorPane_class = System.getProperty(PROPKEY_JEditorPane_replacement, DEFAULT_JEditorPane_replacement);
 
 	/**
 	 * Constructor.

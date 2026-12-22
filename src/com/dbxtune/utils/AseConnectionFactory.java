@@ -67,6 +67,17 @@ public class AseConnectionFactory
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "ASE: when the URL has several `host:port` (like an interfaces entry with several query rows), try them one by one until a connect works. Also read as a -D property.")
+	public static final String PROPKEY_emulateMultipleQueryRowSupport = "AseConnectionFactory.emulateMultipleQueryRowSupport";
+	public static final boolean DEFAULT_emulateMultipleQueryRowSupport = true;
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, kind = PropDoc.Kind.SYSTEM_PROPERTY, desc = "The Sybase interfaces file (sql.ini on Windows) to read ASE/RS/IQ server names from. Normally set by the program from the connection dialog or `$SYBASE`.")
+	public static final String PROPKEY_interfacesFile = "interfaces.file";
+
+
 	@PropDoc(level = Level.ADVANCED, unit = "seconds", desc = "Login timeout (`DriverManager.setLoginTimeout`) when connecting with AseConnectionFactory.")
 	public static final String PROPKEY_LOGINTIMEOUT = "AseConnectionFactory.loginTimeout";
 	public static final int    DEFAULT_LOGINTIMEOUT = 10;
@@ -164,7 +175,7 @@ public class AseConnectionFactory
 		{
 			if (interfacesFile != null)
 			{
-				System.setProperty("interfaces.file", interfacesFile);
+				System.setProperty(PROPKEY_interfacesFile, interfacesFile);
 				_interfacesDriver = new SyInterfacesDriver(interfacesFile);
 				_interfacesDriver.open(interfacesFile);
 			}
@@ -187,7 +198,7 @@ public class AseConnectionFactory
 				_logger.info("Trying to open the local " + Version.getAppName() + " Name/Directory Service file '" + privateInterfacesFile + "'.");
 				createPrivateInterfacesFile(privateInterfacesFile);
 
-				System.setProperty("interfaces.file", privateInterfacesFile);
+				System.setProperty(PROPKEY_interfacesFile, privateInterfacesFile);
 				_interfacesDriver = new SyInterfacesDriver(privateInterfacesFile);
 				_interfacesDriver.open(privateInterfacesFile);
 			}
@@ -1514,12 +1525,12 @@ public class AseConnectionFactory
 		Configuration conf = Configuration.getCombinedConfiguration();
 		if (conf != null)
 		{
-			emulateMultipleQueryRowSupport = conf.getBooleanProperty("AseConnectionFactory.emulateMultipleQueryRowSupport", true);
+			emulateMultipleQueryRowSupport = conf.getBooleanProperty(PROPKEY_emulateMultipleQueryRowSupport, DEFAULT_emulateMultipleQueryRowSupport);
 			loginTimeout                   = conf.getIntProperty(PROPKEY_LOGINTIMEOUT, loginTimeout);
 		}
 		else
 		{
-			emulateMultipleQueryRowSupport = System.getProperty("AseConnectionFactory.emulateMultipleQueryRowSupport", "true").trim().equalsIgnoreCase("true");
+			emulateMultipleQueryRowSupport = System.getProperty(PROPKEY_emulateMultipleQueryRowSupport, "true").trim().equalsIgnoreCase("true");
 			try { loginTimeout = Integer.parseInt(System.getProperty(PROPKEY_LOGINTIMEOUT, loginTimeout + "")); }
 			catch (NumberFormatException ignore) {}
 		}

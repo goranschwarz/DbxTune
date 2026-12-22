@@ -33,7 +33,7 @@ public class DeferredCaretListener
 implements CaretListener, ActionListener
 {
 	// 500 is the default on Windows, so if the value isn't found, use that
-	private final static int clickInterval = Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") == null ? 500 : (Integer) Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval");
+	private final static int clickInterval = Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") == null ? 500 : (Integer) Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval"); // propdoc:ignore: AWT desktop property
 
 	CaretEvent lastEvent;
 	Timer      timer;

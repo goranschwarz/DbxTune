@@ -20,6 +20,7 @@
  ******************************************************************************/
 package com.dbxtune.pcs.report;
 
+import com.dbxtune.pcs.report.content.BackupHistory;
 import com.dbxtune.pcs.report.content.DbmsConfigIssues;
 import com.dbxtune.pcs.report.content.mysql.MySqlChattyStatements;
 import com.dbxtune.pcs.report.content.mysql.MySqlDeadlocks;
@@ -66,6 +67,7 @@ extends DailySummaryReportDefault
 		addReportEntry( new MySqlDeadlocks(this)         );
 		addReportEntry( new MySqlErrorLog(this)          );
 		addReportEntry( new MySqlReplication(this)       );
+		addReportEntry( new BackupHistory(this, "MySQL") );   // GCP Cloud SQL: from the cloud API (on-prem: says why there is none)
 
 		// Space, Memory, Disk IO Activity
 		addReportEntry( new MySqlTableSize(this)         );

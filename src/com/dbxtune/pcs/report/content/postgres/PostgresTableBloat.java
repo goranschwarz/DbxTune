@@ -22,7 +22,6 @@ package com.dbxtune.pcs.report.content.postgres;
 
 import java.io.IOException;
 import java.io.Writer;
-import java.util.Set;
 
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
@@ -36,11 +35,9 @@ public class PostgresTableBloat
 extends PostgresAbstract
 {
 	private ResultSetTableModel _shortRstm; // null = not recorded
-	private int _tableCount = -1;           // tables in the recording
-	private int _naCount    = -1;           // of them without a bloat number (not measured, and is_na)
-	private boolean _hasSource  = false;    // the recording has bloat_source (measured bloat, 2026-11)
-	private boolean _hasTableMb = false;    // the recording has approx_table_mb
-	private long    _srvVersionNum = 0;     // server_version_num (from the recorded settings), 0 = unknown
+	private int  _tableCount = -1;          // objects in the recording
+	private int  _naCount    = -1;          // of them with missing_stats = true
+	private long _srvVersionNum = 0;        // server_version_num (from the recorded settings), 0 = unknown
 
 	public PostgresTableBloat(DailySummaryReportAbstract reportingInstance)
 	{
@@ -69,18 +66,17 @@ extends PostgresAbstract
 			return;
 		}
 
-		// Tables without an estimate: say why (with a 'pg_monitor' login it is all of them)
+		// Objects without an estimate: say why (with a 'pg_monitor' login without pg_read_all_data it is all of them)
 		String naText = "";
 		if (_naCount > 0)
 		{
-			naText = "<b>" + _naCount + " of " + _tableCount + " tables had no bloat number</b>: not measured (the extension pgstattuple is not in the database, or the table is small), "
-					+ "and not estimated (some of their columns have no statistics in <code>pg_stats</code>). "
-					+ (_naCount >= _tableCount * 0.9 // (nearly) all: a table whose columns the login may read (or with no columns) still gets an estimate
-						? "When it is (nearly) <i>all</i> tables, the login can't see the statistics: pg_stats only shows the columns the login may SELECT, and a <code>pg_monitor</code> login may not. "
-						+ "<b>Recommended fix</b>: <code>CREATE EXTENSION pgstattuple;</code> in each database (as a superuser): pg_monitor may then measure the bloat, without reading any data. "
-						+ "(The alternative, <code>GRANT pg_read_all_data</code>, gives the login read access to all data: not recommended.) "
-						: "Run ANALYZE on them (or the columns have a type without statistics), or create the extension pgstattuple in the database. ")
-					+ "Tables without a number are not listed.<br>\n";
+			naText = "<b>" + _naCount + " of " + _tableCount + " objects had no bloat estimate</b> "
+					+ "(some of their columns have no statistics in <code>pg_stats</code>). "
+					+ (_naCount >= _tableCount * 0.9 // (nearly) all: the login cannot read pg_stats
+						? "When it is (nearly) <i>all</i> objects, the monitoring login cannot see <code>pg_stats</code> (it only shows columns the login may SELECT). "
+						+ "<b>Fix (Postgres 14+)</b>: <code>GRANT pg_read_all_data TO monitor_user;</code> (zero heap/index I/O catalog estimation for both tables and B-Tree indexes). "
+						: "Run ANALYZE on them (or the columns have a type without statistics). ")
+					+ "Objects without an estimate are not listed.<br>\n";
 		}
 
 		if (_shortRstm.getRowCount() == 0)
@@ -100,7 +96,7 @@ extends PostgresAbstract
 	@Override
 	public String getSubject()
 	{
-		return "Table Bloat (order by: bloat_mb, origin: CmPgTableBloat / pgstattuple_approx or pg_stats)";
+		return "Table & Index Bloat (order by: bloat_mb, origin: CmPgTableBloat / pg_stats)";
 	}
 
 	@Override
@@ -130,19 +126,6 @@ extends PostgresAbstract
 		if ( ! doTableExist(conn, schema, "CmPgTableBloat_abs") )
 			return;
 
-		// The bloat of a row: MEASURED (pgstattuple_approx, the columns approx_*) when there, else the ESTIMATE from pg_stats when it could be made (not is_na).
-		// is_na: some columns have no statistics in pg_stats, and with a 'pg_monitor' login that is all tables (pg_stats only shows the columns the login may SELECT)
-		Set<String> cols = getRecordedColumns(conn, "CmPgTableBloat_abs");
-		_hasSource  = cols.contains("bloat_source");    // added 2026-11 (older recordings: the estimate only)
-		_hasTableMb = cols.contains("approx_table_mb"); // added 2026-11, a little later
-		String mbExpr  = _hasSource
-				? "case when [bloat_source] = 'pgstattuple_approx' then [approx_bloat_mb] when [is_na] = false then [bloat_size_mb] end"
-				: "case when [is_na] = false then [bloat_size_mb] end";
-		String pctExpr = _hasSource
-				? "case when t.[bloat_source] = 'pgstattuple_approx' then t.[approx_bloat_pct] when t.[is_na] = false then t.[bloat_pct] end"
-				: "case when t.[is_na] = false then t.[bloat_pct] end";
-		String tMbExpr = mbExpr.replace("[", "t.[");
-
 		// When the table was last cleaned up (pg_stat_user_tables): the latest value in the period. VACUUM FULL is not in the statistics
 		boolean hasVac = doTableExist(conn, schema, "CmPgTables_abs") && getRecordedColumns(conn, "CmPgTables_abs").containsAll(java.util.List.of("last_vacuum", "last_autovacuum"));
 		String vacJoin = ! hasVac ? "" : ""
@@ -156,38 +139,39 @@ extends PostgresAbstract
 			    + "    ,v.[last_autovacuum] \n"
 			    + "    ,datediff('DAY', greatest(coalesce(v.[last_vacuum], v.[last_autovacuum]), coalesce(v.[last_autovacuum], v.[last_vacuum])), t.[SessionSampleTime]) as [days_since_cleanup] \n";
 
-		// Each table at its last sample in the period (the CM samples every 10 minutes)
+		// Each table/index at its last sample in the period (the CM samples every 10 minutes by default)
 		String sql = ""
 			    + "select top " + getTopRows() + " \n"
 			    + "     t.[dbname] \n"
 			    + "    ,t.[schemaname] \n"
 			    + "    ,t.[tablename] \n"
-			    + "    ," + (_hasTableMb ? "coalesce(t.[approx_table_mb], t.[real_size_mb])" : "t.[real_size_mb]") + " as [table_mb] \n" // measured when there (relpages is only updated by VACUUM/ANALYZE)
-			    + "    ," + tMbExpr  + " as [bloat_mb] \n"
-			    + "    ," + pctExpr  + " as [bloat_pct] \n"
+			    + "    ,t.[object_name] \n"
+			    + "    ,t.[relation_type] \n"
+			    + "    ,t.[real_size_mb] as [size_mb] \n"
+			    + "    ,t.[bloat_size_mb] as [bloat_mb] \n"
+			    + "    ,t.[bloat_pct] \n"
 			    + "    ,m.[bloat_mb__max] \n"
-			    + (_hasSource ? ""
-			    + "    ,t.[bloat_source] \n"
-			    + "    ,t.[approx_dead_pct] \n"
-			    + "    ,t.[approx_free_pct] \n"
-			    + "    ,t.[approx_scanned_pct] \n" : "")
 			    + "    ,t.[fillfactor] \n"
+			    + "    ,t.[dead_tuples] \n"
+			    + "    ,t.[reloptions] \n"
 			    + vacCols
 			    + "    ,cast('' as varchar(600)) as [fix_sql] \n" // filled below: the command for the server's version
 			    + "    ,t.[SessionSampleTime] as [last_sample] \n"
 			    + "from [CmPgTableBloat_abs] t \n"
-			    + "join (select [dbname], [schemaname], [tablename], max([SessionSampleTime]) as [last_ts], max(" + mbExpr + ") as [bloat_mb__max] \n"
+			    + "join (select [dbname], [schemaname], [relation_type], [object_name], max([SessionSampleTime]) as [last_ts], max([bloat_size_mb]) as [bloat_mb__max] \n"
 			    + "      from [CmPgTableBloat_abs] \n"
 			    + "      " + where + " \n"
-			    + "      group by [dbname], [schemaname], [tablename] \n"
-			    + "     ) m on m.[dbname] = t.[dbname] and m.[schemaname] = t.[schemaname] and m.[tablename] = t.[tablename] and m.[last_ts] = t.[SessionSampleTime] \n"
+			    + "      group by [dbname], [schemaname], [relation_type], [object_name] \n"
+			    + "     ) m on m.[dbname] = t.[dbname] and m.[schemaname] = t.[schemaname] and m.[relation_type] = t.[relation_type] and m.[object_name] = t.[object_name] and m.[last_ts] = t.[SessionSampleTime] \n"
 			    + vacJoin
-			    + "where " + tMbExpr + " > " + getMinBloatMb() + " \n"
-			    + "order by " + tMbExpr + " desc \n"
+			    + "where t.[missing_stats] = false \n"
+			    + "  and t.[bloat_size_mb] > " + getMinBloatMb() + " \n"
+			    + "order by t.[bloat_size_mb] desc \n"
 			    + "";
 
-		// How many tables had no bloat number (neither measured nor estimated)
-		String cntSql = conn.quotifySqlString("select count(distinct [dbname] || '.' || [schemaname] || '.' || [tablename]), count(distinct case when (" + mbExpr + ") is null then [dbname] || '.' || [schemaname] || '.' || [tablename] end) from [CmPgTableBloat_abs] " + where);
+		// How many objects had missing_stats = true
+		String keyConcat = "[dbname] || '.' || [schemaname] || '.' || [relation_type] || '.' || [object_name]";
+		String cntSql = conn.quotifySqlString("select count(distinct " + keyConcat + "), count(distinct case when [missing_stats] = true then " + keyConcat + " end) from [CmPgTableBloat_abs] " + where);
 		try (java.sql.Statement stmnt = conn.createStatement(); java.sql.ResultSet rs = stmnt.executeQuery(cntSql))
 		{
 			if (rs.next())
@@ -204,56 +188,62 @@ extends PostgresAbstract
 		_shortRstm = executeQuery(conn, sql, true, "PostgresTableBloat");
 		_shortRstm.setHighlightSortColumns("bloat_mb");
 
-		// The command to get the space back, for the server's version.
-		// Postgres 19: REPACK (CONCURRENTLY) rewrites the table without blocking reads and writes (measured on 19rc2, 2026-11-14: a 721 MB table -> 241 MB,
-		// the slowest single-row update meanwhile 54 ms; plain REPACK / VACUUM FULL: 1303 ms, blocked the whole time). It needs an identity index (a primary key or a replica identity index).
-		// The CLUSTER variant 'REPACK (CONCURRENTLY) t USING INDEX i' also sorts the rows (2M rows: correlation -0.003 -> 1.000, 6.3 s, slowest update 102 ms; plain: 5964 ms, blocked).
+		// The command to get the space back, for the server's version and relation type (table vs index).
 		_srvVersionNum = getServerSettingLong(conn, "server_version_num", 0);
-		boolean hasRepack = _srvVersionNum >= 190000;
+		boolean hasRepack          = _srvVersionNum >= 190000;
+		boolean hasReindexConcurr  = _srvVersionNum == 0 || _srvVersionNum >= 120000;
 		for (int r = 0; r < _shortRstm.getRowCount(); r++)
 		{
-			String tab = PostgresAutovacuumAdvice.quoteIdent(_shortRstm.getValueAsString(r, "schemaname")) + "." + PostgresAutovacuumAdvice.quoteIdent(_shortRstm.getValueAsString(r, "tablename"));
-			String fix = hasRepack
-					? "REPACK (CONCURRENTLY) " + tab + ";  -- needs a primary key or replica identity index, else: REPACK " + tab + "; (locks the table)"
-					: "VACUUM FULL " + tab + ";  -- locks the table while it runs (or: pg_repack -t " + tab + ", only a short lock)";
+			String relType = _shortRstm.getValueAsString(r, "relation_type");
+			String objName = _shortRstm.getValueAsString(r, "object_name");
+			String fqObj   = PostgresAutovacuumAdvice.quoteIdent(_shortRstm.getValueAsString(r, "schemaname")) + "." + PostgresAutovacuumAdvice.quoteIdent(objName);
+			String fix;
+			if ("index".equalsIgnoreCase(relType))
+			{
+				fix = hasReindexConcurr
+						? "REINDEX INDEX CONCURRENTLY " + fqObj + ";  -- rebuilds the index without blocking reads/writes"
+						: "REINDEX INDEX " + fqObj + ";  -- locks writes while it runs";
+			}
+			else
+			{
+				fix = hasRepack
+						? "REPACK (CONCURRENTLY) " + fqObj + ";  -- needs a primary key or replica identity index, else: REPACK " + fqObj + "; (locks the table)"
+						: "VACUUM FULL " + fqObj + ";  -- locks the table while it runs (or: pg_repack -t " + fqObj + ", only a short lock)";
+			}
 			_shortRstm.setValueAtWithOverride(fix, r, "fix_sql");
 		}
 
 		_shortRstm.setDescription(
-				"The tables with the most <b>bloat</b>: space in the table that holds no live rows (from the table <code>CmPgTableBloat_abs</code>, each table at its last sample).<br>" +
-				"<code>bloat_source</code> tells how it was found: <b>pgstattuple_approx</b> = <i>measured</i> (the extension pgstattuple in the database; tables of " +
-				Configuration.getCombinedConfiguration().getLongProperty("CmPgTableBloat.approx.minTableMb", 100) + " MB or more), " +
-				"<b>pg_stats</b> = <i>estimated</i> from the planner statistics (row width and row count: run ANALYZE first if they are old).<br>" +
-				"Bloat comes from updates and deletes that vacuum did not clean up in time. Vacuum makes the space reusable, but does not give it back to the OS.<br>" +
+				"The tables and B-Tree indexes with the most estimated <b>bloat</b>: space that holds no live rows (from <code>CmPgTableBloat_abs</code>, each object at its last sample, estimated from <code>pg_stats</code> + <code>pg_class</code> with zero heap/index disk I/O).<br>" +
+				"Run ANALYZE first if statistics are old. Bloat comes from updates and deletes that vacuum did not clean up in time. Vacuum makes the space reusable, but does not give it back to the OS.<br>" +
 				"<b>What to do</b>:" +
 				"<ul>" +
 				"  <li>First fix <i>why</i>: the autovacuum advice in 'Dead Rows/Tuples', and what held vacuum back in 'Vacuum Health'. Otherwise the bloat comes back.</li>" +
+				"  <li>For bloated <b>B-Tree indexes</b>: <code>REINDEX INDEX CONCURRENTLY schema.index_name;</code> (Postgres 12+, non-blocking).</li>" +
 				(hasRepack
-				? "  <li>To get the space back (Postgres 19): <code>REPACK (CONCURRENTLY) schema.table;</code> rewrites the table <b>without blocking reads and writes</b> (only a short lock at the end), and needs space for a copy. " +
-				  "      It needs a primary key or a replica identity index; without one, plain <code>REPACK schema.table;</code> (as VACUUM FULL) locks the table while it runs. The column <code>fix_sql</code> has the command.<br>" +
-				  "      To also <b>sort the rows</b> by an index (as CLUSTER), also without blocking: <code>REPACK (CONCURRENTLY) schema.table USING INDEX index_name;</code> - " +
-				  "      worth it when the queries read ranges of that index (fewer pages to read); the order is not kept for new and updated rows.</li>"
-				: "  <li>To get the space back: <code>VACUUM FULL schema.table;</code> rewrites the table, but locks it (no reads or writes) while it runs, and needs space for a copy. " +
+				? "  <li>For bloated <b>tables</b> (Postgres 19): <code>REPACK (CONCURRENTLY) schema.table;</code> rewrites the table <b>without blocking reads and writes</b> (only a short lock at the end), and needs space for a copy. " +
+				  "      It needs a primary key or a replica identity index; without one, plain <code>REPACK schema.table;</code> (as VACUUM FULL) locks the table while it runs. The column <code>fix_sql</code> has the command.</li>"
+				: "  <li>For bloated <b>tables</b>: <code>VACUUM FULL schema.table;</code> rewrites the table, but locks it (no reads or writes) while it runs, and needs space for a copy. " +
 				  "      <code>pg_repack</code> (an extension) does the same with a short lock only. From Postgres 19: <code>REPACK (CONCURRENTLY)</code>, built in. The column <code>fix_sql</code> has the command.</li>") +
 				"  <li>Some free space is fine (and wanted with a fillfactor below 100: room for updates on the same page).</li>" +
 				"</ul>" +
 				"");
 		_shortRstm.setColumnDescription("dbname"            , "The database");
 		_shortRstm.setColumnDescription("schemaname"        , "The schema");
-		_shortRstm.setColumnDescription("tablename"         , "The table");
-		_shortRstm.setColumnDescription("table_mb"          , "The size of the table, in MB: measured by pgstattuple_approx when the bloat was measured, else from pg_class.relpages (only updated by VACUUM and ANALYZE: too small on a growing table)");
-		_shortRstm.setColumnDescription("bloat_mb"          , "Space without live rows, in MB, at the last sample (measured or estimated: see bloat_source). The free space a fillfactor below 100 keeps on purpose is not counted.");
-		_shortRstm.setColumnDescription("bloat_pct"         , "Bloat in percent of the table size");
-		_shortRstm.setColumnDescription("bloat_mb__max"     , "The most bloat during the period, in MB");
-		_shortRstm.setColumnDescription("bloat_source"      , "pgstattuple_approx = measured, pg_stats = estimated from the statistics");
-		_shortRstm.setColumnDescription("approx_dead_pct"   , "Measured: dead rows in percent of the table (vacuum removes them)");
-		_shortRstm.setColumnDescription("approx_free_pct"   , "Measured: free space in percent of the table (reusable, but not given back to the OS)");
-		_shortRstm.setColumnDescription("approx_scanned_pct", "How much of the table pgstattuple_approx had to read (the pages vacuum has not marked all-visible)");
-		_shortRstm.setColumnDescription("fillfactor"        , "The table's fillfactor (free space left on purpose in each page)");
+		_shortRstm.setColumnDescription("tablename"         , "The table (for indexes, the parent table)");
+		_shortRstm.setColumnDescription("object_name"       , "The table name or index name");
+		_shortRstm.setColumnDescription("relation_type"     , "Object type: table or index (B-Tree)");
+		_shortRstm.setColumnDescription("size_mb"           , "Current size of the table (heap + TOAST) or B-Tree index in MB (from pg_class.relpages)");
+		_shortRstm.setColumnDescription("bloat_mb"          , "Estimated unused space, in MB, at the last sample. The free space a fillfactor below 100 keeps on purpose is not counted.");
+		_shortRstm.setColumnDescription("bloat_pct"         , "Estimated bloat in percent of the object size");
+		_shortRstm.setColumnDescription("bloat_mb__max"     , "The most estimated bloat during the period, in MB");
+		_shortRstm.setColumnDescription("fillfactor"        , "The table's or index's fillfactor (free space left on purpose in each page)");
+		_shortRstm.setColumnDescription("dead_tuples"       , "Estimated dead rows in the table (pg_stat_all_tables.n_dead_tup)");
+		_shortRstm.setColumnDescription("reloptions"        , "Table/index level options, e.g. autovacuum_vacuum_scale_factor=0.01, fillfactor=80 (pg_class.reloptions)");
 		_shortRstm.setColumnDescription("last_vacuum"       , "The last manual VACUUM of the table (pg_stat_user_tables.last_vacuum). NOTE: VACUUM FULL is not counted, Postgres does not record when it ran. Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("last_autovacuum"   , "The last autovacuum of the table (pg_stat_user_tables.last_autovacuum). Empty = never (since the statistics were reset)");
 		_shortRstm.setColumnDescription("days_since_cleanup", "Days from the latest of last_vacuum and last_autovacuum to the last sample: how long nothing has cleaned up the table. Empty = never vacuumed");
-		_shortRstm.setColumnDescription("last_sample"       , "When the table was last sampled (CmPgTableBloat samples every 10 minutes)");
-		_shortRstm.setColumnDescription("fix_sql"           , "The command that gives the space back, for the server's version (Postgres 19: REPACK (CONCURRENTLY), without blocking; before 19: VACUUM FULL, which locks the table). Fix the cause first (autovacuum).");
+		_shortRstm.setColumnDescription("last_sample"       , "When the object was last sampled (CmPgTableBloat samples every 10 minutes by default)");
+		_shortRstm.setColumnDescription("fix_sql"           , "The command that gives the space back (REINDEX INDEX CONCURRENTLY for indexes; REPACK (CONCURRENTLY) on PG 19+ or VACUUM FULL / pg_repack for tables). Fix the cause first (autovacuum).");
 	}
 }

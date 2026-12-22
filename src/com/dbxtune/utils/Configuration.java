@@ -3290,11 +3290,11 @@ extends Properties
 		System.out.println();
 		System.out.println("prop1 = '" + cfg.getProperty("prop1") + "'.");
 		System.out.println();
-		System.out.println("prop2.p1 = '" + cfg.getProperty("prop2.p1") + "'.");
-		System.out.println("prop2.p2 = '" + cfg.getProperty("prop2.p2") + "'.");
-		System.out.println("prop2.p3 = '" + cfg.getProperty("prop2.p3") + "'.");
-		System.out.println("prop2.p4 = '" + cfg.getProperty("prop2.p4") + "'.");
-		System.out.println("prop2.p5 = '" + cfg.getProperty("prop2.p5") + "'.");
+		System.out.println("prop2.p1 = '" + cfg.getProperty("prop2.p1") + "'."); // propdoc:ignore: test main
+		System.out.println("prop2.p2 = '" + cfg.getProperty("prop2.p2") + "'."); // propdoc:ignore: test main
+		System.out.println("prop2.p3 = '" + cfg.getProperty("prop2.p3") + "'."); // propdoc:ignore: test main
+		System.out.println("prop2.p4 = '" + cfg.getProperty("prop2.p4") + "'."); // propdoc:ignore: test main
+		System.out.println("prop2.p5 = '" + cfg.getProperty("prop2.p5") + "'."); // propdoc:ignore: test main
 		System.out.println();
 		System.out.println("getKeys('prop2.')     = '" + cfg.getKeys("prop2.") + "'.");
 		System.out.println("getKeys('udc.prop2.') = '" + cfg.getKeys("udc.prop2.") + "'.");
@@ -3334,45 +3334,45 @@ extends Properties
 		tConf.setProperty("xxx.boolean.1", Boolean.TRUE);
 //		tConf.setProperty("xxx.boolean.2", Boolean.TRUE); // DO NOT SET THIS VALUE
 
-		System.out.println("xxx.password  = '" + tConf.getProperty("xxx.password")    + "'.");
-		System.out.println("xxx.str       = '" + tConf.getProperty("xxx.str")         + "'.");
-		System.out.println("xxx.int       = '" + tConf.getIntProperty("xxx.int")      + "'.");
-		System.out.println("xxx.long      = '" + tConf.getLongProperty("xxx.long")    + "'.");
-		System.out.println("xxx.boolean.1 = '" + tConf.getBooleanProperty("xxx.boolean.1", true) + "'.");
-		System.out.println("xxx.boolean.2 = '" + tConf.getBooleanProperty("xxx.boolean.2", false) + "'.");
-		System.out.println("xxx.boolean.3 = '" + tConf.getBooleanProperty("xxx.boolean.3", false) + "'.");
+		System.out.println("xxx.password  = '" + tConf.getProperty("xxx.password")    + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.str       = '" + tConf.getProperty("xxx.str")         + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.int       = '" + tConf.getIntProperty("xxx.int")      + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.long      = '" + tConf.getLongProperty("xxx.long")    + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.1 = '" + tConf.getBooleanProperty("xxx.boolean.1", true) + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.2 = '" + tConf.getBooleanProperty("xxx.boolean.2", false) + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.3 = '" + tConf.getBooleanProperty("xxx.boolean.3", false) + "'."); // propdoc:ignore: test main
 
-		System.out.println("RAW: xxx.password  = '" + tConf.getPropertyRaw_test("xxx.password")  + "'.");
-		System.out.println("RAW: xxx.str       = '" + tConf.getPropertyRaw_test("xxx.str")       + "'.");
-		System.out.println("RAW: xxx.int       = '" + tConf.getPropertyRaw_test("xxx.int")       + "'.");
-		System.out.println("RAW: xxx.long      = '" + tConf.getPropertyRaw_test("xxx.long")      + "'.");
-		System.out.println("RAW: xxx.boolean.1 = '" + tConf.getPropertyRaw_test("xxx.boolean.1") + "'.");
-		System.out.println("RAW: xxx.boolean.2 = '" + tConf.getPropertyRaw_test("xxx.boolean.2") + "'.");
-		System.out.println("RAW: xxx.boolean.3 = '" + tConf.getPropertyRaw_test("xxx.boolean.3") + "'.");
+		System.out.println("RAW: xxx.password  = '" + tConf.getPropertyRaw_test("xxx.password")  + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.str       = '" + tConf.getPropertyRaw_test("xxx.str")       + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.int       = '" + tConf.getPropertyRaw_test("xxx.int")       + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.long      = '" + tConf.getPropertyRaw_test("xxx.long")      + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.1 = '" + tConf.getPropertyRaw_test("xxx.boolean.1") + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.2 = '" + tConf.getPropertyRaw_test("xxx.boolean.2") + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.3 = '" + tConf.getPropertyRaw_test("xxx.boolean.3") + "'."); // propdoc:ignore: test main
 
-		testShouldHaveValue(tConf.getProperty("xxx.password"));
-		testShouldHaveValue(tConf.getProperty("xxx.str"));
-		testShouldHaveValue(tConf.getProperty("xxx.int"));
-		testShouldHaveValue(tConf.getProperty("xxx.long"));
-		testShouldHaveValue(tConf.getProperty("xxx.boolean.1"));
-		testShouldHaveValue(tConf.getProperty("xxx.boolean.2"));
-		testShouldBeNull   (tConf.getProperty("xxx.boolean.3"));
+		testShouldHaveValue(tConf.getProperty("xxx.password")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.str")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.int")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.long")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.boolean.1")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.boolean.2")); // propdoc:ignore: test main
+		testShouldBeNull   (tConf.getProperty("xxx.boolean.3")); // propdoc:ignore: test main
 
-		testShouldBeEqual("someSecretPassword", tConf.getProperty       ("xxx.password"));
-		testShouldBeEqual("str",                tConf.getProperty       ("xxx.str"));
-		testShouldBeEqual(Integer.MAX_VALUE,    tConf.getIntProperty    ("xxx.int"));
-		testShouldBeEqual(Long.MAX_VALUE,       tConf.getLongProperty   ("xxx.long"));
-		testShouldBeEqual(Boolean.TRUE,         tConf.getBooleanProperty("xxx.boolean.1", true));
-		testShouldBeEqual(Boolean.TRUE,         tConf.getBooleanProperty("xxx.boolean.2", false)); // in RepAppDef, not in Props, use RepAppDef(true)
-		testShouldBeEqual(Boolean.FALSE,        tConf.getBooleanProperty("xxx.boolean.3", false)); // Not in RepAppDef, use default value
+		testShouldBeEqual("someSecretPassword", tConf.getProperty       ("xxx.password")); // propdoc:ignore: test main
+		testShouldBeEqual("str",                tConf.getProperty       ("xxx.str")); // propdoc:ignore: test main
+		testShouldBeEqual(Integer.MAX_VALUE,    tConf.getIntProperty    ("xxx.int")); // propdoc:ignore: test main
+		testShouldBeEqual(Long.MAX_VALUE,       tConf.getLongProperty   ("xxx.long")); // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.TRUE,         tConf.getBooleanProperty("xxx.boolean.1", true)); // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.TRUE,         tConf.getBooleanProperty("xxx.boolean.2", false)); // in RepAppDef, not in Props, use RepAppDef(true) // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.FALSE,        tConf.getBooleanProperty("xxx.boolean.3", false)); // Not in RepAppDef, use default value // propdoc:ignore: test main
 
-		testShouldNotBeEqual("someSecretPassword",                tConf.getPropertyRaw_test("xxx.password"));
-		testShouldBeEqual(USE_DEFAULT_PREFIX + "str",             tConf.getPropertyRaw_test("xxx.str"));
-		testShouldBeEqual(USE_DEFAULT_PREFIX + Integer.MAX_VALUE, tConf.getPropertyRaw_test("xxx.int"));
-		testShouldBeEqual(USE_DEFAULT_PREFIX + Long.MAX_VALUE,    tConf.getPropertyRaw_test("xxx.long"));
-		testShouldBeEqual(USE_DEFAULT_PREFIX + Boolean.TRUE,      tConf.getPropertyRaw_test("xxx.boolean.1"));
-		testShouldBeNull(                                         tConf.getPropertyRaw_test("xxx.boolean.2"));
-		testShouldBeNull(                                         tConf.getPropertyRaw_test("xxx.boolean.3"));
+		testShouldNotBeEqual("someSecretPassword",                tConf.getPropertyRaw_test("xxx.password")); // propdoc:ignore: test main
+		testShouldBeEqual(USE_DEFAULT_PREFIX + "str",             tConf.getPropertyRaw_test("xxx.str")); // propdoc:ignore: test main
+		testShouldBeEqual(USE_DEFAULT_PREFIX + Integer.MAX_VALUE, tConf.getPropertyRaw_test("xxx.int")); // propdoc:ignore: test main
+		testShouldBeEqual(USE_DEFAULT_PREFIX + Long.MAX_VALUE,    tConf.getPropertyRaw_test("xxx.long")); // propdoc:ignore: test main
+		testShouldBeEqual(USE_DEFAULT_PREFIX + Boolean.TRUE,      tConf.getPropertyRaw_test("xxx.boolean.1")); // propdoc:ignore: test main
+		testShouldBeNull(                                         tConf.getPropertyRaw_test("xxx.boolean.2")); // propdoc:ignore: test main
+		testShouldBeNull(                                         tConf.getPropertyRaw_test("xxx.boolean.3")); // propdoc:ignore: test main
 
 		
 		System.out.println("--- SOME NON DEFAULT VALUES --------");
@@ -3382,45 +3382,45 @@ extends Properties
 		tConf.setProperty("xxx.long",      1L);
 		tConf.setProperty("xxx.boolean.1", Boolean.FALSE);
 
-		System.out.println("xxx.password  = '" + tConf.getProperty       ("xxx.password")         + "'.");
-		System.out.println("xxx.str       = '" + tConf.getProperty       ("xxx.str")              + "'.");
-		System.out.println("xxx.int       = '" + tConf.getIntProperty    ("xxx.int")              + "'.");
-		System.out.println("xxx.long      = '" + tConf.getLongProperty   ("xxx.long")             + "'.");
-		System.out.println("xxx.boolean.1 = '" + tConf.getBooleanProperty("xxx.boolean.1", true)  + "'.");
-		System.out.println("xxx.boolean.2 = '" + tConf.getBooleanProperty("xxx.boolean.2", false) + "'.");
-		System.out.println("xxx.boolean.3 = '" + tConf.getBooleanProperty("xxx.boolean.3", false) + "'.");
+		System.out.println("xxx.password  = '" + tConf.getProperty       ("xxx.password")         + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.str       = '" + tConf.getProperty       ("xxx.str")              + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.int       = '" + tConf.getIntProperty    ("xxx.int")              + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.long      = '" + tConf.getLongProperty   ("xxx.long")             + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.1 = '" + tConf.getBooleanProperty("xxx.boolean.1", true)  + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.2 = '" + tConf.getBooleanProperty("xxx.boolean.2", false) + "'."); // propdoc:ignore: test main
+		System.out.println("xxx.boolean.3 = '" + tConf.getBooleanProperty("xxx.boolean.3", false) + "'."); // propdoc:ignore: test main
 
-		System.out.println("RAW: xxx.password  = '" + tConf.getPropertyRaw_test("xxx.password")  + "'.");
-		System.out.println("RAW: xxx.str       = '" + tConf.getPropertyRaw_test("xxx.str")       + "'.");
-		System.out.println("RAW: xxx.int       = '" + tConf.getPropertyRaw_test("xxx.int")       + "'.");
-		System.out.println("RAW: xxx.long      = '" + tConf.getPropertyRaw_test("xxx.long")      + "'.");
-		System.out.println("RAW: xxx.boolean.1 = '" + tConf.getPropertyRaw_test("xxx.boolean.1") + "'.");
-		System.out.println("RAW: xxx.boolean.2 = '" + tConf.getPropertyRaw_test("xxx.boolean.2") + "'.");
-		System.out.println("RAW: xxx.boolean.3 = '" + tConf.getPropertyRaw_test("xxx.boolean.3") + "'.");
+		System.out.println("RAW: xxx.password  = '" + tConf.getPropertyRaw_test("xxx.password")  + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.str       = '" + tConf.getPropertyRaw_test("xxx.str")       + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.int       = '" + tConf.getPropertyRaw_test("xxx.int")       + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.long      = '" + tConf.getPropertyRaw_test("xxx.long")      + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.1 = '" + tConf.getPropertyRaw_test("xxx.boolean.1") + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.2 = '" + tConf.getPropertyRaw_test("xxx.boolean.2") + "'."); // propdoc:ignore: test main
+		System.out.println("RAW: xxx.boolean.3 = '" + tConf.getPropertyRaw_test("xxx.boolean.3") + "'."); // propdoc:ignore: test main
 
-		testShouldHaveValue(tConf.getProperty("xxx.password"));
-		testShouldHaveValue(tConf.getProperty("xxx.str"));
-		testShouldHaveValue(tConf.getProperty("xxx.int"));
-		testShouldHaveValue(tConf.getProperty("xxx.long"));
-		testShouldHaveValue(tConf.getProperty("xxx.boolean.1"));
-		testShouldHaveValue(tConf.getProperty("xxx.boolean.2"));
-		testShouldBeNull   (tConf.getProperty("xxx.boolean.3"));
+		testShouldHaveValue(tConf.getProperty("xxx.password")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.str")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.int")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.long")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.boolean.1")); // propdoc:ignore: test main
+		testShouldHaveValue(tConf.getProperty("xxx.boolean.2")); // propdoc:ignore: test main
+		testShouldBeNull   (tConf.getProperty("xxx.boolean.3")); // propdoc:ignore: test main
 
-		testShouldBeEqual("testPasswd",      tConf.getProperty       ("xxx.password"));
-		testShouldBeEqual("another str",     tConf.getProperty       ("xxx.str"));
-		testShouldBeEqual(1,                 tConf.getIntProperty    ("xxx.int"));
-		testShouldBeEqual(1L,                tConf.getLongProperty   ("xxx.long"));
-		testShouldBeEqual(Boolean.FALSE,     tConf.getBooleanProperty("xxx.boolean.1", true));
-		testShouldBeEqual(Boolean.TRUE,      tConf.getBooleanProperty("xxx.boolean.2", false)); // in RepAppDef, not in Props, use RepAppDef(true)
-		testShouldBeEqual(Boolean.FALSE,     tConf.getBooleanProperty("xxx.boolean.3", false)); // Not in RepAppDef
+		testShouldBeEqual("testPasswd",      tConf.getProperty       ("xxx.password")); // propdoc:ignore: test main
+		testShouldBeEqual("another str",     tConf.getProperty       ("xxx.str")); // propdoc:ignore: test main
+		testShouldBeEqual(1,                 tConf.getIntProperty    ("xxx.int")); // propdoc:ignore: test main
+		testShouldBeEqual(1L,                tConf.getLongProperty   ("xxx.long")); // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.FALSE,     tConf.getBooleanProperty("xxx.boolean.1", true)); // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.TRUE,      tConf.getBooleanProperty("xxx.boolean.2", false)); // in RepAppDef, not in Props, use RepAppDef(true) // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.FALSE,     tConf.getBooleanProperty("xxx.boolean.3", false)); // Not in RepAppDef // propdoc:ignore: test main
 
-		testShouldNotBeEqual("testPasswd",                         tConf.getPropertyRaw_test("xxx.password"));
-		testShouldBeEqual("another str",                           tConf.getPropertyRaw_test("xxx.str"));
-		testShouldBeEqual(1,                 Integer.parseInt(     tConf.getPropertyRaw_test("xxx.int")));
-		testShouldBeEqual(1L,                Long   .parseLong(    tConf.getPropertyRaw_test("xxx.long")));
-		testShouldBeEqual(Boolean.FALSE,     Boolean.parseBoolean( tConf.getPropertyRaw_test("xxx.boolean.1")));
-		testShouldBeNull(                                          tConf.getPropertyRaw_test("xxx.boolean.2"));
-		testShouldBeNull(                                          tConf.getPropertyRaw_test("xxx.boolean.3"));
+		testShouldNotBeEqual("testPasswd",                         tConf.getPropertyRaw_test("xxx.password")); // propdoc:ignore: test main
+		testShouldBeEqual("another str",                           tConf.getPropertyRaw_test("xxx.str")); // propdoc:ignore: test main
+		testShouldBeEqual(1,                 Integer.parseInt(     tConf.getPropertyRaw_test("xxx.int"))); // propdoc:ignore: test main
+		testShouldBeEqual(1L,                Long   .parseLong(    tConf.getPropertyRaw_test("xxx.long"))); // propdoc:ignore: test main
+		testShouldBeEqual(Boolean.FALSE,     Boolean.parseBoolean( tConf.getPropertyRaw_test("xxx.boolean.1"))); // propdoc:ignore: test main
+		testShouldBeNull(                                          tConf.getPropertyRaw_test("xxx.boolean.2")); // propdoc:ignore: test main
+		testShouldBeNull(                                          tConf.getPropertyRaw_test("xxx.boolean.3")); // propdoc:ignore: test main
 	}
 
 	private static void testShouldBeNull(Object v1)

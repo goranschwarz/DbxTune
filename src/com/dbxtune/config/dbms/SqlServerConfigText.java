@@ -36,6 +36,7 @@ import org.apache.logging.log4j.Logger;
 import com.dbxtune.alarm.AlarmHandler;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventCertificateExpiry;
+import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.sqlserver.CmSummary;
 import com.dbxtune.config.dbms.DbmsConfigIssue.Severity;
 import com.dbxtune.config.dict.SqlServerTraceFlagsDictionary;
@@ -49,6 +50,7 @@ import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.SqlServerUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -79,6 +81,13 @@ public abstract class SqlServerConfigText
 
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DBMS Config, sp_Blitz: the `@CheckUserDatabaseObjects` parameter (1 = also check the objects in the user databases: slower).")
+	public static final String PROPKEY_spBlitzCheckUserDatabaseObjects = "DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects";
+	public static final int    DEFAULT_spBlitzCheckUserDatabaseObjects = 0;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "DBMS Config, sp_Blitz: the `@CheckServerInfo` parameter (1 = also list server information).")
+	public static final String PROPKEY_spBlitzCheckServerInfo          = "DbmsConfig.SpBlitz.param.checkServerInfo";
+	public static final int    DEFAULT_spBlitzCheckServerInfo          = 1;
 
 	public static void createAndRegisterAllInstances()
 	{
@@ -213,8 +222,30 @@ public abstract class SqlServerConfigText
 			}
 			else
 			{
+				String adminDbs = CounterSampleCatalogIteratorSqlServer.getManagedServiceAdminDbsSqlInList();
 				sql += "" +
-					"exec sys.sp_MSforeachdb 'select convert(varchar(60),''?'') as dbname, * from [?].sys.database_scoped_configurations' \n" +
+					"declare @dbname sysname \n" +
+					"declare @cmd nvarchar(max) \n" +
+					"declare db_cur cursor local fast_forward for \n" +
+					"    select name from sys.databases \n" +
+					"    where state = 0 \n" +
+					"      and has_dbaccess(name) = 1 \n" +
+					"      and name not in (" + adminDbs + ") \n" +
+					"open db_cur \n" +
+					"fetch next from db_cur into @dbname \n" +
+					"while @@fetch_status = 0 \n" +
+					"begin \n" +
+					"    begin try \n" +
+					"        set @cmd = N'select convert(varchar(60), @p_db) as dbname, * from ' + quotename(@dbname) + N'.sys.database_scoped_configurations' \n" +
+					"        exec sp_executesql @cmd, N'@p_db sysname', @p_db = @dbname \n" +
+					"    end try \n" +
+					"    begin catch \n" +
+					"        -- ignore databases that cannot be queried under the current security context \n" +
+					"    end catch \n" +
+					"    fetch next from db_cur into @dbname \n" +
+					"end \n" +
+					"close db_cur \n" +
+					"deallocate db_cur \n" +
 					"go \n" +
 					"";
 			}
@@ -1575,8 +1606,8 @@ public abstract class SqlServerConfigText
 
 		@Override protected String     getSqlCurrentConfig(DbmsVersionInfo versionInfo) 
 		{
-			int    checkUserDatabaseObjects = Configuration.getCombinedConfiguration().getIntProperty("DbmsConfig.SpBlitz.param.CheckUserDatabaseObjects", 0);
-			int    checkServerInfo          = Configuration.getCombinedConfiguration().getIntProperty("DbmsConfig.SpBlitz.param.checkServerInfo"         , 1);
+			int    checkUserDatabaseObjects = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_spBlitzCheckUserDatabaseObjects, DEFAULT_spBlitzCheckUserDatabaseObjects);
+			int    checkServerInfo          = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_spBlitzCheckServerInfo         , DEFAULT_spBlitzCheckServerInfo);
 
 			String procName = "sp_blitz";
 			

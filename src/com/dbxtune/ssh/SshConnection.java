@@ -82,6 +82,14 @@ public class SshConnection
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Log everything the SSH library (JSch) writes, at all levels. For troubleshooting SSH connections.")
+	public static final String PROPKEY_logging_enable = "SshConnection.logging.enable";
+	public static final boolean DEFAULT_logging_enable = false;
+
+
 	private String _username = null;
 	private String _password = null;
 	private String _hostname = null;
@@ -2290,7 +2298,7 @@ public class SshConnection
 		{
 			Configuration conf = Configuration.getCombinedConfiguration();
 			
-			boolean enableAllLogging = conf.getBooleanProperty("SshConnection.logging.enable", false);
+			boolean enableAllLogging = conf.getBooleanProperty(PROPKEY_logging_enable, DEFAULT_logging_enable);
 			if (enableAllLogging)
 			{
 				return true;

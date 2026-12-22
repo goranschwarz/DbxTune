@@ -117,14 +117,52 @@ import com.dbxtune.utils.propdoc.PropDoc.Level;
 
 public class PersistWriterJdbc
     extends PersistWriterBase
+    implements RecordingFileSet
 {
     /** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.INTERNAL, desc = "Debug: when saving a sample fails, log the data of the row that failed.")
+	public static final String PROPKEY_save_onErrorDebugInfo = "PersistWriterJdbc.save.onErrorDebugInfo";
+	public static final boolean DEFAULT_save_onErrorDebugInfo = false;
+
 
 	/*---------------------------------------------------
 	** DEFINITIONS
 	**---------------------------------------------------
 	*/
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's TCP server for the recording database (so other programs can read it while it is recorded).")
+	public static final String  PROPKEY_h2TcpStartServer = "h2.tcp.startServer";
+	public static final boolean DEFAULT_h2TcpStartServer = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's web console for the recording database.")
+	public static final String  PROPKEY_h2WebStartServer = "h2.web.startServer";
+	public static final boolean DEFAULT_h2WebStartServer = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "Start H2's PostgreSQL protocol server for the recording database.")
+	public static final String  PROPKEY_h2PgStartServer  = "h2.pg.startServer";
+	public static final boolean DEFAULT_h2PgStartServer  = true;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's TCP server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2TcpPort = "h2.tcp.port";
+	public static final int     DEFAULT_h2TcpPort = 19092;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's web console; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2WebPort = "h2.web.port";
+	public static final int     DEFAULT_h2WebPort = 18082;
+	@PropDoc(tools = "collectors", level = Level.ADVANCED, restartRequired = true, desc = "First port tried for H2's PostgreSQL protocol server; the next free port is used if it is taken.")
+	public static final String  PROPKEY_h2PgPort  = "h2.pg.port";
+	public static final int     DEFAULT_h2PgPort  = 15435;
+
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "MB", desc = "H2 database cache size (the `CACHE_SIZE` URL option), for the recording database and DbxCentral's database. Not set (-1) = H2's default. Not used when the JDBC URL already has `CACHE_SIZE`.")
+	public static final String  PROPKEY_h2CacheSizeInMb = "dbxtune.h2.cacheSizeInMb";
+	public static final int     DEFAULT_h2CacheSizeInMb = -1;
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, unit = "ms", desc = "H2 `WRITE_DELAY` URL option (how long a commit may wait before it is written to disk), for the recording database and DbxCentral's database. -1 = do not set it. Not used when the JDBC URL already has `WRITE_DELAY`.")
+	public static final String  PROPKEY_h2WriteDelay = "dbxtune.h2.WRITE_DELAY";
+	public static final int     DEFAULT_h2WriteDelay = 2_000;
+	@PropDoc(level = Level.ADVANCED, restartRequired = true, desc = "Extra H2 URL options, for the recording database and DbxCentral's database. Format: `KEY1=val; KEY2=val`")
+	public static final String  PROPKEY_h2UrlExtra = "dbxtune.h2.url.extra";
+	public static final String  DEFAULT_h2UrlExtra = null;
+
 	@PropDoc(level = Level.INTERNAL, desc = "Prefix of the recording writer's properties, also used for `PersistWriterJdbc.ase.option.DYNAMIC_PREPARE` and `PersistWriterJdbc.ase.option.ENABLE_BULK_LOAD` (when the recording database is ASE).")
 	public static final String PROPKEY_BASE                      = "PersistWriterJdbc.";
 	public static final String PROPKEY_PART_jdbcDriver           = "jdbcDriver";
@@ -580,13 +618,13 @@ public class PersistWriterJdbc
 				List<String> webSwitches = new ArrayList<>();
 				List<String> pgSwitches  = new ArrayList<>();
 
-				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.tcp.startServer", true);
-				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty("h2.web.startServer", true);
-				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty("h2.pg.startServer",  true);
+				boolean startTcpServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2TcpStartServer, DEFAULT_h2TcpStartServer);
+				boolean startWebServer = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2WebStartServer, DEFAULT_h2WebStartServer);
+				boolean startPgServer  = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_h2PgStartServer,  DEFAULT_h2PgStartServer);
 
-				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.tcp.port", 19092);
-				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty("h2.web.port", 18082);
-				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty("h2.pg.port",  15435);
+				int     tcpBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2TcpPort, DEFAULT_h2TcpPort);
+				int     webBasePortNumber  = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2WebPort, DEFAULT_h2WebPort);
+				int     pgBasePortNumber   = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_h2PgPort,  DEFAULT_h2PgPort);
 
 				tcpBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(tcpBasePortNumber);
 				webBasePortNumber = NetUtils.getFirstFreeLocalPortNumber(webBasePortNumber);
@@ -1791,7 +1829,7 @@ public class PersistWriterJdbc
 				// If we want to bump up the cache... Default is 64M per GB the JVM has
 				if ( ! urlMap.containsKey("CACHE_SIZE") )
 				{
-					int h2CacheInMb = getConfig().getIntProperty("dbxtune.h2.cacheSizeInMb", -1);
+					int h2CacheInMb = getConfig().getIntProperty(PROPKEY_h2CacheSizeInMb, DEFAULT_h2CacheSizeInMb);
 					if (h2CacheInMb > 0)
 					{
     					int h2CacheInKb = h2CacheInMb * 1024;
@@ -1830,7 +1868,7 @@ public class PersistWriterJdbc
 				if ( ! urlMap.containsKey("WRITE_DELAY") )
 				{
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", -1);
-					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 2_000);
+					int h2WriteDelay = getConfig().getIntProperty(PROPKEY_h2WriteDelay, DEFAULT_h2WriteDelay);
 //					int h2WriteDelay = getConfig().getIntProperty("dbxtune.h2.WRITE_DELAY", 30_000);
 //TODO: set this to 2_000 but right now we seems to have a problem so REVERT back to what we know "worked"
 					if (h2WriteDelay > -1) // set to -1 to disable this option
@@ -1842,7 +1880,7 @@ public class PersistWriterJdbc
 				}
 
 				// Check 'dbxtune.h2.url.extra'... and get values in the format: KEY1=val; KEY2=val
-				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty("dbxtune.h2.url.extra", null), "=", ";");
+				Map<String, String> h2UrlExtraMap = StringUtil.parseCommaStrToMap(getConfig().getProperty(PROPKEY_h2UrlExtra, DEFAULT_h2UrlExtra), "=", ";");
 				if ( ! h2UrlExtraMap.isEmpty() )
 				{
 					for (Entry<String, String> entry : h2UrlExtraMap.entrySet())
@@ -1865,7 +1903,7 @@ public class PersistWriterJdbc
 //				}
 
 				// DB_CLOSE_ON_EXIT = if we have our of SHUTDOWN hook thats closing H2
-				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true");
+				boolean isShutdownHookInstalled = System.getProperty("dbxtune.isShutdownHookInstalled", "false").trim().equalsIgnoreCase("true"); // propdoc:ignore: set by the program
 				if (isShutdownHookInstalled)
 				{
 					if ( ! urlMap.containsKey("DB_CLOSE_ON_EXIT") )
@@ -2537,6 +2575,7 @@ public class PersistWriterJdbc
 	 * NOTE: This might be dangerous to use (especially for long running queries), since it will potentially block the Storage Thread from working (if you use the connection at the same time as the Storge Thread)
 	 * @return
 	 */
+	@Override
 	public DbxConnection getStorageConnection()
 	{
 		return _mainConn;
@@ -2546,24 +2585,10 @@ public class PersistWriterJdbc
 	 * Returns true when the writer is configured to roll to a new H2 database
 	 * at each date boundary (i.e. the JDBC URL contains a rolling {@code ${DATE}} variable).
 	 */
+	@Override
 	public boolean isH2DateRolling()
 	{
 		return _h2NewDbOnDateChange;
-	}
-
-	/**
-	 * Formats the given date using the same date-key pattern the writer uses for
-	 * database file naming (e.g. {@code "2026-03-14"} or {@code "2026-03-14_06.00"}).
-	 *
-	 * @param  date  the date to format
-	 * @return       formatted date string, or null if date rolling is not active
-	 */
-	public String formatDateKeyForDbRecording(java.util.Date date)
-	{
-		if (!_h2NewDbOnDateChange) 
-			return null;
-
-		return new SimpleDateFormat(_h2DbDateParseFormat).format(date);
 	}
 
 	/**
@@ -2571,168 +2596,41 @@ public class PersistWriterJdbc
 	 * (e.g. {@code "2026-03-20"} for a daily-rolling database).
 	 * Returns null when date rolling is not active or the first sample has not yet been written.
 	 */
+	@Override
 	public String getCurrentRecordingDatabaseDateKey()
 	{
 		return _h2LastDateChange;
 	}
 
-	/**
-	 * Opens a new <em>read-only</em> DbxConnection to the H2 database file that corresponds
-	 * to the given date. The caller is responsible for closing the returned connection when done.
-	 * <p>
-	 * Returns {@code null} when:
-	 * <ul>
-	 *   <li>date-based rolling is not active ({@code h2NewDbOnDateChange=false}),</li>
-	 *   <li>the current database URL cannot be adapted to the requested date,</li>
-	 *   <li>the target {@code .mv.db} file does not exist on disk, or</li>
-	 *   <li>the JDBC connection cannot be established.</li>
-	 * </ul>
-	 * <p>
-	 * The {@code ;ACCESS_MODE_DATA=r} option is appended to the JDBC URL to open H2 in
-	 * read-only mode, preventing any accidental writes to the historical database.
-	 *
-	 * @param  date  the target date / sample timestamp
-	 * @return       a read-only DbxConnection, or null
-	 * @throws Exception if the JDBC driver cannot be loaded or the connection fails
-	 */
-	public DbxConnection openHistoricalConnection(java.util.Date date) throws Exception
+	/** {@link RecordingFileSet}: the date format of the {@code ${DATE}} part in the file names */
+	@Override
+	public String getRecordingDateFormat()
 	{
-		if (!_h2NewDbOnDateChange)     return null;
-		if (_h2LastDateChange == null) return null;
+		return _h2DbDateParseFormat;
+	}
 
-		// _lastUsedUrl is the fully-substituted URL (date already resolved in the string).
-		// Fall back to asking the live connection's metadata if _lastUsedUrl is somehow null.
-		String currentUrl = _lastUsedUrl;
-		if (currentUrl == null && _mainConn != null)
+	/** {@link RecordingFileSet}: the URL of the database now written to (the date already resolved) */
+	@Override
+	public String getRecordingUrl()
+	{
+		String url = _lastUsedUrl;
+		if (url == null && _mainConn != null)
 		{
-			try { currentUrl = _mainConn.getMetaData().getURL(); }
+			try { url = _mainConn.getMetaData().getURL(); }
 			catch (Exception ex) { return null; }
 		}
-		if (currentUrl == null) return null;
+		return url;
+	}
 
-		String newDateStr = new java.text.SimpleDateFormat(_h2DbDateParseFormat).format(date);
-
-		// Safety check: if the current date key is not in the URL, we cannot substitute it
-		if (!currentUrl.contains(_h2LastDateChange))
-		{
-			_logger.warn("openHistoricalConnection: Cannot locate current date key '" + _h2LastDateChange
-					+ "' in URL '" + currentUrl + "'. Cannot derive historical URL.");
-			return null;
-		}
-
-		String histUrl = currentUrl.replace(_h2LastDateChange, newDateStr);
-
-		// Verify the .mv.db file exists BEFORE connecting.
-		// Without this check, H2 would silently CREATE a new (empty) database at that path.
-		H2UrlHelper urlHelper = new H2UrlHelper(histUrl);
-		java.io.File dbFile = urlHelper.getDbFile();
-		if (dbFile == null || !dbFile.exists())
-		{
-			_logger.debug("openHistoricalConnection: H2 database file not found for dateKey='"
-					+ newDateStr + "', expected file: " + dbFile);
-			return null;
-		}
-
-		// Append ;ACCESS_MODE_DATA=r so H2 opens the file read-only
-		String roUrl = histUrl + ";ACCESS_MODE_DATA=r";
-
+	/** {@link RecordingFileSet}: driver, user and password for the other days' databases (no URL) */
+	@Override
+	public ConnectionProp getRecordingConnectionProp()
+	{
 		ConnectionProp connProp = new ConnectionProp();
 		connProp.setDriverClass(_jdbcDriver);
 		connProp.setUsername(_jdbcUser);
 		connProp.setPassword(_jdbcPasswd);
-		connProp.setUrl(roUrl);
-		connProp.setAppName(Version.getAppName() + "-cmHistoricalReader");
-
-		_logger.info("openHistoricalConnection: Opening read-only connection to historical H2 database."
-				+ " dateKey='" + newDateStr + "', file='" + dbFile.getAbsolutePath() + "'");
-		return DbxConnection.connect(null, connProp);
-	}
-
-	/**
-	 * Returns all available H2 date-rolled database date keys, sorted newest-first.
-	 * <p>
-	 * Scans the directory that contains the currently-active H2 database file for
-	 * sibling {@code .mv.db} files that share the same name prefix and suffix but
-	 * differ only in the date-key segment.  The current (live) date key is always
-	 * included in the result.
-	 * <p>
-	 * Returns an empty list when:
-	 * <ul>
-	 *   <li>date rolling is not active ({@code isH2DateRolling() == false}),</li>
-	 *   <li>the current date key is not yet known (first sample not yet written), or</li>
-	 *   <li>the database directory cannot be listed.</li>
-	 * </ul>
-	 *
-	 * @return sorted (newest first) list of date key strings,
-	 *         e.g. {@code ["2026-04-13", "2026-04-12", "2026-04-11"]}
-	 */
-	public List<String> getAvailableRecordingDatabasesDateKeys()
-	{
-		List<String> result = new ArrayList<>();
-
-		if (!_h2NewDbOnDateChange)     return result;
-		if (_h2LastDateChange == null) return result;
-
-		String currentUrl = _lastUsedUrl;
-		if (currentUrl == null && _mainConn != null)
-		{
-			try { currentUrl = _mainConn.getMetaData().getURL(); }
-			catch (Exception ex) 
-			{ 
-				return result; 
-			}
-		}
-
-		if (currentUrl == null)
-			return result;
-		if (!currentUrl.contains(_h2LastDateChange))
-			return result;
-
-		H2UrlHelper urlHelper = new H2UrlHelper(currentUrl);
-		File dbFile = urlHelper.getDbFile();
-		if (dbFile == null) 
-			return result;
-
-		File dir = dbFile.getParentFile();
-		if (dir == null || !dir.isDirectory()) 
-			return result;
-
-		// Derive prefix and suffix that surround the date key in the base filename.
-		// For example: "SqlServerTune_PROD_2026-04-13" with dateKey "2026-04-13"
-		//   → prefix = "SqlServerTune_PROD_", suffix = ""
-		String baseName = dbFile.getName();
-		if      (baseName.endsWith(".mv.db")) baseName = baseName.substring(0, baseName.length() - ".mv.db".length());
-		else if (baseName.endsWith(".h2.db")) baseName = baseName.substring(0, baseName.length() - ".h2.db".length());
-
-		int dateIdx = baseName.indexOf(_h2LastDateChange);
-		if (dateIdx < 0) 
-			return result;
-
-		String prefix = baseName.substring(0, dateIdx);
-		String suffix = baseName.substring(dateIdx + _h2LastDateChange.length());
-
-		File[] files = dir.listFiles();
-		if (files == null) 
-			return result;
-
-		for (File f : files)
-		{
-			String name = f.getName();
-			if (!name.endsWith(".mv.db")) 
-				continue;
-			String base = name.substring(0, name.length() - ".mv.db".length());
-			if (!base.startsWith(prefix)) 
-				continue;
-			if (!suffix.isEmpty() && !base.endsWith(suffix)) 
-				continue;
-
-			String dateKey = base.substring(prefix.length(), base.length() - suffix.length());
-			if (!dateKey.isEmpty())
-				result.add(dateKey);
-		}
-
-		Collections.sort(result, Collections.reverseOrder());
-		return result;
+		return connProp;
 	}
 
 	private boolean dbExecSetting(DbxConnection conn, String sql, boolean logInfo)
@@ -3461,18 +3359,19 @@ public class PersistWriterJdbc
 				{
 					String prefix = cm.getName();
 
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                    , cm.getName());
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                 , cm.isActive()        + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"               , cm.getProblemDesc());
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"            , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"              , cm.getPostponeTime() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"              , cm.getQueryTimeout() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero", cm.isNegativeDiffCountersToZero() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters"           , cm.isPersistCountersEnabled()     + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.abs"       , cm.isPersistCountersAbsEnabled()  + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.diff"      , cm.isPersistCountersDiffEnabled() + "");
-					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.rate"      , cm.isPersistCountersRateEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".cmName"                        , cm.getName());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".isEnabled"                     , cm.isActive()        + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".problemDesc"                   , cm.getProblemDesc());
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".needSrvVersion"                , cm.getDependsOnVersion() > 0 ? cm.getDependsOnVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".srvVersion"                    , cm.isRuntimeInitialized() ? cm.getServerVersionStr() : "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".postponeTime"                  , cm.getPostponeTime() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".queryTimeout"                  , cm.getQueryTimeout() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".negativeDiffCountersToZero"    , cm.isNegativeDiffCountersToZero() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters"               , cm.isPersistCountersEnabled()     + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.abs"           , cm.isPersistCountersAbsEnabled()  + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.diff"          , cm.isPersistCountersDiffEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.rate"          , cm.isPersistCountersRateEnabled() + "");
+					insertSessionParam(conn, ts, schemaName, "cm.info", prefix + ".persistCounters.save.unchanged", cm.isPersistCountersSaveUnchangedEnabled() + "");
 				}
 			}
 
@@ -4860,7 +4759,7 @@ public class PersistWriterJdbc
 		}
 
 		String onErrorDebugInfo = "";
-		boolean onErrorPrintDataInfo = Configuration.getCombinedConfiguration().getBooleanProperty("PersistWriterJdbc.save.onErrorDebugInfo", false);
+		boolean onErrorPrintDataInfo = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_save_onErrorDebugInfo, DEFAULT_save_onErrorDebugInfo);
 //onErrorPrintDataInfo = true; // REMOVE THIS
 
 		try
@@ -4883,10 +4782,21 @@ public class PersistWriterJdbc
 				pstmt = _cachePreparedStatements ? PreparedStatementCache.getPreparedStatement(conn, sql) : conn.prepareStatement(sql);
 			}
 
+			// Skip rows where no diff counter has changed (if 'persistCounters.save.unchanged' is false)
+			// Not for Append CMs: their rows are not the same as the diff rows
+			boolean skipUnchangedRows = ! cm.isPersistCountersSaveUnchangedEnabled() && ! (cm instanceof CountersModelAppend);
+			int     skippedRows       = 0;
+
 			// Loop all rows, and ADD them to the Prepared Statement
 			for (int r=0; r<rowsCount; r++)
 			{
 				onErrorDebugInfo = "";
+
+				if (skipUnchangedRows && cm.isUnchangedRow(r))
+				{
+					skippedRows++;
+					continue;
+				}
 
 				if (isShutdownWithNoWait())
 				{
@@ -5092,7 +5002,7 @@ public class PersistWriterJdbc
 				dcc.storeBatch(conn);
 
 
-			return rowsCount;
+			return rowsCount - skippedRows;
 		}
 		catch (SQLException e)
 		{

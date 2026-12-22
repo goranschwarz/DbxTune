@@ -53,6 +53,7 @@ import com.dbxtune.cache.DbmsObjectIdCacheSqlServer;
 import com.dbxtune.cache.SqlAgentJobInfoCache;
 import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.CountersModel;
+import com.dbxtune.cm.backup.CmBackupStatus;
 import com.dbxtune.cm.os.CmOsDiskSpace;
 import com.dbxtune.cm.os.CmOsIostat;
 import com.dbxtune.cm.os.CmOsMeminfo;
@@ -113,6 +114,7 @@ import com.dbxtune.cm.sqlserver.ToolTipSupplierSqlServer;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.swing.GTable.ITableTooltip;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
 import com.dbxtune.pcs.PersistWriterJdbc;
@@ -326,6 +328,7 @@ extends CounterControllerAbstract
 		CmOsNwInfo           .create(counterController, guiController);
 		CmOsDiskSpace        .create(counterController, guiController);
 		CmOsPs               .create(counterController, guiController);
+		CmBackupStatus       .create(counterController, guiController);   // only active for managed cloud databases (GCP Cloud SQL)
 
 		// USER DEFINED COUNTERS
 		createUserDefinedCounterModels(counterController, guiController);
@@ -740,33 +743,43 @@ extends CounterControllerAbstract
 		// In NOGUI Mode, execute SQL Statements (which was added in above logic) 
 		if (!hasGui && !noGuiSqlFixCmdList.isEmpty())
 		{
-			for (Entry<String, String> entry : noGuiSqlFixCmdList.entrySet())
+			if (versionInfo.isGcpCloudSql() || versionInfo.isAwsRds())
 			{
-				String propKey    = entry.getKey();
-				String sloganName = "-unknown-";
-
-				sql = entry.getValue();
-
-				if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats)) sloganName = "Actual-Query-Plans";
-				if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans))     sloganName = "Live-Query-Plans";
-				
-				try (Statement stmnt = conn.createStatement())
+				String cloudName = versionInfo.isGcpCloudSql() ? "GCP Cloud SQL" : "AWS RDS";
+				_logger.info("Skipping NO-GUI auto-enable DBCC TRACEON command(s) " + noGuiSqlFixCmdList.values()
+						+ " because this instance is " + cloudName + " (sysadmin is not available). "
+						+ "For Actual-Query-Plans on SQL Server 2019+, enable per-database: ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON.");
+			}
+			else
+			{
+				for (Entry<String, String> entry : noGuiSqlFixCmdList.entrySet())
 				{
-					stmnt.executeUpdate(sql);
-					_logger.info("Success setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "'.");
+					String propKey    = entry.getKey();
+					String sloganName = "-unknown-";
+
+					sql = entry.getValue();
+
+					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats)) sloganName = "Actual-Query-Plans";
+					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LiveQueryPlans))     sloganName = "Live-Query-Plans";
 					
-					// Set specific internal options...
-					if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats))
+					try (Statement stmnt = conn.createStatement())
 					{
-						_useLastQueryPlanStats = true;
+						stmnt.executeUpdate(sql);
+						_logger.info("Success setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "'.");
+						
+						// Set specific internal options...
+						if (propKey.equals(PROPKEY_NoGui_AutoEnable_TraceFlag_LastQueryPlanStats))
+						{
+							_useLastQueryPlanStats = true;
+						}
+						
+					}
+					catch(SQLException ex)
+					{
+						_logger.error("FAILED setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "', but we had problems. Continuing anyway. DBMS Error=" + ex.getErrorCode() + ", SQLState=" + ex.getSQLState() + ", Caught: " + ex);
 					}
 					
 				}
-				catch(SQLException ex)
-				{
-					_logger.error("FAILED setting SQL Server traceflag for '" + sloganName + "'. In NO-GUI mode the property '" + propKey + "' was true. The following SQL Command was issued '" + sql + "', but we had problems. Continuing anyway. DBMS Error=" + ex.getErrorCode() + ", SQLState=" + ex.getSQLState() + ", Caught: " + ex);
-				}
-				
 			}
 		}
 	}
@@ -1431,10 +1444,32 @@ extends CounterControllerAbstract
 
 		// Get databases which has Query Store Enabled
 		List<String> enabledDatabases = new ArrayList<>();
+		String adminDbs = CounterSampleCatalogIteratorSqlServer.getManagedServiceAdminDbsSqlInList();
 		String sql = ""
-			    + "declare @dbnames table(dbame nvarchar(128)) \n"
-			    + "INSERT INTO @dbnames \n"
-			    + "exec sys.sp_MSforeachdb 'if has_dbaccess(''?'') = 1 and ''?'' not in (''model'', ''cloudsqladmin'', ''rdsadmin'', ''rdsadmin_ReportServer'', ''rdsadmin_ReportServerTempDB'') select ''?'' from [?].sys.database_query_store_options where desired_state != 0' \n"
+			    + "declare @dbnames table(dbname nvarchar(128)) \n"
+			    + "declare @dbname sysname \n"
+			    + "declare @cmd nvarchar(max) \n"
+			    + "declare db_cur cursor local fast_forward for \n"
+			    + "    select name from sys.databases \n"
+			    + "    where state = 0 \n"
+			    + "      and has_dbaccess(name) = 1 \n"
+			    + "      and name not in ('model', " + adminDbs + ") \n"
+			    + "open db_cur \n"
+			    + "fetch next from db_cur into @dbname \n"
+			    + "while @@fetch_status = 0 \n"
+			    + "begin \n"
+			    + "    begin try \n"
+			    + "        set @cmd = N'select @p_db from ' + quotename(@dbname) + N'.sys.database_query_store_options where desired_state != 0' \n"
+			    + "        insert into @dbnames \n"
+			    + "        exec sp_executesql @cmd, N'@p_db sysname', @p_db = @dbname \n"
+			    + "    end try \n"
+			    + "    begin catch \n"
+			    + "        -- ignore databases that cannot be queried under the current security context \n"
+			    + "    end catch \n"
+			    + "    fetch next from db_cur into @dbname \n"
+			    + "end \n"
+			    + "close db_cur \n"
+			    + "deallocate db_cur \n"
 			    + "SELECT * FROM @dbnames \n"
 			    + "";
 		try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(sql))
@@ -1819,7 +1854,12 @@ extends CounterControllerAbstract
 			_logger.info("On PCS Database Rollover: Skipping 'Capture Backup History', due to Configuration '" + PROPKEY_onPcsDatabaseRollover_captureBackupHistory + "' is set to FALSE.");
 			return;
 		}
-		
+
+		// Managed cloud instance (GCP Cloud SQL): its backups are snapshots that msdb does not show, they are in the cloud provider's API
+		// (on-prem: nothing is written, the msdb 'Backup History' section covers it)
+		if (BackupHistoryExtractor.getCloudConnection(this) != null)
+			BackupHistoryExtractor.extract(this, pcsConn);
+
 		// Open a new connection to the monitored server
 		ConnectionProp connProp = getMonConnection().getConnPropOrDefault();
 		DbxConnection conn = null;
@@ -1986,7 +2026,19 @@ extends CounterControllerAbstract
 		
 		// Populate Object ID Cache
 		if (DbmsObjectIdCache.hasInstance() && DbmsObjectIdCache.getInstance().isBulkLoadOnStartEnabled())
-			DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+		{
+			// The bulk load uses a second connection, which can fail while the server is still starting (the first connection worked).
+			// Do not let that stop the collector: the collector loop retries it later (until then objects are looked up one by one).
+			try
+			{
+				DbmsObjectIdCache.getInstance().getBulk(null); // null == ALL Databases
+			}
+			catch (RuntimeException ex)
+			{
+				DbmsObjectIdCache.getInstance().setBulkLoadDeferred();
+				_logger.warn("BULK load of ObjectId's at noGuiConnect() failed, it will be retried in 60 seconds. Caught: " + ex);
+			}
+		}
 		else
 			_logger.info("Skipping BULK load of ObjectId's at noGuiConnect(), isBulkLoadOnStartEnabled() was NOT enabled. Property '" + DbmsObjectIdCacheSqlServer.PROPKEY_BulkLoadOnStart + "=true|false'.");
 		

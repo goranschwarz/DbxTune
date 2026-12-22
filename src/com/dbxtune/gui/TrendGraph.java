@@ -85,6 +85,7 @@ import com.dbxtune.utils.PlatformUtils;
 import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.SwingUtils;
 import com.dbxtune.utils.Ver;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 import info.monitorenter.gui.chart.Chart2D;
 import info.monitorenter.gui.chart.IAxis;
@@ -115,6 +116,47 @@ implements ActionListener, MouseListener
 {
 	/** Log4j logging. */
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+
+	//-------------------------------------------------------------
+	// Property keys (described for the property catalog)
+	//-------------------------------------------------------------
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show a tooltip with the values when the mouse is over a graph.")
+	public static final String PROPKEY_showToolTip = "TrendGraph.showToolTip";
+	public static final boolean DEFAULT_showToolTip = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the chart background entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowChartBackgroundMenu = "TrendGraph.setShowChartBackgroundMenu";
+	public static final boolean DEFAULT_setShowChartBackgroundMenu = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the chart foreground entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowChartForegroundMenu = "TrendGraph.setShowChartForegroundMenu";
+	public static final boolean DEFAULT_setShowChartForegroundMenu = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the antialiasing entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowAntialiasingMenu = "TrendGraph.setShowAntialiasingMenu";
+	public static final boolean DEFAULT_setShowAntialiasingMenu = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the grid entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowGridMenu = "TrendGraph.setShowGridMenu";
+	public static final boolean DEFAULT_setShowGridMenu = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the tooltip entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowToolTipMenu = "TrendGraph.setShowToolTipMenu";
+	public static final boolean DEFAULT_setShowToolTipMenu = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the highlight entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowHighlightMenu = "TrendGraph.setShowHighlightMenu";
+	public static final boolean DEFAULT_setShowHighlightMenu = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the X axis entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowAxisXMenu = "TrendGraph.setShowAxisXMenu";
+	public static final boolean DEFAULT_setShowAxisXMenu = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the Y axis entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowAxisYMenu = "TrendGraph.setShowAxisYMenu";
+	public static final boolean DEFAULT_setShowAxisYMenu = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the axis formatter entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowAxisFormatterMenu = "TrendGraph.setShowAxisFormatterMenu";
+	public static final boolean DEFAULT_setShowAxisFormatterMenu = false;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the print entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowPrintMenu = "TrendGraph.setShowPrintMenu";
+	public static final boolean DEFAULT_setShowPrintMenu = true;
+	@PropDoc(level = PropDoc.Level.ADVANCED, desc = "Swing GUI graphs: show the save entry in the graph's right click menu.")
+	public static final String PROPKEY_setShowSaveMenu = "TrendGraph.setShowSaveMenu";
+	public static final boolean DEFAULT_setShowSaveMenu = false;
+
 
 	public static final int TYPE_BY_COL = CountersModel.GRAPH_TYPE_BY_COL;
 	public static final int TYPE_BY_ROW = CountersModel.GRAPH_TYPE_BY_ROW;
@@ -194,20 +236,20 @@ implements ActionListener, MouseListener
 
 		Configuration conf = Configuration.getCombinedConfiguration();
 		
-		boolean showToolTip = conf.getBooleanProperty("TrendGraph.showToolTip", false);
+		boolean showToolTip = conf.getBooleanProperty(PROPKEY_showToolTip, DEFAULT_showToolTip);
 		
 		LayoutFactory lf = LayoutFactory.getInstance();
-		lf.setShowChartBackgroundMenu( conf.getBooleanProperty("TrendGraph.setShowChartBackgroundMenu",    true));
-		lf.setShowChartForegroundMenu( conf.getBooleanProperty("TrendGraph.setShowChartForegroundMenu",    true));
-		lf.setShowAntialiasingMenu   ( conf.getBooleanProperty("TrendGraph.setShowAntialiasingMenu",       true));
-		lf.setShowGridMenu           ( conf.getBooleanProperty("TrendGraph.setShowGridMenu",               true));
-		lf.setShowToolTipMenu        ( conf.getBooleanProperty("TrendGraph.setShowToolTipMenu",            false));
-		lf.setShowHighlightMenu      ( conf.getBooleanProperty("TrendGraph.setShowHighlightMenu",          false));
-		lf.setShowAxisXMenu          ( conf.getBooleanProperty("TrendGraph.setShowAxisXMenu",              false));
-		lf.setShowAxisYMenu          ( conf.getBooleanProperty("TrendGraph.setShowAxisYMenu",              false));
-		lf.setShowAxisFormatterMenu  ( conf.getBooleanProperty("TrendGraph.setShowAxisFormatterMenu",      false));
-		lf.setShowPrintMenu          ( conf.getBooleanProperty("TrendGraph.setShowPrintMenu",              true));
-		lf.setShowSaveMenu           ( conf.getBooleanProperty("TrendGraph.setShowSaveMenu",               false));
+		lf.setShowChartBackgroundMenu( conf.getBooleanProperty(PROPKEY_setShowChartBackgroundMenu,    DEFAULT_setShowChartBackgroundMenu));
+		lf.setShowChartForegroundMenu( conf.getBooleanProperty(PROPKEY_setShowChartForegroundMenu,    DEFAULT_setShowChartForegroundMenu));
+		lf.setShowAntialiasingMenu   ( conf.getBooleanProperty(PROPKEY_setShowAntialiasingMenu,       DEFAULT_setShowAntialiasingMenu));
+		lf.setShowGridMenu           ( conf.getBooleanProperty(PROPKEY_setShowGridMenu,               DEFAULT_setShowGridMenu));
+		lf.setShowToolTipMenu        ( conf.getBooleanProperty(PROPKEY_setShowToolTipMenu,            DEFAULT_setShowToolTipMenu));
+		lf.setShowHighlightMenu      ( conf.getBooleanProperty(PROPKEY_setShowHighlightMenu,          DEFAULT_setShowHighlightMenu));
+		lf.setShowAxisXMenu          ( conf.getBooleanProperty(PROPKEY_setShowAxisXMenu,              DEFAULT_setShowAxisXMenu));
+		lf.setShowAxisYMenu          ( conf.getBooleanProperty(PROPKEY_setShowAxisYMenu,              DEFAULT_setShowAxisYMenu));
+		lf.setShowAxisFormatterMenu  ( conf.getBooleanProperty(PROPKEY_setShowAxisFormatterMenu,      DEFAULT_setShowAxisFormatterMenu));
+		lf.setShowPrintMenu          ( conf.getBooleanProperty(PROPKEY_setShowPrintMenu,              DEFAULT_setShowPrintMenu));
+		lf.setShowSaveMenu           ( conf.getBooleanProperty(PROPKEY_setShowSaveMenu,               DEFAULT_setShowSaveMenu));
 		
 		_pctGraph = pct;
 //		_chart = new Chart2D();

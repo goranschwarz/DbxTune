@@ -1031,7 +1031,7 @@ extends CountersModelAppend
 					{
 						if (entry.getLogFileName() != null)
 							_pg_current_logfile = entry.getLogFileName();
-						newSample.addRow(this, entry.toCmErrorLogRow());
+						newSample.addRow(this, entry.toPostgresCmErrorLogRow());
 					}
 				}
 			}

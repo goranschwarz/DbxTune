@@ -28,6 +28,16 @@ extends AlarmEvent
 {
 	private static final long serialVersionUID = 1L;
 
+	// Raised by H2WriterStat (no CM): nothing marks 'H2WriterStat' as "undergone alarm detection" in a scan
+	// where the load is below the threshold, so it must be cancelled by TimeToLive in AlarmHandler.checkForCancelations().
+	// Raised by CmOsUptime: the CM does the alarm detection, so keep the normal behavior.
+	// Checked by serviceInfo (not a field) so alarms restored at startup are covered too.
+	@Override
+	public boolean isAlwaysCancelable()
+	{
+		return "H2WriterStat".equals(getServiceInfo());
+	}
+
 	public enum RangeType
 	{
 		RANGE_1_MINUTE, RANGE_5_MINUTE, RANGE_15_MINUTE, RANGE_30_MINUTE, RANGE_60_MINUTE

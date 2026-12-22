@@ -100,6 +100,12 @@ public @interface PropDoc
 	/** Other keys that belong with this one */
 	String[] related() default {};
 
+	/** An old key that is still read, but should not be used any more (the docs and the UI say so, the .conf editor marks it) */
+	boolean deprecated() default false;
+
+	/** The key to use instead (implies {@link #deprecated()}) */
+	String replacedBy() default "";
+
 	/**
 	 * The full key, when the constant's value is not the key (or the field is not a String constant).<br>
 	 * May hold placeholders: <code>&lt;CM_NAME&gt;</code>, <code>&lt;COL_NAME&gt;</code>, <code>&lt;SRV_NAME&gt;</code>, <code>&lt;NAME&gt;</code>, ...

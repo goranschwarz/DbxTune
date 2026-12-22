@@ -872,6 +872,7 @@ extends CountersModel
 		String[] lArray = new String[dArray.length];
 		int ap = addSummaryRow ? 1 : 0;
 		double sum = 0;
+		int    sumCount = 0; // databases with a value (for the average: not the template databases, not the ones with no value)
 
 		int rc = this.size();
 		for (int r = 0; r < rc; r++) // we still need to loop all rows...
@@ -884,9 +885,12 @@ extends CountersModel
 				else if (dataType == CountersModel.DATA_DIFF) data = this.getDiffValueAsDouble(r, colname);
 				else if (dataType == CountersModel.DATA_RATE) data = this.getRateValueAsDouble(r, colname);
 				else throw new RuntimeException("dataType(tgName=" + tgdp.getName() + "): Unsupported dataType=" + dataType);
-				
+
 				if (data != null)
+				{
 					sum += data;
+					sumCount++;
+				}
 
 //System.out.println("     xxx: r="+r+", rc="+rc+", ap="+ap+", size()="+size()+", lArray.length="+lArray.length+", dArray.length="+dArray.length+", dbname='"+dbname+"'.");
 				lArray[ap] = dbname;
@@ -898,14 +902,15 @@ extends CountersModel
 		if (addSummaryRow && this.size() > 0)
 		{
 			String sumLabel = "ALL-DBs";
+			Double sumValue = sum;
 			if (doAverageSum)
 			{
 				sumLabel = "AVG-ALL-DBs";
-				sum = sum / (this.size() * 1.0);
+				sumValue = sumCount > 0 ? sum / sumCount : null;
 			}
-				
+
 			lArray[0] = sumLabel;
-			dArray[0] = sum;
+			dArray[0] = sumValue;
 		}
 
 		// Set the values
@@ -921,7 +926,40 @@ extends CountersModel
 		if (GRAPH_NAME_CONNECTIONS              .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_ABS,  false, false, "numbackends");
 		if (GRAPH_NAME_COMMITS                  .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , false, "xact_commit");
 		if (GRAPH_NAME_ROLLBACKS                .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , false, "xact_rollback");
-		if (GRAPH_NAME_CACHE_HIT_PCT            .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , true , "cache_hit_pct");
+		if (GRAPH_NAME_CACHE_HIT_PCT            .equals(tgdp.getName()))
+		{
+			// Per database: cache_hit_pct, null when the database read no blocks in the sample (a gap, not 0%)
+			// AVG-ALL-DBs: the hit percent of ALL block reads (blks_hit / total_reads over all databases), so busy databases weigh more than idle ones
+			Double[] dArray = new Double[this.size() + 1];
+			String[] lArray = new String[dArray.length];
+			int ap = 1;
+			long sumHit   = 0;
+			long sumReads = 0;
+
+			for (int r = 0; r < this.size(); r++)
+			{
+				String dbname = this.getAbsString(r, "datname");
+				if (dbname != null && !dbname.startsWith("template"))
+				{
+					Double hit   = this.getDiffValueAsDouble(r, "blks_hit");
+					Double reads = this.getDiffValueAsDouble(r, "total_reads");
+					if (hit != null && reads != null)
+					{
+						sumHit   += hit  .longValue();
+						sumReads += reads.longValue();
+					}
+
+					lArray[ap] = dbname;
+					dArray[ap] = this.getRateValueAsDouble(r, "cache_hit_pct");
+					ap++;
+				}
+			}
+
+			lArray[0] = "AVG-ALL-DBs";
+			dArray[0] = sumReads > 0 ? MathUtils.round(100.0 * sumHit / sumReads, 2) : null;
+
+			tgdp.setDataPoint(this.getTimestamp(), lArray, dArray);
+		}
 		if (GRAPH_NAME_TOTAL_READS              .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , false, "total_reads");
 		if (GRAPH_NAME_READS                    .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , false, "blks_read");
 		if (GRAPH_NAME_CACHE_HITS               .equals(tgdp.getName())) localUpdateGraphData(tgdp, CountersModel.DATA_RATE, true , false, "blks_hit");

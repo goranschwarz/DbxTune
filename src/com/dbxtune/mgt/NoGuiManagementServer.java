@@ -21,12 +21,16 @@
  ******************************************************************************/
 package com.dbxtune.mgt;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.net.BindException;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.EnumSet;
+
+import javax.servlet.DispatcherType;
 
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -34,10 +38,33 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.ErrorHandler;
+import org.eclipse.jetty.servlet.DefaultServlet;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
+import com.dbxtune.central.controllers.AseDeadlockParseServlet;
+import com.dbxtune.central.controllers.Db2DeadlockParseServlet;
+import com.dbxtune.central.controllers.DeadlockAseServlet;
+import com.dbxtune.central.controllers.DeadlockDb2Servlet;
+import com.dbxtune.central.controllers.DeadlockMySqlServlet;
+import com.dbxtune.central.controllers.DeadlockOracleServlet;
+import com.dbxtune.central.controllers.DeadlockPostgresServlet;
+import com.dbxtune.central.controllers.DeadlockSqlServerServlet;
+import com.dbxtune.central.controllers.MySqlDeadlockParseServlet;
+import com.dbxtune.central.controllers.OracleDeadlockParseServlet;
+import com.dbxtune.central.controllers.PostgresDeadlockParseServlet;
+import com.dbxtune.central.controllers.ShowplanAseServlet;
+import com.dbxtune.central.controllers.ShowplanDb2Servlet;
+import com.dbxtune.central.controllers.ShowplanIndexServlet;
+import com.dbxtune.central.controllers.ShowplanMySqlServlet;
+import com.dbxtune.central.controllers.ShowplanOracleServlet;
+import com.dbxtune.central.controllers.ShowplanPostgresServlet;
+import com.dbxtune.central.controllers.ShowplanSqlServerServlet;
+import com.dbxtune.central.controllers.SqlServerDeadlockParseServlet;
+import com.dbxtune.mgt.controllers.LocalModeServlet;
+import com.dbxtune.mgt.controllers.LocalPlanHandoffServlet;
+import com.dbxtune.utils.DbxEnvironment;
 import com.dbxtune.mgt.controllers.ErrorsServlet;
 import com.dbxtune.mgt.controllers.ExecSqlServlet;
 import com.dbxtune.mgt.controllers.CmDataServlet;
@@ -414,6 +441,155 @@ public class NoGuiManagementServer
 		{
 			_logger.warn("Failed to start NO-GUI Management Server (exhausted available ports, startPort=" + startPort + ", maxPort=" + maxPort + ", see messages above). No management via HTTP will be available.");
 		}
+	}
+
+	/**
+	 * Start the GUI's local web server: the web pages (Top SQL Explorer, the plan viewers) and the read-only data
+	 * servlets they use, so a GUI user gets them without a DbxCentral. Every request needs the access token
+	 * ({@link LocalWebAccessFilter}). The servlets that change things or reach the monitored DBMS (config set, restart,
+	 * exec-sql, ...) are not on it.
+	 * <p>
+	 * Not started by the NO-GUI collector: that one is {@link #startServer()}, unchanged.
+	 *
+	 * @param listenAddress  "127.0.0.1" (this computer only) or "0.0.0.0" (all network interfaces)
+	 * @param port           the port; 0 = the first free port from 8900
+	 * @throws Exception when it can't start (for example the port is busy: the message says so)
+	 */
+	public void startLocalWebServer(String listenAddress, int port)
+	throws Exception
+	{
+		if (port == 0)
+			port = findAvailablePort(DEFAULT_NOGUI_MANAGEMENT_http_listener_port, 1_000);
+
+		String webDir = System.getProperty(DbxEnvironment.DBXTUNE_HOME, ".") + File.separator + "resources" + File.separator + "WebContent";
+		if ( ! new File(webDir, "top-sql.html").exists() )
+			throw new Exception("The web pages were not found in '" + webDir + "' (DBXTUNE_HOME is '" + System.getProperty(DbxEnvironment.DBXTUNE_HOME) + "').");
+
+		QueuedThreadPool threadPool = new QueuedThreadPool();
+		threadPool.setMinThreads(2);
+		threadPool.setMaxThreads(20);
+		threadPool.setIdleTimeout(60_000);
+		threadPool.setName("LocalWebThreadPool");
+
+		Server server = new Server(threadPool);
+
+		ServerConnector http = new ServerConnector(server);
+		http.setHost(listenAddress);
+		http.setPort(port);
+		http.setIdleTimeout(30_000);
+		server.addConnector(http);
+
+		ErrorHandler errorHandler = new ErrorHandler();
+		errorHandler.setShowStacks(false);
+		errorHandler.setShowServlet(false);
+		server.addBean(errorHandler);
+
+		ServletContextHandler context = new ServletContextHandler(ServletContextHandler.NO_SESSIONS);
+		context.setContextPath("/");
+		context.setResourceBase(webDir);
+		context.setWelcomeFiles(new String[] { "top-sql.html" });
+		context.setMaxFormContentSize(-1); // the 'detail' POST carries the whole SQL text
+		server.setHandler(context);
+
+		context.addFilter(LocalWebAccessFilter.class, "/*", EnumSet.of(DispatcherType.REQUEST));
+
+		// The read-only data servlets, each on its own path (/api/mgt/...) AND on the path the pages use in DbxCentral (/api/cc/mgt/...)
+		ServletHolder cmList       = new ServletHolder(new CmListServlet());
+		ServletHolder cmData       = new ServletHolder(new CmDataServlet());
+		ServletHolder cmNavSample  = new ServletHolder(new CmNavSampleServlet());
+		ServletHolder dbmsConfig   = new ServletHolder(new DbmsConfigServlet());
+		ServletHolder ddlStorage   = new ServletHolder(new DdlStorageServlet());
+		ServletHolder queryStore   = new ServletHolder(new QueryStoreServlet());
+		ServletHolder topSql       = new ServletHolder(new TopSqlServlet());
+		ServletHolder tableInfo    = new ServletHolder(new TableInfoServlet());
+		ServletHolder recordingDbs = new ServletHolder(new RecordingDatabasesServlet());
+		ServletHolder deadlock     = new ServletHolder(new DeadlockServlet());
+		ServletHolder jobScheduler = new ServletHolder(new JobSchedulerServlet());
+		for (String prefix : new String[] { "/api/mgt", "/api/cc/mgt" })
+		{
+			context.addServlet(cmList      , prefix + "/cm/list");
+			context.addServlet(cmData      , prefix + "/cm/data");
+			context.addServlet(cmNavSample , prefix + "/cm/navSample");
+			context.addServlet(dbmsConfig  , prefix + "/dbms-config");
+			context.addServlet(ddlStorage  , prefix + "/ddl-storage");
+			context.addServlet(queryStore  , prefix + "/query-store");
+			context.addServlet(topSql      , prefix + "/top-sql");
+			context.addServlet(tableInfo   , prefix + "/table-info");
+			context.addServlet(recordingDbs, prefix + "/recording-databases");
+			context.addServlet(deadlock    , prefix + "/deadlock");
+			context.addServlet(jobScheduler, prefix + "/job-scheduler");
+		}
+
+		// What the pages ask DbxCentral itself
+		ServletHolder localMode = new ServletHolder(new LocalModeServlet());
+		context.addServlet(localMode, "/login-check");
+		context.addServlet(localMode, "/api/sessions");
+		context.addServlet(localMode, "/api/graphs");
+		context.addServlet(localMode, "/api/llm/config");
+		context.addServlet(localMode, "/api/login/config");
+		context.addServlet(localMode, "/api/login/providers");
+
+		// The plan viewers (plain page servlets, no DbxCentral state)
+		context.addServlet(new ServletHolder("ShowplanIndex", ShowplanIndexServlet.class), "/showplan");
+		context.addServlet(ShowplanPostgresServlet .class, "/showplan/postgres");
+		context.addServlet(ShowplanSqlServerServlet.class, "/showplan/sqlserver");
+		context.addServlet(ShowplanAseServlet      .class, "/showplan/ase");
+		context.addServlet(ShowplanOracleServlet   .class, "/showplan/oracle");
+		context.addServlet(ShowplanMySqlServlet    .class, "/showplan/mysql");
+		context.addServlet(ShowplanDb2Servlet      .class, "/showplan/db2");
+		context.addServlet(LocalPlanHandoffServlet .class, "/showplan/open"); // a plan (or deadlock) clicked in the GUI
+
+		// The deadlock viewers (plain page servlets as the plan viewers: a pasted or POSTed report)
+		context.addServlet(DeadlockSqlServerServlet.class, "/deadlock/sqlserver");
+		context.addServlet(DeadlockAseServlet      .class, "/deadlock/ase");
+		context.addServlet(DeadlockPostgresServlet .class, "/deadlock/postgres");
+		context.addServlet(DeadlockOracleServlet   .class, "/deadlock/oracle");
+		context.addServlet(DeadlockMySqlServlet    .class, "/deadlock/mysql");
+		context.addServlet(DeadlockDb2Servlet      .class, "/deadlock/db2");
+		context.addServlet(SqlServerDeadlockParseServlet.class, "/api/sqlserver/deadlock-parse"); // the viewers parse the report here
+		context.addServlet(AseDeadlockParseServlet      .class, "/api/ase/deadlock-parse");
+		context.addServlet(PostgresDeadlockParseServlet .class, "/api/postgres/deadlock-parse");
+		context.addServlet(OracleDeadlockParseServlet   .class, "/api/oracle/deadlock-parse");
+		context.addServlet(MySqlDeadlockParseServlet    .class, "/api/mysql/deadlock-parse");
+		context.addServlet(Db2DeadlockParseServlet      .class, "/api/db2/deadlock-parse");
+
+		// Static files (as DbxCentral: no directory listings, browsers revalidate)
+		ServletHolder files = new ServletHolder("default", DefaultServlet.class);
+		files.setInitParameter("dirAllowed"         , "false");
+		files.setInitParameter("cacheControl"       , "no-cache");
+		files.setInitParameter("useFileMappedBuffer", "false");
+		context.addServlet(files, "/");
+
+		// The plan viewers' scripts are copied into WebContent by the build (build.xml); running from the source tree they are still in src/
+		File showplanSrc = new File(System.getProperty(DbxEnvironment.DBXTUNE_HOME, "."), "src/com/dbxtune/sql/showplan");
+		if ( ! new File(webDir, "scripts/showplan/sqlserver").exists() && showplanSrc.isDirectory() )
+		{
+			ServletHolder showplanFiles = new ServletHolder("showplanFiles", DefaultServlet.class);
+			showplanFiles.setInitParameter("resourceBase", showplanSrc.getAbsolutePath());
+			showplanFiles.setInitParameter("pathInfoOnly", "true");
+			showplanFiles.setInitParameter("dirAllowed"  , "false");
+			showplanFiles.setInitParameter("cacheControl", "no-cache");
+			context.addServlet(showplanFiles, "/scripts/showplan/*");
+		}
+
+		_logger.info("Starting the local web server at address '" + listenAddress + "', port " + port + ", web pages from '" + webDir + "'.");
+		try
+		{
+			server.start();
+		}
+		catch (Exception ex)
+		{
+			try { server.stop(); } catch (Exception ignore) {}
+			if (ex instanceof BindException || ex.getCause() instanceof BindException)
+				throw new Exception("Port " + port + " on '" + listenAddress + "' can't be used (" + ex.getMessage() + ")."
+						+ (port < 1024 && !System.getProperty("os.name", "").startsWith("Windows") ? " Ports below 1024 need root on Linux/Unix." : ""), ex);
+			throw ex;
+		}
+
+		_server       = server;
+		_listenerHost = listenAddress;
+		_port         = http.getLocalPort();
+		_logger.info("The local web server is started at address '" + listenAddress + "', port " + _port + ".");
 	}
 
 	/**

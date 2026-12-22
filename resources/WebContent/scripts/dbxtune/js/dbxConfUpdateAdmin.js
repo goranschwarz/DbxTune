@@ -362,14 +362,51 @@ var dbxConfUpdateAdmin = (function()
 		if (row.since)           meta.push('since ' + esc(row.since));
 		if (row.restartRequired) meta.push('<span class="text-warning-emphasis">read at start: a restart is needed</span>');
 		return '<div class="dbx-pa-key">' + esc(row.key)
+			+ (row.deprecated ? ' <span class="badge text-bg-secondary">deprecated</span>' : '')
 			+ (row.level === 'ADVANCED' ? ' <span class="badge text-bg-light border">advanced</span>' : '')
 			+ (internal ? ' <span class="badge text-bg-warning">internal</span>' : '')
 			+ (row.sensitive ? ' <span class="badge text-bg-light border">secret</span>' : '') + '</div>'
 			+ (internal ? '<div class="dbx-pa-internal">' + esc(INTERNAL_NOTE) + '</div>' : '')
+			+ (row.deprecated ? '<div class="dbx-pa-internal">' + esc(deprecatedPlain(row)) + '</div>' : '')
 			+ (HAS_PLACEHOLDER.test(row.key) ? '<div class="dbx-pa-meta"><i>A pattern: the part in brackets is a name (a Counter Model, a provider, ...).</i></div>' : '')
 			+ '<div class="dbx-pa-desc">' + (words && words.length ? markRanges(desc, wordRanges(desc, words), 'mark') : propDocText(desc)) + '</div>'
 			+ (meta.length ? '<div class="dbx-pa-meta">' + meta.join(' &middot; ') + '</div>' : '')
 			+ (extra || '');
+	}
+
+	/** Word wrap of a key's comment: at COMMENT_WIDTH, but no break when the rest of the paragraph ends within COMMENT_SLACK after it (as DbxCentralConfTemplateWriter) */
+	var COMMENT_WIDTH = 120, COMMENT_SLACK = 30;
+
+	/** The description of a key as '## ' lines (a newline in the text is kept), the default on a line of its own */
+	function descCommentLines(row, indent)
+	{
+		var out = [];
+		String(row.desc).replace(/\r/g, '').split('\n').forEach(function(p)
+		{
+			var words = $.trim(p).split(/ +/), line = indent + '##', empty = line.length;
+			words.forEach(function(word, w)
+			{
+				if (!word)
+					return;
+				if (line.length > empty && line.length + 1 + word.length > COMMENT_WIDTH
+					&& line.length + 1 + words.slice(w).join(' ').length > COMMENT_WIDTH + COMMENT_SLACK)
+				{
+					out.push(line);
+					line = indent + '##';
+				}
+				line += ' ' + word;
+			});
+			out.push(line);
+		});
+		if (row['default'] !== undefined && row['default'] !== '' && !row.sensitive)
+			out.push(indent + '## [default: ' + row['default'] + (row.unit ? ' ' + row.unit : '') + ']');
+		return out;
+	}
+
+	/** Why a deprecated key is struck through (plain text) */
+	function deprecatedPlain(row)
+	{
+		return 'Deprecated: still read, but ' + (row.replacedBy ? 'use \'' + row.replacedBy + '\' instead.' : 'it should not be used any more.');
 	}
 
 	/** A floating box (one per name) for the completion info and the hover */
@@ -616,8 +653,8 @@ var dbxConfUpdateAdmin = (function()
 				if (m)
 					hits.push({ row: r, m: m, line: inFile[r.key] });
 			});
-			// not yet in the file first, the internal keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
-			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL') - (b.row.level === 'INTERNAL')) || (b.m.score - a.m.score); });
+			// not yet in the file first, the internal and deprecated keys after the documented ones, then (for ?words) the key hits first; the rows are sorted by key
+			hits.sort(function(a, b) { return ((a.line !== undefined) - (b.line !== undefined)) || ((a.row.level === 'INTERNAL' || !!a.row.deprecated) - (b.row.level === 'INTERNAL' || !!b.row.deprecated)) || (b.m.score - a.m.score); });
 			var shown = hits.slice(0, MAX_HINTS);
 			var data = {
 				from: from,
@@ -634,6 +671,7 @@ var dbxConfUpdateAdmin = (function()
 							el.innerHTML = '<span class="dbx-pa-hk">' + markRanges(h.row.key, h.m.ranges, 'b') + '</span>'
 								+ (h.row.level === 'ADVANCED' ? '<span class="dbx-pa-adv">adv</span>' : '')
 								+ (h.row.level === 'INTERNAL' ? '<span class="dbx-pa-adv dbx-pa-int" title="Internal: not one of the documented settings">int</span>' : '')
+								+ (h.row.deprecated ? '<span class="dbx-pa-adv" title="' + esc(deprecatedPlain(h.row)) + '">old</span>' : '')
 								+ (h.line !== undefined ? '<span class="dbx-pa-in" title="Already set in this file (line ' + (h.line + 1) + ')">&#10003;</span>' : '')
 								+ '<span class="dbx-pa-def">' + esc(def) + '</span>';
 							if (h.line !== undefined)
@@ -706,11 +744,7 @@ var dbxConfUpdateAdmin = (function()
 			var indent = cm2.getLine(lineNo).substring(0, data.from.ch);
 			if (!hasValue && /^\s*$/.test(indent) && row.desc)
 			{
-				var comment = String(row.desc).replace(/\r/g, '').split('\n').map(function(p)
-				{
-					p = $.trim(p);
-					return indent + (p ? '## ' + p : '##');
-				});
+				var comment = descCommentLines(row, indent);
 				if (lineNo === 0 || cm2.getLine(lineNo - 1) !== comment[comment.length - 1])   // not twice
 				{
 					cm2.replaceRange(comment.join('\n') + '\n', { line: lineNo, ch: 0 }, null, 'complete');
@@ -915,12 +949,20 @@ var dbxConfUpdateAdmin = (function()
 				+ '<div class="dbx-pa-meta">Ctrl+Space lists the known keys.</div>';
 		}
 
+		// ---- the issues of the file (the Issues bar of the editor): each check below keeps its own list, fn() after each check ----
+		var keyIssues = [], issueListeners = [];
+		function fireIssues()
+		{
+			issueListeners.forEach(function(fn) { fn(); });
+		}
+
 		// ---- unknown keys (set, not commented out): a yellow underline ----
 		var marks = [], markTimer = null;
 		function markUnknownKeys()
 		{
 			marks.forEach(function(mk) { mk.clear(); });
 			marks = [];
+			keyIssues = [];
 			if (!cat)
 				return;
 			var udcSeen = {}, udcs = {};
@@ -935,6 +977,14 @@ var dbxConfUpdateAdmin = (function()
 				{
 					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
 						{ className: 'dbx-pa-unknown', title: unknownPlain() }));
+					keyIssues.push({ line: ln, type: 'unknownKey', text: m[2] + ': ' + unknownPlain() });
+					return;
+				}
+				if (row.deprecated)
+				{
+					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + m[2].length },
+						{ className: 'dbx-pa-deprecated', title: deprecatedPlain(row) }));
+					keyIssues.push({ line: ln, type: 'deprecated', text: m[2] + ': ' + deprecatedPlain(row) });
 					return;
 				}
 				var uc = unknownCmName(m[2], row, udcs);   // CmSummaryy.postponeTime: the CM name
@@ -942,6 +992,7 @@ var dbxConfUpdateAdmin = (function()
 				{
 					marks.push(cm.markText({ line: ln, ch: m[1].length }, { line: ln, ch: m[1].length + uc.length },
 						{ className: 'dbx-pa-unknown', title: unknownCmPlain(uc) }));
+					keyIssues.push({ line: ln, type: 'unknownKey', text: m[2] + ': ' + unknownCmPlain(uc) });
 					return;
 				}
 				// a User Defined Counter's name: checked at its first key
@@ -953,8 +1004,10 @@ var dbxConfUpdateAdmin = (function()
 					var at = m[1].length + 4;   // after 'udc.'
 					marks.push(cm.markText({ line: ln, ch: at }, { line: ln, ch: at + u[2].length },
 						{ className: up.error ? 'dbx-pa-error' : 'dbx-pa-hint', title: up.text }));
+					keyIssues.push({ line: ln, type: 'udcName', text: 'User Defined Counter \'' + u[2] + '\': ' + up.text });
 				}
 			});
+			fireIssues();
 		}
 		cm.on('change', function()
 		{
@@ -992,6 +1045,7 @@ var dbxConfUpdateAdmin = (function()
 						valueMarks.push(cm.markText({ line: p.line, ch: from }, { line: end, ch: Math.max(end > p.line ? 0 : from + 1, cm.getLine(end).length) },
 							{ className: 'dbx-pa-error', title: 'The collector would not accept this value: ' + p.error }));
 					});
+					fireIssues();
 				});   // no answer (not logged in as admin, an old DbxCentral): no check
 		}
 		loadPropertyCatalog(tool).then(function() { checkValues(); });
@@ -1048,6 +1102,7 @@ var dbxConfUpdateAdmin = (function()
 						secretGutters.push({ lh: cm.addLineClass(sl.line, 'gutter', cls), cls: cls });
 					});
 					secretListeners.forEach(function(fn) { fn(secretLines); });
+					fireIssues();
 					if (done)
 						done(secretLines);
 				})
@@ -1277,6 +1332,27 @@ var dbxConfUpdateAdmin = (function()
 			lookup:      function(key) { return cat ? cat.lookup(key) : null; },
 			/** The values the collector would not accept (the last check): [{ line, key, value, error }] */
 			problems:    function() { return Object.keys(valueProblems).map(function(k) { return valueProblems[k]; }); },
+			/** The issues the editor marks: [{ line (0 based), type: unknownKey | deprecated | udcName | badValue | secret | badEncrypted, text }], sorted by line */
+			issues:      function()
+			{
+				var list = keyIssues.slice();
+				Object.keys(valueProblems).forEach(function(k)
+				{
+					var p = valueProblems[k];
+					list.push({ line: p.line, type: 'badValue', text: p.key + ' = ' + p.value + ': the collector would not accept this value: ' + p.error });
+				});
+				if (aopts.secrets)
+					secretLines.forEach(function(sl)
+					{
+						if (sl.state === 'plain')
+							list.push({ line: sl.line, type: 'secret', text: sl.key + ': ' + SECRET_PLAIN });
+						else if (sl.state === 'badEncrypted')
+							list.push({ line: sl.line, type: 'badEncrypted', text: sl.key + ': ' + sl.reason });
+					});
+				return list.sort(function(a, b) { return a.line - b.line; });
+			},
+			/** fn() after each check of the issues (the keys, the values, the secrets) */
+			onIssues:    function(fn) { issueListeners.push(fn); },
 			togglePanel: togglePanel,
 			/** The secret on line ln (0 based): { line, endLine, key, state: plain | encrypted | badEncrypted | skipped, reason }, null = none (aopts.secrets) */
 			secretAt:       secretAt,
@@ -2107,6 +2183,7 @@ var dbxConfUpdateAdmin = (function()
 			+ '.dbx-pa-box mark { padding: 0; background: #ffe066; color: inherit; }'
 			+ 'html[data-theme="dark"] .dbx-pa-box mark { background: #806600; }'
 			+ '.dbx-pa-unknown { text-decoration: underline wavy #e0a800; text-underline-offset: 3px; }'
+			+ '.dbx-pa-deprecated { text-decoration: line-through #6c757d; }'
 			+ '.dbx-pa-secret { text-decoration: underline dashed #fd7e14; text-underline-offset: 3px; }'
 			+ '.dbx-pa-secret-gutter .CodeMirror-linenumber { background: rgba(253, 126, 20, 0.30); }'
 			+ '.dbx-pa-secret-gutter-bad .CodeMirror-linenumber { background: rgba(220, 53, 69, 0.35); }';
@@ -2274,6 +2351,7 @@ var dbxConfUpdateAdmin = (function()
 				try { st.cm.toTextArea(); } catch (e) {}
 				st.cm = null;
 			}
+			st.assist = null;   // it belongs to the editor
 		}
 
 		function editorText()
@@ -2311,6 +2389,7 @@ var dbxConfUpdateAdmin = (function()
 				+ '</div>'
 				+ '<div class="dbx-pfe-msg"></div>'
 				+ '<div class="dbx-pfe-banners"></div>'
+				+ '<div class="dbx-pfe-issues"></div>'
 				+ '<div class="dbx-pfe-body"><div class="text-muted small py-3"><i class="fa fa-spinner fa-spin"></i> Loading file...</div></div>'
 			);
 		}
@@ -2349,22 +2428,117 @@ var dbxConfUpdateAdmin = (function()
 			if (d && d.secretsMasked)
 				banners += '<div class="alert alert-info py-1 px-2 small mb-2"><i class="fa fa-lock"></i> <b>Secrets are masked</b> (<code>DbxTuneCentral.conf.showSecretsToAdmin = false</code>): the file is read only here.</div>';
 
-			var pr = st.problems;
-			if (pr && pr.problems && pr.problems.length > 0)
-			{
-				var hasErr = pr.problems.some(function(p) { return p.error; });
-				banners += '<div class="alert ' + (hasErr ? 'alert-danger' : 'alert-warning') + ' py-1 px-2 small mb-2"><b>'
-					+ (hasErr ? '<i class="fa fa-times-circle"></i> Not saved: ' : '<i class="fa fa-exclamation-triangle"></i> Saved, but check: ')
-					+ '</b><ul class="mb-0 ps-3">';
-				pr.problems.slice().sort(function(a, b) { return (b.error ? 1 : 0) - (a.error ? 1 : 0) || a.lineNo - b.lineNo; }).forEach(function(p)
-				{
-					banners += '<li>' + (p.error ? '<span class="badge text-bg-danger">error</span> ' : '<span class="badge text-bg-warning">warning</span> ')
-						+ (p.lineNo ? '<a href="#" class="dbx-pfe-gotoline" data-line="' + p.lineNo + '">line ' + p.lineNo + '</a>: ' : '')
-						+ esc(p.message) + '</li>';
-				});
-				banners += '</ul></div>';
-			}
 			$e('dbx-pfe-banners').html(banners);
+		}
+
+		// ---- the Issues bar: what the editor marks (attachPropertyAssist) + the problems DbxCentral found at the last Save ----
+		var ISSUE_TYPES = {   // the chips, in this order
+			badValue:     { label: 'Bad value',         icon: 'fa-times-circle',       danger: true },
+			badEncrypted: { label: 'Won\'t decrypt',    icon: 'fa-lock',               danger: true },
+			saveError:    { label: 'Save error',        icon: 'fa-times-circle',       danger: true },
+			secret:       { label: 'Plain-text secret', icon: 'fa-unlock' },
+			unknownKey:   { label: 'Unknown key',       icon: 'fa-question-circle' },
+			deprecated:   { label: 'Deprecated key',    icon: 'fa-history' },
+			udcName:      { label: 'UDC name',          icon: 'fa-cube' },
+			saveWarning:  { label: 'Save warning',      icon: 'fa-exclamation-triangle' }
+		};
+		st.issueFilter = 'all';   // a type of ISSUE_TYPES, 'all'
+		st.issueNav    = [];      // the issues with a line, of the selected chip, sorted by line (Prev / Next)
+
+		function renderIssues()
+		{
+			var all = st.assist ? st.assist.issues() : [];
+			((st.problems && st.problems.problems) || []).forEach(function(p)
+			{
+				all.push({ line: p.lineNo ? p.lineNo - 1 : -1, type: p.error ? 'saveError' : 'saveWarning', text: p.message });
+			});
+			all.sort(function(a, b) { return a.line - b.line; });
+
+			var $box = $e('dbx-pfe-issues');
+			if (!all.length)
+			{
+				st.issueNav = [];
+				$box.empty();
+				return;
+			}
+			var counts = {};
+			all.forEach(function(i) { counts[i.type] = (counts[i.type] || 0) + 1; });
+			if (st.issueFilter !== 'all' && !counts[st.issueFilter])
+				st.issueFilter = 'all';
+			var shown  = all.filter(function(i) { return st.issueFilter === 'all' || i.type === st.issueFilter; });
+			st.issueNav = shown.filter(function(i) { return i.line >= 0; });
+			var noLine = shown.filter(function(i) { return i.line < 0; });
+			var danger = all.some(function(i) { return ISSUE_TYPES[i.type].danger; });
+
+			function chip(type, label, n)
+			{
+				return '<button type="button" class="btn btn-sm py-0 px-2 dbx-pfe-ifilter ' + (st.issueFilter === type ? 'btn-secondary' : 'btn-outline-secondary') + '" data-type="' + type + '">'
+					+ label + ' <span class="badge ' + (st.issueFilter === type ? 'text-bg-light' : 'text-bg-secondary') + '">' + n + '</span></button>';
+			}
+			var html = '<div class="alert ' + (danger ? 'alert-danger' : 'alert-warning') + ' py-1 px-2 small mb-2">'
+				+ '<div class="d-flex flex-wrap align-items-center gap-1">'
+				+   '<b class="me-1"><i class="fa fa-exclamation-triangle"></i> Issues: ' + all.length + '</b>'
+				+   chip('all', 'All', all.length);
+			Object.keys(ISSUE_TYPES).forEach(function(t)
+			{
+				if (counts[t])
+					html += chip(t, '<i class="fa ' + ISSUE_TYPES[t].icon + '"></i> ' + ISSUE_TYPES[t].label, counts[t]);
+			});
+			html += '<span class="ms-auto d-flex align-items-center gap-1">'
+				+     '<button type="button" class="btn btn-sm btn-outline-secondary py-0 dbx-pfe-iprev" title="The previous issue (Shift+F8)"><i class="fa fa-chevron-up"></i> Prev</button>'
+				+     '<span class="dbx-pfe-ipos text-nowrap text-center" style="min-width:4.5em;"></span>'
+				+     '<button type="button" class="btn btn-sm btn-outline-secondary py-0 dbx-pfe-inext" title="The next issue (F8)">Next <i class="fa fa-chevron-down"></i></button>'
+				+   '</span>'
+				+ '</div>'
+				+ '<div class="dbx-pfe-imsg mt-1" style="white-space:pre-line;"></div>'
+				+ noLine.map(function(i) { return '<div class="mt-1"><span class="badge ' + (ISSUE_TYPES[i.type].danger ? 'text-bg-danger' : 'text-bg-warning') + '">' + ISSUE_TYPES[i.type].label + '</span> ' + esc(i.text) + '</div>'; }).join('')
+				+ '</div>';
+			$box.html(html);
+			showIssuePos();
+		}
+
+		/** "2 of 5" and the text of the issues on the cursor's line */
+		function showIssuePos()
+		{
+			var nav = st.issueNav, cur = st.cm && st.tab === 'edit' ? st.cm.getCursor().line : -1, first = -1, last = -1;
+			for (var i = 0; i < nav.length; i++)
+				if (nav[i].line === cur)
+				{
+					if (first < 0) first = i;
+					last = i;
+				}
+			$e('dbx-pfe-ipos').text(!nav.length ? '0 of 0' : (first < 0 ? '- of ' : (first + 1) + (last > first ? '-' + (last + 1) : '') + ' of ') + nav.length);
+			$e('dbx-pfe-imsg').html(first < 0
+				? '<span class="opacity-75">' + (nav.length ? 'Prev / Next (Shift+F8 / F8) go to the issues.' : 'No issues of this kind on a line.') + '</span>'
+				: nav.slice(first, last + 1).map(function(i)
+				{
+					return '<b>Line ' + (i.line + 1) + ':</b> <span class="badge ' + (ISSUE_TYPES[i.type].danger ? 'text-bg-danger' : 'text-bg-warning') + '">' + ISSUE_TYPES[i.type].label + '</span> ' + esc(i.text);
+				}).join('\n'));
+		}
+
+		/** dir 1 = the next issue below the cursor's line, -1 = the one above (both wrap around) */
+		function gotoIssue(dir)
+		{
+			var nav = st.issueNav;
+			if (!nav.length || !st.cm)
+				return;
+			switchTab('edit');
+			var cur = st.cm.getCursor().line, target = null, i;
+			if (dir > 0)
+			{
+				for (i = 0; i < nav.length && !target; i++)
+					if (nav[i].line > cur) target = nav[i];
+				target = target || nav[0];
+			}
+			else
+			{
+				for (i = nav.length - 1; i >= 0 && !target; i--)
+					if (nav[i].line < cur) target = nav[i];
+				target = target || nav[nav.length - 1];
+			}
+			st.cm.focus();
+			st.cm.setCursor({ line: target.line, ch: 0 });
+			st.cm.scrollIntoView({ line: target.line, ch: 0 }, st.cm.getScrollInfo().clientHeight / 3);
 		}
 
 		function renderCompareOptions()
@@ -2398,6 +2572,7 @@ var dbxConfUpdateAdmin = (function()
 			notifyState();
 			renderCompareOptions();
 			renderBanners();
+			renderIssues();   // the Save problems now, the editor's issues when it has checked the text
 
 			$e('dbx-pfe-body').html(
 				  '<ul class="nav nav-tabs nav-tabs-sm mb-2 dbx-pfe-tabs">'
@@ -2438,11 +2613,14 @@ var dbxConfUpdateAdmin = (function()
 					$e('dbx-pfe-dirty').toggle(st.dirty);
 					notifyState();
 				});
+				st.cm.addKeyMap({ 'F8': function() { gotoIssue(1); }, 'Shift-F8': function() { gotoIssue(-1); } });
+				st.cm.on('cursorActivity', showIssuePos);
 				// What the key on the cursor's line means (the property dictionary: Ctrl+Space, hover; the servlet's propDocs until it is loaded)
 				if (d.kind === 'conf')
 				{
 					var assist = st.assist = attachPropertyAssist(st.cm, catalogTool(d.templateName || d.name), { secrets: !d.readOnly });
 					assist.setButton($e('dbx-pfe-props'));
+					assist.onIssues(renderIssues);
 					assist.onSecrets(function(lines)
 					{
 						var n = lines.filter(function(sl) { return sl.state === 'plain'; }).length;
@@ -2642,7 +2820,7 @@ var dbxConfUpdateAdmin = (function()
 					notifyState();
 					var r = xhr.responseJSON || {};
 					st.problems = (r.problems && r.problems.length > 0) ? r : null;
-					renderBanners();
+					renderIssues();
 					showMsg('Save failed: ' + esc(r.message || ('HTTP ' + xhr.status)), true);
 				}
 			});
@@ -2660,6 +2838,7 @@ var dbxConfUpdateAdmin = (function()
 				renderDiff();
 			else if (st.cm)
 				st.cm.refresh();
+			showIssuePos();
 		}
 
 		// ---- events (namespaced, removed by destroy())
@@ -2729,15 +2908,12 @@ var dbxConfUpdateAdmin = (function()
 			if (st.assist && st.data && !st.data.readOnly && !isNaN(line))
 				st.assist.encryptSecrets([line], encryptDone);
 		});
-		$host.on('click.pfe', '.dbx-pfe-gotoline', function(e)
+		$host.on('click.pfe', '.dbx-pfe-inext', function() { gotoIssue(1); });
+		$host.on('click.pfe', '.dbx-pfe-iprev', function() { gotoIssue(-1); });
+		$host.on('click.pfe', '.dbx-pfe-ifilter', function()
 		{
-			e.preventDefault();
-			var line = parseInt($(this).attr('data-line'), 10) - 1;
-			if (!st.cm || isNaN(line)) return;
-			switchTab('edit');
-			st.cm.focus();
-			st.cm.setCursor({ line: line, ch: 0 });
-			st.cm.scrollIntoView({ line: line, ch: 0 }, 120);
+			st.issueFilter = $(this).attr('data-type');
+			renderIssues();
 		});
 
 		// ---- public

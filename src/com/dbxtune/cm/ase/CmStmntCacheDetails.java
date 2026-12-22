@@ -30,6 +30,7 @@ import java.util.Map;
 
 import javax.naming.NameNotFoundException;
 
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -46,7 +47,6 @@ import com.dbxtune.cm.ase.gui.CmStmntCacheDetailsPanel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.config.dict.RemarkDictionary;
-import com.dbxtune.gui.AsePlanViewer;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.TabularCntrPanel;
 import com.dbxtune.pcs.PcsColumnOptions;
@@ -653,6 +653,8 @@ extends CountersModel
 			if (pos_showplanText > 0)
 			{
 				Object cellVal = getValueAt(modelRow, pos_showplanText);
+				if (cellVal instanceof String && "HasShowplan".equals(colName))
+					return "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "<pre>" + StringEscapeUtils.escapeHtml4((String) cellVal) + "</pre></html>";
 				if (cellVal instanceof String)
 					return toHtmlString((String) cellVal, true);
 			}
@@ -667,9 +669,8 @@ extends CountersModel
 				Object cellVal = getValueAt(modelRow, pos_xmlPlanText);
 				if (cellVal instanceof String)
 				{
-//					return toHtmlString((String) cellVal, false);
-					AsePlanViewer.getInstance().loadXmlDeferred((String) cellVal);
-					return null;
+					// The click opens it in the browser plan viewer (it used to open AsePlanViewer on hover)
+					return "<html>" + "<i>Click the checkbox to open the plan in the browser plan viewer.</i>" + "</html>";
 				}
 			}
 		}

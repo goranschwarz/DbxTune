@@ -121,7 +121,7 @@
 				<classpath>
 					<pathelement location="${build}"/>
 					<pathelement location="${src}"/>
-					<pathelement location="lib/h2-2.5.252.jar"/>
+					<pathelement location="lib/h2-2.6.260.jar"/>
 					<path refid="project.class.path"/>
 				</classpath>
 				<env key="HOME" value="${basedir}/build-propdoc-cm/home"/>
@@ -192,20 +192,22 @@
 	<!--  target: propdoc-coverage -->
 	<!-- - - - - - - - - - - - - - -->
 	<!-- Report: which keys in the GENERIC templates (and DBX_CENTRAL.conf) have no description. Never fails. -->
-	<!-- 'ant propdoc-coverage -Dpropdoc.verbose=-v' lists every key without a description.                   -->
-	<target name="propdoc-coverage" depends="compile" description="report the template keys and PROPKEY_ constants without a description in the property catalog" >
+	<!-- Every key without a description is a TODO line (with Class.java:line). '-Dpropdoc.verbose=-v' adds a line per template. -->
+	<target name="propdoc-coverage" depends="compile" description="report the template keys, PROPKEY_ constants and plain-string keys without a description in the property catalog" >
 		<property name="propdoc.verbose" value=""/>
 		<java classname="com.dbxtune.utils.propdoc.PropDocCoverage" fork="true" failonerror="false" dir="${basedir}" timeout="300000">
 			<classpath>
 				<pathelement location="${build}"/>
 				<pathelement location="${src}"/>
-				<pathelement location="lib/h2-2.5.252.jar"/>
+				<pathelement location="lib/h2-2.6.260.jar"/>
 				<path refid="project.class.path"/>
 			</classpath>
 			<sysproperty key="java.awt.headless" value="true"/>
 			<arg value="resources/dbxcentral/scripts/conf"/>
 			<arg value="-classes"/>
 			<arg value="${build}"/>
+			<arg value="-src"/>
+			<arg value="${src}"/>
 			<arg line="${propdoc.verbose}"/>
 		</java>
 	</target>
@@ -224,7 +226,7 @@
 			<classpath>
 				<pathelement location="${build}"/>
 				<pathelement location="${src}"/>
-				<pathelement location="lib/h2-2.5.252.jar"/>
+				<pathelement location="lib/h2-2.6.260.jar"/>
 				<path refid="project.class.path"/>
 			</classpath>
 			<sysproperty key="java.awt.headless" value="true"/>

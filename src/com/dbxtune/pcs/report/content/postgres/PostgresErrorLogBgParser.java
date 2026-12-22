@@ -39,6 +39,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringEscapeUtils;
 
 import com.dbxtune.gui.ResultSetTableModel;
+import com.dbxtune.pcs.report.content.TopSqlExcludeRules;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.StringUtil;
 
@@ -103,6 +104,8 @@ public class PostgresErrorLogBgParser
 	private static final Pattern DURATION_PATTERN                = Pattern.compile("^duration:\\s+([0-9.]+)\\s*ms(?:\\s+(statement|execute[^:]*|bind[^:]*|parse[^:]*|plan):\\s*(.*))?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final Pattern AUTO_EXPLAIN_QUERY_TEXT_PATTERN = Pattern.compile("Query\\s+Text:\\s*(.+?)(?:\\r?\\n|$)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern AUTO_EXPLAIN_XML_QUERY_PATTERN  = Pattern.compile("<Query-Text>(.*?)</Query-Text>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern AUTO_EXPLAIN_DURATION_PREFIX_PATTERN = Pattern.compile("^(?:[^\\n]*?\\bLOG:\\s+)?duration:\\s*[0-9.]+\\s*ms\\s+plan:\\s*", Pattern.CASE_INSENSITIVE);
+	private static final Pattern AUTO_EXPLAIN_TEXT_END_PATTERN        = Pattern.compile("^\\s*(?:Query\\s+Parameters|Query\\s+Identifier)\\s*:", Pattern.CASE_INSENSITIVE);
 
 	//-------------------------------------------------------------------------
 	// Accumulator state
@@ -573,10 +576,24 @@ public class PostgresErrorLogBgParser
 		if (body == null)
 			return "";
 
-		String trimmed = body.trim();
+		String qt = findAutoExplainQueryText(body);
+		return qt != null ? qt : body.trim();
+	}
+
+	/**
+	 * The {@code Query Text} of an {@code auto_explain} plan (JSON, XML, YAML or TEXT format), the statement as it was
+	 * executed (literals as written, bind parameters as $1, $2...). A leading {@code duration: ... ms  plan:} line is skipped.
+	 * @return null when the plan has no Query Text
+	 */
+	public static String findAutoExplainQueryText(String body)
+	{
+		if (body == null)
+			return null;
+
+		String trimmed = AUTO_EXPLAIN_DURATION_PREFIX_PATTERN.matcher(body.trim()).replaceFirst("").trim();
 
 		// 1. JSON format: { "Query Text": "SELECT ...", "Plan": { ... } }
-		if (trimmed.startsWith("{"))
+		if (trimmed.startsWith("{") || trimmed.startsWith("["))
 		{
 			String jsonSql = extractJsonQueryText(trimmed);
 			if (StringUtil.hasValue(jsonSql))
@@ -595,20 +612,34 @@ public class PostgresErrorLogBgParser
 			}
 		}
 
-		// 3. TEXT / YAML format: Query Text: SELECT ... (YAML may double-quote the value)
+		// 3. TEXT / YAML format: Query Text: SELECT ...
 		Matcher qm = AUTO_EXPLAIN_QUERY_TEXT_PATTERN.matcher(trimmed);
 		if (qm.find())
 		{
-			String qt = qm.group(1).trim();
-			if (qt.length() >= 2 && qt.startsWith("\"") && qt.endsWith("\""))
+			String first = qm.group(1).trim();
+
+			// YAML: the value is one double-quoted (JSON escaped) line
+			if (first.length() >= 2 && first.startsWith("\"") && first.endsWith("\""))
 			{
-				qt = unescapeJsonString(qt.substring(1, qt.length() - 1)).trim();
+				String qt = unescapeJsonString(first.substring(1, first.length() - 1)).trim();
+				return StringUtil.hasValue(qt) ? qt : null;
 			}
-			if (StringUtil.hasValue(qt))
-				return qt;
+
+			// TEXT: the statement keeps its own line breaks, it ends where 'Query Parameters:' / 'Query Identifier:' or the plan (a node with '(cost=') starts
+			StringBuilder sb = new StringBuilder();
+			String[] lines = trimmed.substring(qm.start(1)).split("\\r?\\n", -1);
+			for (int i = 0; i < lines.length; i++)
+			{
+				String ln = lines[i];
+				if (i > 0 && (AUTO_EXPLAIN_TEXT_END_PATTERN.matcher(ln).find() || ln.contains("(cost=")))
+					break;
+				sb.append(ln).append('\n');
+			}
+			String qt = sb.toString().trim();
+			return StringUtil.hasValue(qt) ? qt : null;
 		}
 
-		return trimmed;
+		return null;
 	}
 
 	/** Scan {@code "Query Text": "..."} from an auto_explain JSON plan body, unescaping JSON escapes. */
@@ -1026,6 +1057,15 @@ public class PostgresErrorLogBgParser
 
 	public ResultSetTableModel buildSlowQueriesRstm(int topRows)
 	{
+		return buildSlowQueriesRstm(topRows, null);
+	}
+
+	/**
+	 * @param excludeRules the Top SQL exclude rules (PostgresTopSql.exclude.&lt;name&gt;.*): statements they match are summed into
+	 *                     one row per rule (database '(excluded)', user = the rule name) or left out. null = no rules.
+	 */
+	public ResultSetTableModel buildSlowQueriesRstm(int topRows, TopSqlExcludeRules excludeRules)
+	{
 		ResultSetTableModel rstm = ResultSetTableModel.createEmpty("PostgresErrorLogSlowQueries");
 		rstm.addColumn("database_name",     0,  Types.VARCHAR,   "varchar",   "varchar(100)",  100, -1, "",   String.class);
 		rstm.addColumn("user_name",         1,  Types.VARCHAR,   "varchar",   "varchar(100)",  100, -1, "",   String.class);
@@ -1040,7 +1080,38 @@ public class PostgresErrorLogBgParser
 		rstm.addColumn("last_entry",        10, Types.TIMESTAMP, "timestamp", "timestamp",      23, -1, null, Timestamp.class);
 		rstm.addColumn("example_query",     11, Types.VARCHAR,   "varchar",   "varchar(1000)",1000, -1, "",   String.class);
 
-		List<SlowQueryGroup> sorted = new ArrayList<>(_slowQueryGroups.values());
+		// Exclude rules: 'discard' groups are left out, 'sum' groups are merged into one row per rule
+		List<SlowQueryGroup> sorted = new ArrayList<>();
+		Map<String, SlowQueryGroup> sumGroups = new LinkedHashMap<>();
+		int groupId = 0;
+		for (SlowQueryGroup g : _slowQueryGroups.values())
+		{
+			TopSqlExcludeRules.Rule rule = excludeRules == null ? null : excludeRules.classify(String.valueOf(groupId++), g.exampleQuery, g.execCount, g.durationMsSum);
+			if (rule == null)
+			{
+				sorted.add(g);
+				continue;
+			}
+			if ( ! rule.isSum() )
+				continue;
+
+			SlowQueryGroup sg = sumGroups.computeIfAbsent(rule.getName(), name -> new SlowQueryGroup(PostgresTopSql.EXCLUDED_DBNAME, name, "", "(summed)", ""));
+			sg.execCount     += g.execCount;
+			sg.planCount     += g.planCount;
+			sg.durationMsSum += g.durationMsSum;
+			sg.durationMsMax  = Math.max(sg.durationMsMax, g.durationMsMax);
+			sg.touch(g.firstEntry);
+			sg.touch(g.lastEntry);
+		}
+		for (SlowQueryGroup sg : sumGroups.values())
+		{
+			TopSqlExcludeRules.Rule rule = excludeRules.getRule(sg.userName);
+			List<String> samples = rule.getSamples();
+			sg.exampleQuery = "-- NOT one statement: exclude rule '" + rule.getName() + "' summed " + rule.getIds().size() + " logged statements into this row "
+					+ "(the rules are listed above the table). For example: " + (samples.isEmpty() ? "" : samples.get(0));
+			sorted.add(sg);
+		}
+
 		sorted.sort(Comparator.comparingDouble((SlowQueryGroup g) -> g.durationMsSum).reversed());
 
 		int limit = topRows > 0 ? Math.min(topRows, sorted.size()) : sorted.size();

@@ -59,6 +59,9 @@ extends TabularCntrPanel
 	
 	private void init()
 	{
+		// Click the checkbox -> the plan in the browser plan viewer
+		addPlanClickColumn("HasQueryplan",     "query_plan",    "lastKnownSql", "database_name", "sqlserver");
+		addPlanClickColumn("HasLiveQueryplan", "LiveQueryPlan", "lastKnownSql", "database_name", "sqlserver");
 
 		Configuration conf = Configuration.getCombinedConfiguration();
 		String colorStr = null;

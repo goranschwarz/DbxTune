@@ -93,8 +93,10 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 		<LI><b>dbxConfUpdate</b> -- New tool (<code>dbxConfUpdate.sh/.bat</code>): upgrade your conf files to the latest release templates (your changes are kept), or create a new conf file from a template level</LI>
 		<LI><b>SQL Query Tool</b> -- DbxCentral Admin: run SQL on a monitored DBMS (also in the cloud) via its Collector, and the H2 Console behind the admin login (<code>/admin/h2console/</code>)</LI>
 		<LI><b>DBMS Servers</b> -- DbxCentral Admin: add/edit servers in SERVER_LIST from the web (start script, switches, password, test connection), start/stop/restart the collectors, and edit SERVER_LIST and the start scripts (diff, backups)</LI>
-		<LI><b>Top SQL Explorer</b> -- DbxCentral Tools: top SQL statements (all vendors) over any period from the recordings, by elapsed/CPU/wait/IO/sorts/compiles/executions; compare with yesterday or last week (regressed, new, gone), plan changes on the timeline, Plan Samples chart (when each plan ran and how fast), chatty statements / N+1, Server Load charts (OS or DBMS graphs on the timeline's time axis)</LI>
+		<LI><b>Top SQL Explorer</b> -- DbxCentral Tools: top SQL statements (all vendors) over any period from the recordings, by elapsed/CPU/wait/IO/sorts/compiles/executions; compare with yesterday or last week (regressed, new, gone), plan changes on the timeline, Plan Samples chart (when each plan ran and how fast), chatty statements / N+1, Server Load charts (OS or DBMS graphs on the timeline's time axis), Sample SQL Text (real executions with their literal values: Postgres, MySQL, SQL Server, ASE)</LI>
 		<LI><b>Showplan</b> -- Overview map of a big plan (all plan viewers): drag its frame or click in it to move around; on/off with the "Map" button</LI>
+		<LI><b>Active Alarms panel</b> -- DbxCentral (start page and graphs): Counter Details-style table with column tooltips, sort, move/resize/pin/hide columns and a right-click menu (copy)</LI>
+		<LI><b>Backup History</b> -- Daily Summary Report section and alarms (old, missing or failed backup) for Postgres (pgBackRest, Barman, WAL-G or your own script) and GCP Cloud SQL (Postgres, MySQL, SQL Server)</LI>
         <LI></LI>
 
 		<LI><b>Alarms Handling:</b>
@@ -102,6 +104,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 				<LI>New alarm: AlarmEventSpaceFullPrediction -- When we predict that we will fall "short" on space usage</LI>
 				<LI>New:       Per alarm class <code>&lt;AlarmEventClass&gt;.action=ALARM|REPORT|LOG</code> -- REPORT = only in the alarm history and the Daily Summary Report (not sent to mail/Teams/...), LOG = only in the errorlog. ChattySession and LiteralSql are REPORT by default (override <code>getDefaultAction()</code> in the AlarmEvent class); the action is stored with each alarm (new column <code>alarmAction</code> in the alarm tables of the recording and of DbxCentral: DbxCentral DB version 22). ChattySession is one alarm per login/program (not per session). The DSR alarm section starts with a summary: one row per alarm and object.</LI>
 				<LI>Changed:   SrvDown -- Only the "base" url will be passed</LI>
+				<LI>Changed:   Alarm duration (<code>${duration}</code>, <code>${alarmDuration}</code>, <code>${fullDuration}</code>) is now <code>33d 15h 21m 4s</code> instead of <code>807:21:04 (HH:MM:SS)</code></LI>
 				<LI>Changed:   DbmsVersionString -- Changed from INFO to WARNING</LI>
 				<LI>New alarm: AlarmEventHostMonitorConnectionDown -- (WARNING) When Host Monitoring (SSH) can't connect to the monitored host for more than 300 seconds. Cancelled when the connection works again. Threshold can be changed with <code>no.gui.hostmon.connect.alarm.thresholdInSec = ###</code> (-1 = disable)</LI>
 				<LI>New:       Alarms can now set their values (extended description etc) from the CURRENT data at RAISE, RE-RAISE and CANCEL (<code>AlarmEvent.setAlarmDescriptionProvider(cm, provider)</code>).
@@ -157,8 +160,8 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 	 			<li>To version 9.4.0            Component: MySQL JDBC Driver</li>
 	 			<li>To version 42.7.8           Component: Postgres JDBC Driver</li>
  -->
-	  			<li>To version 2.5.252          Component: H2 Database</li>
-	 			<li>To version 2.28.7           Component: Jsch</li>
+	  			<li>To version 2.6.260          Component: H2 Database</li>
+	 			<li>To version 2.28.9           Component: Jsch</li>
 	 			<li>To version 5.4              Component: JSqlParser</li>
 	 			<li>To version 2.26.1           Component: Log4j2</li>
 	 			<li>To version 2.0.20           Component: slf4j</li>
@@ -574,6 +577,7 @@ or at: <A HREF="http://sourceforge.net/projects/asetune/files/">http://sourcefor
 			<li><b>WAL / Checkpoints / Archiving   </b> -- New section</li>
 			<li><b>Replication / HA                </b> -- New section: standbys, slots, standby replay delay, subscriptions, logical decoding spill</li>
 			<li><b>Top SQL                         </b> -- Ranked on time, disk reads, temp, WAL, calls and plan time</li>
+			<li><b>Top SQL                         </b> -- Exclude rules: statements picked by SQL text (e.g. a nightly COPY backup) are summed into one row or discarded, <code>PostgresTopSql.exclude.&lt;name&gt;.sqlRegex / .mode</code></li>
 			<li><b>Unused Indexes                  </b> -- New section</li>
 			<li><b>Table Bloat                     </b> -- New section, with fix SQL: Postgres 19 <code>REPACK (CONCURRENTLY)</code> without blocking, else VACUUM FULL / pg_repack</li>
 			<li><b>Error Log                       </b> -- New section</li>
