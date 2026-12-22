@@ -1,0 +1,1 @@
+{"pg": [{"backup_id": "20261221T230856", "backup_type": "full", "status": "FAILED"}, {"backup_id": "20261221T230842", "backup_type": "full", "end_time": "Mon Dec 21 23:08:47 2026", "end_time_timestamp": "1797894527", "retention_status": "-", "size": "137.4 MiB", "size_bytes": 144049173, "status": "DONE", "wal_size": "64.0 MiB", "wal_size_bytes": 67108864}]}

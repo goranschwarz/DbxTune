@@ -53,7 +53,7 @@ import com.dbxtune.cache.DbmsObjectIdCacheSqlServer;
 import com.dbxtune.cache.SqlAgentJobInfoCache;
 import com.dbxtune.cm.CounterSampleCatalogIteratorSqlServer;
 import com.dbxtune.cm.CountersModel;
-import com.dbxtune.cm.cloud.CmCloudBackups;
+import com.dbxtune.cm.backup.CmBackupStatus;
 import com.dbxtune.cm.os.CmOsDiskSpace;
 import com.dbxtune.cm.os.CmOsIostat;
 import com.dbxtune.cm.os.CmOsMeminfo;
@@ -114,7 +114,7 @@ import com.dbxtune.cm.sqlserver.ToolTipSupplierSqlServer;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.swing.GTable.ITableTooltip;
-import com.dbxtune.pcs.CloudBackupHistoryExtractor;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.pcs.PersistContainer;
 import com.dbxtune.pcs.PersistContainer.HeaderInfo;
 import com.dbxtune.pcs.PersistWriterJdbc;
@@ -328,7 +328,7 @@ extends CounterControllerAbstract
 		CmOsNwInfo           .create(counterController, guiController);
 		CmOsDiskSpace        .create(counterController, guiController);
 		CmOsPs               .create(counterController, guiController);
-		CmCloudBackups       .create(counterController, guiController);   // only active for managed cloud databases (GCP Cloud SQL)
+		CmBackupStatus       .create(counterController, guiController);   // only active for managed cloud databases (GCP Cloud SQL)
 
 		// USER DEFINED COUNTERS
 		createUserDefinedCounterModels(counterController, guiController);
@@ -1857,8 +1857,8 @@ extends CounterControllerAbstract
 
 		// Managed cloud instance (GCP Cloud SQL): its backups are snapshots that msdb does not show, they are in the cloud provider's API
 		// (on-prem: nothing is written, the msdb 'Backup History' section covers it)
-		if (CloudBackupHistoryExtractor.getCloudConnection(this) != null)
-			CloudBackupHistoryExtractor.extract(this, pcsConn);
+		if (BackupHistoryExtractor.getCloudConnection(this) != null)
+			BackupHistoryExtractor.extract(this, pcsConn);
 
 		// Open a new connection to the monitored server
 		ConnectionProp connProp = getMonConnection().getConnPropOrDefault();

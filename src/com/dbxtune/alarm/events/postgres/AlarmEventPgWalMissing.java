@@ -18,39 +18,44 @@
  * You should have received a copy of the GNU General Public License
  * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
  ******************************************************************************/
-package com.dbxtune.alarm.events;
+package com.dbxtune.alarm.events.postgres;
 
 import com.dbxtune.Version;
+import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.cm.CountersModel;
 
-/**
- * Automated backups are turned OFF for a managed cloud database instance (GCP Cloud SQL, ...). Raised by CmCloudBackups.
- */
-public class AlarmEventCloudBackupDisabled
+public class AlarmEventPgWalMissing
 extends AlarmEvent 
 {
 	private static final long serialVersionUID = 1L;
 
 	/**
-	 * @param cm        The CM
-	 * @param instance  Cloud instance, for example 'project:instance'
+	 * WAL files are missing in the WAL archive: a point in time restore stops at the first one (see CmBackupStatus)
+	 *
+	 * @param cm            The CM
+	 * @param threshold     Threshold
+	 * @param instance      Name from the backup status script
+	 * @param missingCount  Number of missing files
+	 * @param problems      What is missing
 	 */
-	public AlarmEventCloudBackupDisabled(CountersModel cm, String instance)
+	public AlarmEventPgWalMissing(CountersModel cm, int threshold, String instance, int missingCount, String problems)
 	{
 		super(
 				Version.getAppName(), // serviceType
 				cm.getServerName(),   // serviceName
 				cm.getName(),         // serviceInfo
 				instance,             // extraInfo
-				AlarmEvent.Category.OTHER,
+				AlarmEvent.Category.RPO,
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
-				"Automated Cloud Backups are DISABLED for '" + cm.getServerName() + "', instance='" + instance + "'.",
-				null);
+				"WAL files are missing in the archive of Server '" + cm.getServerName() + "', instance='" + instance + "', missing=" + missingCount + ". " + problems + " (threshold=" + threshold + ")",
+				threshold
+				);
 
 		// Set: Time To Live if postpone is enabled
 		setTimeToLive(cm);
 
-		setData(instance);
+		// Set the raw data carrier
+		setData("missing=" + missingCount);
 	}
 }

@@ -34,7 +34,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.pcs.report.content.CloudBackupHistory;
+import com.dbxtune.pcs.report.content.BackupHistory;
 import com.dbxtune.pcs.report.content.DbmsConfigIssues;
 import com.dbxtune.pcs.report.content.os.CmOsNwInfoOverview;
 import com.dbxtune.pcs.report.content.os.OsCpuUsageOverview;
@@ -118,7 +118,7 @@ extends DailySummaryReportDefault
 		// WAL / Checkpoints / Archiving, and Replication / HA
 		addReportEntry( new PostgresWalCheckpoints(this) );
 		addReportEntry( new PostgresReplication   (this) );
-		addReportEntry( new CloudBackupHistory    (this, "Postgres") );   // GCP Cloud SQL: from the cloud API (on-prem: says why there is none)
+		addReportEntry( new BackupHistory    (this, "Postgres") );   // GCP Cloud SQL: from the cloud API (on-prem: says why there is none)
 
 		// Configuration
 		addReportEntry( new PostgresConfiguration(this) );

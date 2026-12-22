@@ -31,8 +31,9 @@ import java.time.OffsetDateTime;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.cloud.CloudBackupHistory.AccessStatus;
-import com.dbxtune.cloud.CloudBackupHistory.BackupRun;
+import com.dbxtune.backup.BackupCatalog;
+import com.dbxtune.backup.BackupCatalog.AccessStatus;
+import com.dbxtune.backup.BackupCatalog.BackupRun;
 import com.dbxtune.utils.StringUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -79,14 +80,14 @@ public class GcpSqlAdminClient
 	 *
 	 * @param sinceDays  Stop paging when the backups are older than this (they come newest first)
 	 * @param maxPages   Max number of pages (of 100 backups) to read; a guard for instances with very many on-demand backups
-	 * @return Never null; see {@link CloudBackupHistory#getAccessStatus()}
+	 * @return Never null; see {@link BackupCatalog#getAccessStatus()}
 	 */
-	public CloudBackupHistory fetchBackupHistory(int sinceDays, int maxPages)
+	public BackupCatalog fetchBackupHistory(int sinceDays, int maxPages)
 	{
 		String project  = _config.getProjectId();
 		String instance = _config.getInstanceId();
 
-		CloudBackupHistory hist = new CloudBackupHistory(CloudProvider.GCP, project, instance);
+		BackupCatalog hist = new BackupCatalog(CloudProvider.GCP.getCode(), project, instance);
 		hist.setPrincipal(GcpCredentialsHelper.detectPrincipalFromFile(_config.getCredentialsFile()));
 
 		String token;
@@ -191,7 +192,7 @@ public class GcpSqlAdminClient
 	}
 
 	/** Package-private for tests */
-	static void parseBackupConfiguration(CloudBackupHistory hist, JsonNode instanceRoot)
+	static void parseBackupConfiguration(BackupCatalog hist, JsonNode instanceRoot)
 	{
 		JsonNode bc = instanceRoot.path("settings").path("backupConfiguration");
 		if (bc.isMissingNode())
@@ -221,7 +222,7 @@ public class GcpSqlAdminClient
 	}
 
 	/** Map a non-200 answer to an access status. Package-private for tests */
-	static void setAccessFromError(CloudBackupHistory hist, GcpHttpClient.Response resp, String permission)
+	static void setAccessFromError(BackupCatalog hist, GcpHttpClient.Response resp, String permission)
 	{
 		int    code = resp.statusCode();
 		String msg  = getErrorMessage(resp.body());

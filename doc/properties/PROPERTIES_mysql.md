@@ -20,6 +20,19 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmActiveStatements.sample.execPlan.minExecTimeInSec` | `5` | Only get the execution plan for statements that has run for more than ## seconds.<br>*since 2026-10-11* |
 | `CmActiveStatements.sample.pidLocks` | `true` | Get the locks (row locks and metadata locks) of the connections that block others, or are blocked (the column 'PidLocks').<br>*since 2026-10-22* |
 
+### CmBackupStatus
+
+| Property | Default | Description |
+|---|---|---|
+| `CmBackupStatus.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventAutoBackupDisabled'.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.CheckFailedCount.gt`<br>**ADVANCED** | `2` | If the backup status could not be read (script missing, no permission, timeout, SSH down, API error) more than ## times in a row then send 'AlarmEventBackupCheckFailed'. Only for a command you have configured, or when the check has worked since the collector started.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful backup, any kind: full, diff, incr) is greater than ## then send 'AlarmEventNoRecentBackup'. Also when no successful backup is found.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest backup that ended has status FAILED then send 'AlarmEventLastBackupFailed' (cloud, Barman, barman-cloud, own script: pgBackRest and WAL-G list complete backups only).<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastFullBackupAgeInHours.gt`<br>**ADVANCED** | `0` | If 'LastFullBackupAgeInHours' (the newest successful FULL backup) is greater than ## then send 'AlarmEventNoRecentBackup'. 0 = off. For a weekly full backup, for example 192 (8 days). Uses the same for/skip srv rules as 'LastBackupAgeInHours'.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.WalMissingCount.gt`<br>**ADVANCED** | `0` | If 'WalMissingCount' (WAL files missing in the archive) is greater than ## then send 'AlarmEventPgWalMissing'. Only when your own script checks the WAL archive (sample: pg_backup_status.sh -a archivedir).<br>*since 2026-12-22* |
+
 ### CmChattyStatements
 
 | Property | Default | Description |
@@ -28,16 +41,6 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmChattyStatements.sample.maxRowsExamined` | `100` | Only statements that examine at most ## rows per execution (average since the statement came into the digest table).<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.resyncMinutes` | `60` | Read ALL cheap statements (not only the ones executed since the previous sample) every ## minutes, and forget statements that are gone from the digest table.<br>*since 2026-11-09* |
 | `CmChattyStatements.sample.topRows` | `20` | Keep the top ## statements by executions in this sample, and the top ## by rows sent in this sample.<br>*since 2026-11-09* |
-
-### CmCloudBackups
-
-| Property | Default | Description |
-|---|---|---|
-| `CmCloudBackups.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventCloudBackupDisabled'.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful cloud backup) is greater than ## then send 'AlarmEventCloudBackupOld'. Also when no successful backup is found.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest cloud backup that ended has status FAILED then send 'AlarmEventLastBackupFailed'.<br>*since 2026-12-21* |
 
 ### CmDeadlocks
 

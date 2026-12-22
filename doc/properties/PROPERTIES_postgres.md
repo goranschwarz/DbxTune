@@ -50,15 +50,18 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `CmActiveStatements.alarm.system.mandatory.contentList.forColName.usename.skip.srv`<br>**ADVANCED** |  | Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated.<br>*since 2026-11-14* |
 | `CmActiveStatements.sample.pidLocks` | `true` | Do 'select &lt;i&gt;someCols&lt;/i&gt; from pg_locks where pid = ?' on every row in the table. This will help us to diagnose what the current SQL statement is locking.<br>*since 2026-10-22* |
 
-### CmCloudBackups
+### CmBackupStatus
 
 | Property | Default | Description |
 |---|---|---|
-| `CmCloudBackups.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventCloudBackupDisabled'.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful cloud backup) is greater than ## then send 'AlarmEventCloudBackupOld'. Also when no successful backup is found.<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
-| `CmCloudBackups.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest cloud backup that ended has status FAILED then send 'AlarmEventLastBackupFailed'.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.BackupsDisabled`<br>**ADVANCED** | `true` | If automated backups are turned off for the cloud instance then send 'AlarmEventAutoBackupDisabled'.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.CheckFailedCount.gt`<br>**ADVANCED** | `2` | If the backup status could not be read (script missing, no permission, timeout, SSH down, API error) more than ## times in a row then send 'AlarmEventBackupCheckFailed'. Only for a command you have configured, or when the check has worked since the collector started.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.for.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Only for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.gt`<br>**ADVANCED** | `26` | If 'LastBackupAgeInHours' (the newest successful backup, any kind: full, diff, incr) is greater than ## then send 'AlarmEventNoRecentBackup'. Also when no successful backup is found.<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupAgeInHours.skip.srv`<br>**ADVANCED** |  | If 'LastBackupAgeInHours' is true; Discard servers listed (regexp is used). Before this rule the 'for/keep' rule is evaluated<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastBackupFailed`<br>**ADVANCED** | `true` | If the newest backup that ended has status FAILED then send 'AlarmEventLastBackupFailed' (cloud, Barman, barman-cloud, own script: pgBackRest and WAL-G list complete backups only).<br>*since 2026-12-21* |
+| `CmBackupStatus.alarm.system.if.LastFullBackupAgeInHours.gt`<br>**ADVANCED** | `0` | If 'LastFullBackupAgeInHours' (the newest successful FULL backup) is greater than ## then send 'AlarmEventNoRecentBackup'. 0 = off. For a weekly full backup, for example 192 (8 days). Uses the same for/skip srv rules as 'LastBackupAgeInHours'.<br>*since 2026-12-22* |
+| `CmBackupStatus.alarm.system.if.WalMissingCount.gt`<br>**ADVANCED** | `0` | If 'WalMissingCount' (WAL files missing in the archive) is greater than ## then send 'AlarmEventPgWalMissing'. Only when your own script checks the WAL archive (sample: pg_backup_status.sh -a archivedir).<br>*since 2026-12-22* |
 
 ### CmErrorLog
 
@@ -294,6 +297,16 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `<APP_NAME>.ObjectLookupInspectorPostgres.function.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a function or procedure is looked up, parse its source and send the tables it uses to the DDL Storage too.<br>*since 2023-01-20* |
 | `<APP_NAME>.ObjectLookupInspectorPostgres.view.parse.send.tables`<br>**ADVANCED** | `true` | DDL Storage: when a view is looked up, parse its SQL text and send the tables it uses to the DDL Storage too.<br>*since 2022-03-05* |
 | `<APP_NAME>.onMonConnect.set.dbms.option.`<br>**ADVANCED** |  | Prefix (starts with the application name) for Postgres session options set on each monitor connection: `PostgresTune.onMonConnect.set.dbms.option.work_mem=256MB` runs `SET SESSION work_mem = '256MB'`. `DEFAULT` = the server default, `noop` = not set. Built in: `work_mem` and `temp_buffers` = 128MB.<br>*since 2022-02-07* |
+
+### PgBackupToolReader
+
+| Property | Default | Description |
+|---|---|---|
+| `PgBackupToolReader.command` |  | Postgres on-prem: the command that lists the backups as JSON (pgbackrest ... info, barman -f json list-backups, barman-cloud-backup-list --format json, wal-g backup-list --json --detail). Blank = found from 'archive_command'. Runs on the DB host through the Host Monitor connection, as written (no sudo is added).<br>*since 2026-12-22* |
+| `PgBackupToolReader.enabled` | `true` | Postgres on-prem: read the backup history from the backup tool (pgBackRest, Barman, barman-cloud, WAL-G) found in 'archive_command'.<br>*since 2026-12-22* |
+| `PgBackupToolReader.sudo.user` | `postgres` | Postgres on-prem: the OS user the backup tool runs as (the command found from 'archive_command' is run with 'sudo -n -u &lt;user&gt;'). Blank = no sudo. Not used when the Host Monitor already logs in as this user.<br>*since 2026-12-22* |
+| `PgBackupToolReader.timeout.seconds` | `60` seconds | Postgres on-prem: the longest a backup tool's list command may run (pgBackRest/WAL-G on object storage and Barman over ssh can be slow).<br>*since 2026-12-22* |
+| `PgBackupToolReader.user.command` |  | Postgres on-prem: your own script that prints the backup history as JSON, for backups that are not made with pgBackRest, Barman, barman-cloud or WAL-G. Exit code 0 = the JSON is valid (also when a backup has failed), not 0 = the check itself failed and the output says why. Samples and the JSON format: resources/dbxcentral/scripts/pg_backup. Runs on the DB host through the Host Monitor connection, as written (no sudo is added). Used before 'PgBackupToolReader.command' and 'archive_command'.<br>*since 2026-12-22* |
 
 ### PostgresChattyStatements
 

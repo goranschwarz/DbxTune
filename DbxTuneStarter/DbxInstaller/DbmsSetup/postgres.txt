@@ -13,6 +13,7 @@
 **   3: Section 2 (the error log)                               OPTIONAL
 **   4: Section 4 (only on a primary with standbys)             OPTIONAL
 **   5: Test the login                                          -> section 5
+**   6: Section 6 (backup history + backup alarms)              OPTIONAL      needs Host Monitoring (SSH) to the DB host
 **
 ** WHAT YOU GET - AND WHAT IS MISSED WITHOUT IT
 **   Step                                  Gives                                                    Missed without it
@@ -207,6 +208,65 @@ SELECT pg_current_logfile();                                                    
 
 
 /*--------------------------------------------------------------------------------------------
+** SECTION 6 (optional): Backup History from the backup tool (pgBackRest, Barman, barman-cloud, WAL-G) or your own script
+**
+** IN A NUTSHELL
+**     Collector host                      DB host
+**     --------------                      -------
+**     1: SQL: read archive_command   -->  Postgres                    which backup tool is used?
+**     2: SSH (Host Monitor login)    -->  the tool's list command     or your own script (PgBackupToolReader.user.command)
+**     3: read the JSON               <--  its output
+**        |
+**        +--> CmBackupStatus, every 15 minutes         --> alarms: old or missing backup (26 hours), failed backup, missing WAL, the check itself fails
+**        +--> the recording, at midnight and before a
+**             manually created report                  --> Daily Summary Report: 'Backup History'
+**
+**   - Nothing is installed on the collector host: the backup tool (or your script) is only needed on the DB host.
+**   - If the history can't be read there is NO alarm: the report and CmBackupStatus (access_status, message) say why, and what to do.
+**   - Failed WAL archiving (archive_command) is something else: CmPgArchiver has an alarm for that, nothing to set up.
+**     Are all the archived files there? Only your own script can check that (see YOUR OWN BACKUP SCRIPT below).
+**   - Google Cloud SQL: read from Google's API instead, see MANAGED SERVICES below.
+**
+** THE DETAILS
+** Postgres keeps no backup history in the database, but the backup tools do. PostgresTune finds the tool in
+** archive_command (the command that sends the WAL to the same repository) and runs the tool's read-only list command
+** on the DB host, through the Host Monitor (SSH) login, as the 'postgres' OS user:
+**     pgBackRest:    sudo -n -u postgres pgbackrest --stanza=<s> --output=json info
+**     Barman:        sudo -n -u postgres ssh barman@<host> 'barman -f json list-backups <srv>; barman -f json check <srv>'
+**                    (the postgres user already has ssh access to the Barman host for barman-wal-archive)
+**     barman-cloud:  sudo -n -u postgres barman-cloud-backup-list --format json <same options> <url> <srv>
+**     WAL-G:         sudo -n -u postgres <same env prefix, e.g. envdir /etc/wal-g.d/env> wal-g backup-list --json --detail
+** Used by: the Daily Summary Report section 'Backup History', and the CmBackupStatus alarms (old backup, failed backup).
+**
+** 1. The Host Monitor needs an OS login on the DB host (GUI: 'Host Monitor' tab, no-GUI: -u <osuser> -p <passwd> or a key file).
+** 2. Let that login run the tool as 'postgres', without a password (only the tools you use; check the paths with 'which'):
+**      visudo -f /etc/sudoers.d/dbxtune
+**        <osuser> ALL=(postgres) NOPASSWD: /usr/bin/pgbackrest
+**        <osuser> ALL=(postgres) NOPASSWD: /usr/local/bin/wal-g, /usr/bin/envdir
+**        <osuser> ALL=(postgres) NOPASSWD: /usr/bin/barman-cloud-backup-list
+**        <osuser> ALL=(postgres) NOPASSWD: /usr/bin/ssh        <-- Barman only: this allows any ssh as postgres; restrict it on the
+**                                                               Barman host if needed (authorized_keys command="...")
+**    Not needed if the Host Monitor already logs in as 'postgres'. Another user: PgBackupToolReader.sudo.user=<user> (blank = no sudo).
+** 3. Test it as the Host Monitor login (should print JSON):
+**      sudo -n -u postgres pgbackrest --stanza=<s> --output=json info
+** Other properties: PgBackupToolReader.command = <full list command, run as written: add sudo yourself> (when archive_command can't tell, e.g. Barman
+** with streaming_archiver), PgBackupToolReader.timeout.seconds = 60, PgBackupToolReader.enabled = false (turn it off).
+** The tool reports only complete backups (pgBackRest, WAL-G): a failed backup is then seen as an old backup.
+**
+** YOUR OWN BACKUP SCRIPT (pg_basebackup, snapshots, ...): let a script print the backup history as JSON, and give it with
+**     PgBackupToolReader.user.command = [sudo -n -u postgres] /home/postgres/admin/bin/pg_backup_status.sh
+** Exit code 0 = the JSON is valid (also when a backup has failed), not 0 = the check itself failed (alarm the third time in a row).
+** It runs every 15 minutes (CmBackupStatus.postponeTime = seconds), at midnight and before a manual Daily Summary Report: it must only look.
+** What it must print (exit code + JSON), and samples (a wrapper that logs each backup + the status script):
+**     resources/dbxcentral/scripts/pg_backup/README.md
+** With '-a <archive directory>' the status script also looks for missing WAL files, and CmBackupStatus raises an alarm for them.
+** Copy them to the DB host. If the script is not readable for the Host Monitor login, add the 'sudo' above and:
+**        <osuser> ALL=(postgres) NOPASSWD: /home/postgres/admin/bin/pg_backup_status.sh
+**--------------------------------------------------------------------------------------------
+*/
+
+
+/*--------------------------------------------------------------------------------------------
 ** MANAGED SERVICES (Amazon RDS / Aurora, Azure Database for PostgreSQL, Google Cloud SQL / AlloyDB)
 **
 ** Section 1 & Section 3 (extensions) work as they are, using the service's admin login (rds_superuser, azure_pg_admin, cloudsqlsuperuser...).
@@ -218,9 +278,10 @@ SELECT pg_current_logfile();                                                    
 ** GOOGLE CLOUD SQL (Host Monitoring & Error Log via GCP APIs):
 **   PostgresTune can collect Host Monitoring metrics (CPU, Memory, Disk I/O, Disk Space, Network, Uptime) and the Postgres
 **   Error Log (CmErrorLog + DSR operational analytics) directly from the Google Cloud Monitoring & Cloud Logging APIs:
-**     1. Grant the collector's GCP Service Account two read-only roles on the GCP project:
+**     1. Grant the collector's GCP Service Account read-only roles on the GCP project:
 **          - roles/monitoring.viewer
 **          - roles/logging.viewer
+**          - roles/cloudsql.viewer  (backup history + backup configuration: DSR 'Backup History', CmBackupStatus alarms)
 **     2. Configure Host Monitor in PostgresTune:
 **          - GUI Host field:  gcp://<project-id>:<region>:<instance-id>
 **          - GUI Key File:    leave empty on a GCP VM (uses attached Service Account), or path to Service Account JSON key file

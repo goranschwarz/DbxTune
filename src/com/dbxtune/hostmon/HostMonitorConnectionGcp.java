@@ -26,7 +26,7 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dbxtune.cloud.CloudBackupHistory;
+import com.dbxtune.backup.BackupCatalog;
 import com.dbxtune.cloud.CloudConfig;
 import com.dbxtune.cloud.CloudLogEntry;
 import com.dbxtune.cloud.CloudMetricsSnapshot;
@@ -124,7 +124,7 @@ extends HostMonitorConnectionCloud
 	}
 
 	@Override
-	public CloudBackupHistory fetchBackupHistory(int sinceDays, int maxPages)
+	public BackupCatalog fetchBackupHistory(int sinceDays, int maxPages)
 	{
 		return _sqlAdminClient.fetchBackupHistory(sinceDays, maxPages);
 	}

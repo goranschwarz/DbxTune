@@ -23,6 +23,7 @@ package com.dbxtune.pcs;
 
 import java.lang.invoke.MethodHandles;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -35,9 +36,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.CounterControllerPostgres;
 import com.dbxtune.ICounterController;
-import com.dbxtune.cloud.CloudBackupHistory;
-import com.dbxtune.cloud.CloudBackupHistory.BackupRun;
+import com.dbxtune.backup.BackupCatalog;
+import com.dbxtune.backup.BackupCatalog.BackupRun;
+import com.dbxtune.backup.PgBackupToolReader;
+import com.dbxtune.cm.CountersModel;
+import com.dbxtune.cm.postgres.CmPgArchiver;
+import com.dbxtune.config.dbms.DbmsConfigManager;
+import com.dbxtune.config.dbms.IDbmsConfig;
+import com.dbxtune.config.dbms.IDbmsConfigEntry;
 import com.dbxtune.hostmon.HostMonitorConnection;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.sql.conn.DbxConnection;
@@ -47,10 +55,15 @@ import com.dbxtune.utils.TimeUtils;
 import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
- * Copies the backup history of a managed cloud database (GCP Cloud SQL today) into the recording database,
- * schema {@value #PCS_SCHEMA_NAME} (the same schema as the SQL Server msdb backup history).
+ * Copies the backup history that is kept outside the database into the recording database,
+ * schema {@value #PCS_SCHEMA_NAME} (the same schema as the SQL Server msdb backup history):
  * <ul>
- *   <li>{@value #TAB_STATUS} - one row: did the read work (OK / NO_ACCESS / ...), or {@value #STATUS_ON_PREM} when the collector does not monitor a cloud instance</li>
+ *   <li>a managed cloud database (GCP Cloud SQL today): the cloud provider's API</li>
+ *   <li>an on-prem Postgres: the backup tool found in archive_command (pgBackRest, Barman, barman-cloud, WAL-G), see {@link PgBackupToolReader}</li>
+ * </ul>
+ * Tables:
+ * <ul>
+ *   <li>{@value #TAB_STATUS} - one row: did the read work (OK / NO_ACCESS / NOT_SUPPORTED + why ...), or {@value #STATUS_ON_PREM} when there is no source</li>
  *   <li>{@value #TAB_CONFIG} - one row: backups enabled, start time, retention, point in time recovery</li>
  *   <li>{@value #TAB_RUNS}   - one row per backup in the last N days</li>
  * </ul>
@@ -58,21 +71,21 @@ import com.dbxtune.utils.propdoc.PropDoc;
  * <p>
  * Called at the midnight rollover, on demand (DbxCentral / MCP {@code BACKUP_HISTORY}), and before a manually created DSR.
  */
-public class CloudBackupHistoryExtractor
+public class BackupHistoryExtractor
 {
 	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
-	public static final String EXTRACTOR_NAME  = "Cloud Backup History";
+	public static final String EXTRACTOR_NAME  = "Backup History (cloud API / backup tool)";
 	public static final String PCS_SCHEMA_NAME = "backup_history";
-	public static final String TAB_STATUS      = "cloud_backup_status";
-	public static final String TAB_CONFIG      = "cloud_backup_config";
-	public static final String TAB_RUNS        = "cloud_backup_runs";
+	public static final String TAB_STATUS      = "backup_status";
+	public static final String TAB_CONFIG      = "backup_config";
+	public static final String TAB_RUNS        = "backup_runs";
 
-	/** Written to {@value #TAB_STATUS}.access_status when the collector does not monitor a cloud instance */
+	/** Written to {@value #TAB_STATUS}.access_status when there is no source (not a cloud instance, and not a Postgres) */
 	public static final String STATUS_ON_PREM  = "ON_PREM";
 
-	@PropDoc(unit = "days", desc = "Cloud databases (GCP Cloud SQL): how many days of backup history are copied into the recording database (for the Daily Summary Report).")
-	public static final String PROPKEY_historyDays = "CloudBackupHistoryExtractor.history.days";
+	@PropDoc(unit = "days", desc = "Backup history from a cloud API (GCP Cloud SQL) or a Postgres backup tool (pgBackRest, Barman, WAL-G): how many days are copied into the recording database (for the Daily Summary Report).")
+	public static final String PROPKEY_historyDays = "BackupHistoryExtractor.history.days";
 	public static final int    DEFAULT_historyDays = 30;
 
 	/** Max pages (100 backups each) read from the API: a guard for instances with very many on-demand backups */
@@ -90,24 +103,117 @@ public class CloudBackupHistoryExtractor
 	}
 
 	/**
-	 * Read the backup history from the cloud provider and store it in the recording database.
-	 * Not a cloud instance: only the status row ({@value #STATUS_ON_PREM}) is written, so the DSR can say why there is no history.
+	 * Read the backup history from where it is kept:
+	 * <ul>
+	 *   <li>cloud instance: the cloud provider's API</li>
+	 *   <li>Postgres (on-prem): the backup tool, found in archive_command, run on the DB host through the Host Monitor (SSH)</li>
+	 * </ul>
+	 * Never throws.
+	 *
+	 * @param cc              the collector
+	 * @param cloudSinceDays  cloud: how many days to read
+	 * @param cloudMaxPages   cloud: max pages of 100 backups
+	 * @param pgConn          Postgres: a connection to read archive_command with (on the caller's own thread); null = the cached pg_settings (DbmsConfig)
+	 * @return the history (check {@link BackupCatalog#getAccessStatus()}), or null when there is no source (on-prem MySQL / SQL Server ...)
+	 */
+	public static BackupCatalog fetch(ICounterController cc, int cloudSinceDays, int cloudMaxPages, DbxConnection pgConn)
+	{
+		HostMonitorConnectionCloud cloudConn = getCloudConnection(cc);
+		if (cloudConn != null)
+			return cloudConn.fetchBackupHistory(cloudSinceDays, cloudMaxPages);
+
+		if ( ! (cc instanceof CounterControllerPostgres) || ! Configuration.getCombinedConfiguration().getBooleanProperty(PgBackupToolReader.PROPKEY_enabled, PgBackupToolReader.DEFAULT_enabled) )
+			return null;
+
+		String archiveMode    = null;
+		String archiveCommand = null;
+		String archiveLibrary = null;
+		String walSegmentSize = null;
+		if (pgConn != null)
+		{
+			try (Statement stmnt = pgConn.createStatement(); ResultSet rs = stmnt.executeQuery("select name, setting from pg_settings where name in ('archive_mode', 'archive_command', 'archive_library', 'wal_segment_size')"))
+			{
+				while (rs.next())
+				{
+					String name = rs.getString(1);
+					String val  = rs.getString(2);
+					if      ("archive_mode"   .equals(name)) archiveMode    = val;
+					else if ("archive_command".equals(name)) archiveCommand = val;
+					else if ("archive_library".equals(name)) archiveLibrary = val;
+					else if ("wal_segment_size".equals(name)) walSegmentSize = val;
+				}
+			}
+			catch (SQLException ex)
+			{
+				_logger.info("Could not read archive_command from pg_settings, using the cached DBMS configuration. Caught: " + ex);
+				pgConn = null;
+			}
+		}
+		if (pgConn == null && DbmsConfigManager.hasInstance())
+		{
+			IDbmsConfig conf = DbmsConfigManager.getInstance();
+			archiveMode    = configValue(conf, "archive_mode");
+			archiveCommand = configValue(conf, "archive_command");
+			archiveLibrary = configValue(conf, "archive_library");
+			walSegmentSize = configValue(conf, "wal_segment_size");
+		}
+		PgBackupToolReader.Detected detected = PgBackupToolReader.detect(archiveMode, archiveCommand, archiveLibrary);
+		if (detected.tool == PgBackupToolReader.Tool.USER_DEFINED)
+		{
+			detected.walSegmentMb    = PgBackupToolReader.walSegmentSizeToMb(walSegmentSize);
+			detected.lastArchivedWal = getLastArchivedWal(cc, pgConn);
+		}
+		return PgBackupToolReader.read(cc.getHostMonConnection(), detected);
+	}
+
+	/** pg_stat_archiver.last_archived_wal, or from the last sample of CmPgArchiver when there is no connection to use. Blank = not known */
+	private static String getLastArchivedWal(ICounterController cc, DbxConnection pgConn)
+	{
+		if (pgConn != null)
+		{
+			try (Statement stmnt = pgConn.createStatement(); ResultSet rs = stmnt.executeQuery("select last_archived_wal from pg_stat_archiver"))
+			{
+				String wal = rs.next() ? rs.getString(1) : null;
+				return wal == null ? "" : wal;
+			}
+			catch (SQLException ex)
+			{
+				_logger.info("Could not read last_archived_wal from pg_stat_archiver. Caught: " + ex);
+				return "";
+			}
+		}
+		CountersModel cm = cc.getCmByName(CmPgArchiver.CM_NAME);
+		String wal = cm != null && cm.hasAbsData() && cm.getAbsRowCount() > 0 ? cm.getAbsString(0, "last_archived_wal") : null;
+		return wal == null ? "" : wal;
+	}
+
+	private static String configValue(IDbmsConfig conf, String name)
+	{
+		IDbmsConfigEntry e = conf.getDbmsConfigEntry(name);
+		return e == null ? null : e.getConfigValue();
+	}
+
+	/**
+	 * Read the backup history ({@link #fetch}) and store it in the recording database.
+	 * No source: only the status row ({@value #STATUS_ON_PREM}) is written, so the DSR can say why there is no history.
 	 * <p>
 	 * Never throws: problems are logged and written to the status table.
 	 *
-	 * @return the history read, or null when on-prem or when writing failed
+	 * @return the history read, or null when there is no source or when writing failed
 	 */
-	public static CloudBackupHistory extract(ICounterController cc, DbxConnection pcsConn)
+	public static BackupCatalog extract(ICounterController cc, DbxConnection pcsConn)
 	{
 		long startTime = System.currentTimeMillis();
 
-		HostMonitorConnectionCloud cloudConn = getCloudConnection(cc);
-		CloudBackupHistory hist = null;
-		if (cloudConn != null)
+		int days = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_historyDays, DEFAULT_historyDays);
+		_logger.info("[" + PCS_SCHEMA_NAME + "] Start: Transfer (last " + days + " days) of '" + EXTRACTOR_NAME + "'.");
+		BackupCatalog hist = fetch(cc, days, MAX_PAGES, null);
+
+		// A backup tool lists all backups in its retention: keep the same days as for the cloud
+		if (hist != null)
 		{
-			int days = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_historyDays, DEFAULT_historyDays);
-			_logger.info("[" + PCS_SCHEMA_NAME + "] Start: Transfer (last " + days + " days) of '" + EXTRACTOR_NAME + "' from " + cloudConn.getCloudProvider().getDisplayName() + ".");
-			hist = cloudConn.fetchBackupHistory(days, MAX_PAGES);
+			long cutoff = System.currentTimeMillis() - days * 24L * 3600_000L;
+			hist.getRuns().removeIf(r -> r.getTime() != null && r.getTime().getTime() < cutoff);
 		}
 
 		try
@@ -129,7 +235,7 @@ public class CloudBackupHistoryExtractor
 	 *
 	 * @param hist  null = not a cloud instance (only the status row, {@value #STATUS_ON_PREM})
 	 */
-	public static void write(DbxConnection pcsConn, CloudBackupHistory hist)
+	public static void write(DbxConnection pcsConn, BackupCatalog hist)
 	throws SQLException
 	{
 		pcsConn.createSchemaIfNotExists(PCS_SCHEMA_NAME);
@@ -157,8 +263,11 @@ public class CloudBackupHistoryExtractor
 				+ "   ,[required_role]       " + vc255 + "     NULL \n"
 				+ "   ,[principal]           " + vc255 + "     NULL \n"
 				+ "   ,[config_message]      " + vc4k  + "     NULL \n"
+				+ "   ,[tool_command]        " + vc4k  + "     NULL \n"
+				+ "   ,[detected_from]       " + vc255 + "     NULL \n"
+				+ "   ,[tool_problems]       " + vc4k  + "     NULL \n"
 				);
-		try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_STATUS + "] values(?,?,?,?,?,?,?,?,?,?,?)")))
+		try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_STATUS + "] values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
 		{
 			if (hist == null)
 			{
@@ -168,25 +277,31 @@ public class CloudBackupHistoryExtractor
 				ps.setString(4, null);
 				ps.setString(5, STATUS_ON_PREM);
 				ps.setNull  (6, Types.INTEGER);
-				ps.setString(7, "Not a managed cloud database: the backup history can only be read from a cloud provider's API.");
+				ps.setString(7, "Not a managed cloud database, and not a Postgres: the backup history can only be read from a cloud provider's API or a Postgres backup tool.");
 				ps.setString(8, null);
 				ps.setString(9, null);
 				ps.setString(10, null);
 				ps.setString(11, null);
+				ps.setString(12, null);
+				ps.setString(13, null);
+				ps.setString(14, null);
 			}
 			else
 			{
 				ps.setTimestamp(1, hist.getFetchTime());
-				ps.setString(2, hist.getProvider() == null ? null : hist.getProvider().getCode());
+				ps.setString(2, hist.getProvider());
 				ps.setString(3, hist.getProjectId());
-				ps.setString(4, hist.getInstanceId());
+				ps.setString(4, cut(hist.getInstanceId(), 255));
 				ps.setString(5, hist.getAccessStatus().name());
 				if (hist.getHttpStatus() > 0) ps.setInt(6, hist.getHttpStatus()); else ps.setNull(6, Types.INTEGER);
 				ps.setString(7, cut(hist.getMessage(), 4000));
-				ps.setString(8, hist.getRequiredPermission());
-				ps.setString(9, hist.getRequiredRole());
+				ps.setString(8, cut(hist.getRequiredPermission(), 255));
+				ps.setString(9, cut(hist.getRequiredRole(), 255));
 				ps.setString(10, hist.getPrincipal());
 				ps.setString(11, cut(hist.getConfigMessage(), 4000));
+				ps.setString(12, cut(hist.getToolCommand(), 4000));
+				ps.setString(13, cut(hist.getDetectedFrom(), 255));
+				ps.setString(14, cut(String.join("\n", hist.getToolProblems()), 4000));
 			}
 			ps.executeUpdate();
 		}
@@ -204,7 +319,7 @@ public class CloudBackupHistoryExtractor
 				+ "   ,[transaction_log_retention_days] " + i     + " NULL \n"
 				+ "   ,[binary_log_enabled]             " + i     + " NULL \n"
 				);
-		if (hist != null && hist.getBackupsEnabled() != null)
+		if (hist != null && (hist.getBackupsEnabled() != null || hist.getRetainedBackups() != null))
 		{
 			try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_CONFIG + "] values(?,?,?,?,?,?,?,?)")))
 			{
@@ -233,30 +348,42 @@ public class CloudBackupHistoryExtractor
 				+ "   ,[start_time]        " + ts    + "     NULL \n"
 				+ "   ,[end_time]          " + ts    + "     NULL \n"
 				+ "   ,[duration_sec]      " + bi    + "     NULL \n"
-				+ "   ,[location]          " + vc60  + "     NULL \n"
+				+ "   ,[location]          " + vc255 + "     NULL \n"
 				+ "   ,[description]       " + vc4k  + "     NULL \n"
 				+ "   ,[error_code]        " + vc255 + "     NULL \n"
 				+ "   ,[error_message]     " + vc4k  + "     NULL \n"
+				+ "   ,[size_bytes]        " + bi    + "     NULL \n"
+				+ "   ,[repo_size_bytes]   " + bi    + "     NULL \n"
+				+ "   ,[wal_start]         " + vc60  + "     NULL \n"
+				+ "   ,[wal_stop]          " + vc60  + "     NULL \n"
+				+ "   ,[prior_id]          " + vc255 + "     NULL \n"
+				+ "   ,[retention_status]  " + vc20  + "     NULL \n"
 				);
 		if (hist != null && ! hist.getRuns().isEmpty())
 		{
-			try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_RUNS + "] values(?,?,?,?,?,?,?,?,?,?,?,?,?)")))
+			try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_RUNS + "] values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
 			{
 				for (BackupRun r : hist.getRuns())
 				{
-					ps.setString   (1,  r.getId());
-					ps.setString   (2,  r.getType());
-					ps.setString   (3,  r.getBackupKind());
-					ps.setString   (4,  r.getStatus());
+					ps.setString   (1,  cut(r.getId(), 60));
+					ps.setString   (2,  cut(r.getType(), 20));
+					ps.setString   (3,  cut(r.getBackupKind(), 20));
+					ps.setString   (4,  cut(r.getStatus(), 20));
 					ps.setTimestamp(5,  r.getEnqueuedTime());
 					ps.setTimestamp(6,  r.getWindowStartTime());
 					ps.setTimestamp(7,  r.getStartTime());
 					ps.setTimestamp(8,  r.getEndTime());
 					if (r.getDurationSec() >= 0) ps.setLong(9, r.getDurationSec()); else ps.setNull(9, Types.BIGINT);
-					ps.setString   (10, r.getLocation());
+					ps.setString   (10, cut(r.getLocation(), 255));
 					ps.setString   (11, cut(r.getDescription(), 4000));
-					ps.setString   (12, r.getErrorCode());
+					ps.setString   (12, cut(r.getErrorCode(), 255));
 					ps.setString   (13, cut(r.getErrorMessage(), 4000));
+					setLong        (ps, 14, r.getSizeBytes());
+					setLong        (ps, 15, r.getRepoSizeBytes());
+					ps.setString   (16, cut(r.getWalStart(), 60));
+					ps.setString   (17, cut(r.getWalStop(), 60));
+					ps.setString   (18, cut(r.getPriorId(), 255));
+					ps.setString   (19, cut(r.getRetentionStatus(), 20));
 					ps.addBatch();
 				}
 				ps.executeBatch();
@@ -286,6 +413,11 @@ public class CloudBackupHistoryExtractor
 		if (val == null) ps.setNull(pos, Types.INTEGER); else ps.setInt(pos, val);
 	}
 
+	private static void setLong(PreparedStatement ps, int pos, Long val) throws SQLException
+	{
+		if (val == null) ps.setNull(pos, Types.BIGINT); else ps.setLong(pos, val);
+	}
+
 	private static String cut(String str, int len)
 	{
 		return (str != null && str.length() > len) ? str.substring(0, len) : str;
@@ -296,7 +428,7 @@ public class CloudBackupHistoryExtractor
 	// On-demand extraction (ExtractionType.BACKUP_HISTORY) for collectors that have no other extraction (Postgres, MySQL)
 	//------------------------------------------------------------------
 	/**
-	 * Runs {@link CloudBackupHistoryExtractor#extract} in a background thread on a cloned recording connection,
+	 * Runs {@link BackupHistoryExtractor#extract} in a background thread on a cloned recording connection,
 	 * and keeps the status that {@code ICounterController.getExtractionStatus()} returns (same shape as SQL Server's).
 	 */
 	public static class OnDemand
@@ -335,7 +467,7 @@ public class CloudBackupHistoryExtractor
 				try
 				{
 					_logger.info("On-demand extraction started: type=BACKUP_HISTORY, server={}", srvName);
-					CloudBackupHistory hist = extract(cc, finalPcsConn);
+					BackupCatalog hist = extract(cc, finalPcsConn);
 					_lastRun    = Instant.now();
 					_lastStatus = (hist == null || hist.isOk()) ? "ok" : ("ok: " + hist.getAccessStatus());
 					_logger.info("On-demand extraction completed: type=BACKUP_HISTORY, server={}", srvName);

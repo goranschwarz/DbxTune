@@ -14,10 +14,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import com.dbxtune.cloud.CloudBackupHistory.AccessStatus;
+import com.dbxtune.backup.BackupCatalog;
+import com.dbxtune.backup.BackupCatalog.AccessStatus;
 
 /**
- * Cloud SQL Admin API backup history (GcpSqlAdminClient + CloudBackupHistory), with a mocked HTTP client.
+ * Cloud SQL Admin API backup history (GcpSqlAdminClient + BackupCatalog), with a mocked HTTP client.
  * Run: java -cp ... com.dbxtune.cloud.GcpSqlAdminClientTest
  */
 public class GcpSqlAdminClientTest
@@ -92,7 +93,7 @@ public class GcpSqlAdminClientTest
 			return new GcpHttpClient.Response(500, "unexpected " + url);
 		});
 
-		CloudBackupHistory hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(30, 20);
+		BackupCatalog hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(30, 20);
 
 		assertEquals(AccessStatus.OK, hist.getAccessStatus(), "access");
 		assertEquals(3, urls.size(), "calls: page1, page2 (cut-off reached, no page3), instance");
@@ -119,7 +120,7 @@ public class GcpSqlAdminClientTest
 			return new GcpHttpClient.Response(403, "{ \"error\": { \"code\": 403, \"message\": \"The client is not authorized to make this request.\", \"status\": \"PERMISSION_DENIED\" } }");
 		});
 
-		CloudBackupHistory hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(30, 20);
+		BackupCatalog hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(30, 20);
 
 		assertEquals(AccessStatus.NO_ACCESS, hist.getAccessStatus(), "access");
 		assertEquals(403, hist.getHttpStatus(), "http");
@@ -137,7 +138,7 @@ public class GcpSqlAdminClientTest
 		assertEquals(AccessStatus.NOT_FOUND, new GcpSqlAdminClient(config(), stubCreds(), h404).fetchBackupHistory(2, 1).getAccessStatus(), "404");
 
 		GcpHttpClient h500 = GcpHttpClient.forTesting((m, u, t, b, to) -> new GcpHttpClient.Response(503, "backend down"));
-		CloudBackupHistory hist = new GcpSqlAdminClient(config(), stubCreds(), h500).fetchBackupHistory(2, 1);
+		BackupCatalog hist = new GcpSqlAdminClient(config(), stubCreds(), h500).fetchBackupHistory(2, 1);
 		assertEquals(AccessStatus.ERROR, hist.getAccessStatus(), "503");
 		assertEquals("backend down", hist.getMessage(), "503 message");
 
@@ -158,7 +159,7 @@ public class GcpSqlAdminClientTest
 				? new GcpHttpClient.Response(200, "{ \"items\": [ " + run("9", "SUCCESSFUL", h5, h5.plusSeconds(10), "AUTOMATED", null) + " ] }")
 				: new GcpHttpClient.Response(403, "{\"error\":{\"message\":\"denied\"}}"));
 
-		CloudBackupHistory hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(2, 1);
+		BackupCatalog hist = new GcpSqlAdminClient(config(), stubCreds(), http).fetchBackupHistory(2, 1);
 		assertEquals(AccessStatus.OK, hist.getAccessStatus(), "access");
 		assertEquals(null, hist.getBackupsEnabled(), "config unknown");
 		assertTrue(hist.getConfigMessage().contains("HTTP 403") && hist.getConfigMessage().contains("cloudsql.instances.get"), "config message: " + hist.getConfigMessage());
@@ -168,7 +169,7 @@ public class GcpSqlAdminClientTest
 	/** MySQL: point in time recovery = the binary log */
 	public void testMySqlBinlogIsPitr() throws Exception
 	{
-		CloudBackupHistory hist = new CloudBackupHistory(CloudProvider.GCP, "p", "i");
+		BackupCatalog hist = new BackupCatalog(CloudProvider.GCP.getCode(), "p", "i");
 		GcpSqlAdminClient.parseBackupConfiguration(hist, new com.fasterxml.jackson.databind.ObjectMapper().readTree(
 				"{ \"settings\": { \"backupConfiguration\": { \"enabled\": true, \"binaryLogEnabled\": true } } }"));
 		assertEquals(Boolean.TRUE, hist.getPitrEnabled(),      "pitr via binlog");

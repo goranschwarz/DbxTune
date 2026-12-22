@@ -24,42 +24,41 @@ import com.dbxtune.Version;
 import com.dbxtune.cm.CountersModel;
 
 /**
- * A managed cloud database instance (GCP Cloud SQL, ...) has no successful backup newer than the threshold.
- * Raised by CmCloudBackups (same logic as AlarmEventOldBackup in CmDatabases, but for the backups the cloud provider takes).
+ * The backup status could not be read several times in a row (script missing, no permission, timeout, SSH down, API error ...).
+ * Nothing is known about the backups while this goes on. Raised by CmBackupStatus.
  */
-public class AlarmEventCloudBackupOld
+public class AlarmEventBackupCheckFailed
 extends AlarmEvent 
 {
 	private static final long serialVersionUID = 1L;
 
 	/**
-	 * @param cm                The CM
-	 * @param thresholdInHours  Threshold
-	 * @param instance          Cloud instance, for example 'project:instance'
-	 * @param lastBackupTime    When the last successful backup ended (null if none)
-	 * @param ageInHours        Hours since the last successful backup ended, -1 = none found in the history read
+	 * @param cm           The CM
+	 * @param threshold    Threshold
+	 * @param instance     Name of the backup source
+	 * @param provider     Cloud provider, backup tool or USER_DEFINED
+	 * @param failedCount  Number of failed checks in a row
+	 * @param status       BackupCatalog.AccessStatus
+	 * @param message      Why it failed
 	 */
-	public AlarmEventCloudBackupOld(CountersModel cm, Number thresholdInHours, String instance, String lastBackupTime, int ageInHours)
+	public AlarmEventBackupCheckFailed(CountersModel cm, int threshold, String instance, String provider, int failedCount, String status, String message)
 	{
 		super(
 				Version.getAppName(), // serviceType
 				cm.getServerName(),   // serviceName
 				cm.getName(),         // serviceInfo
 				instance,             // extraInfo
-				AlarmEvent.Category.OTHER,
+				AlarmEvent.Category.RPO,
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
-				"Old or No Cloud Backup found for '" + cm.getServerName() + "', instance='" + instance + "', Backup Age in Hours '" + ageInHours + "'" 
-						+ (ageInHours == -1 ? " (-1 means: no successful backup in the history read)" : "") 
-						+ ", lastBackupTime='" + lastBackupTime + "'. (thresholdInHours=" + thresholdInHours + ")",
-				thresholdInHours);
-
-		// Backups are taken once a day: allow the alarm to last until a new backup is seen
-		setFullDurationAdjustmentInSec( thresholdInHours == null ? 0 : thresholdInHours.intValue() * 60 );
+				"The backup check has failed " + failedCount + " times in a row for Server '" + cm.getServerName() + "', instance='" + instance + "', provider='" + provider + "', so old, failed or missing backups are not seen. " + status + ": " + message + " (threshold=" + threshold + ")",
+				threshold
+				);
 
 		// Set: Time To Live if postpone is enabled
 		setTimeToLive(cm);
 
-		setData(instance);
+		// Set the raw data carrier
+		setData("failedCount=" + failedCount + ", status=" + status);
 	}
 }

@@ -29,7 +29,7 @@ import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
 import com.dbxtune.pcs.SqlServerBackupHistoryExtractor;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
-import com.dbxtune.pcs.report.content.CloudBackupHistory;
+import com.dbxtune.pcs.report.content.BackupHistory;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
@@ -43,13 +43,13 @@ extends SqlServerAbstract
 	private ResultSetTableModel _detailsRstm;
 
 	/** Managed cloud instance (GCP Cloud SQL): its backups are in the cloud provider's API, msdb does not show them */
-	private final CloudBackupHistory _cloud;
+	private final BackupHistory _cloud;
 
 
 	public SqlServerBackupHistory(DailySummaryReportAbstract reportingInstance)
 	{
 		super(reportingInstance);
-		_cloud = new CloudBackupHistory(reportingInstance, "SQL Server");
+		_cloud = new BackupHistory(reportingInstance, "SQL Server");
 	}
 
 	@Override
@@ -201,7 +201,7 @@ extends SqlServerAbstract
 		String sql;
 		String schemaName = SqlServerBackupHistoryExtractor.PCS_SCHEMA_NAME; 
 
-		// Managed cloud instance: written by CloudBackupHistoryExtractor (nothing on-prem)
+		// Managed cloud instance: written by BackupHistoryExtractor (nothing on-prem)
 		_cloud.create(conn, srvName, pcsSavedConf, localConf);
 
 		String tableName;

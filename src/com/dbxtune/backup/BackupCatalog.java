@@ -19,42 +19,47 @@
  * You should have received a copy of the GNU General Public License
  * along with DbxTune.  If not, see <http://www.gnu.org/licenses/>.
  ******************************************************************************/
-package com.dbxtune.cloud;
+package com.dbxtune.backup;
 
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Backup history and backup configuration of a managed cloud database instance, read from the cloud provider's
- * control plane (GCP Cloud SQL Admin API today; AWS RDS / Azure later).
+ * Backup history (and backup configuration) read from outside the database:
+ * <ul>
+ *   <li>a managed cloud database: the cloud provider's API (GCP Cloud SQL Admin API; AWS RDS / Azure later)</li>
+ *   <li>an on-prem Postgres: the backup tool's catalog (pgBackRest, Barman, barman-cloud, WAL-G), see {@link PgBackupToolReader}</li>
+ * </ul>
+ * Neither keeps a backup catalog inside the database, so this is the only place the history exists.
+ * When the read fails (a missing IAM permission, no sudo rule, ...) {@link #getAccessStatus()} says why, and the runs list is empty.
  * <p>
- * Managed cloud databases keep no backup catalog inside the database, so this is the only place the history exists.
- * When the read fails (typically a missing IAM permission) {@link #getAccessStatus()} says why, and the runs list is empty.
+ * Names: <code>projectId</code> = the GCP project (blank for a backup tool), <code>instanceId</code> = the GCP instance, the pgBackRest stanza,
+ * the Barman server name or the WAL-G storage.
  */
-public class CloudBackupHistory
+public class BackupCatalog
 {
 	public enum AccessStatus
 	{
 		/** The backup runs were read */
 		OK,
-		/** HTTP 401/403: the account lacks the permission ({@link #getRequiredPermission()}, {@link #getRequiredRole()}) */
+		/** HTTP 401/403, or for a backup tool: sudo needs a password / permission denied. See {@link #getRequiredPermission()}, {@link #getRequiredRole()} */
 		NO_ACCESS,
-		/** HTTP 404: no such project/instance */
+		/** HTTP 404: no such project/instance; backup tool: command not found, no such stanza/server */
 		NOT_FOUND,
-		/** Anything else (network, 5xx, parse error) */
+		/** Anything else (network, 5xx, parse error, tool error) */
 		ERROR,
-		/** The cloud provider is not (yet) supported */
+		/** The cloud provider / backup tool is not (yet) supported */
 		NOT_SUPPORTED
 	}
 
-	/** One backup (GCP: a BackupRun) */
+	/** One backup (GCP: a BackupRun; pgBackRest/Barman/WAL-G: one backup set) */
 	public static class BackupRun
 	{
 		private String    _id;
-		private String    _type;          // AUTOMATED, ON_DEMAND
-		private String    _backupKind;    // SNAPSHOT, PHYSICAL
-		private String    _status;        // SUCCESSFUL, FAILED, RUNNING, ENQUEUED, OVERDUE, SKIPPED, DELETED, ...
+		private String    _type;          // GCP: AUTOMATED, ON_DEMAND
+		private String    _backupKind;    // GCP: SNAPSHOT, PHYSICAL; tools: full, diff, incr, delta
+		private String    _status;        // SUCCESSFUL, FAILED (tools: mapped to these), RUNNING, ... as the source says
 		private Timestamp _enqueuedTime;
 		private Timestamp _windowStartTime;
 		private Timestamp _startTime;
@@ -63,6 +68,12 @@ public class CloudBackupHistory
 		private String    _description;
 		private String    _errorCode;
 		private String    _errorMessage;
+		private Long      _sizeBytes;       // tools: database size of the backup
+		private Long      _repoSizeBytes;   // tools: size in the repository (compressed/deduplicated)
+		private String    _walStart;        // tools: first WAL file needed
+		private String    _walStop;         // tools: last WAL file needed
+		private String    _priorId;         // tools: the backup this diff/incr/delta builds on
+		private String    _retentionStatus; // Barman: VALID, OBSOLETE, KEEP_FULL, ...
 
 		public String    getId()              { return _id; }
 		public String    getType()            { return _type; }
@@ -76,6 +87,12 @@ public class CloudBackupHistory
 		public String    getDescription()     { return _description; }
 		public String    getErrorCode()       { return _errorCode; }
 		public String    getErrorMessage()    { return _errorMessage; }
+		public Long      getSizeBytes()       { return _sizeBytes; }
+		public Long      getRepoSizeBytes()   { return _repoSizeBytes; }
+		public String    getWalStart()        { return _walStart; }
+		public String    getWalStop()         { return _walStop; }
+		public String    getPriorId()         { return _priorId; }
+		public String    getRetentionStatus() { return _retentionStatus; }
 
 		public void setId             (String    v) { _id              = v; }
 		public void setType           (String    v) { _type            = v; }
@@ -89,9 +106,17 @@ public class CloudBackupHistory
 		public void setDescription    (String    v) { _description     = v; }
 		public void setErrorCode      (String    v) { _errorCode       = v; }
 		public void setErrorMessage   (String    v) { _errorMessage    = v; }
+		public void setSizeBytes      (Long      v) { _sizeBytes       = v; }
+		public void setRepoSizeBytes  (Long      v) { _repoSizeBytes   = v; }
+		public void setWalStart       (String    v) { _walStart        = v; }
+		public void setWalStop        (String    v) { _walStop         = v; }
+		public void setPriorId        (String    v) { _priorId         = v; }
+		public void setRetentionStatus(String    v) { _retentionStatus = v; }
 
 		public boolean isSuccessful() { return "SUCCESSFUL".equalsIgnoreCase(_status); }
 		public boolean isFailed()     { return "FAILED"    .equalsIgnoreCase(_status); }
+		/** A full backup (tools), or any successful backup for a source without kinds (GCP snapshots are always complete) */
+		public boolean isFull()       { return _backupKind == null || "full".equalsIgnoreCase(_backupKind) || "SNAPSHOT".equalsIgnoreCase(_backupKind) || "PHYSICAL".equalsIgnoreCase(_backupKind); }
 
 		/** Duration in seconds, or -1 if not finished */
 		public long getDurationSec()
@@ -110,7 +135,7 @@ public class CloudBackupHistory
 		}
 	}
 
-	private CloudProvider   _provider;
+	private String          _provider;                      // GCP, AWS, AZURE, PGBACKREST, BARMAN, BARMAN_CLOUD, WALG
 	private String          _projectId          = "";
 	private String          _instanceId         = "";
 	private String          _principal          = "";
@@ -133,16 +158,26 @@ public class CloudBackupHistory
 	private Boolean         _binaryLogEnabled;              // MySQL point in time recovery
 	private String          _configMessage      = "";       // why the configuration is not known
 
+	// Backup tools
+	private String          _toolCommand        = "";       // the command that was run
+	private String          _detectedFrom       = "";       // archive_command, property ...
+	private List<String>    _toolProblems       = new ArrayList<>(); // what the tool itself reports (pgBackRest stanza status, 'barman check' FAILED items)
+
+	// WAL archive (user defined script)
+	private String          _walArchiveNewest   = "";       // newest WAL file in the archive
+	private int             _walSegmentMb       = 16;
+	private Integer         _walMissingCount;               // null = the archive was not checked
+
 	private List<BackupRun> _runs               = new ArrayList<>();
 
-	public CloudBackupHistory(CloudProvider provider, String projectId, String instanceId)
+	public BackupCatalog(String provider, String projectId, String instanceId)
 	{
 		_provider   = provider;
 		_projectId  = projectId  != null ? projectId  : "";
 		_instanceId = instanceId != null ? instanceId : "";
 	}
 
-	public CloudProvider   getProvider()                    { return _provider; }
+	public String          getProvider()                    { return _provider; }
 	public String          getProjectId()                   { return _projectId; }
 	public String          getInstanceId()                  { return _instanceId; }
 	public String          getPrincipal()                   { return _principal; }
@@ -162,6 +197,14 @@ public class CloudBackupHistory
 	public Boolean         getBinaryLogEnabled()            { return _binaryLogEnabled; }
 	public String          getConfigMessage()               { return _configMessage; }
 	public List<BackupRun> getRuns()                        { return _runs; }
+	public String          getToolCommand()                 { return _toolCommand; }
+	public String          getDetectedFrom()                { return _detectedFrom; }
+	public List<String>    getToolProblems()                { return _toolProblems; }
+	public String          getWalArchiveNewest()            { return _walArchiveNewest; }
+	public int             getWalSegmentMb()                { return _walSegmentMb; }
+	/** WAL files missing in the archive, or null when the archive was not checked */
+	public Integer         getWalMissingCount()             { return _walMissingCount; }
+	public boolean         isBackupTool()                   { return _projectId.isEmpty(); }
 
 	public void setPrincipal                  (String       v) { _principal                   = v != null ? v : ""; }
 	public void setBackupsEnabled             (Boolean      v) { _backupsEnabled              = v; }
@@ -173,6 +216,16 @@ public class CloudBackupHistory
 	public void setTransactionLogRetentionDays(Integer      v) { _transactionLogRetentionDays = v; }
 	public void setBinaryLogEnabled           (Boolean      v) { _binaryLogEnabled            = v; }
 	public void setConfigMessage              (String       v) { _configMessage               = v != null ? v : ""; }
+	public void setInstanceId                 (String       v) { _instanceId                  = v != null ? v : ""; }
+	public void setToolCommand                (String       v) { _toolCommand                 = v != null ? v : ""; }
+	public void setDetectedFrom               (String       v) { _detectedFrom                = v != null ? v : ""; }
+
+	public void setWalArchive(String newest, int segmentMb, Integer missingCount)
+	{
+		_walArchiveNewest = newest != null ? newest : "";
+		_walSegmentMb     = segmentMb;
+		_walMissingCount  = missingCount;
+	}
 
 	/** Set the outcome of the read */
 	public void setAccess(AccessStatus status, int httpStatus, String message, String requiredPermission, String requiredRole)
@@ -233,16 +286,37 @@ public class CloudBackupHistory
 		return cnt;
 	}
 
-	/** Instance as written in messages: <code>project:instance</code> */
+	/** Newest SUCCESSFUL full backup, or null */
+	public BackupRun getLastSuccessfulFull()
+	{
+		BackupRun last = null;
+		for (BackupRun r : _runs)
+		{
+			if (r.isSuccessful() && r.isFull() && r.getTime() != null && (last == null || r.getTime().after(last.getTime())))
+				last = r;
+		}
+		return last;
+	}
+
+	/** Hours since the newest successful FULL backup ended, or -1 if none was found */
+	public int getLastSuccessfulFullAgeInHours()
+	{
+		BackupRun last = getLastSuccessfulFull();
+		if (last == null)
+			return -1;
+		return (int) Math.max(0, (_fetchTime.getTime() - last.getTime().getTime()) / 3_600_000L);
+	}
+
+	/** Instance as written in messages: <code>project:instance</code> (cloud), the stanza/server name (backup tool) */
 	public String getInstanceDisplayName()
 	{
-		return _projectId + ":" + _instanceId;
+		return _projectId.isEmpty() ? _instanceId : _projectId + ":" + _instanceId;
 	}
 
 	@Override
 	public String toString()
 	{
-		return "CloudBackupHistory[" + _provider + " " + getInstanceDisplayName() + ", access=" + _accessStatus
+		return "BackupCatalog[" + _provider + " " + getInstanceDisplayName() + ", access=" + _accessStatus
 				+ (_httpStatus > 0 ? ", http=" + _httpStatus : "") + ", runs=" + _runs.size()
 				+ ", lastSuccessfulAgeHours=" + getLastSuccessfulAgeInHours() + "]";
 	}
