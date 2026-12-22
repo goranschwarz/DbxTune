@@ -9,6 +9,7 @@ It is used by the `CmBackupStatus` alarms (old backup, failed backup) and by *Ba
 |---|---|
 | `pg_backup_run.sh` | Wrapper: runs your backup command and writes the outcome (ok or failed) to a history file |
 | `pg_backup_status.sh` | Prints the history file as JSON: this is what DbxTune runs |
+| `pg_backup_status_remote.sh` | Instead of the two above, when the backups are stored on another host: lists the files there with ssh, and finds the `pg_basebackup` backups and missing WAL files |
 
 These are samples: copy them to the **DBMS host** (not needed on the collector host), and change them as you like.
 
