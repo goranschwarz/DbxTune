@@ -70,7 +70,7 @@ extends AlarmEvent
 				AlarmEvent.Severity.WARNING, 
 				AlarmEvent.ServiceState.UP, 
 				"Old or No Database Backup found in '" + cm.getServerName() + "', dbname='" + dbname + "', Backup Age in Hours '" + age + "'" 
-						+ (age == -1 ? ", (where -1 means: Since ASE was started)" : "") 
+						+ (age == -1 ? ", (where -1 means: No backup was found. In ASE: since the server was started)" : "") 
 						+ ", lastBackupStartOrEndTime='" + lastBackupStartOrEndTime + "'. (thresholdInHours=" + thresholdInHours + ")",
 						thresholdInHours);
 

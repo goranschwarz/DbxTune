@@ -31,7 +31,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
-| `CmBackups.alarm.system.if.LAST_GOOD_AGE_HOURS.gt`<br>**ADVANCED** | `36` | If the newest good database backup (full, incremental or delta) is older than ## hours, then send 'AlarmEventOldBackup'.<br>*since 2026-10-23* |
+| `CmBackups.alarm.system.if.LAST_GOOD_AGE_HOURS.gt`<br>**ADVANCED** | `36` | If the newest good database backup (full, incremental or delta) is older than ## hours, or if there is no good database backup at all, then send 'AlarmEventOldBackup'.<br>*since 2026-10-23* |
 | `CmBackups.alarm.system.if.LAST_STATUS.isFailed`<br>**ADVANCED** | `true` | If the newest database backup (of any kind) FAILED, then send 'AlarmEventLastBackupFailed'.<br>*since 2026-10-23* |
 
 ### CmChattyStatements
