@@ -66,7 +66,9 @@ import com.dbxtune.alarm.events.AlarmEventOldBackup;
 import com.dbxtune.alarm.events.AlarmEventOldTranLogBackup;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cm.CmChartDescriptor;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.cm.CmSettingsHelper;
+import com.dbxtune.cm.CmSummaryAbstract.ServerRole;
 import com.dbxtune.cm.CmSettingsHelper.MapNumberValidator;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CmSybMessageHandler;
@@ -82,6 +84,7 @@ import com.dbxtune.graph.TrendGraphDataPoint.LabelType;
 import com.dbxtune.gui.DbSelectionForGraphsDialog;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.gui.TabularCntrPanel;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.pcs.PcsColumnOptions;
 import com.dbxtune.pcs.PcsColumnOptions.ColumnType;
 import com.dbxtune.pcs.PersistentCounterHandler;
@@ -771,10 +774,13 @@ extends CountersModel
 		Configuration conf = Configuration.getCombinedConfiguration();
 		List<CmSettingsHelper> list = new ArrayList<>();
 		
-		list.add(new CmSettingsHelper("Sample Spaceusage Details",     PROPKEY_sample_spaceusage , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_spaceusage , DEFAULT_sample_spaceusage ), DEFAULT_sample_spaceusage, "Execute spaceusage(dbid) on every sample. Only in ASE 16.0 and above." ));
-//		list.add(new CmSettingsHelper("Space Usage in MB",         PROPKEY_spaceusageInMb ,    Boolean.class, conf.getBooleanProperty(PROPKEY_spaceusageInMb    , DEFAULT_spaceusageInMb    ), DEFAULT_spaceusageInMb,    "Calculate spaceusage in MB instead of pages."                          ));
-		list.add(new CmSettingsHelper("Sample Showplan on Open Trans", PROPKEY_sample_showplan   , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_showplan   , DEFAULT_sample_showplan   ), DEFAULT_sample_showplan  , "Get sp_showplan on on SPID's that has an open transaction." ));
-		list.add(new CmSettingsHelper("Sample SQL Text on Open Trans", PROPKEY_sample_monSqlText , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_monSqlText , DEFAULT_sample_monSqlText ), DEFAULT_sample_monSqlText, "Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction" ));
+		list.add(new CmSettingsHelper("Sample Spaceusage Details",     PROPKEY_sample_spaceusage     , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_spaceusage     , DEFAULT_sample_spaceusage     ), DEFAULT_sample_spaceusage     , "Execute spaceusage(dbid) on every sample. Only in ASE 16.0 and above." ));
+//		list.add(new CmSettingsHelper("Space Usage in MB",         PROPKEY_spaceusageInMb            , Boolean.class, conf.getBooleanProperty(PROPKEY_spaceusageInMb        , DEFAULT_spaceusageInMb        ), DEFAULT_spaceusageInMb        , "Calculate spaceusage in MB instead of pages."                          ));
+		list.add(new CmSettingsHelper("Sample Showplan on Open Trans", PROPKEY_sample_showplan       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_showplan       , DEFAULT_sample_showplan       ), DEFAULT_sample_showplan       , "Get sp_showplan on on SPID's that has an open transaction." ));
+		list.add(new CmSettingsHelper("Sample SQL Text on Open Trans", PROPKEY_sample_monSqlText     , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_monSqlText     , DEFAULT_sample_monSqlText     ), DEFAULT_sample_monSqlText     , "Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction" ));
+
+		list.add(new CmSettingsHelper("Check Backups on Role"        , BackupCheck.PROPKEY_onRole    , String.class , conf.getProperty       (BackupCheck.PROPKEY_onRole    , BackupCheck.DEFAULT_onRole    ), BackupCheck.DEFAULT_onRole    , BackupCheck.DESCRIPTION_onRole, new BackupCheck.OnRoleInputValidator()));
+		list.add(new CmSettingsHelper("Check Log Backups on Role"    , BackupCheck.PROPKEY_onRole_log, String.class , conf.getProperty       (BackupCheck.PROPKEY_onRole_log, BackupCheck.DEFAULT_onRole_log), BackupCheck.DEFAULT_onRole_log, "Same as 'Check Backups on Role', but for transaction log backups: 'primary', 'standby' or 'any'. Blank = same as 'Check Backups on Role'.", new BackupCheck.OnRoleLogInputValidator()));
 
 		return list;
 	}
@@ -2072,6 +2078,11 @@ extends CountersModel
 		// So add those databases to the below list, and make decitions after looping all databases
 		List<String> examedDbList  = new ArrayList<>();
 		
+		// Old backups: only checked on the server where backups are expected (primary / standby)
+		ServerRole serverRole         = BackupHistoryExtractor.getServerRole(getCounterController());
+		boolean    isBackupChecked    = BackupCheck.isAgeCheckedFor(serverRole);
+		boolean    isLogBackupChecked = BackupCheck.isLogAgeCheckedFor(serverRole);
+
 		for (int r=0; r<cm.getDiffRowCount(); r++)
 		{
 			String dbname = cm.getAbsString(r, "DBName");
@@ -2415,7 +2426,7 @@ extends CountersModel
 			//-------------------------------------------------------
 			// LastDbBackupAgeInHours
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
+			if (isBackupChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
 			{
 				Double val = cm.getAbsValueAsDouble(r, "LastDbBackupAgeInHours");
 				if (val == null)
@@ -2521,6 +2532,8 @@ extends CountersModel
 										Object BackupStartTime        = cm.getAbsValue        (rowId, "BackupStartTime");
 
 										String cancelMsg = getAlarmCancelText(label + ": the last database backup", toAlarmCancelValue(LastDbBackupAgeInHours) + " hours old (" + toAlarmCancelValue(BackupStartTime) + ")", " hours");
+										if ( ! BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) )
+											cancelMsg += BackupCheck.ROLE_CHANGED_TEXT;
 										alarmEvent.setCancelDescription(cancelMsg);
 									}
 								}
@@ -2545,7 +2558,7 @@ extends CountersModel
 			//-------------------------------------------------------
 			// LastLogBackupAgeInHours
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastLogBackupAgeInHours"))
+			if (isLogBackupChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("LastLogBackupAgeInHours"))
 			{
 				Double val = cm.getAbsValueAsDouble(r, "LastLogBackupAgeInHours");
 				if (val == null)
@@ -2644,6 +2657,8 @@ extends CountersModel
 										Object LastTranLogDumpTime     = cm.getAbsValue        (rowId, "LastTranLogDumpTime");
 
 										String cancelMsg = getAlarmCancelText(label + ": the last log backup", toAlarmCancelValue(LastLogBackupAgeInHours) + " hours old (" + toAlarmCancelValue(LastTranLogDumpTime) + ")", " hours");
+										if ( ! BackupCheck.isLogAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) )
+											cancelMsg += BackupCheck.ROLE_CHANGED_TEXT;
 										alarmEvent.setCancelDescription(cancelMsg);
 									}
 								}

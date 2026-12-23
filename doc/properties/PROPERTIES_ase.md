@@ -46,6 +46,13 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 | `AseTune.onPcsDatabaseRollover.captureBackupHistory` | `true` | Before the recording database rolls over: copy the backup history (`master.dbo.sysdumphist`) from ASE into the recording, for the Daily Summary Report. Needs `sp_configure 'enable dump history'`.<br>*since 2026-03-14* |
 | `AseTune.onPcsDatabaseRollover.captureBackupHistory.daysToCopy` | `14` days | How many days of backup history are copied at rollover. -1 = all.<br>*since 2026-03-14* |
 
+### BackupCheck
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.<br>*since 2026-12-23* |
+| `BackupCheck.onRole.log` |  | Same as 'Check Backups on Role', but for transaction log backups: 'primary', 'standby' or 'any'. Blank = same as 'Check Backups on Role'.<br>*since 2026-12-23* |
+
 ### CmActiveStatements
 
 | Property | Default | Description |

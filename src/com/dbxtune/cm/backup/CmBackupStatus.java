@@ -399,9 +399,12 @@ extends CountersModel
 						@Override
 						public void setValues(CountersModel cm, AlarmEvent alarmEvent, AlarmPhase phase)
 						{
-							setRowAsExtendedDescription(cm, alarmEvent, getRowPk());
+							int rowId = setRowAsExtendedDescription(cm, alarmEvent, getRowPk());
 							if (AlarmPhase.CANCEL.equals(phase))
-								alarmEvent.setCancelDescription("Instance '" + instance + "': automated backups are enabled again.");
+							{
+								boolean isRoleChanged = rowId != -1 && ! BackupCheck.isAgeCheckedFor(ServerRole.fromString(cm.getAbsString(rowId, "ServerRole")));
+								alarmEvent.setCancelDescription("Instance '" + instance + "': automated backups are " + (isRoleChanged ? "not checked" + BackupCheck.ROLE_CHANGED_TEXT : "enabled again."));
+							}
 						}
 					});
 					ae.createAlarmOptionsMessage(this, "BackupsDisabled");
@@ -449,7 +452,8 @@ extends CountersModel
 									{
 										Double ageNow  = cm.getAbsValueAsDouble(rowId, "LastBackupAgeInHours");
 										Object timeNow = cm.getAbsValue        (rowId, "LastBackupTime");
-										alarmEvent.setCancelDescription(getAlarmCancelText("Instance '" + instance + "': the last successful backup", toAlarmCancelValue(ageNow) + " hours old (" + toAlarmCancelValue(timeNow) + ")", " hours"));
+										String roleChanged = BackupCheck.isAgeCheckedFor(ServerRole.fromString(cm.getAbsString(rowId, "ServerRole"))) ? "" : BackupCheck.ROLE_CHANGED_TEXT;
+										alarmEvent.setCancelDescription(getAlarmCancelText("Instance '" + instance + "': the last successful backup", toAlarmCancelValue(ageNow) + " hours old (" + toAlarmCancelValue(timeNow) + ")", " hours") + roleChanged);
 									}
 									else
 									{
@@ -500,7 +504,8 @@ extends CountersModel
 									{
 										Double ageNow  = cm.getAbsValueAsDouble(rowId, "LastFullBackupAgeInHours");
 										Object timeNow = cm.getAbsValue        (rowId, "LastFullBackupTime");
-										alarmEvent.setCancelDescription(getAlarmCancelText("Instance '" + instance + "': the last successful FULL backup", toAlarmCancelValue(ageNow) + " hours old (" + toAlarmCancelValue(timeNow) + ")", " hours"));
+										String roleChanged = BackupCheck.isAgeCheckedFor(ServerRole.fromString(cm.getAbsString(rowId, "ServerRole"))) ? "" : BackupCheck.ROLE_CHANGED_TEXT;
+										alarmEvent.setCancelDescription(getAlarmCancelText("Instance '" + instance + "': the last successful FULL backup", toAlarmCancelValue(ageNow) + " hours old (" + toAlarmCancelValue(timeNow) + ")", " hours") + roleChanged);
 									}
 									else
 									{

@@ -38,6 +38,7 @@ import com.dbxtune.alarm.events.AlarmDescriptionProviderBase;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventLastBackupFailed;
 import com.dbxtune.alarm.events.AlarmEventOldBackup;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
@@ -45,6 +46,7 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.gui.MainFrame;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
@@ -255,6 +257,18 @@ extends CountersModel
 		}
 	}
 
+	/** Used by the: Create 'Offline Session' Wizard */
+	@Override
+	public List<CmSettingsHelper> getLocalSettings()
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		List<CmSettingsHelper> list = new ArrayList<>();
+
+		list.add(new CmSettingsHelper("Check Backups on Role", BackupCheck.PROPKEY_onRole, String.class, conf.getProperty(BackupCheck.PROPKEY_onRole, BackupCheck.DEFAULT_onRole), BackupCheck.DEFAULT_onRole, BackupCheck.DESCRIPTION_onRole, new BackupCheck.OnRoleInputValidator()));
+
+		return list;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{
@@ -331,9 +345,9 @@ extends CountersModel
 		}
 
 		//-------------------------------------------------------
-		// OldBackup: no good database backup (of any kind: full, incremental or delta) in ## hours
+		// OldBackup: no good database backup (of any kind: full, incremental or delta) in ## hours (only on the server where backups are expected: primary / standby)
 		//-------------------------------------------------------
-		if (newestGoodRow != -1 && isSystemAlarmsForColumnEnabledAndInTimeRange("OldBackup"))
+		if (newestGoodRow != -1 && BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) && isSystemAlarmsForColumnEnabledAndInTimeRange("OldBackup"))
 		{
 			int    threshold = conf.getIntProperty(PROPKEY_alarm_OldBackup, DEFAULT_alarm_OldBackup);
 			Double ageHours  = cm.getAbsValueAsDouble(newestGoodRow, "LAST_GOOD_AGE_HOURS");
@@ -354,7 +368,7 @@ extends CountersModel
 					{
 						alarmEvent.setExtendedDescription(raiseText, raiseHtml);
 						if (AlarmPhase.CANCEL.equals(phase))
-							alarmEvent.setCancelDescription("A newer database backup went OK");
+							alarmEvent.setCancelDescription(BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) ? "A newer database backup went OK" : "No newer database backup" + BackupCheck.ROLE_CHANGED_TEXT);
 					}
 				});
 

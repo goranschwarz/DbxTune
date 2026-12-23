@@ -8,12 +8,12 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 | [All tools (common)](PROPERTIES_all.md) | 634 |
 | [All collectors (not DbxCentral)](PROPERTIES_collectors.md) | 213 |
 | [DbxCentral](PROPERTIES_central.md) | 189 |
-| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 236 |
+| [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 238 |
 | [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 320 |
 | [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 136 |
-| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 106 |
+| [OracleTune (Oracle)](PROPERTIES_oracle.md) | 107 |
 | [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 66 |
-| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 57 |
+| [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 58 |
 | [HanaTune (SAP HANA)](PROPERTIES_hana.md) | 5 |
 | [IqTune (SAP IQ)](PROPERTIES_iq.md) | 3 |
 | [RsTune (SAP Replication Server)](PROPERTIES_rs.md) | 25 |

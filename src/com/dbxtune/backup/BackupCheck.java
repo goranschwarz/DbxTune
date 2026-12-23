@@ -44,6 +44,10 @@ public class BackupCheck
 	@PropDoc(desc = "Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). `primary` = not on a standby, `standby` = only on a standby (backups are taken there; do not use it for a server without a standby), `any` = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.")
 	public static final String  PROPKEY_onRole = "BackupCheck.onRole";
 	public static final String  DEFAULT_onRole = ON_PRIMARY;
+
+	/** Added to the cancel text of an "old backup" alarm, when it was cancelled by a role change and not by a new backup */
+	public static final String  ROLE_CHANGED_TEXT = ". The role of the server has changed: old backups are now checked on another server (" + PROPKEY_onRole + ").";
+
 	/** For the Local Settings of every CM that has the setting: one text = one entry in the property catalog */
 	public static final String  DESCRIPTION_onRole = "Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.";
 
