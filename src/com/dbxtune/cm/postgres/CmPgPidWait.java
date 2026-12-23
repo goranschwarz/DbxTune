@@ -81,7 +81,7 @@ extends CountersModel
 			"est_wait_time_ms"
 			};
 
-	public static final boolean  NEGATIVE_DIFF_COUNTERS_TO_ZERO = false;
+	public static final boolean  NEGATIVE_DIFF_COUNTERS_TO_ZERO = true; // the counters go back to 0 when the profile is reset
 	public static final boolean  IS_SYSTEM_CM                   = true;
 	public static final int      DEFAULT_POSTPONE_TIME          = 0;
 	public static final int      DEFAULT_QUERY_TIMEOUT          = CountersModel.DEFAULT_sqlQueryTimeout;;
@@ -131,6 +131,9 @@ extends CountersModel
 	//------------------------------------------------------------
 	// pg_wait_sampling configuration
 	private int  _pgWaitSampling_profilePeriod = -1;
+
+	// Resets the profile when it is too big, and disables this CM if it is still too slow to read
+	private final PgWaitSamplingGuard _profileGuard = new PgWaitSamplingGuard(this);
 	
 	private static final String  PROP_PREFIX               = CM_NAME;
 
@@ -203,6 +206,22 @@ extends CountersModel
 	public boolean beforeRefreshGetData(DbxConnection conn) throws Exception
 	{
 		return PostgresCmHelper.pgWaitSampling_beforeRefreshGetData(this, conn);
+	}
+
+	@Override
+	protected int refreshGetData(DbxConnection conn) throws Exception
+	{
+		_profileGuard.beforeRefresh(conn);
+		int rows = super.refreshGetData(conn);
+		_profileGuard.afterRefresh(conn);
+		return rows;
+	}
+
+	@Override
+	public void prepareForPcsDatabaseRollover()
+	{
+		super.prepareForPcsDatabaseRollover();
+		_profileGuard.enableAfterRollover();
 	}
 
 	@Override

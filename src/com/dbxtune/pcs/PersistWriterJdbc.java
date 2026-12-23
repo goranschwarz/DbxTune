@@ -3505,6 +3505,25 @@ public class PersistWriterJdbc
 		close();
 	}
 
+	private void saveDbmsConfigIssue(DbxConnection conn, String schemaName, Timestamp sessionStartTime, DbmsConfigIssue dbmsConfigIssue)
+	throws SQLException
+	{
+		StringBuilder sbSql = new StringBuilder();
+		sbSql.append(getTableInsertStr(conn, schemaName, SESSION_DBMS_CONFIG_ISSUES, null, false));
+		sbSql.append(" values(").append(safeStr( sessionStartTime                     )).append(" \n"); // 1
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getSrvRestartTs()    )).append(" \n"); // 2
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.isDiscarded() ? 1:0  )).append(" \n"); // 3
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getConfigName()      )).append(" \n"); // 4
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getSeverity().name() )).append(" \n"); // 5
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getDescription()     )).append(" \n"); // 6
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getResolution()      )).append(" \n"); // 7
+		sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getPropKey()         )).append(" \n"); // 8
+		sbSql.append("       )\n");
+
+		dbExec(conn, sbSql.toString());
+		getStatistics().incInserts();
+	}
+
 	public void saveDbmsConfigIssues(DbxConnection conn, String schemaName, Timestamp sessionStartTime)
 	{
 		_logger.info("Storing Various DBMS Configuration Issues in table " + getTableName(conn, schemaName, SESSION_DBMS_CONFIG_ISSUES, null, false));
@@ -3527,8 +3546,6 @@ public class PersistWriterJdbc
 			return;
 		}
 
-		StringBuffer sbSql = null;
-
 		try
 		{
 			// START a transaction
@@ -3543,20 +3560,7 @@ public class PersistWriterJdbc
 			{
 				_logger.info("Storing DBMS Configuration Issue with key '" + dbmsConfigIssue.getPropKey() + "' in table " + getTableName(conn, schemaName, SESSION_DBMS_CONFIG_ISSUES, null, false));
 
-				sbSql = new StringBuffer();
-				sbSql.append(getTableInsertStr(conn, schemaName, SESSION_DBMS_CONFIG_ISSUES, null, false));
-				sbSql.append(" values(").append(safeStr( sessionStartTime                     )).append(" \n"); // 1
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getSrvRestartTs()    )).append(" \n"); // 2
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.isDiscarded() ? 1:0  )).append(" \n"); // 3
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getConfigName()      )).append(" \n"); // 4
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getSeverity().name() )).append(" \n"); // 5
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getDescription()     )).append(" \n"); // 6
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getResolution()      )).append(" \n"); // 7
-				sbSql.append("       ,").append(safeStr( dbmsConfigIssue.getPropKey()         )).append(" \n"); // 8
-				sbSql.append("       )\n");
-
-				dbExec(conn, sbSql.toString());
-				getStatistics().incInserts();
+				saveDbmsConfigIssue(conn, schemaName, sessionStartTime, dbmsConfigIssue);
 			}
 
 			// CLOSE the transaction
@@ -3571,7 +3575,7 @@ public class PersistWriterJdbc
 			}
 			catch (SQLException e2) {}
 
-			_logger.warn("Error writing to Persistent Counter Store. getErrorCode()=" + e.getErrorCode() + ", SQL: " + sbSql.toString(), e);
+			_logger.warn("Error writing to Persistent Counter Store. getErrorCode()=" + e.getErrorCode() + ", when saving DBMS Configuration Issues.", e);
 			isSevereProblem(conn, e);
 		}
 		finally
@@ -4138,6 +4142,22 @@ public class PersistWriterJdbc
 
 			// Save any alarms
 			saveAlarms(conn, schemaName, cont);
+
+			// Save issues found since the previous sample
+			if (PersistentCounterHandler.hasInstance())
+			{
+				DbmsConfigIssue issue;
+				while ((issue = PersistentCounterHandler.getInstance().pollDbmsConfigIssue()) != null)
+				{
+					try { saveDbmsConfigIssue(conn, schemaName, sessionStartTime, issue); }
+					catch (SQLException e)
+					{
+						_logger.warn("Error writing DBMS Configuration Issue '" + issue.getPropKey() + "' to Persistent Counter Store. getErrorCode()=" + e.getErrorCode(), e);
+						// throws Exception if it's a severe problem
+						isSevereProblem(conn, e);
+					}
+				}
+			}
 
 			// Save counters
 			if ( ! cont.getCounterObjects().isEmpty() )

@@ -193,6 +193,13 @@ public class PostgresCmUtils
 	{
 		_logger.warn("When trying to initialize Counters Model '" + cm.getName() + "', named '" + cm.getDisplayName() + "': " + msg + " Fix: " + fix);
 
+		setInactive(cm, msg, fix);
+		return false;
+	}
+
+	/** Disable the CM, with the reason as a tooltip on the tab (the caller writes to the log) */
+	public static void setInactive(CountersModel cm, String msg, String fix)
+	{
 		cm.setActive(false, msg + "\n" + "Fix: " + fix);
 
 		TabularCntrPanel tcp = cm.getTabPanel();
@@ -201,7 +208,5 @@ public class PostgresCmUtils
 			tcp.setUseFocusableTips(true);
 			tcp.setToolTipText("<html>" + msg.replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>") + "<br>Fix: <code>" + fix.replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>") + "</code></html>");
 		}
-
-		return false;
 	}
 }

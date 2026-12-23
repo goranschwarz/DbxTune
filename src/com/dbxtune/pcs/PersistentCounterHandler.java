@@ -33,8 +33,10 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -46,6 +48,7 @@ import com.dbxtune.ICounterController;
 import com.dbxtune.Version;
 import com.dbxtune.central.pcs.H2WriterStat;
 import com.dbxtune.cm.CountersModel;
+import com.dbxtune.config.dbms.DbmsConfigIssue;
 import com.dbxtune.pcs.inspection.IObjectLookupInspector;
 import com.dbxtune.pcs.sqlcapture.ISqlCaptureBroker;
 import com.dbxtune.pcs.sqlcapture.SqlCaptureDetails;
@@ -330,6 +333,9 @@ implements Runnable
 	/** */
 	private BlockingQueue<PersistContainer> _containerQueue = new LinkedBlockingQueue<PersistContainer>();
 	private int _warnQueueSizeThresh = DEFAULT_warnQueueSizeThresh;
+
+	/** Issues found while we are running (the ones found at connect are in DbmsConfigManager), saved with the next sample */
+	private final Queue<DbmsConfigIssue> _dbmsConfigIssueQueue = new ConcurrentLinkedQueue<>();
 
 	/** */
 	private BlockingQueue<ObjectLookupQueueEntry> _ddlInputQueue = new LinkedBlockingQueue<ObjectLookupQueueEntry>();
@@ -766,6 +772,20 @@ implements Runnable
 
 		_containerQueue.add(cont);
 		fireQueueSizeChange();
+	}
+
+	/** Save an issue that was found while we are running, in MonSessionDbmsConfigIssues (it is written with the next sample) */
+	public void addDbmsConfigIssue(DbmsConfigIssue issue)
+	{
+		if (_writerClasses.size() == 0)
+			return;
+		_dbmsConfigIssueQueue.add(issue);
+	}
+
+	/** Next issue to save, or null. See {@link #addDbmsConfigIssue(DbmsConfigIssue)} */
+	public DbmsConfigIssue pollDbmsConfigIssue()
+	{
+		return _dbmsConfigIssueQueue.poll();
 	}
 
 	/**

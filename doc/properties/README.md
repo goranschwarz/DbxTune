@@ -10,7 +10,7 @@ The same information, searchable: [dbxtune_properties.html](../dbxtune_propertie
 | [DbxCentral](PROPERTIES_central.md) | 189 |
 | [AseTune (Sybase/SAP ASE)](PROPERTIES_ase.md) | 238 |
 | [SqlServerTune (Microsoft SQL Server)](PROPERTIES_sqlserver.md) | 320 |
-| [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 136 |
+| [PostgresTune (PostgreSQL)](PROPERTIES_postgres.md) | 138 |
 | [OracleTune (Oracle)](PROPERTIES_oracle.md) | 107 |
 | [MySqlTune (MySQL / MariaDB)](PROPERTIES_mysql.md) | 66 |
 | [Db2Tune (IBM Db2 LUW)](PROPERTIES_db2.md) | 58 |

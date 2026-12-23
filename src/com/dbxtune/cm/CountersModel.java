@@ -9603,6 +9603,7 @@ System.out.println("CM='" + getName() + "': writeConf.setProperty(propName='" + 
 	 *   <li>{@code sql-error}    - the CM's SQL failed, but we are still connected (eg: a column/object that this version does not have)</li>
 	 *   <li>{@code timeout}      - the CM's SQL timed out</li>
 	 *   <li>{@code exception}    - the CM's Java code threw (a bug)</li>
+	 *   <li>{@code disabled-slow} - the CM was disabled, since it was too slow several times in a row</li>
 	 * </ul>
 	 * Key = kind, value = { kind, count, firstTime, lastTime, lastDetail } (kept since the Collector started)
 	 */

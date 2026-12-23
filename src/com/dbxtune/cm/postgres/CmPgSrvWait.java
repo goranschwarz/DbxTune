@@ -181,16 +181,13 @@ extends CountersModel
 	// pg_wait_sampling configuration
 	private int  _pgWaitSampling_profilePeriod = -1;
 	
-	// The profile in pg_wait_sampling keeps a row per (pid, event[, queryid]) for EVERY session that ever existed (nothing removes them).
-	// Every read copies the whole profile, so on a server with many short connections the cost (server CPU) grows without limit.
-	// Measured on Postgres 17 (2026-11-13): ~0.5 ms per 1000 rows, 68000 rows after 2 minutes of 'pgbench -C' (99.99% of them were gone pids).
-	// So: when the profile has more than N rows, reset it (at the start of the next refresh). One sample is lost (the negative diff is made 0).
-	// The reset needs EXECUTE on pg_wait_sampling_reset_profile() (not part of pg_monitor): without it, one INFO and no reset.
+	// When the profile has more than N rows, reset it at the start of the next refresh (see PgWaitSamplingGuard, also used by CmPgPidWait).
+	// The reset needs EXECUTE on pg_wait_sampling_reset_profile() (not part of pg_monitor)
 	public static final String  PROPKEY_resetProfileAboveRows = CM_NAME + ".reset.profile.above.rows";
 	public static final long    DEFAULT_resetProfileAboveRows = 10_000; // 0 = never reset
 
-	private long    _profileRows       = 0;     // from the last sample: number of rows in pg_wait_sampling_profile
-	private Boolean _canResetProfile   = null;  // null = not yet checked
+	// Resets the profile when it is too big, and disables this CM if it is still too slow to read
+	private final PgWaitSamplingGuard _profileGuard = new PgWaitSamplingGuard(this);
 
 //TODO; // Implement GUI Panel
 //TODO; // ADD Graphs
@@ -375,37 +372,23 @@ extends CountersModel
 		// Remember the size of the profile (the same value on every row), the next refresh resets it if it is too big
 		int pos_profile_rows = newSample.findColumn("profile_rows");
 		if (pos_profile_rows != -1 && newSample.getRowCount() > 0)
-			_profileRows = newSample.getValueAsLong(0, pos_profile_rows);
+			_profileGuard.setProfileRows(newSample.getValueAsLong(0, pos_profile_rows));
 	}
 
-	/**
-	 * Reset the profile of pg_wait_sampling when it has grown too big (it keeps the rows of every session that ever existed). See PROPKEY_resetProfileAboveRows
-	 */
 	@Override
 	protected int refreshGetData(DbxConnection conn) throws Exception
 	{
-		long aboveRows = Configuration.getCombinedConfiguration().getLongProperty(PROPKEY_resetProfileAboveRows, DEFAULT_resetProfileAboveRows);
-		if (aboveRows > 0 && _profileRows > aboveRows)
-		{
-			if (_canResetProfile == null)
-			{
-				_canResetProfile = "t".equals(PostgresCmUtils.getFirstString(conn, "select has_function_privilege('pg_wait_sampling_reset_profile()', 'EXECUTE')"));
-				if ( ! _canResetProfile )
-					_logger.info(CM_NAME + ": The pg_wait_sampling profile has " + _profileRows + " rows (it keeps every session that ever existed, and reading it costs more and more server CPU), "
-							+ "but the login can't reset it. Fix: GRANT EXECUTE ON FUNCTION pg_wait_sampling_reset_profile() TO <user>; (or set '" + PROPKEY_resetProfileAboveRows + "=0' to not try)");
-			}
+		_profileGuard.beforeRefresh(conn);
+		int rows = super.refreshGetData(conn);
+		_profileGuard.afterRefresh(conn);
+		return rows;
+	}
 
-			if (_canResetProfile)
-			{
-				if (PostgresCmUtils.canExecute(conn, "select pg_wait_sampling_reset_profile()"))
-					_logger.info(CM_NAME + ": The pg_wait_sampling profile had " + _profileRows + " rows (above " + PROPKEY_resetProfileAboveRows + "=" + aboveRows + "), it was RESET. The wait counts of this sample are 0.");
-				else
-					_logger.warn(CM_NAME + ": Problems resetting the pg_wait_sampling profile with 'select pg_wait_sampling_reset_profile()'.");
-			}
-			_profileRows = 0; // do not try again until the next sample says it is too big
-		}
-
-		return super.refreshGetData(conn);
+	@Override
+	public void prepareForPcsDatabaseRollover()
+	{
+		super.prepareForPcsDatabaseRollover();
+		_profileGuard.enableAfterRollover();
 	}
 
 	@Override

@@ -241,6 +241,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `CmPgWaitSampling.disable.onSlowRefresh.count`<br>**ADVANCED** | `5` count | Disable CmPgSrvWait or CmPgPidWait after this many slow refreshes in a row (see `CmPgWaitSampling.disable.onSlowRefresh.ms`). Typically the login can't reset the pg_wait_sampling profile, so it only grows. It is enabled again at the next recording database rollover. 0 = never disable.<br>*since 2026-12-23* |
+| `CmPgWaitSampling.disable.onSlowRefresh.ms`<br>**ADVANCED** | `2000` ms | A refresh of CmPgSrvWait or CmPgPidWait is slow when its SQL takes longer than this. A query timeout is always slow. Used by `CmPgWaitSampling.disable.onSlowRefresh.count`.<br>*since 2026-12-23* |
 | `CmPgWaitSampling.if.missing.pg_wait_sampling_profile.createExtension`<br>**ADVANCED** | `true` | If the view `pg_wait_sampling_profile` is missing: try `CREATE EXTENSION pg_wait_sampling` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgPidWait and CmPgSrvWait.<br>*since 2024-01-26* |
 
 ### CmPgWal
