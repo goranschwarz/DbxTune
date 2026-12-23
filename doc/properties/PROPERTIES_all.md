@@ -679,7 +679,8 @@ ${activeAlarmsSummaryHtml}
 
 | Property | Default | Description |
 |---|---|---|
-| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). `primary` = not on a standby, `standby` = only on a standby (backups are taken there; do not use it for a server without a standby), `any` = on every server. Follows the current role, also after a failover. A failed backup is always reported.<br>*since 2026-12-23* |
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). `primary` = not on a standby, `standby` = only on a standby (backups are taken there; do not use it for a server without a standby), `any` = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.<br>*since 2026-12-23* |
+| `BackupCheck.onRole.log` |  | Same as `BackupCheck.onRole`, but for transaction log backups. For example when full backups are taken on the primary, and log backups on a secondary. Blank = same as `BackupCheck.onRole`.<br>*since 2026-12-23* |
 
 ### BackupHistoryExtractor
 

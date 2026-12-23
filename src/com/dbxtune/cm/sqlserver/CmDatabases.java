@@ -67,12 +67,14 @@ import com.dbxtune.alarm.events.sqlserver.AlarmEventDbccCheckdbAge;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventHighVirtualLogFileCount;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventQueryStoreLowFreeSpace;
 import com.dbxtune.alarm.events.sqlserver.AlarmEventQueryStoreUnexpectedState;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.central.pcs.CentralPersistReader;
 import com.dbxtune.cm.CmChartDescriptor;
 import com.dbxtune.cm.CmHighlighterDescriptor;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.MapNumberValidator;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
+import com.dbxtune.cm.CmSummaryAbstract.ServerRole;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
@@ -955,8 +957,11 @@ extends CountersModel
 		Configuration conf = Configuration.getCombinedConfiguration();
 		List<CmSettingsHelper> list = new ArrayList<>();
 		
-		list.add(new CmSettingsHelper("Sample Showplan on Open Trans", PROPKEY_sample_showplan   , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_showplan   , DEFAULT_sample_showplan   ), DEFAULT_sample_showplan  , "Get sp_showplan on on SPID's that has an open transaction." ));
-		list.add(new CmSettingsHelper("Sample SQL Text on Open Trans", PROPKEY_sample_monSqlText , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_monSqlText , DEFAULT_sample_monSqlText ), DEFAULT_sample_monSqlText, "Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction" ));
+		list.add(new CmSettingsHelper("Sample Showplan on Open Trans", PROPKEY_sample_showplan       , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_showplan       , DEFAULT_sample_showplan   )    , DEFAULT_sample_showplan       , "Get sp_showplan on on SPID's that has an open transaction." ));
+		list.add(new CmSettingsHelper("Sample SQL Text on Open Trans", PROPKEY_sample_monSqlText     , Boolean.class, conf.getBooleanProperty(PROPKEY_sample_monSqlText     , DEFAULT_sample_monSqlText )    , DEFAULT_sample_monSqlText     , "Get SQL Text (from monProcessSQLText) on on SPID's that has an open transaction" ));
+
+		list.add(new CmSettingsHelper("Check Backups on Role"        , BackupCheck.PROPKEY_onRole    , String .class, conf.getProperty       (BackupCheck.PROPKEY_onRole    , BackupCheck.DEFAULT_onRole)    , BackupCheck.DEFAULT_onRole    , BackupCheck.DESCRIPTION_onRole, new BackupCheck.OnRoleInputValidator()));
+		list.add(new CmSettingsHelper("Check Log Backups on Role"    , BackupCheck.PROPKEY_onRole_log, String .class, conf.getProperty       (BackupCheck.PROPKEY_onRole_log, BackupCheck.DEFAULT_onRole_log), BackupCheck.DEFAULT_onRole_log, "Same as 'Check Backups on Role', but for transaction log backups: 'primary', 'standby' or 'any'. Blank = same as 'Check Backups on Role'.", new BackupCheck.OnRoleLogInputValidator()));
 
 		return list;
 	}
@@ -3524,6 +3529,18 @@ extends CountersModel
 			}
 		};
 	}
+
+	private static final String NOT_CHECKED_ON_THIS_REPLICA = ". The role of the database has changed: old backups are now checked on another replica (" + BackupCheck.PROPKEY_onRole + ").";
+
+	/** Role of ONE database, from 'ag_role'. No role = not in an Availability Group (or Azure SQL Database). RESOLVING = UNKNOWN */
+	static ServerRole getDatabaseRole(String agRole)
+	{
+		if (StringUtil.isNullOrBlank(agRole))     return ServerRole.STANDALONE;
+		if ("PRIMARY"  .equalsIgnoreCase(agRole)) return ServerRole.PRIMARY;
+		if ("SECONDARY".equalsIgnoreCase(agRole)) return ServerRole.STANDBY;
+		return ServerRole.UNKNOWN;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{
@@ -3755,10 +3772,15 @@ extends CountersModel
 //				}
 //			}
 
+			// Old backups: only checked on the replica where backups are expected (primary / secondary)
+			ServerRole dbRole             = getDatabaseRole(cm.getAbsString(r, "ag_role"));
+			boolean    isBackupChecked    = BackupCheck.isAgeCheckedFor(dbRole);
+			boolean    isLogBackupChecked = BackupCheck.isLogAgeCheckedFor(dbRole);
+
 			//-------------------------------------------------------
 			// LastDbBackupAgeInHours
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
+			if (isBackupChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
 			{
 				Double val = cm.getAbsValueAsDouble(r, "LastDbBackupAgeInHours");
 				if (val == null)
@@ -3830,6 +3852,8 @@ extends CountersModel
 										Object LastDbBackupTime       = cm.getAbsValue        (rowId, "LastDbBackupTime");
 
 										String cancelMsg = getAlarmCancelText(label + ": the last full backup", toAlarmCancelValue(LastDbBackupAgeInHours) + " hours old (" + toAlarmCancelValue(LastDbBackupTime) + ")", " hours");
+										if ( ! BackupCheck.isAgeCheckedFor(getDatabaseRole(cm.getAbsString(rowId, "ag_role"))) )
+											cancelMsg += NOT_CHECKED_ON_THIS_REPLICA;
 										alarmEvent.setCancelDescription(cancelMsg);
 									}
 								}
@@ -3854,7 +3878,7 @@ extends CountersModel
 			//-------------------------------------------------------
 			// LastDbBackupAgeInHours
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastIncDbBackupAgeInHours"))
+			if (isBackupChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("LastIncDbBackupAgeInHours"))
 			{
 				Double val = cm.getAbsValueAsDouble(r, "LastIncDbBackupAgeInHours");
 				if (val == null)
@@ -3926,6 +3950,8 @@ extends CountersModel
 										Object LastIncDbBackupTime       = cm.getAbsValue        (rowId, "LastIncDbBackupTime");
 
 										String cancelMsg = getAlarmCancelText(label + ": the last incremental backup", toAlarmCancelValue(LastIncDbBackupAgeInHours) + " hours old (" + toAlarmCancelValue(LastIncDbBackupTime) + ")", " hours");
+										if ( ! BackupCheck.isAgeCheckedFor(getDatabaseRole(cm.getAbsString(rowId, "ag_role"))) )
+											cancelMsg += NOT_CHECKED_ON_THIS_REPLICA;
 										alarmEvent.setCancelDescription(cancelMsg);
 									}
 								}
@@ -3950,7 +3976,7 @@ extends CountersModel
 			//-------------------------------------------------------
 			// LastLogBackupAgeInHours
 			//-------------------------------------------------------
-			if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastLogBackupAgeInHours"))
+			if (isLogBackupChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("LastLogBackupAgeInHours"))
 			{
 				Double val = cm.getAbsValueAsDouble(r, "LastLogBackupAgeInHours");
 				if (val == null)
@@ -4022,6 +4048,8 @@ extends CountersModel
 										Object LastLogBackupTime       = cm.getAbsValue        (rowId, "LastLogBackupTime");
 
 										String cancelMsg = getAlarmCancelText(label + ": the last log backup", toAlarmCancelValue(LastLogBackupAgeInHours) + " hours old (" + toAlarmCancelValue(LastLogBackupTime) + ")", " hours");
+										if ( ! BackupCheck.isLogAgeCheckedFor(getDatabaseRole(cm.getAbsString(rowId, "ag_role"))) )
+											cancelMsg += NOT_CHECKED_ON_THIS_REPLICA;
 										alarmEvent.setCancelDescription(cancelMsg);
 									}
 								}
