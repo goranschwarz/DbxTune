@@ -53,6 +53,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.sql.conn.info.DbmsVersionInfoMySql;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 
 /**
  * @author Goran Schwarz (goran_schwarz@hotmail.com)
@@ -665,6 +666,23 @@ extends CmSummaryAbstract
 	//----------------------------------------------------------------
 	// ALARMS
 	//----------------------------------------------------------------
+	/**
+	 * A replica that is read only = STANDBY. A replica that can be written to (source-source replication) is PRIMARY, and so is a server without a replica.
+	 * MariaDB: UNKNOWN (REPLICA_CHANNELS is not read there). Group Replication: its channels are not in REPLICA_CHANNELS, so a secondary is PRIMARY.
+	 */
+	@Override
+	public ServerRole getServerRole()
+	{
+		if (getAbsRowCount() == 0 || StringUtil.nullToValue(getAbsString(0, "version"), "").toLowerCase().contains("mariadb"))
+			return ServerRole.UNKNOWN;
+
+		Integer channels = getAbsValueAsInteger(0, "REPLICA_CHANNELS");
+		Integer readOnly = getAbsValueAsInteger(0, "READ_ONLY");
+		if (channels == null || readOnly == null)
+			return ServerRole.UNKNOWN;
+		return channels > 0 && readOnly == 1 ? ServerRole.STANDBY : ServerRole.PRIMARY;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{

@@ -38,13 +38,16 @@ import com.dbxtune.alarm.events.AlarmDescriptionProviderBase;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.AlarmEventLastBackupFailed;
 import com.dbxtune.alarm.events.AlarmEventOldBackup;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.cm.CmSettingsHelper;
+import com.dbxtune.cm.CmSummaryAbstract;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.gui.MainFrame;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
@@ -255,6 +258,18 @@ extends CountersModel
 		}
 	}
 
+	/** Used by the: Create 'Offline Session' Wizard */
+	@Override
+	public List<CmSettingsHelper> getLocalSettings()
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		List<CmSettingsHelper> list = new ArrayList<>();
+
+		list.add(new CmSettingsHelper("Check Backups on Role", BackupCheck.PROPKEY_onRole, String.class, conf.getProperty(BackupCheck.PROPKEY_onRole, BackupCheck.DEFAULT_onRole), BackupCheck.DEFAULT_onRole, BackupCheck.DESCRIPTION_onRole, new BackupCheck.OnRoleInputValidator()));
+
+		return list;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{
@@ -331,22 +346,29 @@ extends CountersModel
 		}
 
 		//-------------------------------------------------------
-		// OldBackup: no good database backup (of any kind: full, incremental or delta) in ## hours
+		// OldBackup: no good database backup (of any kind: full, incremental or delta) in ## hours, or none at all in the history (only on the server where backups are expected: primary / standby)
 		//-------------------------------------------------------
-		if (newestGoodRow != -1 && isSystemAlarmsForColumnEnabledAndInTimeRange("OldBackup"))
+		if (BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) && isSystemAlarmsForColumnEnabledAndInTimeRange("OldBackup"))
 		{
 			int    threshold = conf.getIntProperty(PROPKEY_alarm_OldBackup, DEFAULT_alarm_OldBackup);
-			Double ageHours  = cm.getAbsValueAsDouble(newestGoodRow, "LAST_GOOD_AGE_HOURS");
+			Double ageHours  = newestGoodRow == -1 ? Double.valueOf(-1) : cm.getAbsValueAsDouble(newestGoodRow, "LAST_GOOD_AGE_HOURS"); // -1 = no good backup at all
+
+			// No database backup in the history: then no row has the database name
+			CmSummaryAbstract summaryCm = getCounterController().getSummaryCm();
+			if (dbname == null && summaryCm != null && summaryCm.getAbsRowCount() > 0)
+				dbname = summaryCm.getAbsString(0, "DATABASE_NAME");
 
 			if (debugPrint || _logger.isDebugEnabled())
 				System.out.println("##### sendAlarmRequest(" + cm.getName() + "): OldBackup: dbname='" + dbname + "', threshold=" + threshold + ", newest good backup='" + newestGoodTime + "', LAST_GOOD_AGE_HOURS=" + ageHours + ".");
 
-			if (ageHours != null && ageHours > threshold)
+			if (ageHours != null && (ageHours > threshold || newestGoodRow == -1))
 			{
 				AlarmEvent ae = new AlarmEventOldBackup(cm, threshold, dbname, newestGoodTime + "", ageHours.intValue());
 
-				final String raiseText = cm.toTextTableString(DATA_ABS, newestGoodRow);
-				final String raiseHtml = cm.toHtmlTableString(DATA_ABS, newestGoodRow, true, false, false);
+				// No good backup: show the newest one that failed (or is running), if there is one
+				int          descRow   = newestGoodRow != -1 ? newestGoodRow : newestRow;
+				final String raiseText = descRow == -1 ? "No database backup in the recovery history file (SYSIBMADM.DB_HISTORY)" : cm.toTextTableString(DATA_ABS, descRow);
+				final String raiseHtml = descRow == -1 ? raiseText                                                                : cm.toHtmlTableString(DATA_ABS, descRow, true, false, false);
 				ae.setAlarmDescriptionProvider(this, new AlarmDescriptionProviderBase(null, null, threshold)
 				{
 					@Override
@@ -354,7 +376,7 @@ extends CountersModel
 					{
 						alarmEvent.setExtendedDescription(raiseText, raiseHtml);
 						if (AlarmPhase.CANCEL.equals(phase))
-							alarmEvent.setCancelDescription("A newer database backup went OK");
+							alarmEvent.setCancelDescription(BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) ? "A newer database backup went OK" : "No newer database backup" + BackupCheck.ROLE_CHANGED_TEXT);
 					}
 				});
 
@@ -380,7 +402,7 @@ extends CountersModel
 		CmSettingsHelper.Type isAlarmSwitch = CmSettingsHelper.Type.IS_ALARM_SWITCH;
 
 		list.add(new CmSettingsHelper("LastBackupFailed", isAlarmSwitch, PROPKEY_alarm_LastBackupFailed, Boolean.class, conf.getBooleanProperty(PROPKEY_alarm_LastBackupFailed, DEFAULT_alarm_LastBackupFailed), DEFAULT_alarm_LastBackupFailed, "If the newest database backup (of any kind) FAILED, then send 'AlarmEventLastBackupFailed'." ));
-		list.add(new CmSettingsHelper("OldBackup"       , isAlarmSwitch, PROPKEY_alarm_OldBackup       , Integer.class, conf.getIntProperty    (PROPKEY_alarm_OldBackup       , DEFAULT_alarm_OldBackup       ), DEFAULT_alarm_OldBackup       , "If the newest good database backup (full, incremental or delta) is older than ## hours, then send 'AlarmEventOldBackup'." ));
+		list.add(new CmSettingsHelper("OldBackup"       , isAlarmSwitch, PROPKEY_alarm_OldBackup       , Integer.class, conf.getIntProperty    (PROPKEY_alarm_OldBackup       , DEFAULT_alarm_OldBackup       ), DEFAULT_alarm_OldBackup       , "If the newest good database backup (full, incremental or delta) is older than ## hours, or if there is no good database backup at all, then send 'AlarmEventOldBackup'." ));
 
 		return list;
 	}

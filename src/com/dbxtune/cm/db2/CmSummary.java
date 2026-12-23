@@ -53,6 +53,7 @@ import com.dbxtune.graph.TrendGraphDataPoint.LabelType;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 
 /**
  * One row that tells how the database is doing: connections, transactions, rows, buffer pool, locks, the log, the oldest open transaction...
@@ -661,6 +662,20 @@ extends CmSummaryAbstract
 	//----------------------------------------------------------------
 	// ALARMS
 	//----------------------------------------------------------------
+	@Override
+	public ServerRole getServerRole()
+	{
+		return getAbsRowCount() == 0 ? ServerRole.UNKNOWN : toServerRole(getAbsString(0, "HADR_ROLE"));
+	}
+
+	/** Database configuration hadr_db_role: STANDARD (no HADR), PRIMARY or STANDBY */
+	public static ServerRole toServerRole(String str)
+	{
+		if ("STANDARD".equalsIgnoreCase(StringUtil.nullToValue(str, "").trim()))
+			return ServerRole.STANDALONE;
+		return ServerRole.fromString(StringUtil.nullToValue(str, "").trim());
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{

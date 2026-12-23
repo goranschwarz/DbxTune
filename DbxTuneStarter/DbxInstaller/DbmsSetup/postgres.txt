@@ -161,6 +161,8 @@ CREATE EXTENSION IF NOT EXISTS pg_buffercache;
 ## 2 minutes of short connections). PostgresTune resets it when it has more than 10000 rows (CmPgSrvWait.reset.profile.above.rows),
 ## if the login may do that:
 ## GRANT EXECUTE ON FUNCTION pg_wait_sampling_reset_profile() TO dbxtune;
+## Without that GRANT the profile only grows: after 5 slow refreshes in a row (CmPgWaitSampling.disable.onSlowRefresh.count and .ms)
+## the tab is disabled until the next recording database, and the Daily Summary Report has a warning about it.
 ## PostgresTune does not use the query id of the profile: without it, the profile has fewer rows (no restart needed):
 ## ALTER SYSTEM SET pg_wait_sampling.profile_queries = 'none';  SELECT pg_reload_conf();
 

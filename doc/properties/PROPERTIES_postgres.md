@@ -25,6 +25,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 |---|---|---|
 | `AlarmEventPgSystemError.timeToLive.seconds`<br>**ADVANCED** | `1800` seconds | How long an alarm for a Postgres System Error (SQLSTATE class 58, from the error log, a one time event) is kept active (not canceled) after it was raised.<br>*since 2024-01-26* |
 
+### BackupCheck
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.<br>*since 2026-12-23* |
+
 ### BackupHistoryExtractor
 
 | Property | Default | Description |
@@ -235,6 +241,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `CmPgWaitSampling.disable.onSlowRefresh.count`<br>**ADVANCED** | `5` count | Disable CmPgSrvWait or CmPgPidWait after this many slow refreshes in a row (see `CmPgWaitSampling.disable.onSlowRefresh.ms`). Typically the login can't reset the pg_wait_sampling profile, so it only grows. It is enabled again at the next recording database rollover. 0 = never disable.<br>*since 2026-12-23* |
+| `CmPgWaitSampling.disable.onSlowRefresh.ms`<br>**ADVANCED** | `2000` ms | A refresh of CmPgSrvWait or CmPgPidWait is slow when its SQL takes longer than this. A query timeout is always slow. Used by `CmPgWaitSampling.disable.onSlowRefresh.count`.<br>*since 2026-12-23* |
 | `CmPgWaitSampling.if.missing.pg_wait_sampling_profile.createExtension`<br>**ADVANCED** | `true` | If the view `pg_wait_sampling_profile` is missing: try `CREATE EXTENSION pg_wait_sampling` (works only if you are allowed to, and the library is in `shared_preload_libraries`). Used by CmPgPidWait and CmPgSrvWait.<br>*since 2024-01-26* |
 
 ### CmPgWal
@@ -278,6 +286,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `DailySummaryReport.BackupHistory.issue.for.srv` |  | 'Backup History' in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-23* |
+| `DailySummaryReport.BackupHistory.issue.skip.srv` |  | 'Backup History' in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.<br>*since 2026-12-23* |
 | `DailySummaryReport.Postgres.Autovacuum.bigTableRows`<br>**ADVANCED** | `1000000` rows | Daily Summary Report, Postgres autovacuum advice: tables with at least this many live rows are 'big', the only ones checked for too high scale factors and for an upcoming forced (anti-wraparound) vacuum.<br>*since 2026-11-14* |
 | `DailySummaryReport.Postgres.Autovacuum.freezeWarnPct`<br>**ADVANCED** | `50` percent | Daily Summary Report, Postgres autovacuum advice: warn for a big table when its transaction id (or multixact) age reaches this percent of `autovacuum_freeze_max_age` (or `autovacuum_multixact_freeze_max_age`).<br>*since 2026-11-14* |
 | `DailySummaryReport.Postgres.Autovacuum.pctSamplesAboveTrigger`<br>**ADVANCED** | `25` percent | Daily Summary Report, Postgres autovacuum advice: a table counts as 'autovacuum not keeping up' or 'stale statistics' when its dead rows (or changed rows) were above autovacuum's start point in at least this percent of the samples.<br>*since 2026-11-14* |

@@ -79,6 +79,9 @@ extends HostMonitorConnectionLocalOsCmd
 	private int _nproc = -1;
 	
 	private String _osCharset = null;
+
+	/** Used to decode the output when detecting the OS name/charset, where getOsCharset() can't be used (it would be an endless loop). The parts we parse are plain ASCII */
+	private static final String DETECT_CHARSET = "ISO-8859-1";
 	
 //	public HostMonitorConnectionLocalOs()
 //	{
@@ -219,7 +222,7 @@ extends HostMonitorConnectionLocalOsCmd
 		String cmd    = "echo ${LC_ALL:-${LC_CTYPE:-${LANG}}}";
 		try
 		{
-			output = execCommandOutputAsStr(cmd);
+			output = execCommandOutputAsStr(cmd, DETECT_CHARSET);
 		}
 		catch (Exception ex)
 		{
@@ -239,7 +242,22 @@ extends HostMonitorConnectionLocalOsCmd
 			{
 				output = sa[1]; // echo ${LC_ALL:-${LC_CTYPE:-${LANG}}} -->>> 'en_US.UTF-8'
 			}
-			_logger.info("Detected Linux charset='" + output + "'.");
+			output = output.replaceFirst("@.*", ""); // 'sv_SE.ISO-8859-15@euro' -->>> 'ISO-8859-15'
+
+			// 'C', 'POSIX', 'en_US' etc has no charset, and is not a name that Java knows about
+			boolean isSupported = false;
+			try { isSupported = Charset.isSupported(output); }
+			catch (IllegalArgumentException ignore) { /* not even a legal charset name */ }
+
+			if (isSupported)
+			{
+				_logger.info("Detected Linux charset='" + output + "'.");
+			}
+			else
+			{
+				_logger.info("Detected Linux charset='" + output + "', which is not supported by Java, setting it to 'UTF-8'");
+				output = "UTF-8";
+			}
 		}
 
 		if (StringUtil.isNullOrBlank(output))
@@ -261,7 +279,7 @@ extends HostMonitorConnectionLocalOsCmd
 		String cmd    = "chcp";
 		try
 		{
-			output = execCommandOutputAsStr(cmd);
+			output = execCommandOutputAsStr(cmd, DETECT_CHARSET);
 		}
 		catch (Exception ex)
 		{
@@ -314,7 +332,7 @@ extends HostMonitorConnectionLocalOsCmd
 
 		try
 		{
-			String output = execCommandOutputAsStr("uname");
+			String output = execCommandOutputAsStr("uname", DETECT_CHARSET);
 			_uname = output;
 			return _uname;
 		}
@@ -325,7 +343,7 @@ extends HostMonitorConnectionLocalOsCmd
 		
 		try
 		{
-			String output = execCommandOutputAsStr("(dir 2>&1 *`|echo CMD);&<# rem #>echo ($PSVersionTable).PSEdition");
+			String output = execCommandOutputAsStr("(dir 2>&1 *`|echo CMD);&<# rem #>echo ($PSVersionTable).PSEdition", DETECT_CHARSET);
 			_uname = output;
 			return _uname;
 		}
@@ -522,6 +540,14 @@ extends HostMonitorConnectionLocalOsCmd
 	@Override
 	public String execCommandOutputAsStr(String sendCmd) throws Exception
 	{
+		return execCommandOutputAsStr(sendCmd, getOsCharset());
+	}
+
+	/**
+	 * INTERNAL: with an explicit charset, so the OS name/charset detection does not depend on getOsCharset()
+	 */
+	private String execCommandOutputAsStr(String sendCmd, String charset) throws Exception
+	{
 		String javaOsName = System.getProperty("os.name", "");
 
 		String execShell = "/bin/bash";
@@ -567,7 +593,7 @@ extends HostMonitorConnectionLocalOsCmd
 
 		// Get output, into the output variable
 		InputStream stdout = process.getInputStream();
-		String output = IOUtils.toString(stdout, getOsCharset());
+		String output = IOUtils.toString(stdout, charset);
 
 		if (StringUtil.hasValue(output))
 			output = output.trim();

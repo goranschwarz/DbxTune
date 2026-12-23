@@ -1650,7 +1650,22 @@ public class SshConnection
 			{
 				output = StringUtil.trim(sa[1]); // echo ${LC_ALL:-${LC_CTYPE:-${LANG}}} -->>> 'en_US.UTF-8'
 			}
-			_logger.info("Detected Linux charset='" + output + "'.");
+			output = output.replaceFirst("@.*", ""); // 'sv_SE.ISO-8859-15@euro' -->>> 'ISO-8859-15'
+
+			// 'C', 'POSIX', 'en_US' etc has no charset, and is not a name that Java knows about
+			boolean isSupported = false;
+			try { isSupported = Charset.isSupported(output); }
+			catch (IllegalArgumentException ignore) { /* not even a legal charset name */ }
+
+			if (isSupported)
+			{
+				_logger.info("Detected Linux charset='" + output + "'.");
+			}
+			else
+			{
+				_logger.info("Detected Linux charset='" + output + "', which is not supported by Java, setting it to 'UTF-8'");
+				output = "UTF-8";
+			}
 		}
 
 		if (StringUtil.isNullOrBlank(output))

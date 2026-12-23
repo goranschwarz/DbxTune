@@ -675,6 +675,13 @@ ${activeAlarmsSummaryHtml}
 | `AseStmntCacheBloatDetect.printAvgStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print average statistics per statement.<br>*since 2025-10-05* |
 | `AseStmntCacheBloatDetect.printTotalStat`<br>**ADVANCED** | `false` | ASE statement cache bloat check: also print total statistics per statement.<br>*since 2025-10-05* |
 
+### BackupCheck
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). `primary` = not on a standby, `standby` = only on a standby (backups are taken there; do not use it for a server without a standby), `any` = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.<br>*since 2026-12-23* |
+| `BackupCheck.onRole.log` |  | Same as `BackupCheck.onRole`, but for transaction log backups. For example when full backups are taken on the primary, and log backups on a secondary. Blank = same as `BackupCheck.onRole`.<br>*since 2026-12-23* |
+
 ### BackupHistoryExtractor
 
 | Property | Default | Description |
@@ -795,6 +802,8 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `DailySummaryReport.AlarmHistory.accepted.listEachRaise` | `false` | Alarm History: list ACCEPTED alarms (property '&lt;AlarmEventClass&gt;.action=accepted') one row per raise. false = only in the Summary table and the counts.<br>*since 2026-12-01* |
+| `DailySummaryReport.BackupHistory.issue.for.srv` |  | Backup History in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-23* |
+| `DailySummaryReport.BackupHistory.issue.skip.srv` |  | Backup History in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.<br>*since 2026-12-23* |
 | `DailySummaryReport.chart.image.jpeg.quality`<br>**ADVANCED** | `0.75` | JPEG quality of the XChart chart images, 0.0 - 1.0: higher is sharper but makes a bigger report.<br>*since 2026-11-21* |
 | `DailySummaryReport.chart.image.renderer`<br>**ADVANCED** | `xchart` | How the report's chart images are drawn: `xchart` (the newer look) or `jfreechart` (the old look). The interactive Chart.js charts in the full report are not affected.<br>*since 2026-11-21* |
 | `DailySummaryReport.chartJs.maxPoints`<br>**ADVANCED** | `1500` points | Max data points per series in the full report's Chart.js charts; more points are downsampled (min and max per bucket, so peaks stay). 0 = all points.<br>*since 2026-11-20* |

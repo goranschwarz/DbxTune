@@ -1439,6 +1439,21 @@ extends CmSummaryAbstract
 		};
 	}
 	@Override
+	public ServerRole getServerRole()
+	{
+		return getAbsRowCount() == 0 ? ServerRole.UNKNOWN : toServerRole(getAbsString(0, "hadrModeStr"));
+	}
+
+	/** hadr_mode(): Primary, Standby, No HADR, or a temporary one (Unreachable, Starting) = UNKNOWN */
+	public static ServerRole toServerRole(String str)
+	{
+		String mode = StringUtil.nullToValue(str, "").trim();
+		if ("No HADR".equalsIgnoreCase(mode) || "Not Supported".equalsIgnoreCase(mode))
+			return ServerRole.STANDALONE;
+		return ServerRole.fromString(mode);
+	}
+
+	@Override
 	public void sendAlarmRequest()
 	{
 		if ( ! hasDiffData() )

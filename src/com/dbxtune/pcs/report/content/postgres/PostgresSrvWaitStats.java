@@ -23,15 +23,22 @@ package com.dbxtune.pcs.report.content.postgres;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.invoke.MethodHandles;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.Map.Entry;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
+import com.dbxtune.cm.postgres.PgWaitSamplingGuard;
 import com.dbxtune.config.dict.PostgresWaitTypeDictionary;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.pcs.report.DailySummaryReportAbstract;
@@ -56,7 +63,7 @@ import com.dbxtune.utils.propdoc.PropDoc;
 public class PostgresSrvWaitStats 
 extends AseAbstract
 {
-//	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
+	private static final Logger _logger = LogManager.getLogger(MethodHandles.lookup().lookupClass());
 
 	public PostgresSrvWaitStats(DailySummaryReportAbstract reportingInstance)
 	{
@@ -86,6 +93,7 @@ extends AseAbstract
 	public void writeMessageText(Writer w, MessageType messageType)
 	throws IOException
 	{
+		w.append(_disabledHtml);
 		w.append("Wait Statistics for the full day (origin: CmPgSrvWait / pg_wait_sampling_profile) <br>");
 		w.append("<br>");
 		w.append("Sample Period:<br>");
@@ -118,7 +126,56 @@ extends AseAbstract
 	@Override
 	public boolean hasIssueToReport()
 	{
-		return false; // even if we found entries, do NOT indicate this as a Problem or Issue
+		return ! _disabledCms.isEmpty(); // The wait statistics are never an issue by themselves
+	}
+
+	@Override
+	public String getIssueReason()
+	{
+		return _disabledCms.isEmpty() ? "" : "Wait statistics are missing: reading pg_wait_sampling was too slow (disabled: " + String.join(", ", _disabledCms) + ")";
+	}
+
+	/** CMs that were disabled during the recording, since it took too long to read pg_wait_sampling (see PgWaitSamplingGuard) */
+	private final Set<String> _disabledCms  = new LinkedHashSet<>();
+	private String            _disabledHtml = "";
+
+	/**
+	 * Done here and not in create(), which is not called when the table CmPgSrvWait_diff is missing (when every refresh was too slow, it is never created)
+	 */
+	@Override
+	public void checkForIssuesBeforeCreate(DbxConnection conn)
+	{
+		if (doTableExist(conn, null, "MonSessionDbmsConfigIssues"))
+		{
+			String sql = "select [ConfigName], [Description], [Resolution] \n"
+			           + "from [MonSessionDbmsConfigIssues] \n"
+			           + "where [PropertyName] like '" + PgWaitSamplingGuard.ISSUE_KEY_PREFIX + "%' \n"
+			           + "order by [SessionStartTime], [ConfigName] \n";
+
+			StringBuilder sb = new StringBuilder();
+			try (Statement stmnt = conn.createStatement(); ResultSet rs = stmnt.executeQuery(conn.quotifySqlString(sql)))
+			{
+				while (rs.next())
+				{
+					_disabledCms.add(rs.getString(1));
+					sb.append("<li><b>").append(rs.getString(1)).append("</b>: ").append(StringUtil.toHtmlStringExceptNl(rs.getString(2)));
+					sb.append("<br><b>Fix:</b> <code>").append(StringUtil.toHtmlStringExceptNl(rs.getString(3))).append("</code></li>\n");
+				}
+			}
+			catch (SQLException ex)
+			{
+				_logger.warn("Problems reading disabled CMs from 'MonSessionDbmsConfigIssues'. SQL=|" + sql + "|", ex);
+			}
+
+			if ( ! _disabledCms.isEmpty() )
+				_disabledHtml = "<p style='color:red;'><b>Wait statistics are missing for a part of the period: reading pg_wait_sampling was too slow.</b></p>\n<ul>\n" + sb + "</ul>\n";
+		}
+
+		super.checkForIssuesBeforeCreate(conn);
+
+		// writeMessageText() is not called when there is a problem
+		if (hasProblem() && ! _disabledCms.isEmpty())
+			addProblemMessage(_disabledHtml);
 	}
 
 	@Override

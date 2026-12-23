@@ -7,6 +7,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 ## Configuration properties (.conf / .properties files)
 
+### BackupCheck
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. SQL Server: the role of each database in its Availability Group, a database outside a group is always checked. A failed backup is always reported.<br>*since 2026-12-23* |
+
 ### CmActiveStatements
 
 | Property | Default | Description |
@@ -25,7 +31,7 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
-| `CmBackups.alarm.system.if.LAST_GOOD_AGE_HOURS.gt`<br>**ADVANCED** | `36` | If the newest good database backup (full, incremental or delta) is older than ## hours, then send 'AlarmEventOldBackup'.<br>*since 2026-10-23* |
+| `CmBackups.alarm.system.if.LAST_GOOD_AGE_HOURS.gt`<br>**ADVANCED** | `36` | If the newest good database backup (full, incremental or delta) is older than ## hours, or if there is no good database backup at all, then send 'AlarmEventOldBackup'.<br>*since 2026-10-23* |
 | `CmBackups.alarm.system.if.LAST_STATUS.isFailed`<br>**ADVANCED** | `true` | If the newest database backup (of any kind) FAILED, then send 'AlarmEventLastBackupFailed'.<br>*since 2026-10-23* |
 
 ### CmChattyStatements

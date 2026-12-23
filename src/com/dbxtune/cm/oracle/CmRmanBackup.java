@@ -38,6 +38,7 @@ import com.dbxtune.alarm.events.AlarmDescriptionProviderBase;
 import com.dbxtune.alarm.events.AlarmEvent;
 import com.dbxtune.alarm.events.oracle.AlarmEventOraLastBackupFailed;
 import com.dbxtune.alarm.events.oracle.AlarmEventOraOldBackup;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
 import com.dbxtune.cm.CounterSetTemplates;
@@ -46,6 +47,7 @@ import com.dbxtune.cm.CountersModel;
 import com.dbxtune.config.dict.MonTablesDictionary;
 import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.gui.MainFrame;
+import com.dbxtune.pcs.BackupHistoryExtractor;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
@@ -152,6 +154,7 @@ extends CountersModel
 		List<CmSettingsHelper> list = new ArrayList<>();
 
 		list.add(new CmSettingsHelper("Show Jobs for the last ## Days", PROPKEY_sample_days, Integer.class, conf.getIntProperty(PROPKEY_sample_days, DEFAULT_sample_days), DEFAULT_sample_days, "Show the RMAN backup jobs that started in the last ## days. (the last successful job, and the last finished job, of every type is always shown)" ));
+		list.add(new CmSettingsHelper("Check Backups on Role", BackupCheck.PROPKEY_onRole, String.class, conf.getProperty(BackupCheck.PROPKEY_onRole, BackupCheck.DEFAULT_onRole), BackupCheck.DEFAULT_onRole, BackupCheck.DESCRIPTION_onRole, new BackupCheck.OnRoleInputValidator()));
 
 		return list;
 	}
@@ -312,9 +315,9 @@ extends CountersModel
 			return;
 
 		//-------------------------------------------------------
-		// LastDbBackupAgeInHours
+		// LastDbBackupAgeInHours (only on the server where backups are expected: primary / standby)
 		//-------------------------------------------------------
-		if (isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
+		if (BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) && isSystemAlarmsForColumnEnabledAndInTimeRange("LastDbBackupAgeInHours"))
 		{
 			int    threshold      = conf.getIntProperty(PROPKEY_alarm_LastDbBackupAgeInHours          , DEFAULT_alarm_LastDbBackupAgeInHours);
 			String inputTypeRegex = conf.getProperty   (PROPKEY_alarm_LastDbBackupAgeInHoursInputTypes, DEFAULT_alarm_LastDbBackupAgeInHoursInputTypes);
@@ -352,6 +355,8 @@ extends CountersModel
 						if (AlarmPhase.CANCEL.equals(phase))
 						{
 							String cancelMsg = getAlarmCancelText("The last successful RMAN database backup", cm.getAbsValueAsDouble(rowId, "AGE_HOURS") + " hours old (type '" + cm.getAbsString(rowId, "INPUT_TYPE") + "', ended " + cm.getAbsString(rowId, "END_TIME") + ")", " hours");
+							if ( ! BackupCheck.isAgeCheckedFor(BackupHistoryExtractor.getServerRole(getCounterController())) )
+								cancelMsg += BackupCheck.ROLE_CHANGED_TEXT;
 							alarmEvent.setCancelDescription(cancelMsg);
 						}
 					}

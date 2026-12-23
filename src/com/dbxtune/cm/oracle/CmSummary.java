@@ -53,6 +53,7 @@ import com.dbxtune.graph.TrendGraphDataPoint.LabelType;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
 
 /**
@@ -706,6 +707,21 @@ extends CmSummaryAbstract
 	//----------------------------------------------------------------
 	// ALARMS
 	//----------------------------------------------------------------
+	@Override
+	public ServerRole getServerRole()
+	{
+		return getAbsRowCount() == 0 ? ServerRole.UNKNOWN : toServerRole(getAbsString(0, "DATABASE_ROLE"));
+	}
+
+	/** V$DATABASE.DATABASE_ROLE: PRIMARY (also without a standby), or PHYSICAL/LOGICAL/SNAPSHOT STANDBY, FAR SYNC. Something else = UNKNOWN */
+	public static ServerRole toServerRole(String str)
+	{
+		if (StringUtil.isNullOrBlank(str))
+			return ServerRole.UNKNOWN;
+		str = str.trim().toUpperCase();
+		return str.equals("PRIMARY") ? ServerRole.PRIMARY : str.endsWith("STANDBY") || str.equals("FAR SYNC") ? ServerRole.STANDBY : ServerRole.UNKNOWN;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{

@@ -43,6 +43,37 @@ extends CountersModel
 {
 	private static final long serialVersionUID = 1L;
 
+	/** Role in a replicated setup (HADR, streaming replication, ...) */
+	public enum ServerRole
+	{
+		/** Not a standby. Also a server without any standby, where the DBMS does not tell the difference */
+		PRIMARY,
+		/** Standby / replica: gets its changes from another server */
+		STANDBY,
+		/** Known to have no standby */
+		STANDALONE,
+		/** Could not be read, or this DBMS (or version) is not supported */
+		UNKNOWN;
+
+		/** null, blank or something else = UNKNOWN */
+		public static ServerRole fromString(String str)
+		{
+			for (ServerRole role : values())
+				if (role.name().equalsIgnoreCase(str))
+					return role;
+			return UNKNOWN;
+		}
+	}
+
+	/**
+	 * The role at the last sample, so it follows a failover (the DbmsVersionInfo is only read at connect).
+	 * Override it where the summary has the role.
+	 */
+	public ServerRole getServerRole()
+	{
+		return ServerRole.UNKNOWN;
+	}
+
 	/**
 	 * The Summary CM is ALWAYS refreshed (all implementations override isRefreshable() to return true), so it is always active.
 	 * <p>
