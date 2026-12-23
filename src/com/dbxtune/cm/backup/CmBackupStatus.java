@@ -58,6 +58,7 @@ import com.dbxtune.config.dict.MonTablesDictionaryManager;
 import com.dbxtune.gui.MainFrame;
 import com.dbxtune.hostmon.HostMonitorConnectionCloud;
 import com.dbxtune.pcs.BackupHistoryExtractor;
+import com.dbxtune.pcs.report.content.BackupHistory;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
@@ -639,6 +640,8 @@ extends CountersModel
 			list.add(new CmSettingsHelper("Backup Tool Command", PgBackupToolReader.PROPKEY_command        , String.class , conf.getProperty       (PgBackupToolReader.PROPKEY_command        , PgBackupToolReader.DEFAULT_command)        , PgBackupToolReader.DEFAULT_command        , "On-prem Postgres: the backup tool's list command. Blank = found from 'archive_command'. Can only be changed in the collector's config file.").setReadOnly(true));
 		}
 		list.add(new CmSettingsHelper("History Days"           , BackupHistoryExtractor.PROPKEY_historyDays, Integer.class, conf.getIntProperty    (BackupHistoryExtractor.PROPKEY_historyDays, BackupHistoryExtractor.DEFAULT_historyDays), BackupHistoryExtractor.DEFAULT_historyDays, "How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.", new CmSettingsHelper.PositiveIntegerInputValidator()));
+		list.add(new CmSettingsHelper("DSR Issue ForSrv"       , BackupHistory.PROPKEY_issueForSrv         , String.class , conf.getProperty       (BackupHistory.PROPKEY_issueForSrv         , BackupHistory.DEFAULT_issueForSrv)         , BackupHistory.DEFAULT_issueForSrv         , "'Backup History' in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));
+		list.add(new CmSettingsHelper("DSR Issue SkipSrv"      , BackupHistory.PROPKEY_issueSkipSrv        , String.class , conf.getProperty       (BackupHistory.PROPKEY_issueSkipSrv        , BackupHistory.DEFAULT_issueSkipSrv)        , BackupHistory.DEFAULT_issueSkipSrv        , "'Backup History' in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.", new RegExpInputValidator()));
 
 		return list;
 	}

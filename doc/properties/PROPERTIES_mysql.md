@@ -142,6 +142,8 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 | Property | Default | Description |
 |---|---|---|
+| `DailySummaryReport.BackupHistory.issue.for.srv` |  | 'Backup History' in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-23* |
+| `DailySummaryReport.BackupHistory.issue.skip.srv` |  | 'Backup History' in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.<br>*since 2026-12-23* |
 | `DailySummaryReport.MySqlLongRunningStmnts.minBlockingInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list connections that blocked others (row or metadata locks, the root cause) for at least this long.<br>*since 2026-10-22* |
 | `DailySummaryReport.MySqlLongRunningStmnts.minExecTimeInSec` | `10` seconds | Daily Summary Report, MySQL long running statements: list statements that ran for at least this long.<br>*since 2026-10-22* |
 | `DailySummaryReport.MySqlLongRunningStmnts.minIdleTxnInSec` | `60` seconds | Daily Summary Report, MySQL long running statements: list transactions that were open at least this long while the connection did nothing.<br>*since 2026-10-22* |

@@ -795,6 +795,8 @@ ${activeAlarmsSummaryHtml}
 | Property | Default | Description |
 |---|---|---|
 | `DailySummaryReport.AlarmHistory.accepted.listEachRaise` | `false` | Alarm History: list ACCEPTED alarms (property '&lt;AlarmEventClass&gt;.action=accepted') one row per raise. false = only in the Summary table and the counts.<br>*since 2026-12-01* |
+| `DailySummaryReport.BackupHistory.issue.for.srv` |  | Backup History in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.<br>*since 2026-12-23* |
+| `DailySummaryReport.BackupHistory.issue.skip.srv` |  | Backup History in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.<br>*since 2026-12-23* |
 | `DailySummaryReport.chart.image.jpeg.quality`<br>**ADVANCED** | `0.75` | JPEG quality of the XChart chart images, 0.0 - 1.0: higher is sharper but makes a bigger report.<br>*since 2026-11-21* |
 | `DailySummaryReport.chart.image.renderer`<br>**ADVANCED** | `xchart` | How the report's chart images are drawn: `xchart` (the newer look) or `jfreechart` (the old look). The interactive Chart.js charts in the full report are not affected.<br>*since 2026-11-21* |
 | `DailySummaryReport.chartJs.maxPoints`<br>**ADVANCED** | `1500` points | Max data points per series in the full report's Chart.js charts; more points are downsampled (min and max per bucket, so peaks stay). 0 = all points.<br>*since 2026-11-20* |

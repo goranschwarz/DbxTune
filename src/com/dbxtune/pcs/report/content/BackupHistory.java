@@ -38,6 +38,7 @@ import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.utils.Configuration;
 import com.dbxtune.utils.DbUtils;
 import com.dbxtune.utils.StringUtil;
+import com.dbxtune.utils.propdoc.PropDoc;
 
 /**
  * Backup history kept outside the database, from the tables {@link BackupHistoryExtractor} writes:
@@ -51,10 +52,20 @@ import com.dbxtune.utils.StringUtil;
  *   <li>SQL Server: part of the msdb 'Backup History' section, only for a cloud instance (see SqlServerBackupHistory).</li>
  * </ul>
  * Not able to read the history (missing IAM role / sudo rule): says what to grant, as a WARNING.
+ * <p>
+ * Servers that are known to have no backups (development ...): {@link #PROPKEY_issueSkipSrv}, the section is still there but never FYI/WARNING.
  */
 public class BackupHistory
 extends ReportEntryAbstract
 {
+	@PropDoc(desc = "Backup History in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.")
+	public static final String  PROPKEY_issueForSrv  = "DailySummaryReport.BackupHistory.issue.for.srv";
+	public static final String  DEFAULT_issueForSrv  = "";
+
+	@PropDoc(desc = "Backup History in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.")
+	public static final String  PROPKEY_issueSkipSrv = "DailySummaryReport.BackupHistory.issue.skip.srv";
+	public static final String  DEFAULT_issueSkipSrv = "";
+
 	/** What the recording holds */
 	private enum State
 	{
@@ -99,6 +110,9 @@ extends ReportEntryAbstract
 
 	private final List<String> _problems = new ArrayList<>(); // WARNING level, HTML
 
+	/** false = this server is not flagged, see {@link #PROPKEY_issueForSrv} and {@link #PROPKEY_issueSkipSrv} */
+	private boolean _flagIssues = true;
+
 	/**
 	 * @param reportingInstance  The report
 	 * @param dbmsName           Used in the texts, for example "Postgres"
@@ -128,6 +142,24 @@ extends ReportEntryAbstract
 	@Override
 	public IssueLevel getIssueLevel()
 	{
+		return _flagIssues ? getFoundIssueLevel() : IssueLevel.NONE;
+	}
+
+	/** Should this server be flagged (FYI/WARNING), according to the 'for' and 'skip' properties */
+	static boolean isIssueEnabledForServer(String srvName)
+	{
+		Configuration conf = Configuration.getCombinedConfiguration();
+		String keepSrvRegExp = conf.getProperty(PROPKEY_issueForSrv,  DEFAULT_issueForSrv);
+		String skipSrvRegExp = conf.getProperty(PROPKEY_issueSkipSrv, DEFAULT_issueSkipSrv);
+		String name          = StringUtil.nullToValue(srvName, "");
+
+		return (StringUtil.isNullOrBlank(keepSrvRegExp) ||   name.matches(keepSrvRegExp))  //     matches the KEEP Srv regexp
+		    && (StringUtil.isNullOrBlank(skipSrvRegExp) || ! name.matches(skipSrvRegExp)); // NO match in the SKIP Srv regexp
+	}
+
+	/** What was found, also when this server is not flagged */
+	private IssueLevel getFoundIssueLevel()
+	{
 		if (_state == State.NO_TOOL)
 			return IssueLevel.FYI;
 		if (_state != State.SOURCE)
@@ -142,6 +174,8 @@ extends ReportEntryAbstract
 	@Override
 	public String getIssueReason()
 	{
+		if ( ! _flagIssues )
+			return "";
 		if (_state == State.NO_TOOL)
 			return "no backup tool could be read (the backup history is not known)";
 		if (_state != State.SOURCE)
@@ -167,8 +201,9 @@ extends ReportEntryAbstract
 	@Override
 	public String getLlmDigest()
 	{
+		String notFlagged = _flagIssues ? "" : "\nnot flagged: configured so for this server, missing or old backups are expected";
 		if (_state == State.NO_TOOL)
-			return "backup history: not available, " + StringUtil.stripHtml(_infoMessage);
+			return "backup history: not available, " + StringUtil.stripHtml(_infoMessage) + notFlagged;
 		if (_state != State.SOURCE)
 			return null;
 		return "source: " + _provider + (_isTool ? " (backup tool)" : " (cloud API)")
@@ -178,7 +213,8 @@ extends ReportEntryAbstract
 				+ "\nlatest finished backup status: " + _lastFinStatus
 				+ "\nfailed backups in period: " + _failedCount
 				+ (_isTool ? "" : "\nbackups enabled: " + _backupsEnabled + ", pitr enabled: " + _pitrEnabled)
-				+ (_problems.isEmpty() ? "" : "\nproblems: " + StringUtil.stripHtml(String.join(" | ", _problems)));
+				+ (_problems.isEmpty() ? "" : "\nproblems: " + StringUtil.stripHtml(String.join(" | ", _problems)))
+				+ notFlagged;
 	}
 
 	/** pgBackRest, Barman ... for texts */
@@ -206,6 +242,9 @@ extends ReportEntryAbstract
 	{
 		int days = Configuration.getCombinedConfiguration().getIntProperty(BackupHistoryExtractor.PROPKEY_historyDays, BackupHistoryExtractor.DEFAULT_historyDays);
 
+		if ( ! _flagIssues && getFoundIssueLevel() != IssueLevel.NONE )
+			sb.append("<p><i>Not flagged as FYI/WARNING for this server, due to property <code>" + PROPKEY_issueForSrv + "</code> or <code>" + PROPKEY_issueSkipSrv + "</code>.</i></p>\n");
+
 		if (_state == State.ON_PREM)
 		{
 			sb.append("<p>The backup history is <b>not available</b> for an on-prem " + _dbmsName + ": " + _dbmsName + " keeps no backup catalog in the database.<br>\n");
@@ -228,7 +267,10 @@ extends ReportEntryAbstract
 				sb.append("<p>Command: <code>" + esc(_toolCommand) + "</code></p>\n");
 			sb.append("<p><i>The tool is found from <code>archive_command</code>. Another command can be given with <code>" + PgBackupToolReader.PROPKEY_command + " = ...</code>, "
 					+ "your own script with <code>" + PgBackupToolReader.PROPKEY_userCommand + " = ...</code> (samples in <code>resources/dbxcentral/scripts/pg_backup</code>), "
-					+ "and this can be turned off with <code>" + PgBackupToolReader.PROPKEY_enabled + " = false</code>.</i></p>\n");
+					+ "and this can be turned off with <code>" + PgBackupToolReader.PROPKEY_enabled + " = false</code>.");
+			if (_flagIssues)
+				sb.append("<br>\nNo backups on this server, and that is OK (a development server)? Then it does not have to be flagged: <code>" + PROPKEY_issueSkipSrv + " = <i>regexp for the server name</i></code>");
+			sb.append("</i></p>\n");
 			return;
 		}
 
@@ -315,6 +357,8 @@ extends ReportEntryAbstract
 	public void create(DbxConnection conn, String srvName, Configuration pcsSavedConf, Configuration localConf)
 	{
 		String schema = BackupHistoryExtractor.PCS_SCHEMA_NAME;
+
+		_flagIssues = isIssueEnabledForServer(srvName);
 
 		if ( ! DbUtils.checkIfTableExistsNoThrow(conn, null, schema, BackupHistoryExtractor.TAB_STATUS) )
 		{
