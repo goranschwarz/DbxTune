@@ -41,6 +41,8 @@ import com.dbxtune.ICounterController;
 import com.dbxtune.backup.BackupCatalog;
 import com.dbxtune.backup.BackupCatalog.BackupRun;
 import com.dbxtune.backup.PgBackupToolReader;
+import com.dbxtune.cm.CmSummaryAbstract;
+import com.dbxtune.cm.CmSummaryAbstract.ServerRole;
 import com.dbxtune.cm.CountersModel;
 import com.dbxtune.cm.postgres.CmPgArchiver;
 import com.dbxtune.config.dbms.DbmsConfigManager;
@@ -100,6 +102,13 @@ public class BackupHistoryExtractor
 			return null;
 		HostMonitorConnection hostMonConn = cc.getHostMonConnection();
 		return (hostMonConn instanceof HostMonitorConnectionCloud) ? (HostMonitorConnectionCloud) hostMonConn : null;
+	}
+
+	/** The role at the last sample of the summary, UNKNOWN when it can't be read */
+	public static ServerRole getServerRole(ICounterController cc)
+	{
+		CmSummaryAbstract cm = cc == null ? null : cc.getSummaryCm();
+		return cm == null ? ServerRole.UNKNOWN : cm.getServerRole();
 	}
 
 	/**
@@ -218,7 +227,7 @@ public class BackupHistoryExtractor
 
 		try
 		{
-			write(pcsConn, hist);
+			write(pcsConn, hist, getServerRole(cc));
 			if (hist != null)
 				_logger.info("[" + PCS_SCHEMA_NAME + "] " + hist + " was transferred to the PCS Schema '" + PCS_SCHEMA_NAME + "'. This took " + TimeUtils.msDiffNowToTimeStr(startTime) + " (HH:MM:SS.ms)");
 			return hist;
@@ -233,9 +242,10 @@ public class BackupHistoryExtractor
 	/**
 	 * Write (drop + create) the three tables.
 	 *
-	 * @param hist  null = not a cloud instance (only the status row, {@value #STATUS_ON_PREM})
+	 * @param hist        null = not a cloud instance (only the status row, {@value #STATUS_ON_PREM})
+	 * @param serverRole  primary or standby, when the history was read
 	 */
-	public static void write(DbxConnection pcsConn, BackupCatalog hist)
+	public static void write(DbxConnection pcsConn, BackupCatalog hist, ServerRole serverRole)
 	throws SQLException
 	{
 		pcsConn.createSchemaIfNotExists(PCS_SCHEMA_NAME);
@@ -266,9 +276,11 @@ public class BackupHistoryExtractor
 				+ "   ,[tool_command]        " + vc4k  + "     NULL \n"
 				+ "   ,[detected_from]       " + vc255 + "     NULL \n"
 				+ "   ,[tool_problems]       " + vc4k  + "     NULL \n"
+				+ "   ,[server_role]         " + vc20  + "     NULL \n"
 				);
-		try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_STATUS + "] values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
+		try (PreparedStatement ps = pcsConn.prepareStatement(pcsConn.quotifySqlString("insert into [" + PCS_SCHEMA_NAME + "].[" + TAB_STATUS + "] values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
 		{
+			ps.setString(15, serverRole.name());
 			if (hist == null)
 			{
 				ps.setTimestamp(1, new Timestamp(System.currentTimeMillis()));

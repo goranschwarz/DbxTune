@@ -46,9 +46,11 @@ import com.dbxtune.alarm.events.AlarmEventNoRecentBackup;
 import com.dbxtune.alarm.events.postgres.AlarmEventPgWalMissing;
 import com.dbxtune.backup.BackupCatalog;
 import com.dbxtune.backup.BackupCatalog.BackupRun;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.backup.PgBackupToolReader;
 import com.dbxtune.cm.CmSettingsHelper;
 import com.dbxtune.cm.CmSettingsHelper.RegExpInputValidator;
+import com.dbxtune.cm.CmSummaryAbstract.ServerRole;
 import com.dbxtune.cm.CounterSample;
 import com.dbxtune.cm.CounterSetTemplates;
 import com.dbxtune.cm.CounterSetTemplates.Type;
@@ -85,6 +87,8 @@ import com.dbxtune.utils.StringUtil;
  *   <li>CheckFailedCount         - the backup status could not be read several times in a row (ON by default, the third time)</li>
  *   <li>BackupsDisabled          - automated backups are turned off (cloud)</li>
  * </ul>
+ * On a standby (see {@link BackupCheck}) the age and BackupsDisabled alarms are not raised: a group needs one fresh backup, not one per server.
+ * <p>
  * A missing IAM permission / sudo rule is NOT an alarm (it would be raised every refresh until somebody fixes it): it is in 'access_status', the log and the DSR.
  */
 public class CmBackupStatus
@@ -209,6 +213,7 @@ extends CountersModel
 			+ "     cast(NULL as varchar(255) ) AS " + q + "instance" + q + " \n"
 			+ "    ,cast(NULL as varchar(20)  ) AS " + q + "provider" + q + " \n"
 			+ "    ,cast(NULL as varchar(20)  ) AS " + q + "access_status" + q + " \n"
+			+ "    ,cast(NULL as varchar(20)  ) AS " + q + "ServerRole" + q + " \n"
 			+ "    ,cast(NULL as int          ) AS " + q + "CheckFailedCount" + q + " \n"
 			+ "    ,cast(NULL as int          ) AS " + q + "BackupsEnabled" + q + " \n"
 			+ "    ,cast(NULL as " + ts + "   ) AS " + q + "LastBackupTime" + q + " \n"
@@ -287,6 +292,7 @@ extends CountersModel
 		row.add(StringUtil.hasValue(instance) ? instance : "-"); // instance
 		row.add(hist.getProvider());         // provider
 		row.add(hist.getAccessStatus().name());                                            // access_status
+		row.add(BackupHistoryExtractor.getServerRole(getCounterController()).name());      // ServerRole
 		row.add(_checkFailedCount);                                                        // CheckFailedCount
 		row.add(toInt(hist.getBackupsEnabled()));                                          // BackupsEnabled
 		row.add(lastOk == null ? null : lastOk.getTime());                                 // LastBackupTime
@@ -336,6 +342,9 @@ extends CountersModel
 
 		for (int r = 0; r < getAbsRowCount(); r++)
 		{
+			// Missing, old or disabled backups: only checked on the server where backups are expected (primary / standby)
+			boolean isAgeChecked = BackupCheck.isAgeCheckedFor(ServerRole.fromString(getAbsString(r, "ServerRole")));
+
 			//-------------------------------------------------------
 			// CheckFailedCount: the backup status can't be read
 			//-------------------------------------------------------
@@ -367,7 +376,7 @@ extends CountersModel
 			if ( ! BackupCatalog.AccessStatus.OK.name().equals(getAbsString(r, "access_status")) )
 			{
 				if (_checkFailedCount > 0) // 0 = the source is not set up: then there is nothing to wait for
-					keepActiveBackupAlarms(alarmHandler);
+					keepActiveBackupAlarms(alarmHandler, isAgeChecked);
 				continue;
 			}
 
@@ -379,7 +388,7 @@ extends CountersModel
 			//-------------------------------------------------------
 			// BackupsDisabled
 			//-------------------------------------------------------
-			if (isDisabled && isSystemAlarmsForColumnEnabledAndInTimeRange("BackupsDisabled"))
+			if (isAgeChecked && isDisabled && isSystemAlarmsForColumnEnabledAndInTimeRange("BackupsDisabled"))
 			{
 				boolean enabled = Configuration.getCombinedConfiguration().getBooleanProperty(PROPKEY_alarm_BackupsDisabled, DEFAULT_alarm_BackupsDisabled);
 				if (enabled)
@@ -404,7 +413,7 @@ extends CountersModel
 			// LastBackupAgeInHours (same logic as LastDbBackupAgeInHours in the SQL Server CmDatabases)
 			// Not when backups are disabled: 'BackupsDisabled' says that
 			//-------------------------------------------------------
-			if ( ! isDisabled && isSystemAlarmsForColumnEnabledAndInTimeRange("LastBackupAgeInHours"))
+			if (isAgeChecked && ! isDisabled && isSystemAlarmsForColumnEnabledAndInTimeRange("LastBackupAgeInHours"))
 			{
 				Double val = getAbsValueAsDouble(r, "LastBackupAgeInHours");
 				if (val == null)
@@ -459,7 +468,7 @@ extends CountersModel
 			// LastFullBackupAgeInHours (OFF by default): for setups with a weekly full + daily diff/incr
 			//-------------------------------------------------------
 			int fullThreshold = Configuration.getCombinedConfiguration().getIntProperty(PROPKEY_alarm_LastFullBackupAgeInHours, DEFAULT_alarm_LastFullBackupAgeInHours);
-			if ( ! isDisabled && fullThreshold > 0 && isSystemAlarmsForColumnEnabledAndInTimeRange("LastFullBackupAgeInHours"))
+			if (isAgeChecked && ! isDisabled && fullThreshold > 0 && isSystemAlarmsForColumnEnabledAndInTimeRange("LastFullBackupAgeInHours"))
 			{
 				Double val = getAbsValueAsDouble(r, "LastFullBackupAgeInHours");
 				if (val == null)
@@ -568,8 +577,10 @@ extends CountersModel
 	/**
 	 * Raise the active alarms about the backups again, so a failed check does not cancel them: only a check that works can tell that the problem is gone.
 	 * Taken from the AlarmHandler, so it is also done for alarms from before a restart of the collector.
+	 *
+	 * @param isAgeChecked  false = the server is now a standby (see {@link BackupCheck}): its "old backup" alarms are not kept
 	 */
-	private void keepActiveBackupAlarms(AlarmHandler alarmHandler)
+	private void keepActiveBackupAlarms(AlarmHandler alarmHandler, boolean isAgeChecked)
 	{
 		for (AlarmEvent ae : new ArrayList<>(alarmHandler.getAlarmList()))
 		{
@@ -578,10 +589,10 @@ extends CountersModel
 
 			// Still enabled? An alarm that is turned off goes away as usual
 			boolean keep = false;
-			if      (ae instanceof AlarmEventNoRecentBackup)     keep = isSystemAlarmsForColumnEnabledAndInTimeRange("LastBackupAgeInHours") || isSystemAlarmsForColumnEnabledAndInTimeRange("LastFullBackupAgeInHours");
+			if      (ae instanceof AlarmEventNoRecentBackup)     keep = isAgeChecked && (isSystemAlarmsForColumnEnabledAndInTimeRange("LastBackupAgeInHours") || isSystemAlarmsForColumnEnabledAndInTimeRange("LastFullBackupAgeInHours"));
 			else if (ae instanceof AlarmEventLastBackupFailed)   keep = isSystemAlarmsForColumnEnabledAndInTimeRange("LastBackupFailed");
 			else if (ae instanceof AlarmEventPgWalMissing)       keep = isSystemAlarmsForColumnEnabledAndInTimeRange("WalMissingCount");
-			else if (ae instanceof AlarmEventAutoBackupDisabled) keep = isSystemAlarmsForColumnEnabledAndInTimeRange("BackupsDisabled");
+			else if (ae instanceof AlarmEventAutoBackupDisabled) keep = isAgeChecked && isSystemAlarmsForColumnEnabledAndInTimeRange("BackupsDisabled");
 
 			if (keep)
 				alarmHandler.addAlarm(ae);
@@ -640,6 +651,7 @@ extends CountersModel
 			list.add(new CmSettingsHelper("Backup Tool Command", PgBackupToolReader.PROPKEY_command        , String.class , conf.getProperty       (PgBackupToolReader.PROPKEY_command        , PgBackupToolReader.DEFAULT_command)        , PgBackupToolReader.DEFAULT_command        , "On-prem Postgres: the backup tool's list command. Blank = found from 'archive_command'. Can only be changed in the collector's config file.").setReadOnly(true));
 		}
 		list.add(new CmSettingsHelper("History Days"           , BackupHistoryExtractor.PROPKEY_historyDays, Integer.class, conf.getIntProperty    (BackupHistoryExtractor.PROPKEY_historyDays, BackupHistoryExtractor.DEFAULT_historyDays), BackupHistoryExtractor.DEFAULT_historyDays, "How many days of backup history that are copied to the recording, for 'Backup History' in the Daily Summary Report.", new CmSettingsHelper.PositiveIntegerInputValidator()));
+		list.add(new CmSettingsHelper("Check on Role"          , BackupCheck.PROPKEY_onRole                , String.class , conf.getProperty       (BackupCheck.PROPKEY_onRole                , BackupCheck.DEFAULT_onRole)                , BackupCheck.DEFAULT_onRole                , "Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. A failed backup is always reported.", new BackupCheck.OnRoleInputValidator()));
 		list.add(new CmSettingsHelper("DSR Issue ForSrv"       , BackupHistory.PROPKEY_issueForSrv         , String.class , conf.getProperty       (BackupHistory.PROPKEY_issueForSrv         , BackupHistory.DEFAULT_issueForSrv)         , BackupHistory.DEFAULT_issueForSrv         , "'Backup History' in the Daily Summary Report: only flag it (FYI/WARNING) for the servers listed (regexp is used, blank=for-all-srv). After this rule the 'skip' rule is evaluated.", new RegExpInputValidator()));
 		list.add(new CmSettingsHelper("DSR Issue SkipSrv"      , BackupHistory.PROPKEY_issueSkipSrv        , String.class , conf.getProperty       (BackupHistory.PROPKEY_issueSkipSrv        , BackupHistory.DEFAULT_issueSkipSrv)        , BackupHistory.DEFAULT_issueSkipSrv        , "'Backup History' in the Daily Summary Report: never flag it (FYI/WARNING) for the servers listed (regexp is used), for example development servers without backups. The section is still in the report. Before this rule the 'for' rule is evaluated.", new RegExpInputValidator()));
 
@@ -675,6 +687,7 @@ extends CountersModel
 			mtd.addColumn(CM_NAME, "instance"                , "<html>The cloud instance <code>project:instance</code>, the pgBackRest stanza, the Barman server, the WAL-G storage, or the name from your own script</html>");
 			mtd.addColumn(CM_NAME, "provider"                , "<html>Where the backups are read: GCP (cloud API), PGBACKREST, BARMAN, BARMAN_CLOUD, WALG, USER_DEFINED (your own script)</html>");
 			mtd.addColumn(CM_NAME, "access_status"           , "<html>Could the backups be read?<br><code>OK</code>, <code>NO_ACCESS</code> (cloud: grant <code>roles/cloudsql.viewer</code> to 'principal'; tool: a sudo rule), <code>NOT_FOUND</code>, <code>ERROR</code>, <code>NOT_SUPPORTED</code> (no tool found: see 'message')</html>");
+			mtd.addColumn(CM_NAME, "ServerRole"              , "<html>PRIMARY (also a server without a standby), STANDBY, or UNKNOWN.<br>With <code>" + BackupCheck.PROPKEY_onRole + " = primary</code> (the default) a missing or old backup is not reported on a STANDBY</html>");
 			mtd.addColumn(CM_NAME, "BackupsEnabled"          , "<html>1 = automated backups are ON, 0 = OFF</html>");
 			mtd.addColumn(CM_NAME, "LastBackupTime"          , "<html>When the newest SUCCESSFUL backup ended</html>");
 			mtd.addColumn(CM_NAME, "LastBackupAgeInHours"    , "<html>Hours since the newest SUCCESSFUL backup ended. -1 = none found in the days read</html>");

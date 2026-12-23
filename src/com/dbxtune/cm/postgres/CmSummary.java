@@ -53,6 +53,7 @@ import com.dbxtune.graph.TrendGraphDataPoint.LabelType;
 import com.dbxtune.sql.conn.DbxConnection;
 import com.dbxtune.sql.conn.info.DbmsVersionInfo;
 import com.dbxtune.utils.Configuration;
+import com.dbxtune.utils.StringUtil;
 import com.dbxtune.utils.Ver;
 import com.dbxtune.utils.propdoc.PropDoc;
 import com.dbxtune.utils.propdoc.PropDoc.Level;
@@ -607,6 +608,23 @@ extends CmSummaryAbstract
 	/** pg_is_in_recovery() of the previous sample (null = no sample yet). For the 'RoleChange' alarm */
 	private Boolean _lastInRecovery = null;
 
+	/** pg_is_in_recovery() in the last sample, null = not known */
+	private Boolean isInRecovery()
+	{
+		String str = getAbsRowCount() > 0 ? getAbsString(0, "in_recovery") : null;
+		if (StringUtil.isNullOrBlank(str))
+			return null;
+		return "true".equalsIgnoreCase(str) || "t".equalsIgnoreCase(str) || "1".equals(str);
+	}
+
+	/** PRIMARY also for a server without a standby */
+	@Override
+	public ServerRole getServerRole()
+	{
+		Boolean inRecovery = isInRecovery();
+		return inRecovery == null ? ServerRole.UNKNOWN : inRecovery ? ServerRole.STANDBY : ServerRole.PRIMARY;
+	}
+
 	@Override
 	public void sendAlarmRequest()
 	{
@@ -629,11 +647,10 @@ extends CmSummaryAbstract
 		// RoleChange: primary <-> standby (pg_is_in_recovery() changed since the previous sample)
 		// NOTE: _lastInRecovery is kept over a reconnect (it is NOT cleared in reset()): a failover usually means a reconnect
 		//-------------------------------------------------------
-		String inRecoveryStr = cm.getAbsString(0, "in_recovery");
-		if (inRecoveryStr != null && ! inRecoveryStr.isEmpty())
+		Boolean inRecovery = isInRecovery();
+		if (inRecovery != null)
 		{
-			boolean inRecovery = "true".equalsIgnoreCase(inRecoveryStr) || "t".equalsIgnoreCase(inRecoveryStr) || "1".equals(inRecoveryStr);
-			if (_lastInRecovery != null && _lastInRecovery != inRecovery && isSystemAlarmsForColumnEnabledAndInTimeRange("RoleChange"))
+			if (_lastInRecovery != null && ! _lastInRecovery.equals(inRecovery) && isSystemAlarmsForColumnEnabledAndInTimeRange("RoleChange"))
 			{
 				String prevRole = _lastInRecovery ? "STANDBY" : "PRIMARY";
 				String newRole  = inRecovery      ? "STANDBY" : "PRIMARY";

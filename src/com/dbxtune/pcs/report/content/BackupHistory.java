@@ -28,7 +28,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.dbxtune.backup.BackupCatalog.AccessStatus;
+import com.dbxtune.backup.BackupCheck;
 import com.dbxtune.backup.PgBackupToolReader;
+import com.dbxtune.cm.CmSummaryAbstract.ServerRole;
 import com.dbxtune.cm.backup.CmBackupStatus;
 import com.dbxtune.gui.ResultSetTableModel;
 import com.dbxtune.gui.ResultSetTableModel.TableStringRenderer;
@@ -53,7 +55,8 @@ import com.dbxtune.utils.propdoc.PropDoc;
  * </ul>
  * Not able to read the history (missing IAM role / sudo rule): says what to grant, as a WARNING.
  * <p>
- * Servers that are known to have no backups (development ...): {@link #PROPKEY_issueSkipSrv}, the section is still there but never FYI/WARNING.
+ * Servers that are known to have no backups (development ...): {@link #PROPKEY_issueSkipSrv}, the section is still there but never FYI/WARNING.<br>
+ * On a standby, missing or old backups are not reported either, see {@link BackupCheck}.
  */
 public class BackupHistory
 extends ReportEntryAbstract
@@ -113,6 +116,11 @@ extends ReportEntryAbstract
 	/** false = this server is not flagged, see {@link #PROPKEY_issueForSrv} and {@link #PROPKEY_issueSkipSrv} */
 	private boolean _flagIssues = true;
 
+	private ServerRole _serverRole = ServerRole.UNKNOWN;
+
+	/** false = backups are not expected on this server (a standby): a missing, old or disabled backup is not reported, see {@link BackupCheck} */
+	private boolean _isAgeChecked = true;
+
 	/**
 	 * @param reportingInstance  The report
 	 * @param dbmsName           Used in the texts, for example "Postgres"
@@ -161,12 +169,12 @@ extends ReportEntryAbstract
 	private IssueLevel getFoundIssueLevel()
 	{
 		if (_state == State.NO_TOOL)
-			return IssueLevel.FYI;
+			return _isAgeChecked ? IssueLevel.FYI : IssueLevel.NONE;
 		if (_state != State.SOURCE)
 			return IssueLevel.NONE;
 		if ( ! _problems.isEmpty() )
 			return IssueLevel.WARNING;
-		if ( ! _isTool && Integer.valueOf(0).equals(_pitrEnabled))
+		if (_isAgeChecked && ! _isTool && Integer.valueOf(0).equals(_pitrEnabled))
 			return IssueLevel.FYI;
 		return IssueLevel.NONE;
 	}
@@ -185,15 +193,15 @@ extends ReportEntryAbstract
 			return "cannot read the " + from + " backup history (" + (_isTool ? "sudo rule / permission" : "missing IAM role") + ")";
 		if ( ! AccessStatus.OK.name().equals(_accessStatus) )
 			return "cannot read the " + from + " backup history (" + _accessStatus + ")";
-		if (Integer.valueOf(0).equals(_backupsEnabled))
+		if (_isAgeChecked && Integer.valueOf(0).equals(_backupsEnabled))
 			return "automated backups are disabled";
-		if (_lastOkAgeHours < 0)
+		if (_isAgeChecked && _lastOkAgeHours < 0)
 			return "no successful backup found";
 		if ("FAILED".equalsIgnoreCase(_lastFinStatus))
 			return "the latest backup FAILED";
 		if ( ! _problems.isEmpty() )
 			return _problems.size() == 1 ? StringUtil.stripHtml(_problems.get(0)) : "the backups need attention (" + _problems.size() + " problems)";
-		if ( ! _isTool && Integer.valueOf(0).equals(_pitrEnabled))
+		if (_isAgeChecked && ! _isTool && Integer.valueOf(0).equals(_pitrEnabled))
 			return "point in time recovery is off";
 		return "";
 	}
@@ -201,9 +209,11 @@ extends ReportEntryAbstract
 	@Override
 	public String getLlmDigest()
 	{
-		String notFlagged = _flagIssues ? "" : "\nnot flagged: configured so for this server, missing or old backups are expected";
+		String footer = _flagIssues ? "" : "\nnot flagged: configured so for this server, missing or old backups are expected";
+		if (_serverRole != ServerRole.UNKNOWN)
+			footer += "\nserver role: " + _serverRole + (_isAgeChecked ? "" : " (missing or old backups are not reported for this role: the backups are taken on another server in the group)");
 		if (_state == State.NO_TOOL)
-			return "backup history: not available, " + StringUtil.stripHtml(_infoMessage) + notFlagged;
+			return "backup history: not available, " + StringUtil.stripHtml(_infoMessage) + footer;
 		if (_state != State.SOURCE)
 			return null;
 		return "source: " + _provider + (_isTool ? " (backup tool)" : " (cloud API)")
@@ -214,7 +224,7 @@ extends ReportEntryAbstract
 				+ "\nfailed backups in period: " + _failedCount
 				+ (_isTool ? "" : "\nbackups enabled: " + _backupsEnabled + ", pitr enabled: " + _pitrEnabled)
 				+ (_problems.isEmpty() ? "" : "\nproblems: " + StringUtil.stripHtml(String.join(" | ", _problems)))
-				+ notFlagged;
+				+ footer;
 	}
 
 	/** pgBackRest, Barman ... for texts */
@@ -245,6 +255,10 @@ extends ReportEntryAbstract
 		if ( ! _flagIssues && getFoundIssueLevel() != IssueLevel.NONE )
 			sb.append("<p><i>Not flagged as FYI/WARNING for this server, due to property <code>" + PROPKEY_issueForSrv + "</code> or <code>" + PROPKEY_issueSkipSrv + "</code>.</i></p>\n");
 
+		if ( ! _isAgeChecked && (_state == State.NO_TOOL || _state == State.SOURCE) )
+			sb.append("<p>This server " + (_serverRole == ServerRole.STANDBY ? "is a <b>standby</b>" : "is <b>not a standby</b>") + ": a missing or old backup is not reported here, "
+					+ "but on the " + (_serverRole == ServerRole.STANDBY ? "primary" : "standby") + " (property <code>" + BackupCheck.PROPKEY_onRole + " = " + BackupCheck.getOnRole() + "</code>). A failed backup is still reported.</p>\n");
+
 		if (_state == State.ON_PREM)
 		{
 			sb.append("<p>The backup history is <b>not available</b> for an on-prem " + _dbmsName + ": " + _dbmsName + " keeps no backup catalog in the database.<br>\n");
@@ -268,7 +282,7 @@ extends ReportEntryAbstract
 			sb.append("<p><i>The tool is found from <code>archive_command</code>. Another command can be given with <code>" + PgBackupToolReader.PROPKEY_command + " = ...</code>, "
 					+ "your own script with <code>" + PgBackupToolReader.PROPKEY_userCommand + " = ...</code> (samples in <code>resources/dbxcentral/scripts/pg_backup</code>), "
 					+ "and this can be turned off with <code>" + PgBackupToolReader.PROPKEY_enabled + " = false</code>.");
-			if (_flagIssues)
+			if (_flagIssues && _isAgeChecked)
 				sb.append("<br>\nNo backups on this server, and that is OK (a development server)? Then it does not have to be flagged: <code>" + PROPKEY_issueSkipSrv + " = <i>regexp for the server name</i></code>");
 			sb.append("</i></p>\n");
 			return;
@@ -379,6 +393,10 @@ extends ReportEntryAbstract
 			_state = State.ON_PREM;
 			return;
 		}
+
+		// Not in recordings from before the column was added: UNKNOWN = checked
+		_serverRole   = ServerRole.fromString(_statusRstm.hasColumnNoCase("server_role") ? _statusRstm.getValueAsString(0, "server_role", false, "") : "");
+		_isAgeChecked = BackupCheck.isAgeCheckedFor(_serverRole);
 
 		String projectId = _statusRstm.getValueAsString(0, "project_id",  true, "");
 		_provider     = _statusRstm.getValueAsString(0, "provider",       true, "");
@@ -534,7 +552,11 @@ extends ReportEntryAbstract
 		Configuration conf = Configuration.getCombinedConfiguration();
 		int thresholdHours     = conf.getIntProperty(CmBackupStatus.PROPKEY_alarm_LastBackupAgeInHours,     CmBackupStatus.DEFAULT_alarm_LastBackupAgeInHours);
 		int fullThresholdHours = conf.getIntProperty(CmBackupStatus.PROPKEY_alarm_LastFullBackupAgeInHours, CmBackupStatus.DEFAULT_alarm_LastFullBackupAgeInHours);
-		if (Integer.valueOf(0).equals(_backupsEnabled))
+		if ( ! _isAgeChecked )
+		{
+			// Backups are taken on another server in the group: only a failed one is a problem here
+		}
+		else if (Integer.valueOf(0).equals(_backupsEnabled))
 		{
 			_problems.add("<b>Automated backups are DISABLED</b> for this instance.");
 		}
@@ -546,7 +568,7 @@ extends ReportEntryAbstract
 		{
 			_problems.add("<b>The last successful backup is " + _lastOkAgeHours + " hours old</b> (threshold " + thresholdHours + " hours), it ended " + fmt(_lastOkTime) + ".");
 		}
-		if (fullThresholdHours > 0 && _lastOkAgeHours >= 0 && (_lastFullAgeHours < 0 || _lastFullAgeHours > fullThresholdHours))
+		if (_isAgeChecked && fullThresholdHours > 0 && _lastOkAgeHours >= 0 && (_lastFullAgeHours < 0 || _lastFullAgeHours > fullThresholdHours))
 		{
 			_problems.add(_lastFullAgeHours < 0
 					? "<b>No successful FULL backup</b> was found in the backup history."

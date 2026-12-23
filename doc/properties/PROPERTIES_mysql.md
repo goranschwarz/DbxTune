@@ -7,6 +7,12 @@ Generated from the property dictionary by `ant propdoc-docs`. Do not edit: chang
 
 ## Configuration properties (.conf / .properties files)
 
+### BackupCheck
+
+| Property | Default | Description |
+|---|---|---|
+| `BackupCheck.onRole` | `primary` | Servers with a standby: on which server a missing or old backup is reported (alarms and the Daily Summary Report). 'primary' = not on a standby, 'standby' = only on a standby (backups are taken there; do not use it for a server without a standby), 'any' = on every server. Follows the current role, also after a failover. A failed backup is always reported.<br>*since 2026-12-23* |
+
 ### BackupHistoryExtractor
 
 | Property | Default | Description |
